@@ -20,6 +20,9 @@ SPEC = json.dumps(
                 "label": {"type": ["string", "integer"]},
                 "org": {"type": "string"},
                 "names": {"type": "array", "items": {"type": "string"}},
+                "limits": {"type": "object"},
+                "optional_names": {"type": ["null", "array"]},
+                "untyped": {"title": "Example"},
             }
         }
     }
@@ -58,6 +61,16 @@ def compose(tmp_path: Path, data: dict[str, Any], spec: str) -> subprocess.Compl
         ("label", "50", "50"),
         ("org", "50", "50"),
         ("undeclared", "50", "50"),
+        ("names", '["example"]', ["example"]),
+        ("names", "example", "example"),
+        ("names", "[" * 100_000, "[" * 100_000),
+        ("optional_names", "[7]", [7]),
+        ("limits", '{"example": 1}', {"example": 1}),
+        ("untyped", "[7]", [7]),
+        ("undeclared", '["example"]', ["example"]),
+        ("org", "[0]", "[0]"),
+        ("org", '{"example": 1}', '{"example": 1}'),
+        ("label", "[0]", "[0]"),
     ],
 )
 def test_a_value_gets_the_type_that_the_spec_declares(tmp_path: Path, key: str, value: Any, typed: Any) -> None:
@@ -82,6 +95,7 @@ def test_a_value_gets_the_type_that_the_spec_declares(tmp_path: Path, key: str, 
         ("ratio", "-1e999", "The field ratio needs a number."),
         ("ratio", "1" + "0" * 5000, "The field ratio needs a number."),
         ("dry_run", "yes", "The field dry_run needs true or false."),
+        ("page_size", "[1]", "The field page_size needs a whole number."),
         ("dry_run", "True", "The field dry_run needs true or false."),
     ],
 )
@@ -104,8 +118,9 @@ def test_an_empty_saved_value_is_absent(tmp_path: Path, key: str, spec: str) -> 
 
 
 @pytest.mark.parametrize("spec", ["", "{}", json.dumps({"connectionSpecification": {"properties": []}})])
-def test_a_spec_without_readable_properties_leaves_each_value_as_it_is(tmp_path: Path, spec: str) -> None:
-    done = compose(tmp_path, {"page_size": "50"}, spec)
+def test_a_spec_without_readable_properties_gives_only_lists_and_objects_a_type(tmp_path: Path, spec: str) -> None:
+    done = compose(tmp_path, {"page_size": "50", "names": '["example"]'}, spec)
 
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout)["page_size"] == "50"
+    composed = json.loads(done.stdout)
+    assert (composed["page_size"], composed["names"]) == ("50", ["example"])

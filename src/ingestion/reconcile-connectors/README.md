@@ -251,7 +251,9 @@ row for the instance to `ingestion_history.sync_events`, with the
   does not get its key. When the spec gives a direct property the type
   `integer`, `number` or `boolean`, and does not also allow `string`, the run
   converts the value to that type. The check and the source in Airbyte get the
-  converted value. A `number` value has the JSON form, without a
+  converted value. A value that holds a JSON list or object becomes that value
+  when the type is `array` or `object`, when the key has no type, or when the
+  spec is unreadable. A `string` value stays a text. A `number` value has the JSON form, without a
   leading zero, and is finite. When a value does not convert, the run records
   `connector.check_failed` with a reason that names the field and not the
   value, for example "The field page_size needs a whole number." The config

@@ -407,38 +407,6 @@ fn every_pattern_of_the_catalog_can_be_checked() -> R {
 }
 
 #[test]
-fn a_text_field_refuses_text_that_reconcile_reads_as_a_list_or_an_object() -> R {
-    for (key, text) in [
-        ("example_filter", r#"["example-org"]"#),
-        ("example_filter", " {\"key\": 1}\n"),
-        ("example_token", "[]"),
-        ("example_token", r#"{"token": "example"}"#),
-        ("example_filter", "{example}"),
-        ("example_filter", "[NaN]"),
-        ("example_filter", "[Infinity]"),
-        ("example_filter", "[1e400]"),
-        ("example_filter", r#"["\ud800"]"#),
-        ("example_filter", r#"{"a": NaN}"#),
-        (
-            "example_token",
-            &format!("{}{}", "[".repeat(200), "]".repeat(200)),
-        ),
-    ] {
-        let mut raw = complete();
-        raw.insert(key.to_owned(), json!(text));
-
-        assert_eq!(problems(&raw)?, [key], "{key}={text:?}");
-    }
-    for text in ["123", "true", "null", r#""quoted""#, "[example", "example]"] {
-        let mut raw = complete();
-        raw.insert("example_filter".to_owned(), json!(text));
-
-        assert_eq!(problems(&raw)?, Vec::<String>::new(), "{text:?}");
-    }
-    Ok(())
-}
-
-#[test]
 fn a_value_must_stay_inside_the_limits_of_its_catalog_field() -> R {
     for (key, value, accepted) in [
         ("example_page_size", json!(1), true),
@@ -590,10 +558,18 @@ fn a_regular_expression_is_refused_only_when_it_does_not_compile() -> R {
         "a++",
         "a{foo}",
         "a{,3}",
+        "[[]",
+        "[^[]+",
+        r"[^[\]]+",
+        "[][]",
+        "[[:alpha:]]",
+        r"\[a[b]",
         r"\w{900}",
         r"(?=x)((\w{100}){100}){100}",
     ];
-    let invalid = ["(", ")", "*a", "[a", "[z-a]", r"a\", "(?=a)(b", r"\y"];
+    let invalid = [
+        "(", ")", "*a", "[a", "[z-a]", "[[", "[]", r"a\", "(?=a)(b", r"\y",
+    ];
     let cases = valid
         .iter()
         .map(|text| (*text, true))
@@ -612,14 +588,60 @@ fn a_regular_expression_is_refused_only_when_it_does_not_compile() -> R {
 }
 
 #[test]
-fn a_regular_expression_in_brackets_gets_advice_that_keeps_its_meaning() -> R {
-    let advice = "Put the expression in parentheses, for example ([a-z]).";
+fn a_text_in_brackets_is_stored_as_it_is() -> R {
+    let entry = entry()?;
+    for (key, text) in [
+        ("example_filter", r#"["example-org"]"#),
+        ("example_token", "[0]"),
+        ("example_exclude", "[a-z][0-9]"),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), json!(text));
 
-    assert_eq!(
-        problem_of("example_exclude", json!("[a-z][0-9]"))?.as_deref(),
-        Some(advice)
+        let data = Fields::validate(&entry, &raw)
+            .map_err(|v| format!("{v:?}"))?
+            .encode();
+
+        assert_eq!(data.entries()[key], text.as_bytes(), "{key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_regular_expressions_of_one_field_stay_inside_their_limit_together() -> R {
+    let folded_class = format!("(?i){}", r"[\p{L}]".repeat(2_340));
+    let at_the_limit = format!(
+        "{folded_class}{}",
+        "x".repeat(16 * 1024 - folded_class.len())
     );
-    assert_eq!(problem_of("example_exclude", json!("([a-z][0-9])"))?, None);
+    let over_the_limit = format!("{at_the_limit}x");
+    let halves = |last: &str| {
+        json!([
+            "a".repeat(8 * 1024),
+            format!("{}{last}", "b".repeat(8 * 1024))
+        ])
+    };
+    let problem = Some("Enter 16 KiB of regular expressions or less.");
+    for (case, key, value, expected) in [
+        ("text", "example_exclude", json!(at_the_limit), None),
+        (
+            "longer text",
+            "example_exclude",
+            json!(over_the_limit),
+            problem,
+        ),
+        ("item", "example_excludes", json!([at_the_limit]), None),
+        (
+            "longer item",
+            "example_excludes",
+            json!([over_the_limit]),
+            problem,
+        ),
+        ("list", "example_excludes", halves(""), None),
+        ("longer list", "example_excludes", halves("b"), problem),
+    ] {
+        assert_eq!(problem_of(key, value)?.as_deref(), expected, "{case}");
+    }
     Ok(())
 }
 

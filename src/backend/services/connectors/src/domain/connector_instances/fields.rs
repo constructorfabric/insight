@@ -16,6 +16,7 @@ const BYTES_PER_KIB: usize = 1024;
 const SECRET_DATA_MAX_BYTES: usize = 1024 * BYTES_PER_KIB;
 const TEXT_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
 const DEFAULT_LIST_MAX_ITEMS: u64 = 1_000;
+const REGEX_TEXT_MAX_BYTES: usize = 16 * BYTES_PER_KIB;
 const REGEX_PROGRAM_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
 const FIELDS: &str = "fields";
 const ECMASCRIPT_SPACE: &str =
@@ -32,8 +33,6 @@ const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
 const REGEX: &str = "Enter a valid regular expression.";
 const EMPTY_ITEM: &str = "Remove this empty item.";
-const JSON_REGEX: &str = "Put the expression in parentheses, for example ([a-z]).";
-const JSON_TEXT: &str = "Remove the brackets at the start and the end of the text.";
 const SEND_AGAIN: &str =
     "Enter this value again. A changed destination does not get a saved secret value.";
 
@@ -263,8 +262,11 @@ fn parse_list(field: &CatalogField, items: &[Value]) -> Result<String, String> {
         return Err(list_problem(field).to_owned());
     }
 
+    let texts = || items.iter().filter_map(Value::as_str);
+    check_regex_bytes(field, texts().map(str::len).sum())?;
+
     let check_form = form_check(field);
-    for (number, item) in (1..).zip(items.iter().filter_map(Value::as_str)) {
+    for (number, item) in (1..).zip(texts()) {
         let checked = if item.trim().is_empty() {
             Err(EMPTY_ITEM)
         } else {
@@ -289,12 +291,20 @@ fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
             TEXT_MAX_BYTES / BYTES_PER_KIB
         ));
     }
-    if reconcile_reads_as_list_or_object(text) {
-        let regex = field.format.as_deref() == Some(REGEX_FORMAT);
-        return Err(if regex { JSON_REGEX } else { JSON_TEXT }.to_owned());
-    }
     check_length(field, text.chars().count())?;
+    check_regex_bytes(field, text.len())?;
     form_check(field)(text)?;
+    Ok(())
+}
+
+// SAFETY: the parser of an expression has no limit on memory and CPU time of its own.
+fn check_regex_bytes(field: &CatalogField, bytes: usize) -> Result<(), String> {
+    if field.format.as_deref() == Some(REGEX_FORMAT) && bytes > REGEX_TEXT_MAX_BYTES {
+        return Err(format!(
+            "Enter {} KiB of regular expressions or less.",
+            REGEX_TEXT_MAX_BYTES / BYTES_PER_KIB
+        ));
+    }
     Ok(())
 }
 
@@ -317,10 +327,10 @@ fn form_check(field: &CatalogField) -> impl Fn(&str) -> Result<(), &'static str>
     }
 }
 
-// INVARIANT: the limit bounds the CPU time of the check. An expression over the limit
-// counts as valid, because the parser read it before the limit applied.
+// INVARIANT: a part of an expression over the program limit ends the check, and the
+// expression counts as valid. A fault in a later part stays unseen.
 fn is_regex(text: &str) -> bool {
-    let compiled = fancy_regex::RegexBuilder::new(text)
+    let compiled = fancy_regex::RegexBuilder::new(&literal_brackets_in_classes(text))
         .delegate_size_limit(REGEX_PROGRAM_MAX_BYTES)
         .build();
     match compiled {
@@ -331,6 +341,37 @@ fn is_regex(text: &str) -> bool {
         },
         Err(_) => false,
     }
+}
+
+// WORKAROUND: fancy-regex reads `[` inside a character class as a nested class. Python
+// reads it as a character.
+fn literal_brackets_in_classes(expression: &str) -> String {
+    let mut rewritten = String::with_capacity(expression.len());
+    let mut chars = expression.chars().peekable();
+    let mut in_class = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                rewritten.push(c);
+                rewritten.extend(chars.next());
+            }
+            '[' if in_class => rewritten.push_str(r"\["),
+            '[' => {
+                in_class = true;
+                rewritten.push(c);
+                rewritten.extend(chars.next_if_eq(&'^'));
+                if chars.next_if_eq(&']').is_some() {
+                    rewritten.push_str(r"\]");
+                }
+            }
+            ']' => {
+                in_class = false;
+                rewritten.push(c);
+            }
+            _ => rewritten.push(c),
+        }
+    }
+    rewritten
 }
 
 // INVARIANT: the browser reads a catalog pattern as an HTML `pattern`
@@ -398,13 +439,6 @@ fn too_large_together() -> String {
         "The values together are larger than {} KiB. Enter shorter values.",
         SECRET_DATA_MAX_BYTES / BYTES_PER_KIB
     )
-}
-
-// SAFETY: reconcile's `json.loads` also reads `NaN`, `1e400` and deep nesting,
-// so any bracketed text is refused, not only what serde_json parses.
-fn reconcile_reads_as_list_or_object(text: &str) -> bool {
-    let text = text.trim_matches([' ', '\t', '\n', '\r']);
-    text.starts_with(['[', '{']) && text.ends_with([']', '}'])
 }
 
 fn is_date(text: &str) -> bool {

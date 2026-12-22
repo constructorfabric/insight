@@ -3,7 +3,7 @@
 
 Reads `kubectl get secret -o json` from stdin.
 Prefers `stringData`; falls back to base64-decoded `data`.
-Decoded values are attempted as JSON; non-JSON scalars kept as strings.
+Each value stays a string. compose_source_config.py gives it the type of the spec.
 
 CLI:
   kubectl get secret NAME -o json | extract_secret_data.py
@@ -31,14 +31,9 @@ def main() -> int:
     out = {}
     for k, v in data.items():
         try:
-            decoded = base64.b64decode(v).decode()
+            out[k] = base64.b64decode(v).decode()
         except (binascii.Error, UnicodeDecodeError):
-            decoded = v
-        try:
-            parsed = json.loads(decoded)
-            out[k] = parsed if isinstance(parsed, (list, dict)) else decoded
-        except (ValueError, RecursionError):
-            out[k] = decoded
+            out[k] = v
     json.dump(out, sys.stdout)
     return 0
 
