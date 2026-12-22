@@ -74,7 +74,7 @@ env:
   # The compose stand shares the runner with its other services, so its
   # ClickHouse gets a share rather than the machine. Raise it here if a lane
   # starts failing with MEMORY_LIMIT_EXCEEDED.
-  CLICKHOUSE_MEM_LIMIT: 3g
+  CLICKHOUSE_MEM_LIMIT: 8g
 
 # Routing: .github/runners/README.md.
 jobs:
