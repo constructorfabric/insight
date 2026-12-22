@@ -195,7 +195,7 @@ export function ScoreListView({
               {rows.map((row) => (
                 <tr key={row.person_id} className="border-t hover:bg-muted/30">
                   <td className="px-3 py-2">
-                    <button type="button" className="hover:underline" onClick={() => open(row.person_id)}>
+                    <button type="button" className="text-left hover:underline" onClick={() => open(row.person_id)}>
                       {row.name}
                     </button>
                   </td>
@@ -283,12 +283,12 @@ export function ScoreDetailView({
       </h1>
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
-          <div>
+          <div className="flex-1">
             <p className="text-sm text-muted-foreground">{t("scoring.coaching")}</p>
             {noData ? (
               <p className="mt-3 text-5xl font-semibold">{t("scoring.no_data")}</p>
             ) : (
-              <p className="mt-3 text-5xl font-semibold tabular-nums">
+              <p className="mt-3 text-5xl font-semibold whitespace-nowrap tabular-nums">
                 {subject.score ?? "—"}{" "}
                 <span className="text-lg font-normal text-muted-foreground">{t("scoring.of_100")}</span>
               </p>
@@ -337,7 +337,7 @@ export function ScoreDetailView({
               ? t("scoring.score_made_of")
               : t("scoring.score_pillars_help", { scored: detail.scored })}
           </p>
-          <ul className="mt-3 divide-y">
+          <ul className="@container mt-3 divide-y">
             {subject.pillars.map((pillar) => (
               <li key={pillar.id}>
                 <button
@@ -357,33 +357,43 @@ export function ScoreDetailView({
                     <span className="block text-xs text-muted-foreground">{pillarSummary(t, pillar)}</span>
                     <span className="font-medium">{pillar.name}</span>
                   </span>
-                  <span className="text-sm text-muted-foreground">
-                    {pillar.applicable === false ? "—" : (pillar.band ?? t("scoring.not_scored"))}
+                  <span className="flex flex-col items-end @xl:flex-row @xl:items-center @xl:gap-3">
+                    <span className="text-xs text-muted-foreground @xl:text-sm">
+                      {pillar.applicable === false ? "—" : (pillar.band ?? t("scoring.not_scored"))}
+                    </span>
+                    <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                   </span>
-                  <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                 </button>
                 {open.has(pillar.id) ? (
                   <ul
                     aria-label={t("scoring.pillar_metrics", { label: pillar.name })}
-                    className="mb-3 ml-[22px] flex flex-col gap-1 text-sm"
+                    className="mb-3 ml-[22px] flex flex-col gap-2 text-sm @xl:gap-1"
                   >
                     {pillar.metrics.map((metric) => (
-                      <li key={metric.metric_id} data-testid="scoring-metric-row" className="flex items-center gap-1.5">
-                        <span>{metric.label}</span>
-                        <MetricInfo metric={metric} />{" "}
-                        <span className="text-muted-foreground">—</span>{" "}
-                        <MetricValue
-                          metric={metric}
-                          personId={subject.person_id}
-                          personName={subject.name}
-                          range={scoreWindow}
-                          onOpenPersonal={setRecords}
-                        />{" "}
-                        <span className="text-muted-foreground">·</span>{" "}
-                        <span className="tabular-nums text-muted-foreground">
-                          {t("scoring.median_value", {
-                            value: metric.median == null ? "—" : formatValue(metric.median, metric.unit),
-                          })}
+                      <li
+                        key={metric.metric_id}
+                        data-testid="scoring-metric-row"
+                        className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @xl:flex @xl:items-center @xl:gap-x-1.5"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span>{metric.label}</span>
+                          <MetricInfo metric={metric} />
+                        </span>{" "}
+                        <span className="hidden text-muted-foreground @xl:inline">—</span>{" "}
+                        <span className="col-span-full row-start-2 flex flex-wrap items-center gap-x-1.5">
+                          <MetricValue
+                            metric={metric}
+                            personId={subject.person_id}
+                            personName={subject.name}
+                            range={scoreWindow}
+                            onOpenPersonal={setRecords}
+                          />{" "}
+                          <span className="text-muted-foreground">·</span>{" "}
+                          <span className="tabular-nums text-muted-foreground">
+                            {t("scoring.median_value", {
+                              value: metric.median == null ? "—" : formatValue(metric.median, metric.unit),
+                            })}
+                          </span>
                         </span>
                         <MetricShare metric={metric} metrics={pillar.metrics} />
                       </li>
@@ -585,9 +595,9 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
       <table className="mt-4 w-full text-sm">
         <thead className="text-left text-muted-foreground">
           <tr>
-            <th className="py-1 font-medium">{t("scoring.pillar")}</th>
-            <th className="py-1 font-medium">{t("scoring.points_was")}</th>
-            <th className="py-1 font-medium">{t("scoring.now")}</th>
+            <th className="py-1 pr-3 font-medium">{t("scoring.pillar")}</th>
+            <th className="py-1 pr-3 font-medium">{t("scoring.points_was")}</th>
+            <th className="py-1 pr-3 font-medium">{t("scoring.now")}</th>
             <th className="py-1 font-medium">{t("scoring.delta")}</th>
           </tr>
         </thead>
@@ -596,9 +606,9 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
             const was = wasById.get(pillar.id);
             return (
               <tr key={pillar.id} className="border-t">
-                <td className="py-2">
-                  {pillar.name}
-                  <span className="ml-2 text-muted-foreground">
+                <td className="py-2 pr-3">
+                  <span className="mr-1">{pillar.name}</span>{" "}
+                  <span className="text-muted-foreground">
                     {pillarIsNa(pillar) ? t("scoring.na") : pillarShareLabel(t, pillar)}
                   </span>
                 </td>
