@@ -5,7 +5,7 @@ RUN ["/uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--output-fil
 
 FROM airbyte/python-connector-base:4.1.1@sha256:a268b44c733ae699a60f5fbc06a324945dba98945c6e2ab7f8609f2f895b0d28
 
-ARG SECURITY_EPOCH=2026-12-11
+ARG SECURITY_EPOCH=2026-12-22
 RUN echo "security epoch ${SECURITY_EPOCH}" \
     && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
