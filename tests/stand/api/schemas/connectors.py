@@ -13,12 +13,6 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
-class Action(StrEnum):
-    sync_now = 'sync_now'
-    pause = 'pause'
-    resume = 'resume'
-
-
 class BundledConnector(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -32,6 +26,12 @@ class CancelRequest(BaseModel):
         extra='forbid',
     )
     execution_started_at: AwareDatetime
+
+
+class ConnectorAction(StrEnum):
+    sync_now = 'sync_now'
+    pause = 'pause'
+    resume = 'resume'
 
 
 class CreateRequest(BaseModel):
@@ -297,7 +297,7 @@ class ConnectorInstance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    actions: list[Action] = Field(..., description='The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.')
+    actions: list[ConnectorAction] = Field(..., description='The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.')
     bundled: list[str] = Field(..., description='The bundled connectors that come with this instance.')
     connector: str
     created_at: str | None = None
@@ -391,7 +391,7 @@ class ScheduleResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    actions: list[Action] | None = Field(None, description='The actions that the service accepts now. Absent when the status cannot be read or the\ninstance list does not list the instance. Empty when the instance has no sync `CronWorkflow`.')
+    actions: list[ConnectorAction] | None = Field(None, description='The actions that the service accepts now. Absent when the status cannot be read or the\ninstance list does not list the instance. Empty when the instance has no sync `CronWorkflow`.')
     connector: str
     inherited: InheritedSchedule | None = None
     instance_status: Status | None = None
@@ -491,7 +491,7 @@ class ConnectorHealth(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    actions: list[Action] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
+    actions: list[ConnectorAction] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
     configured: bool = Field(..., description='Present in the newest sealed snapshot of the set the controller manages.')
     connector: str
     last_successful_run: Run | None = None

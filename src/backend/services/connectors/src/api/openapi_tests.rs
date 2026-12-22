@@ -207,3 +207,43 @@ fn openapi_document_names_the_connector_instance_operations() -> anyhow::Result<
     }
     Ok(())
 }
+
+struct NoGearConfig;
+
+impl toolkit::ConfigProvider for NoGearConfig {
+    fn get_gear_config(&self, _gear_name: &str) -> Option<&serde_json::Value> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn schema_names_do_not_collide_with_the_authz_resolver_schemas() -> anyhow::Result<()> {
+    const AUTHZ_RESOLVER: &str = "authz-resolver";
+
+    let registry = toolkit::GearRegistry::discover_and_build()?;
+    let entry = registry
+        .gears()
+        .iter()
+        .find(|entry| entry.name() == AUTHZ_RESOLVER)
+        .ok_or_else(|| anyhow::anyhow!("the host does not link {AUTHZ_RESOLVER}"))?;
+    let rest = entry
+        .caps()
+        .query::<toolkit::registry::RestApiCap>()
+        .ok_or_else(|| anyhow::anyhow!("{AUTHZ_RESOLVER} has no REST capability"))?;
+    let gear = registry
+        .get_gear(AUTHZ_RESOLVER)
+        .ok_or_else(|| anyhow::anyhow!("{AUTHZ_RESOLVER} has no gear"))?;
+    let ctx = toolkit::GearCtx::new(
+        AUTHZ_RESOLVER,
+        uuid::Uuid::nil(),
+        std::sync::Arc::new(NoGearConfig),
+        std::sync::Arc::new(toolkit::ClientHub::default()),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    gear.init(&ctx).await?;
+
+    let openapi = toolkit::api::OpenApiRegistryImpl::new();
+    let router = rest.register_rest(&ctx, axum::Router::new(), &openapi)?;
+    let _ = super::build_operations(router, &openapi);
+    Ok(())
+}
