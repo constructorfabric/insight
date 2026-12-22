@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from hr_tenants import SILVER, attribute_values, employee, identity_values, people
+from hr_tenants import SILVER, attribute_values, claims, directory_user, employee, identity_values, people
 from two_tenants import OTHER_TENANT, TENANT, Warehouse
 
 ABSENCES = "class_person_absences"
@@ -63,3 +63,24 @@ def test_an_instance_that_is_configured_again_counts_again_at_its_next_build(loa
     loaded.build(f"tag:bamboohr {SILVER} {ABSENCES}")
 
     assert _served(loaded) == before
+
+
+def test_the_newer_claims_of_another_directory_with_the_same_source_id_hide_no_claim_that_comes_back(
+    case: Warehouse,
+) -> None:
+    claims_class = "class_person_attribute_claims"
+    employee(case, TENANT, EMPLOYEE, workEmail="user@example.com", jobTitle="Engineer")
+    case.build(f"+{claims_class}")
+    directory_user(case, "bronze_ms_entra.users", TENANT, "example-guid", jobTitle="Engineer")
+    case.build(f"+{claims_class}")
+    before = claims(case, "bamboohr", "jobTitle")
+    assert before[TENANT] and claims(case, "ms-entra", "jobTitle")[TENANT]
+
+    case.set_removed("bamboohr", True, version=1)
+    case.build(claims_class, full_refresh=True)
+    assert claims(case, "bamboohr", "jobTitle")[TENANT] == []
+
+    case.set_removed("bamboohr", False, version=2)
+    case.build(claims_class)
+
+    assert claims(case, "bamboohr", "jobTitle") == before
