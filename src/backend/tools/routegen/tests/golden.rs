@@ -215,6 +215,23 @@ fn real_ip_emitted_only_when_trusted_cidrs_configured() {
 }
 
 #[test]
+fn generate_rejects_set_real_ip_from_that_is_not_an_ip_or_cidr() {
+    let yaml = fixture("full.routes.yaml");
+    let err = generate(
+        &yaml,
+        &Settings {
+            set_real_ip_from: vec!["*".into()],
+            ..Settings::default()
+        },
+    )
+    .expect_err("star is not a trusted CIDR");
+    assert!(
+        err.to_string().contains("expected an IP address or CIDR"),
+        "{err}"
+    );
+}
+
+#[test]
 fn locations_without_lua_hygiene_never_append_to_a_client_supplied_xff() {
     let conf = generate(&fixture("full.routes.yaml"), &Settings::default()).unwrap();
     for block in conf.split("        location ").skip(1) {
