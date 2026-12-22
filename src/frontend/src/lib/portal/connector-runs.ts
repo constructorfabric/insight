@@ -1,6 +1,7 @@
 import type {
   ConnectorRun,
   ConnectorRunStage,
+  SyncFact,
 } from "@/api/connector-health-client";
 import i18n from "@/i18n";
 import {
@@ -221,6 +222,19 @@ export function queueSeverity(tone: ConnectorTone) {
 
 export function isActiveRun(run: ConnectorRun): boolean {
   return run.finished_at == null && !isTerminalRunStatus(run.status);
+}
+
+export function isRunningSync(record: ConnectorRun | SyncFact) {
+  return "sync_id" in record
+    ? isActiveRun(record) && describeRun(record.status).kind === "running"
+    : record.status === "running";
+}
+
+export function historyPriority(record: ConnectorRun | SyncFact) {
+  if (isRunningSync(record)) return 0;
+  const active =
+    "sync_id" in record ? isActiveRun(record) : record.status === "pending";
+  return active ? 1 : 2;
 }
 
 export function runDuration(run: ConnectorRun, asOf: string): string {

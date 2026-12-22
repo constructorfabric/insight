@@ -26,7 +26,11 @@ import {
   describeSync,
   formatStarted,
 } from "@/lib/portal/connector-health";
-import { projectRun } from "@/lib/portal/connector-runs";
+import {
+  historyPriority,
+  isRunningSync,
+  projectRun,
+} from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncs } from "@/queries/connector-health";
 
@@ -96,7 +100,7 @@ export function ConnectorSyncHistory({
 
     summary = (
       <ConnectorRunSummary
-        current={recent ?? runs[0]}
+        current={runs.find(isRunningSync) ?? recent ?? runs[0]}
         successful={successful}
         asOf={asOf}
         className={
@@ -157,7 +161,9 @@ function SyncFactsHistory({
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const syncs = data.syncs.slice(0, MAX_RUNS);
+  const syncs = data.syncs
+    .toSorted((a, b) => historyPriority(a) - historyPriority(b))
+    .slice(0, MAX_RUNS);
   const totals = statusTotals(syncs);
   const count = t("connectors.history.latest", { count: syncs.length });
 
@@ -184,32 +190,29 @@ function SyncFactsHistory({
                 gridTemplateColumns: `repeat(${MAX_RUNS}, minmax(0, 1fr))`,
               }}
             >
-              {syncs
-                .slice()
-                .reverse()
-                .map((sync, index) => {
-                  const state = describeSync(sync);
-                  const label = t("connectors.history.run_label", {
-                    index: syncs.length - index,
-                    state: state.label,
-                    started: formatStarted(sync.started_at),
-                  });
-                  return (
-                    <Tooltip key={sync.job_id}>
-                      <TooltipTrigger
-                        render={<li />}
-                        role="listitem"
-                        tabIndex={-1}
-                        aria-label={label}
-                        className={cn(
-                          "h-3 min-w-0 border-background/50 not-last:border-r first:rounded-l-full last:rounded-r-full",
-                          historySegmentStyle(sync.status, state.tone)
-                        )}
-                      />
-                      <TooltipContent role="tooltip">{label}</TooltipContent>
-                    </Tooltip>
-                  );
-                })}
+              {syncs.map((sync, index) => {
+                const state = describeSync(sync);
+                const label = t("connectors.history.run_label", {
+                  index: index + 1,
+                  state: state.label,
+                  started: formatStarted(sync.started_at),
+                });
+                return (
+                  <Tooltip key={sync.job_id}>
+                    <TooltipTrigger
+                      render={<li />}
+                      role="listitem"
+                      tabIndex={-1}
+                      aria-label={label}
+                      className={cn(
+                        "h-3 min-w-0 border-background/50 not-last:border-r first:rounded-l-full last:rounded-r-full",
+                        historySegmentStyle(sync.status, state.tone)
+                      )}
+                    />
+                    <TooltipContent role="tooltip">{label}</TooltipContent>
+                  </Tooltip>
+                );
+              })}
             </ol>
             {totals && (
               <ConnectorScheduleTooltip lines={[totals.counts]}>

@@ -34,6 +34,7 @@ import { summarizeRun } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   describeRun,
+  historyPriority,
   isActiveRun,
   queueDetails,
   queueSeverity,
@@ -291,7 +292,9 @@ function recentHistory(runs: ConnectorRun[], syncs: SyncFact[], limit: number) {
   const start = (record: ConnectorRun | SyncFact) =>
     Date.parse(record.started_at ?? "") || 0;
   return history
-    .sort((a, b) => start(b) - start(a))
+    .sort(
+      (a, b) => historyPriority(a) - historyPriority(b) || start(b) - start(a)
+    )
     .slice(0, limit)
     .map((record) => ({
       id:
@@ -410,7 +413,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                 gridTemplateColumns: `repeat(${Math.max(history.length, 1)}, minmax(0, 1fr))`,
               }}
             >
-              {history.toReversed().map(({ id, record }) => {
+              {history.map(({ id, record }) => {
                 const state =
                   "sync_id" in record
                     ? describeRunState(record, asOf)

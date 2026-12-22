@@ -2717,7 +2717,7 @@ describe("connector workflow runs", () => {
     const history = screen.getByRole("list", { name: /status/i });
     const marks = within(history).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks.at(-1)).toHaveAttribute("aria-pressed", "true");
+    expect(marks[0]).toHaveAttribute("aria-pressed", "true");
     const rows = () =>
       within(screen.getByRole("list", { name: "Run steps (UTC)" }));
     expect(rows().getByText("Bronze")).toBeVisible();
@@ -2774,11 +2774,11 @@ describe("connector workflow runs", () => {
       screen.getByRole("list", { name: /status/i })
     ).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Ready");
-    expect(marks.at(-2)).toHaveAccessibleName(
+    expect(marks.at(-1)).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Ready");
+    expect(marks[1]).toHaveAccessibleName(
       "15 Jan 2026 · 11:58:00 · Failed"
     );
-    expect(marks.at(-1)).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Ready");
+    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Ready");
     const older = screen.getByRole("button", { name: "Older runs" });
     for (let page = 1; page < 10; page++) await userEvent.click(older);
     expect(screen.getByText("46–50 of 50")).toBeVisible();

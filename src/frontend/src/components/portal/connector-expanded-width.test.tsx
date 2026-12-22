@@ -128,7 +128,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     "[overflow-wrap:anywhere]"
   );
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, newest on the right",
+    name: "Recorded sync statuses in table order",
   });
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({
