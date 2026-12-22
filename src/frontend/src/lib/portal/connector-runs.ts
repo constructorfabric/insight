@@ -209,13 +209,9 @@ export function queueTone(
 }
 
 type StageWait = NonNullable<ConnectorRunStage["waits"]>[number];
-export type LockWait = Extract<StageWait, { kind: "lock" }> & {
-  holder_started_at?: string | null;
-};
+export type LockWait = Extract<StageWait, { kind: "lock" }>;
 
-export function queueReason(
-  wait: LockWait | Extract<StageWait, { kind: "placement" }>
-): string {
+export function queueReason(wait: StageWait): string {
   if (wait.kind === "lock" && wait.holder_started_at) {
     const started = formatStarted(wait.holder_started_at);
     return started === UNMEASURED

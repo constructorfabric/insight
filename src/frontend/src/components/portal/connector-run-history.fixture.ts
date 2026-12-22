@@ -1,5 +1,4 @@
 import type { ConnectorRun } from "@/api/connector-health-client";
-import type { LockWait } from "@/lib/portal/connector-runs";
 
 export const asOf = "2026-01-15T12:00:00Z";
 
@@ -48,12 +47,6 @@ export const finished: ConnectorRun = {
   ],
 };
 
-const connectionLock: LockWait = {
-  kind: "lock",
-  started_at: "2026-01-15T11:40:00Z",
-  holder_started_at: running.started_at,
-};
-
 export const waiting: ConnectorRun = {
   sync_id: "scheduled",
   started_at: "2026-01-15T11:40:00Z",
@@ -64,7 +57,13 @@ export const waiting: ConnectorRun = {
       attempt: 1,
       status: "queued",
       queued_at: "2026-01-15T11:40:00Z",
-      waits: [connectionLock],
+      waits: [
+        {
+          kind: "lock",
+          started_at: "2026-01-15T11:40:00Z",
+          holder_started_at: running.started_at,
+        },
+      ],
     },
   ],
 };
