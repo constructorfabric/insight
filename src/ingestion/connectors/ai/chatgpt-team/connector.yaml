@@ -806,13 +806,13 @@ spec:
       chatgpt_account_id:
         type: string
         title: Account ID
-        description: Sign in to ChatGPT and open chatgpt.com/api/auth/session to find it.
+        description: The person who runs your ChatGPT proxy has this ID.
         order: 1
       chatgpt_org_id:
         type: string
         title: Organization ID
         description: >-
-          It is on the same page as the account ID. Leave it empty to skip subscription costs.
+          The person who runs your ChatGPT proxy has this ID. Leave it empty to skip subscription costs.
         default: ""
         order: 2
       proxy_url:
@@ -835,7 +835,8 @@ spec:
       start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on. Use the format YYYY-MM-DD.
+        description: >-
+          Insight loads data from this day on. If empty, Insight starts 7 days ago. Use the format YYYY-MM-DD.
         default: ""
         order: 6
     additionalProperties: true
