@@ -683,3 +683,56 @@ async fn a_bundled_connector_syncs_now_while_an_admin_paused_its_main_instance()
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn an_admin_pause_saved_after_the_status_read_refuses_the_sync_now() -> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    let tenant = "10000000-0000-4000-8000-00000000000d";
+    let runs = Workflows::default();
+    let (cluster, _, server) =
+        cluster_with(Arc::clone(&runs), vec![cron_of("example", tenant)?]).await?;
+    let warehouse = Mock::new();
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let state = AppState {
+        db: db.clone(),
+        ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+            warehouse.url(),
+            "example",
+        )),
+        identity: IdentityClient::new("")?,
+        cluster,
+        schedule_slots: tokio::sync::Semaphore::new(1),
+        status_slots: tokio::sync::Semaphore::new(1),
+        schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
+        audit: insight_audit::Emitter::disabled("connectors"),
+    };
+    let read_before_the_pause = Decision {
+        status: Status::Working,
+        actions: vec![Action::SyncNow, Action::Pause],
+    };
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,'example','main',TRUE)
+         ON DUPLICATE KEY UPDATE manual_paused=TRUE",
+        [Uuid::parse_str(tenant)?.into()],
+    ))
+    .await?;
+
+    let result = start(
+        &state,
+        parse_tenant(tenant)?,
+        &Instance::parse("example", "main")?,
+        Uuid::now_v7(),
+        Some(&read_before_the_pause),
+    )
+    .await;
+
+    assert!(matches!(result, Err(Error::Paused)), "{result:?}");
+    assert!(runs.lock().await.is_empty());
+    server.abort();
+    Ok(())
+}
