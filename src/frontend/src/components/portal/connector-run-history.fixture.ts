@@ -18,6 +18,36 @@ export const running: ConnectorRun = {
   ],
 };
 
+export const starting: ConnectorRun = {
+  ...running,
+  status: "starting",
+  stages: [
+    {
+      stage: "bronze",
+      attempt: 1,
+      status: "starting",
+      queued_at: running.started_at,
+    },
+  ],
+};
+
+export const finished: ConnectorRun = {
+  sync_id: "finished",
+  status: "succeeded",
+  started_at: "2026-01-15T10:00:00Z",
+  finished_at: "2026-01-15T11:00:00Z",
+  duration_ms: 3_600_000,
+  stages: [
+    {
+      stage: "transform-legacy",
+      attempt: 1,
+      status: "succeeded",
+      queued_at: "2026-01-15T10:00:00Z",
+      finished_at: "2026-01-15T11:00:00Z",
+    },
+  ],
+};
+
 const connectionLock: LockWait = {
   kind: "lock",
   started_at: "2026-01-15T11:40:00Z",

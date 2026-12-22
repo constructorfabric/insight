@@ -1,6 +1,22 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
+
+import { AppTooltips } from "@/test/tooltip";
+import { ConnectorRunHistory } from "./connector-run-history";
+import { asOf, running, waiting } from "./connector-run-history.fixture";
+
+const history = (runs = [waiting, running]) => (
+  <AppTooltips>
+    <ConnectorRunHistory runs={runs} syncs={[]} asOf={asOf} limit={50} />
+  </AppTooltips>
+);
+
+const rows = () =>
+  within(screen.getByRole("table")).getAllByRole("row").slice(1);
+const segments = () =>
+  within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
+
 it.each([
   ["starting", "bronze"],
   ["queued", "transform-legacy"],
@@ -29,21 +45,6 @@ it.each([
   expect(segments()[0]).toHaveAccessibleName(/11:10:00/);
   expect(segments()[0]).toHaveAttribute("aria-pressed", "true");
 });
-
-import { AppTooltips } from "@/test/tooltip";
-import { ConnectorRunHistory } from "./connector-run-history";
-import { asOf, running, waiting } from "./connector-run-history.fixture";
-
-const history = (runs = [waiting, running]) => (
-  <AppTooltips>
-    <ConnectorRunHistory runs={runs} syncs={[]} asOf={asOf} limit={50} />
-  </AppTooltips>
-);
-
-const rows = () =>
-  within(screen.getByRole("table")).getAllByRole("row").slice(1);
-const segments = () =>
-  within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
 
 it("keeps a seven-hour connection wait neutral", () => {
   render(
@@ -102,17 +103,25 @@ it("marks only running rows and segments with the motion-safe indicator", () => 
 it("separates the initial wait from duration and names the holder in UTC", async () => {
   render(history([{ ...waiting, duration_ms: 1_200_000 }, running]));
   const [active, queued] = rows();
-  expect(queued).toHaveTextContent("Waiting 20m 0s");
+  expect(within(queued).getAllByRole("cell")[2]).toHaveTextContent(
+    "Queued 20m 0s"
+  );
   expect(active).toHaveTextContent("45m 0s so far");
   const reason =
     "Waiting for the sync that started at 15 Jan 2026 · 11:10:00 UTC";
-  expect(queued).toHaveTextContent(reason);
+  const hint = within(queued).getByText("after 11:10:00");
+  expect(hint).toHaveClass("whitespace-nowrap");
+  expect(queued).not.toHaveTextContent(reason);
+  await userEvent.hover(hint);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+  await userEvent.unhover(hint);
 
   await userEvent.click(segments()[1]);
   const selected = screen.getByRole("region", { name: "Selected run" });
-  expect(selected).toHaveTextContent("Waiting 20m 0s");
+  expect(within(selected).getAllByText(/20m 0s/)).toHaveLength(1);
   expect(selected).not.toHaveTextContent("so far");
-  expect(selected).toHaveTextContent(reason);
+  expect(within(selected).getByText("after 11:10:00")).toBeVisible();
+  expect(selected).not.toHaveTextContent(/Waiting/);
   const steps = within(selected).getByRole("list", { name: "Run steps (UTC)" });
   expect(within(steps).getByRole("listitem")).toHaveTextContent("Queued20m 0s");
   expect(steps).not.toHaveTextContent("Bronze");

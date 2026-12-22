@@ -123,9 +123,11 @@ request gets 401.
    Only a sync in progress has the progress indicator in its row and bar.
    The indicator stays still when the user requests less motion.
 
-   Before the first stage starts, the table, **Selected run** and **Run steps** show the wait time.
+   Before the first stage starts, the table shows **Queued** with the wait time.
+   **Selected run** shows the wait time once in **Run steps**.
    The run duration starts when the first stage starts.
-   For a connection lock, the page identifies the earlier sync by its UTC start time when available.
+   For a connection lock, the page shows the earlier sync's UTC start time when available.
+   The tooltip includes the date and time in UTC.
    Reports become available when the final transformation succeeds. The row shows **Ready**.
 4. The strip includes older loads and multiple runs on the same day, up to 50 in total.
    A load associated with a managed run by Airbyte Job ID appears once. Selecting an older

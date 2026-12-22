@@ -3,6 +3,7 @@ import i18n from "@/i18n";
 
 import { summarizeRun, type RunTiming } from "./connector-run-timing";
 import {
+  connectionWait,
   describeRun,
   isTerminalRunStatus,
   queueReason,
@@ -27,17 +28,8 @@ export function describeRunState(
     view.kind === "queued"
       ? (timing ?? summarizeRun(run, asOf)).currentQueue
       : undefined;
-  const fallbackReasons: string[] = [];
-  let connectionWait: string | undefined;
-  if (current && view.kind === "queued") {
-    for (const wait of current.waits ?? []) {
-      if (wait.ended_at) continue;
-      const reason = queueReason(wait);
-      fallbackReasons.push(reason);
-      if (current.stage === "bronze" && wait.kind === "lock")
-        connectionWait = reason;
-    }
-  }
+  const fallbackReasons =
+    current?.waits?.filter((wait) => !wait.ended_at).map(queueReason) ?? [];
 
   let label = view.label;
   if (failedStep)
@@ -51,7 +43,7 @@ export function describeRunState(
     label,
     tone: queue?.tone ?? view.tone,
     failure,
-    connectionWait,
+    connectionWait: view.kind === "queued" ? connectionWait(run) : undefined,
     queueReasons:
       fallbackReasons.length > 0 ? fallbackReasons : (queue?.reasons ?? []),
   };

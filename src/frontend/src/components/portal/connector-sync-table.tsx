@@ -24,16 +24,17 @@ import {
   type ConnectorTone,
 } from "@/lib/portal/connector-health";
 import { activatesRow } from "@/lib/identities/row-activation";
+import type { LockWait } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { TONE_BADGE } from "./connector-health-tone";
-import { RunningSyncIndicator } from "./connector-run-state";
+import { ConnectionHint, RunningSyncIndicator } from "./connector-run-state";
 import { ConnectorTimestamp } from "./connector-timestamp";
 
 const RUNS_PER_PAGE = 5;
 
 interface HistoryRow {
   id: string;
-  status: { label: string; tone: ConnectorTone; connectionWait?: string };
+  status: { label: string; tone: ConnectorTone; connectionWait?: LockWait };
   started: string | null | undefined;
   duration: string;
   inFlight: boolean;
@@ -193,7 +194,9 @@ export function ConnectorSyncTable({
                       <ConnectorTimestamp value={row.started} />
                     )}
                     {row.status.connectionWait && (
-                      <p className="text-xs">{row.status.connectionWait}</p>
+                      <div>
+                        <ConnectionHint wait={row.status.connectionWait} />
+                      </div>
                     )}
                   </TableCell>
                   <TableCell

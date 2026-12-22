@@ -9,10 +9,13 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import type { ConnectorRun } from "@/api/connector-health-client";
+import { connectorTimestamp } from "@/lib/portal/connector-health";
 import type { RunTiming } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   queueDetails,
+  queueReason,
+  type LockWait,
   stageFailureDetails,
   stageFailureReason,
 } from "@/lib/portal/connector-runs";
@@ -48,6 +51,20 @@ export function RunTooltip({
         </div>
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+export function ConnectionHint({ wait }: { wait: LockWait }) {
+  const { t } = useTranslation();
+  const stamp = connectorTimestamp(wait.holder_started_at);
+  return (
+    <RunTooltip lines={[queueReason(wait)]}>
+      <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+        {stamp
+          ? t("connectors.runs.after_sync", { time: stamp.time })
+          : t("connectors.runs.connection_lock")}
+      </span>
+    </RunTooltip>
   );
 }
 
@@ -90,7 +107,7 @@ export function ConnectorRunState({
         inlineReason && "sm:flex-nowrap"
       )}
     >
-      <RunTooltip lines={detail}>
+      <RunTooltip lines={inlineReason && view.connectionWait ? [] : detail}>
         <Badge
           variant={TONE_BADGE[view.tone]}
           data-tone={view.tone}
@@ -103,9 +120,7 @@ export function ConnectorRunState({
         </Badge>
       </RunTooltip>
       {inlineReason && view.connectionWait && (
-        <span className="text-xs whitespace-normal text-muted-foreground">
-          {view.connectionWait}
-        </span>
+        <ConnectionHint wait={view.connectionWait} />
       )}
       {view.kind === "failed" && reason && (
         <span

@@ -211,7 +211,9 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
           />
         </strong>
         <div className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
-          <span className="shrink-0">{runDuration(run, asOf)}</span>
+          {!(
+            timing.currentQueue && timing.steps.every((step) => step.at == null)
+          ) && <span className="shrink-0">{runDuration(run, asOf)}</span>}
           <ConnectorRunState
             run={run}
             asOf={asOf}

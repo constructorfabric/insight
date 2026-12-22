@@ -274,11 +274,11 @@ export function isRunningSync(record: ConnectorRun | SyncFact) {
     : record.status === "running";
 }
 
-export function connectionWait(run: ConnectorRun) {
+export function connectionWait(run: ConnectorRun): LockWait | undefined {
   return run.stages
     .filter((stage) => stage.stage === "bronze")
     .flatMap((stage) => stage.waits ?? [])
-    .find((wait) => wait.kind === "lock" && !wait.ended_at);
+    .find((wait): wait is LockWait => wait.kind === "lock" && !wait.ended_at);
 }
 
 export function historyPriority(record: ConnectorRun | SyncFact) {
@@ -311,7 +311,7 @@ export function runDuration(run: ConnectorRun, asOf: string): string {
     const duration = formatDuration(elapsedMs(asOf, run.started_at));
     return duration === UNMEASURED
       ? duration
-      : i18n.t("connectors.runs.waiting", { duration });
+      : i18n.t("connectors.runs.queued_duration", { duration });
   }
 
   const end =

@@ -2689,7 +2689,7 @@ describe("connector workflow runs", () => {
     const row = rowFor("jira");
     expect(within(row).getByText("Queued")).toBeVisible();
     expect(within(row).getByText("0")).toBeVisible();
-    expect(within(row).getByText("Waiting 1m 0s")).toBeVisible();
+    expect(within(row).getByText("Queued 1m 0s")).toBeVisible();
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     await userEvent.click(row);
     const card = (heading: string) =>

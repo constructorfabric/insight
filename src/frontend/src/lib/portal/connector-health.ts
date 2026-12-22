@@ -332,7 +332,7 @@ export function describeDuration(
   return {
     text: i18n.t(
       sync.status === "pending"
-        ? "connectors.runs.waiting"
+        ? "connectors.runs.queued_duration"
         : "connectors.so_far",
       { duration: formatDuration(running) }
     ),

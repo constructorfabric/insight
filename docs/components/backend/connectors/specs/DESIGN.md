@@ -567,7 +567,7 @@ If the page has no readable run history, it uses the job history. That view coun
 The page sorts the combined history before it applies the limit.
 The strip and table use this order.
 
-1. Active syncs that run without an open Bronze connection lock wait.
+1. Active syncs with status `running`, `loading` or `transforming` and no open Bronze connection lock wait.
 2. All other active syncs without that wait, including syncs that start, wait for a writer or capacity, or cancel.
 3. Active syncs with an open Bronze connection lock wait.
 4. Finished syncs, newest first.
@@ -577,7 +577,10 @@ The first entry supplies the default selection. An explicit selection follows th
 The timeline starts at the workflow start time and includes the initial wait.
 The run duration starts at the earliest stage start time and excludes post-sync checks.
 If all stage start times are absent, the service uses elapsed workflow time and subtracts recorded waits on the first attempt.
-Until a stage starts, the page labels the elapsed time as a wait.
+Before the first stage starts, the table shows **Queued** with the elapsed wait time.
+The selected run shows this time once in **Run steps**.
+For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
+The tooltip shows the full date and time in UTC.
 
 ### 3.10 Starting and cancelling an instance sync
 
