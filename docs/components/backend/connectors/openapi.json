@@ -698,6 +698,13 @@
               "null"
             ]
           },
+          "holder_started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/LockWaitKind"
           },

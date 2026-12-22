@@ -138,14 +138,19 @@ describe("connector run state", () => {
       [
         "transform-staging",
         "lock",
-        "another-sync",
+        { holder: "another-sync" },
         "Waiting for a lock held by another-sync",
       ],
-      ["bronze", "lock", "another-sync", "Waiting for a lock"],
-      ["bronze", "lock", null, "Waiting for a lock"],
-      ["bronze", "placement", null, "Waiting for cluster capacity"],
+      [
+        "bronze",
+        "lock",
+        { holder_started_at: "2026-11-20T01:30:00+02:00" },
+        "Waiting for the sync that started at 19 Nov 2026 · 23:30:00 UTC",
+      ],
+      ["bronze", "lock", {}, "Waiting for a lock"],
+      ["bronze", "placement", {}, "Waiting for cluster capacity"],
     ] as const;
-    for (const [stage, kind, holder, reason] of reasons) {
+    for (const [stage, kind, detail, reason] of reasons) {
       const view = describeRunState(
         {
           ...run,
@@ -156,7 +161,7 @@ describe("connector run state", () => {
               attempt: 1,
               status: "queued",
               queued_at,
-              waits: [{ kind, started_at: queued_at, holder }],
+              waits: [{ kind, started_at: queued_at, ...detail }],
             },
           ],
         },

@@ -208,12 +208,16 @@ export function queueTone(
   return "idle";
 }
 
+type StageWait = NonNullable<ConnectorRunStage["waits"]>[number];
+export type LockWait = Extract<StageWait, { kind: "lock" }> & {
+  holder_started_at?: string | null;
+};
+
 export function queueReason(
-  wait: NonNullable<ConnectorRunStage["waits"]>[number],
-  stage: string
+  wait: LockWait | Extract<StageWait, { kind: "placement" }>
 ): string {
-  if (wait.kind === "lock" && stage === "bronze") {
-    const started = formatStarted(wait.holder);
+  if (wait.kind === "lock" && wait.holder_started_at) {
+    const started = formatStarted(wait.holder_started_at);
     return started === UNMEASURED
       ? i18n.t("connectors.runs.queue_reason.lock")
       : i18n.t("connectors.runs.queue_reason.connection_holder", { started });

@@ -32,7 +32,7 @@ export function describeRunState(
   if (current && view.kind === "queued") {
     for (const wait of current.waits ?? []) {
       if (wait.ended_at) continue;
-      const reason = queueReason(wait, current.stage);
+      const reason = queueReason(wait);
       fallbackReasons.push(reason);
       if (current.stage === "bronze" && wait.kind === "lock")
         connectionWait = reason;

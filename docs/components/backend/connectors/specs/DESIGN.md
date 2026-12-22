@@ -553,10 +553,10 @@ The observer records a pending connection mutex on the `pipeline` DAG as a Bronz
 It reads the mutex key from `synchronizationStatus.waiting` and the holder from the matching entry in `status.synchronization.mutex.waiting`.
 The wait starts at the DAG start time or, if absent, the queue time.
 The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
-For a connection lock, `holder` contains the UTC start time of that run in RFC 3339 format.
-If the result contains no matching run, `holder` is null and the page shows a generic lock message.
+For a connection lock, `holder` is null. The field `holder_started_at` contains the UTC start time of that run in RFC 3339 format.
+If the result contains no matching run, `holder_started_at` is null and the page shows a generic lock message.
 
-The history API returns the flag for a capacity wait and the workflow name for a writer lock.
+The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock.
 The Connectors page shows the scheduler reason and renders a generic label from the flag.
 The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
 If the wait closes without a new job, the line shows only the cancellation for lack of capacity.

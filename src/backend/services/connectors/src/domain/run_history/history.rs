@@ -35,6 +35,7 @@ pub(crate) struct LockWait {
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
     pub holder: Option<String>,
+    pub holder_started_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -63,6 +64,7 @@ impl From<StageWait> for RunStageWait {
                 started_at: wait.started_at,
                 ended_at: wait.ended_at,
                 holder: wait.holder,
+                holder_started_at: None,
             }),
             WaitKind::Placement => Self::Placement(PlacementWait {
                 kind: PlacementWaitKind::Placement,
@@ -322,8 +324,9 @@ fn resolve_connection_locks(run: &mut Run, record: &Record, workflows: &HashMap<
             let RunStageWait::Lock(lock) = wait else {
                 continue;
             };
-            lock.holder = lock
+            lock.holder_started_at = lock
                 .holder
+                .take()
                 .as_deref()
                 .and_then(|name| workflows.get(name))
                 .filter(|holder| {
@@ -334,7 +337,7 @@ fn resolve_connection_locks(run: &mut Run, record: &Record, workflows: &HashMap<
                         && holder.run_start <= lock.started_at
                         && holder.workflow_end.is_none_or(|end| end >= lock.started_at)
                 })
-                .map(|holder| holder.run_start.to_rfc3339());
+                .map(|holder| holder.run_start);
         }
     }
 }
@@ -511,7 +514,8 @@ mod tests {
     }
 
     #[test]
-    fn connection_wait_names_only_a_matching_holder_and_excludes_the_queue_from_duration() {
+    fn connection_wait_names_only_a_matching_holder_and_excludes_the_queue_from_duration()
+    -> anyhow::Result<()> {
         let at = |minute| DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute);
         let holder = Record {
             sync_id: "active".into(),
@@ -537,18 +541,46 @@ mod tests {
         );
         let runs = grouped(vec![holder.clone(), waiting.clone()], at(4));
         let runs = &runs[&key];
-        let name = |run: &Run| serde_json::json!(&run.stages[0].waits[0])["holder"].clone();
-        assert_eq!(name(&runs[0]), at(1).to_rfc3339());
+        let lock = |run: &Run| serde_json::json!(&run.stages[0].waits[0]);
+        assert_eq!(
+            lock(&runs[0])["holder_started_at"],
+            serde_json::json!(at(1))
+        );
+        assert!(lock(&runs[0])["holder"].is_null());
         assert_eq!(runs[0].duration_ms, None);
         assert_eq!(runs[0].wait_ms, Some(60_000));
         assert_eq!(runs[1].duration_ms, Some(120_000));
 
-        let other = Record {
-            source_id: "other".into(),
-            ..holder
+        for other in [
+            Record {
+                source_id: "other".into(),
+                ..holder.clone()
+            },
+            Record {
+                workflow_end: Some(at(2)),
+                ..holder.clone()
+            },
+            Record {
+                run_start: at(4),
+                ..holder
+            },
+        ] {
+            let runs = grouped(vec![other, waiting.clone()], at(5));
+            let waiter = runs[&key]
+                .iter()
+                .find(|r| r.sync_id == waiting.sync_id)
+                .ok_or_else(|| anyhow::anyhow!("missing queued run"))?;
+            assert!(lock(waiter)["holder_started_at"].is_null());
+            assert!(lock(waiter)["holder"].is_null());
+        }
+
+        let own = Record {
+            workflow_name: "earlier".into(),
+            ..waiting
         };
-        let runs = grouped(vec![other, waiting], at(4));
-        assert!(name(&runs[&key][0]).is_null());
+        let runs = grouped(vec![own], at(5));
+        assert!(lock(&runs[&key][0])["holder_started_at"].is_null());
+        Ok(())
     }
 
     #[test]

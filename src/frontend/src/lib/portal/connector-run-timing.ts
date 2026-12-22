@@ -230,7 +230,7 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
           state.kind === "queued" || state.state === "wait_timeout"
             ? state.tone
             : "idle",
-        reasons: [queueReason(wait, stage.stage)],
+        reasons: [queueReason(wait)],
         connectionEnd:
           stage.stage === "bronze" && wait.kind === "lock"
             ? waiting.end
