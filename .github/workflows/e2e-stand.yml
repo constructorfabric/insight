@@ -67,7 +67,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read # downloads images produced earlier in this workflow run
   packages: read # pulls the pinned service images (via compose)
 
 env:
@@ -94,11 +93,7 @@ jobs:
       relevant: ${{ steps.filter.outputs.relevant }}
       # One per buildable tree; the lanes turn each into its own --build-* flag.
       backend: ${{ steps.filter.outputs.backend }}
-      backend_artifacts: ${{ steps.filter.outputs.backend_artifacts }}
-      analytics: ${{ steps.filter.outputs.analytics }}
       authenticator: ${{ steps.filter.outputs.authenticator }}
-      identity_resolution: ${{ steps.filter.outputs.identity_resolution }}
-      connectors: ${{ steps.filter.outputs.connectors }}
       gateway: ${{ steps.filter.outputs.gateway }}
       gateway_checks: ${{ steps.filter.outputs.gateway_checks }}
       downstream_checks: ${{ steps.filter.outputs.downstream_checks }}
@@ -115,11 +110,11 @@ jobs:
         run: |
           set -euo pipefail
           emit() {
-            printf 'relevant=%s\nbackend=%s\nfrontend=%s\nbackend_artifacts=%s\nanalytics=%s\nauthenticator=%s\nidentity_resolution=%s\nconnectors=%s\ngateway=%s\ngateway_checks=%s\ndownstream_checks=%s\n' \
-              "$relevant" "$backend" "$frontend" "$backend_artifacts" \
-              "$analytics" "$authenticator" "$identity_resolution" "$connectors" "$gateway" "$gateway_checks" "$downstream_checks" >> "$GITHUB_OUTPUT"
-            echo "relevant=$relevant backend=$backend frontend=$frontend backend_artifacts=$backend_artifacts"
-            echo "analytics=$analytics authenticator=$authenticator identity_resolution=$identity_resolution connectors=$connectors gateway=$gateway"
+            printf 'relevant=%s\nbackend=%s\nfrontend=%s\nauthenticator=%s\ngateway=%s\ngateway_checks=%s\ndownstream_checks=%s\n' \
+              "$relevant" "$backend" "$frontend" \
+              "$authenticator" "$gateway" "$gateway_checks" "$downstream_checks" >> "$GITHUB_OUTPUT"
+            echo "relevant=$relevant backend=$backend frontend=$frontend"
+            echo "authenticator=$authenticator gateway=$gateway"
           }
           # Match pull_request path-filter semantics: compare the branch from
           # its merge base, not from the current base-branch tip. A two-dot diff
@@ -160,11 +155,7 @@ jobs:
             relevant=true
             backend=true
             frontend=true
-            backend_artifacts=false
-            analytics=false
             authenticator=false
-            identity_resolution=false
-            connectors=false
             gateway=false
             gateway_checks=false
             downstream_checks=false
@@ -194,11 +185,7 @@ jobs:
           relevant="$forced"
           backend=false
           frontend=false
-          backend_artifacts=false
-          analytics=false
           authenticator=false
-          identity_resolution=false
-          connectors=false
           gateway=false
           gateway_checks=false
           downstream_checks=false
@@ -211,20 +198,13 @@ jobs:
           fi
           if echo "$changes_to_test" | grep -q '^src/backend/'; then backend=true; fi
           if echo "$changes_to_test" | grep -q '^src/frontend/'; then frontend=true; fi
-          if echo "$changes_to_test" | grep -qE '^(src/backend/services/analytics/|src/backend/services/insight-v3-core/((src|config)/|Cargo\.toml$)|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-external-sources|insight-http-retry-after|insight-identity|insight-print-config)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then analytics=true; fi
           # INVARIANT: these three cross into gateway.yml, which lints the chart
           # and runs its own e2e suite from these trees — so they read the raw
           # diff, not the stand's filtered list.
           if echo "$changed" | grep -qE '^(src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(authenticator-sdk|insight-audit|insight-print-config)/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then authenticator=true; fi
-          if echo "$changes_to_test" | grep -qE '^(src/backend/services/identity-resolution/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-http-retry-after)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then identity_resolution=true; fi
-          if echo "$changes_to_test" | grep -qE '^(src/backend/services/connectors/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-migration|insight-http-metrics|insight-http-retry-after|insight-identity|insight-log-context|insight-openapi|insight-print-config)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then connectors=true; fi
           if echo "$changed" | grep -qE '^(src/backend/services/gateway/|src/backend/tools/routegen/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then gateway=true; fi
           if echo "$changed" | grep -qE '^(src/backend/tools/routegen/|src/backend/services/gateway/|src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(authenticator-sdk|insight-audit)/|src/backend/Cargo\.(toml|lock)$|src/ingestion/tools/seed/insight_seed/|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/(prebuilt_images|test_prebuilt_images)\.py$)'; then gateway_checks=true; fi
           if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution|authenticator|gateway)/|src/backend/services/insight-v3-core/((src|config)/|Cargo\.toml$)|src/backend/libs/(authenticator-sdk|insight-audit)/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then downstream_checks=true; fi
-          if [[ "$GITHUB_EVENT_NAME" == merge_group ]] && \
-             [[ "$analytics" == true || "$authenticator" == true || "$identity_resolution" == true || "$connectors" == true || "$gateway" == true ]]; then
-            backend_artifacts=true
-          fi
           emit
 
   build-pr-images:
@@ -313,13 +293,12 @@ jobs:
   # subdirectory would ADD to the full collection instead of narrowing it.
   stand-runner:
     name: Stand runner
-    needs: [changes, resolve-target, build-pr-images]
+    needs: [changes, resolve-target]
     if: |
       !cancelled()
       && github.event_name != 'pull_request'
       && needs.resolve-target.result == 'success'
       && needs.resolve-target.outputs.target == 'compose'
-      && (needs.build-pr-images.result == 'success' || needs.build-pr-images.result == 'skipped')
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     outputs:
       api: ${{ steps.results.outputs.api }}
@@ -348,32 +327,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Load merge-group backend images
-        if: needs.changes.outputs.backend_artifacts == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.run_id }}
-          ANALYTICS_POLICY: ${{ needs.changes.outputs.analytics == 'true' && 'required' || 'unchanged' }}
-          AUTHENTICATOR_POLICY: ${{ needs.changes.outputs.authenticator == 'true' && 'required' || 'unchanged' }}
-          IDENTITY_POLICY: ${{ needs.changes.outputs.identity_resolution == 'true' && 'required' || 'unchanged' }}
-          CONNECTORS_POLICY: ${{ needs.changes.outputs.connectors == 'true' && 'required' || 'unchanged' }}
-          GATEWAY_POLICY: ${{ needs.changes.outputs.gateway == 'true' && 'required' || 'unchanged' }}
-        run: |
-          python3 scripts/ci/prebuilt_images.py \
-            --run-id "$RUN_ID" --registry ghcr.io/constructorfabric \
-            --destination "$RUNNER_TEMP/e2e-prebuilt" \
-            --image "insight-analytics:${ANALYTICS_POLICY}" \
-            --image "insight-authenticator:${AUTHENTICATOR_POLICY}" \
-            --image "insight-identity-resolution:${IDENTITY_POLICY}" \
-            --image "insight-connectors:${CONNECTORS_POLICY}" \
-            --image "insight-gateway:${GATEWAY_POLICY}" \
-            --image "insight-v3-core:unchanged" # build-images exports no insight-v3-core artifact — always the published image
-
       # Restore-only warm start for the --build-backend fallback: the cache is
       # saved by e2e-bronze-to-api.yml's push-to-main run; nothing here saves.
       - name: Read the builder toolchain for the cache key
         id: toolchain
-        if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.backend_artifacts != 'true'
+        if: needs.changes.outputs.backend == 'true'
         run: |
           set -euo pipefail
           image="$(grep -m1 -oE 'image: rust:[^ ]+' docker-compose.yml | cut -d' ' -f2 | tr ':' '-')"
@@ -381,7 +339,7 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.backend_artifacts != 'true'
+        if: needs.changes.outputs.backend == 'true'
         with:
           path: |
             .ci-cargo/target
@@ -417,22 +375,13 @@ jobs:
         env:
           MCP_ENABLED: "true"
           BUILD_BACKEND: ${{ needs.changes.outputs.backend }}
-          PREBUILT_BACKEND: ${{ needs.changes.outputs.backend_artifacts }}
           BUILD_FRONTEND: ${{ needs.changes.outputs.frontend }}
-          ANALYTICS_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-analytics:e2e-prebuilt' || '' }}
-          AUTHENTICATOR_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-authenticator:e2e-prebuilt' || '' }}
-          IDENTITY_RESOLUTION_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-identity-resolution:e2e-prebuilt' || '' }}
-          CONNECTORS_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-connectors:e2e-prebuilt' || '' }}
-          GATEWAY_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-gateway:e2e-prebuilt' || '' }}
-          INSIGHT_V3_CORE_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-v3-core:e2e-prebuilt' || '' }}
         run: |
           set -euo pipefail
           # `if` blocks, not `[ … ] && flags+=(…)`: under set -e a false test as
           # the last command of an && list ends the step.
           flags=(--pinned)
-          if [ "$PREBUILT_BACKEND" = "true" ]; then
-            flags+=(--prebuilt-backend)
-          elif [ "$BUILD_BACKEND" = "true" ]; then
+          if [ "$BUILD_BACKEND" = "true" ]; then
             flags+=(--build-backend)
             mkdir -p .ci-cargo/target .ci-cargo/registry
             export RUST_TARGET_SOURCE="$PWD/.ci-cargo/target"

@@ -16,6 +16,7 @@ on:
       - src/ingestion/connectors/git/**
       - src/ingestion/connectors/hr-directory/**
       - src/ingestion/connectors/quality/allure/**
+      - src/ingestion/connectors/quality/sonarqube/**
       - src/ingestion/connectors/task-tracking/jira/connector.yaml
       - src/ingestion/connectors/wiki/**
       - src/ingestion/dbt/dbt_project.yml
@@ -52,6 +53,7 @@ on:
       - src/ingestion/connectors/git/**
       - src/ingestion/connectors/hr-directory/**
       - src/ingestion/connectors/quality/allure/**
+      - src/ingestion/connectors/quality/sonarqube/**
       - src/ingestion/connectors/task-tracking/jira/connector.yaml
       - src/ingestion/connectors/wiki/**
       - src/ingestion/dbt/dbt_project.yml
@@ -105,6 +107,7 @@ jobs:
               - 'src/ingestion/connectors/git/**'
               - 'src/ingestion/connectors/hr-directory/**'
               - 'src/ingestion/connectors/quality/allure/**'
+              - 'src/ingestion/connectors/quality/sonarqube/**'
               - 'src/ingestion/connectors/task-tracking/jira/connector.yaml'
               - 'src/ingestion/connectors/wiki/**'
               - 'src/ingestion/dbt/dbt_project.yml'
@@ -127,6 +130,7 @@ jobs:
               - 'src/ingestion/silver/collaboration/**'
               - 'src/ingestion/silver/git/**'
               - 'src/ingestion/silver/hr/**'
+              - 'src/ingestion/silver/quality/**'
               - 'src/ingestion/silver/task-tracking/**'
               - 'src/ingestion/silver/wiki/**'
               - '.github/workflows/two-tenant-transform.yml'

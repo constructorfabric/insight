@@ -401,7 +401,7 @@ A bundled connector has a status of its own. Its health row, its schedule answer
 
 The row of the main instance in the instance list does not change. Its parts are the main connector and each bundled connector, and it reads only the pauses of the main instance.
 
-The status controls sync now. Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`. A suspended sync CronWorkflow also gives this 409, also before the status shows the pause. When the service cannot read the status, sync now answers 503.
+The status controls sync now. Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`. A suspended sync CronWorkflow also gives this 409, also before the status shows the pause. The service also reads the saved pauses under the instance lock. A saved pause gives this 409, also when the CronWorkflow is not suspended. When the service cannot read the status, sync now answers 503.
 
 A resume of the schedule does not read the status. It lifts the pause that an admin started, also when the status shows another state. When no admin pause holds, the answer is 409 with `EDIT_UNAVAILABLE`.
 

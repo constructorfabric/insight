@@ -7,7 +7,7 @@ date: 2026-12-17
 
 The connector copies SonarQube data into `bronze_sonarqube` in ClickHouse.
 Release engineers can inspect the evidence for a quality gate and the coverage of each file at a specific analysis.
-After the Bronze sync, dbt stages analyses, files and line hits.
+After the Bronze sync, dbt stages analyses, files and line hits. It builds [line coverage in Silver](../SILVER.md).
 
 Insight polls SonarQube on a schedule. Each pull reads published results with the existing server configuration.
 The connector belongs in `src/ingestion/connectors/quality/sonarqube/`.
