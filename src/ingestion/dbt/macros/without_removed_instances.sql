@@ -21,3 +21,23 @@
             )
         )
 {%- endmacro %}
+
+{#-
+  without_removed_data_sources(relation)
+
+  `without_removed_instances` for a class table, which holds the rows of several connectors.
+  A reader of a class with `full_refresh=false` needs it: a rebuild does not change that class.
+
+  INVARIANT: such a class names the connector of a row in `data_source`, as `insight_`
+  and the connector name with `_` for `-`. Two connectors can use the same source id.
+-#}
+{% macro without_removed_data_sources(relation) -%}
+(
+            SELECT * FROM {{ relation }}
+            WHERE (ifNull(toString(insight_tenant_id), ''), ifNull(toString(insight_source_id), ''), data_source) NOT IN (
+                SELECT insight_tenant_id, source_id, concat('insight_', replaceAll(connector, '-', '_'))
+                FROM {{ source('ingestion_history', 'connector_removals') }} FINAL
+                WHERE removed
+            )
+        )
+{%- endmacro %}

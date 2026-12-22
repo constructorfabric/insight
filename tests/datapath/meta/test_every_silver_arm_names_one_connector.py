@@ -8,6 +8,7 @@ that still runs, and no build fails.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -23,6 +24,8 @@ CONNECTORS_DIR = REPO_ROOT / "src/ingestion/connectors"
 WITHOUT_AN_INSTANCE = frozenset({"seed_identity_inputs_from_cursor"})
 
 FILTERS = ("union_by_tag(", "without_removed_instances(")
+
+HISTORY_READ = re.compile(r"(without_removed_data_sources\()?ref\('(\w+)'\)")
 
 Tags = frozenset[str]
 
@@ -90,6 +93,54 @@ def test_every_model_that_reads_staging_leaves_out_the_removed_instances(
         node["name"] for node in readers if not any(macro in node["raw_code"] for macro in FILTERS)
     ]
     assert unfiltered == []
+
+
+@pytest.fixture(scope="module")
+def history(models: dict[str, dict[str, Any]]) -> frozenset[str]:
+    """The classes that a rebuild leaves as they are, so they keep the rows of a removed instance."""
+    return frozenset(
+        node["name"]
+        for node in models.values()
+        if node["config"].get("full_refresh") is False
+        and not node["original_file_path"].startswith("../connectors/")
+    )
+
+
+def test_every_read_of_a_class_that_refuses_a_rebuild_leaves_out_the_removed_instances(
+    models: dict[str, dict[str, Any]], history: frozenset[str]
+) -> None:
+    reads = [
+        (node["name"], name, bool(filtered))
+        for node in models.values()
+        for filtered, name in HISTORY_READ.findall(node["raw_code"])
+        if name in history
+    ]
+    assert {name for _, name, _ in reads} == history
+
+    assert [(reader, name) for reader, name, filtered in reads if not filtered] == []
+
+
+def test_a_class_that_refuses_a_rebuild_names_the_connector_of_each_row(
+    models: dict[str, dict[str, Any]], arms: dict[str, Tags], history: frozenset[str]
+) -> None:
+    mains = _main_connectors()
+    code = {node["name"]: node["raw_code"] for node in models.values()}
+    contributors = {
+        arm: sorted(tags & mains.keys())
+        for arm, tags in arms.items()
+        if tags & {f"silver:{name}" for name in history}
+    }
+    assert contributors
+
+    misnamed = [
+        arm
+        for arm, connectors in contributors.items()
+        if any(
+            f"'insight_{connector.replace('-', '_')}' AS data_source" not in code[arm]
+            for connector in connectors
+        )
+    ]
+    assert misnamed == []
 
 
 @pytest.mark.parametrize(

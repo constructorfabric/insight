@@ -331,16 +331,16 @@ The run for one instance:
   - A second write for the same instance inserts no row.
   - When the write fails, reconcile deletes nothing and logs an ERROR. The next tick tries again. So a removal never leaves data that still counts without a record.
   - When a run stops after the write, the next tick finds the instance again and completes the removal.
-- **Filter.** Every silver model reads its staging models through `union_by_tag`. The macro leaves out the rows of each recorded instance, by tenant, connector and `source_id`. The connector comes from the tag of the staging model. An identity model stores a hash of the `source_id`, so the filter compares that hash too.
+- **Filter.** Every silver model reads its staging models through `union_by_tag` or `without_removed_instances`. These macros leave out the rows of each recorded instance, by tenant, connector and `source_id`. The connector comes from the tag of the staging model. An identity model stores a hash of the `source_id`, so the filter compares that hash too.
 - **Rebuild.** An incremental model keeps the rows that it built before the removal. So reconcile starts one Workflow of the template `connector-removal-rebuild` after the removals of all tenants. The Workflow rebuilds the models downstream of the removed connectors with a dbt `--full-refresh`, under the dbt mutexes of the syncs. It does not run a sync, and it does not rebuild the staging models of the connectors.
   - At most one rebuild runs at a time. It takes every removal that waits. A later removal waits for the next rebuild.
   - The removal row gets `rebuilt_at` when the rebuild succeeds. After a failed rebuild, reconcile logs an ERROR at each tick and starts a new one after 1 hour.
   - Until the rebuild ends, analytics still counts the data.
   - A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does.
+- **History classes.** `class_git_ci_runs`, `class_git_deployments` and `class_git_deployment_events` have `full_refresh=false`, because they hold history that their source no longer has. So the rebuild leaves the rows of a removed instance in them. Gold reads these classes through `without_removed_data_sources`, which leaves the rows out at each build.
 - **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back. Without this rule, the new data of a running connector stays hidden. The next sync brings the old data of the instance back too.
 - **Limits.**
-  - `class_git_ci_runs`, `class_git_deployments` and `class_git_deployment_events` have `full_refresh=false`, because they hold history that their source no longer has. So the rebuild does not take the rows of a removed instance out of them, and the CI and deployment metrics still count these rows.
-  - A custom metric that reads a bronze or staging table directly still counts the rows.
+  - A custom metric still counts the rows when it reads a bronze or staging table directly, or one of the three history classes.
   - When Insight no longer ships a connector, reconcile removes its sources without a record.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
 
