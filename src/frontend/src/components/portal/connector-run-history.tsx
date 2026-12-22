@@ -33,8 +33,8 @@ import {
 import { summarizeRun } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
+  compareHistory,
   describeRun,
-  historyPriority,
   isActiveRun,
   isRunningSync,
   queueDetails,
@@ -298,12 +298,8 @@ function recentHistory(runs: ConnectorRun[], syncs: SyncFact[], limit: number) {
     ...runs,
     ...syncs.filter((sync) => !jobs.has(sync.job_id)),
   ];
-  const start = (record: ConnectorRun | SyncFact) =>
-    Date.parse(record.started_at ?? "") || 0;
   return history
-    .sort(
-      (a, b) => historyPriority(a) - historyPriority(b) || start(b) - start(a)
-    )
+    .sort(compareHistory)
     .slice(0, limit)
     .map((record) => ({
       id:

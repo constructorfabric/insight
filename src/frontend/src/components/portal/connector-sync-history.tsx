@@ -28,6 +28,7 @@ import {
   formatStarted,
 } from "@/lib/portal/connector-health";
 import {
+  compareHistory,
   historyPriority,
   isRunningSync,
   projectRun,
@@ -101,7 +102,7 @@ export function ConnectorSyncHistory({
 
     summary = (
       <ConnectorRunSummary
-        current={runs.find(isRunningSync) ?? recent ?? runs[0]}
+        current={runs.toSorted(compareHistory)[0]}
         successful={successful}
         asOf={asOf}
         className={

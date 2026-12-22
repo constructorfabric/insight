@@ -1,6 +1,34 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
+it.each([
+  ["starting", "bronze"],
+  ["queued", "transform-legacy"],
+  ["queued", "bronze"],
+  ["checking_start", "bronze"],
+  ["cancelling", "bronze"],
+])("keeps the %s holder at %s above the connection wait", (status, stage) => {
+  const kind = stage === "bronze" ? ("placement" as const) : ("lock" as const);
+  const holder = {
+    ...running,
+    status,
+    stages: [
+      {
+        stage,
+        status,
+        attempt: 1,
+        queued_at: running.started_at,
+        waits:
+          status === "queued" ? [{ kind, started_at: running.started_at }] : [],
+      },
+    ],
+  };
+  render(history([waiting, holder]));
+  expect(within(rows()[0]).getByRole("button")).toHaveTextContent("11:10:00");
+  expect(rows()[0]).toHaveAttribute("data-state", "selected");
+  expect(segments()[0]).toHaveAccessibleName(/11:10:00/);
+  expect(segments()[0]).toHaveAttribute("aria-pressed", "true");
+});
 
 import { AppTooltips } from "@/test/tooltip";
 import { ConnectorRunHistory } from "./connector-run-history";

@@ -267,7 +267,8 @@ hold render as unknown.
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-sync-history`
 
 Expand a row to see the connector's recent syncs.
-The table and strip show the sync in progress first, then queued syncs, then finished syncs from newest to oldest.
+Active syncs without a connection wait come first, with running syncs first in that group.
+Syncs that wait for the connection come next. Finished syncs follow, newest first.
 The page selects the first run by default and keeps a user selection while the run stays in the list.
 Each entry shows the UTC start time, duration, outcome and reported record count.
 Before the first stage starts, the page shows wait time in place of duration.

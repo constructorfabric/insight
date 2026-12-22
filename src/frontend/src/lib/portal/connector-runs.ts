@@ -246,11 +246,33 @@ export function isRunningSync(record: ConnectorRun | SyncFact) {
     : record.status === "running";
 }
 
+export function connectionWait(run: ConnectorRun) {
+  return run.stages
+    .filter((stage) => stage.stage === "bronze")
+    .flatMap((stage) => stage.waits ?? [])
+    .find((wait) => wait.kind === "lock" && !wait.ended_at);
+}
+
 export function historyPriority(record: ConnectorRun | SyncFact) {
-  if (isRunningSync(record)) return 0;
-  const active =
-    "sync_id" in record ? isActiveRun(record) : record.status === "pending";
-  return active ? 1 : 2;
+  if ("sync_id" in record) {
+    if (!isActiveRun(record)) return 3;
+    if (connectionWait(record)) return 2;
+    return isRunningSync(record) ? 0 : 1;
+  }
+  if (record.status === "running") return 0;
+  return record.status === "pending" ? 1 : 3;
+}
+
+export function compareHistory(
+  a: ConnectorRun | SyncFact,
+  b: ConnectorRun | SyncFact
+) {
+  const priority = historyPriority(a);
+  const difference = priority - historyPriority(b);
+  if (difference) return difference;
+  const byStart =
+    (parseStamp(a.started_at) ?? 0) - (parseStamp(b.started_at) ?? 0);
+  return priority === 3 ? -byStart : byStart;
 }
 
 export function runDuration(run: ConnectorRun, asOf: string): string {

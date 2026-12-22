@@ -564,7 +564,14 @@ The history strip, table, and count include each withdrawn job as part of its ru
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
 
 The page sorts the combined history before it applies the limit.
-Both the strip and the table show the sync in progress first, then queued syncs, then finished syncs in reverse time order.
+The strip and table use this order.
+
+1. Active syncs that run without an open Bronze connection lock wait.
+2. All other active syncs without that wait, including syncs that start, wait for a writer or capacity, or cancel.
+3. Active syncs with an open Bronze connection lock wait.
+4. Finished syncs, newest first.
+
+Each active group shows the oldest sync first.
 The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
 The timeline starts at the workflow start time and includes the initial wait.
 The run duration starts at the earliest stage start time and excludes post-sync checks.

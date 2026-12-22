@@ -116,7 +116,8 @@ request gets 401.
 3. For workflows that connectors observes, the row shows the current run and the last successful run.
    Each shows the wait time, load time and transformation time.
    The table and the **Recent syncs** strip show the same order.
-   The active sync comes first, then queued syncs, then completed syncs from newest to oldest.
+   Active syncs without a connection wait come first, with running syncs first in that group.
+   Syncs that wait for the connection come next. Finished syncs follow, newest first.
    The page selects the first sync by default. Select a row or a bar to open its timeline.
    The page keeps the selection during a refresh if the sync stays in the list.
    Only a sync in progress has the progress indicator in its row and bar.
