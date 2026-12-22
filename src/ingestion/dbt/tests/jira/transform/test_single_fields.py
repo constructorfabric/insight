@@ -21,6 +21,20 @@ def _shape(rows):
     return [(r["field_id"], r["event_kind"], r["value_ids"]) for r in rows]
 
 
+@case(
+    fields=[field("softArchived", name="Archived", schema_type="softArchived")],
+    issues=[
+        issue("TST-1", fields={"softArchived": {"isArchived": False}}),
+        issue("TST-2", fields={"softArchived": {"isArchived": True}}),
+    ],
+    events=[event("TST-2", 101, "2026-01-06T10:00:00", [item("softArchived", frm="false", to="true")])],
+)
+def test_archive_flag_matches_the_boolean_in_the_issue(scenario: Scenario) -> None:
+    assert scenario.states("softArchived", issue="TST-1") == [["false"]]
+    assert scenario.states("softArchived", issue="TST-2") == [["false"], ["true"]]
+    assert scenario.round_trip_holds()
+
+
 @case(fields=[POINTS_FIELD], issues=[issue("TST-1", fields={STORY_POINTS: 5})])
 def test_field_set_at_creation_and_never_changed_still_has_history(scenario: Scenario) -> None:
     """The defect this whole change exists for.
