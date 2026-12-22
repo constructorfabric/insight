@@ -104,6 +104,21 @@ class Warehouse:
         for tenant, row in rows.items():
             self.insert(table, tenant, row, extracted)
 
+    def set_removed(self, connector: str, removed: bool, version: int, source: str = SOURCE) -> None:
+        """Record that reconcile removed the connector instance of `TENANT`, or that it took the record back."""
+        self.client.command(
+            "INSERT INTO ingestion_history.connector_removals"
+            " VALUES ({tenant:String}, {connector:String}, {source:String}, {removed:Bool}, now64(3), NULL,"
+            " {version:UInt64})",
+            parameters={
+                "tenant": TENANT,
+                "connector": connector,
+                "source": source,
+                "removed": removed,
+                "version": version,
+            },
+        )
+
     def track_earlier(self, snapshot: str, tenant: str) -> None:
         """Date a tenant's snapshot rows an hour back: a concurrent run tracked them, then committed late."""
         if not IDENTIFIER.fullmatch(snapshot):

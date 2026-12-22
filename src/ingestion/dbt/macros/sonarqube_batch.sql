@@ -177,7 +177,7 @@
             ifNull(stored.row_count, 0) AS actual,
             concat(candidate.first_key, '-{{ target.identifier }}') AS attempt_key,
             fromUnixTimestamp64Milli(intDiv(candidate._version, 1000)) AS input_time
-        FROM incoming AS candidate
+        FROM {{ without_removed_instances('incoming', ['sonarqube']) }} AS candidate
         LEFT JOIN stored USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
         {% if exhausted %}
         WHERE candidate._version > ifNull(stored._version, 0) OR expected > actual

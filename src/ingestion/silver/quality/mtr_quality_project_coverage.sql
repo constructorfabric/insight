@@ -41,5 +41,5 @@ SELECT
     a.reported_line_coverage_pct AS line_coverage_pct,
     a._version,
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
-FROM {{ ref('class_quality_analyses') }} AS a FINAL
+FROM {{ without_removed_instances(ref('class_quality_analyses') ~ ' FINAL', ['sonarqube']) }} AS a
 {{ sonarqube_silver_batch(ref('class_quality_analyses')) }}
