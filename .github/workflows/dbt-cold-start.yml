@@ -32,6 +32,10 @@ on:
       - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
+      - src/ingestion/reconcile-connectors/python/connector_removals.py
+      - src/ingestion/reconcile-connectors/python/sweep/ledger.py
+      - src/ingestion/reconcile-connectors/tests/test_connector_removals.py
+      - src/ingestion/scripts/migrations/*_connector-removals.sql
       - src/ingestion/scripts/bootstrap-db/run-dbt.sh
       - src/ingestion/scripts/bootstrap-db/pins.env
       - .github/workflows/dbt-cold-start.yml
@@ -55,6 +59,10 @@ on:
       - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
+      - src/ingestion/reconcile-connectors/python/connector_removals.py
+      - src/ingestion/reconcile-connectors/python/sweep/ledger.py
+      - src/ingestion/reconcile-connectors/tests/test_connector_removals.py
+      - src/ingestion/scripts/migrations/*_connector-removals.sql
       - src/ingestion/scripts/bootstrap-db/run-dbt.sh
       - src/ingestion/scripts/bootstrap-db/pins.env
       - .github/workflows/dbt-cold-start.yml
@@ -153,6 +161,24 @@ jobs:
           report = ElementTree.parse(sys.argv[1])
           if not report.findall(".//testcase") or report.findall(".//skipped"):
               sys.exit("All ClickHouse service user tests must run.")
+          PY
+
+      - name: Connector removal record tests
+        run: |
+          set -euo pipefail
+          src/ingestion/scripts/bootstrap-db/.venv/bin/pip install --quiet "PyMySQL==${PYMYSQL_VERSION}"
+          export SWEEP_TEST_CH_URL="http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
+          export SWEEP_TEST_CH_USER="$CLICKHOUSE_USER" SWEEP_TEST_CH_PASSWORD="$CLICKHOUSE_PASSWORD"
+          report="$RUNNER_TEMP/connector-removal-tests.xml"
+          src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q --junitxml="$report" \
+            src/ingestion/reconcile-connectors/tests/test_connector_removals.py
+          python - "$report" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+
+          report = ElementTree.parse(sys.argv[1])
+          if not report.findall(".//testcase") or report.findall(".//skipped"):
+              sys.exit("All connector removal record tests must run.")
           PY
 
       - name: Cold-start tests
