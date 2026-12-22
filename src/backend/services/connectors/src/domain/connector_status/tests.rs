@@ -342,7 +342,8 @@ fn the_served_actions_are_exactly_the_actions_that_the_gates_accept() {
                 let decision = decide(check, job, &recorded, &parts, now);
                 let scheduled = matches!(job, Job::Scheduled { .. });
                 let resume = scheduled && resume_gate(&recorded);
-                let sync_now = crate::domain::sync_actions::sync_gate(job, Some(&decision)).is_ok();
+                let sync_now =
+                    crate::domain::sync_actions::sync_gate(job, &recorded, Some(&decision)).is_ok();
                 let accepted: Vec<Action> = [
                     (sync_now, Action::SyncNow),
                     (scheduled && !resume, Action::Pause),

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
-use super::connector_status::{Action, Decision, Job, Status};
+use super::connector_status::{Action, Decision, Job, PauseCause, Status};
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
 
@@ -107,7 +107,15 @@ async fn submit(
     }
     // SAFETY: the status misses a suspend by reconcile before a delete, by hand, or after the read.
     let suspended = cron.data.pointer("/spec/suspend").and_then(Value::as_bool) == Some(true);
-    sync_gate(Job::Scheduled { suspended }, decision)?;
+    let saved = connector_schedules::instance_pauses(
+        &state.db,
+        &state.cluster,
+        tenant,
+        std::slice::from_ref(instance),
+    )
+    .await?
+    .of(instance.connector(), instance.source_id());
+    sync_gate(Job::Scheduled { suspended }, &saved, decision)?;
     if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
     }
@@ -118,18 +126,23 @@ async fn submit(
     receipt_for(&created, instance, tenant)
 }
 
-pub(crate) fn sync_gate(job: Job, decision: Option<&Decision>) -> Result<(), Error> {
-    match (job, decision) {
-        (Job::Scheduled { suspended: true }, _) => Err(Error::Paused),
-        (_, Some(decision)) if decision.actions.contains(&Action::SyncNow) => Ok(()),
+pub(crate) fn sync_gate(
+    job: Job,
+    saved: &[PauseCause],
+    decision: Option<&Decision>,
+) -> Result<(), Error> {
+    match (job, saved, decision) {
+        (Job::Scheduled { suspended: true }, _, _) | (_, [_, ..], _) => Err(Error::Paused),
+        (_, [], Some(decision)) if decision.actions.contains(&Action::SyncNow) => Ok(()),
         (
             _,
+            [],
             Some(Decision {
                 status: Status::Paused { .. },
                 ..
             }),
         ) => Err(Error::Paused),
-        (_, Some(_) | None) => Err(Error::NotReady),
+        (_, [], Some(_) | None) => Err(Error::NotReady),
     }
 }
 
