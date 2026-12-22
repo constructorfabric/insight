@@ -39,14 +39,13 @@ const DELETE_ONE: &str = "DELETE FROM {table} WHERE insight_tenant_id = {tenant}
 const OWN: &str =
     "UPDATE dashboards SET owner_person_id = ? WHERE insight_tenant_id = {tenant} AND id = ?";
 
+const KEPT_FOLDERS: &str = "SELECT folder_id AS id FROM folder_entries WHERE insight_tenant_id = {tenant} AND dashboard = ?";
+
 /// INVARIANT: [`CARRY_ENTRIES`] runs after this lock. At READ COMMITTED its
-/// read takes no lock, and a folder grant change holds the folder row.
-const LOCK_KEPT_FOLDERS: &str = "SELECT kept_folder.id FROM folder_entries kept
-JOIN folders kept_folder ON kept_folder.insight_tenant_id = {tenant}
-AND kept_folder.id = kept.folder_id
-WHERE kept.insight_tenant_id = {tenant} AND kept.dashboard = ?
-ORDER BY kept_folder.id
-FOR UPDATE";
+/// read takes no lock, and a folder grant change holds the folder row. Only
+/// the folder rows are locked: `delete_folder` locks a folder before its
+/// entries, so a lock on the entries first could deadlock with it.
+const LOCK_FOLDERS: &str = "SELECT id FROM folders WHERE insight_tenant_id = {tenant} AND id IN ({ids}) ORDER BY id FOR UPDATE";
 
 const CARRY_ENTRIES: &str = "INSERT INTO folder_entries
 (insight_tenant_id, folder_id, dashboard, placed_by, carries, created_at)
@@ -284,13 +283,7 @@ impl MariaDefinitions {
                 [owner.to_string().into(), dashboard.as_str().into()],
             ),
             Change::CarryEntries { from, to, placer } => {
-                transaction
-                    .query_all_raw(self.bound(Statement::from_sql_and_values(
-                        DbBackend::MySql,
-                        LOCK_KEPT_FOLDERS,
-                        [from.as_str().into()],
-                    )))
-                    .await?;
+                lock_kept_folders(transaction, self.tenant, from).await?;
                 carry_entries(from, to, *placer)
             }
             Change::CarryTags { from, to, scope } => {
@@ -590,6 +583,39 @@ fn taken_or(error: sea_orm::DbErr, id: &DefinitionId) -> DefinitionStoreError {
 
         _ => DefinitionStoreError::Database(error),
     }
+}
+
+async fn lock_kept_folders(
+    transaction: &DatabaseTransaction,
+    tenant: TenantId,
+    from: &DefinitionId,
+) -> Result<(), sea_orm::DbErr> {
+    let kept: Vec<sea_orm::Value> = transaction
+        .query_all_raw(bound(
+            tenant,
+            Statement::from_sql_and_values(DbBackend::MySql, KEPT_FOLDERS, [from.as_str().into()]),
+        ))
+        .await?
+        .iter()
+        .map(|row| row.try_get::<String>("", "id").map(Into::into))
+        .collect::<Result<_, _>>()?;
+    if kept.is_empty() {
+        return Ok(());
+    }
+
+    let marks = vec!["?"; kept.len()].join(", ");
+    transaction
+        .query_all_raw(bound(
+            tenant,
+            Statement::from_sql_and_values(
+                DbBackend::MySql,
+                LOCK_FOLDERS.replace("{ids}", &marks),
+                kept,
+            ),
+        ))
+        .await?;
+
+    Ok(())
 }
 
 pub(super) fn carry_entries(from: &DefinitionId, to: &DefinitionId, placer: Caller) -> Statement {

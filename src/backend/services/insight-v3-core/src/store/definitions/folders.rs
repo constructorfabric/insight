@@ -63,13 +63,13 @@ ORDER BY holding.name, holding.id";
 pub(super) const COUNT_DASHBOARD: &str =
     "SELECT COUNT(*) AS total FROM dashboards WHERE insight_tenant_id = {tenant} AND id = ?";
 
-/// INVARIANT: the driver reports found rows, so adding an entry already
-/// there still counts one and only an unseen dashboard counts none.
 /// INVARIANT: [`ADD_ENTRY`] runs after this lock. At READ COMMITTED its
 /// read takes no lock, and a grant change holds this row while it runs.
 const LOCK_DASHBOARD: &str =
     "SELECT id FROM dashboards WHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE";
 
+/// INVARIANT: the driver reports found rows, so adding an entry already
+/// there still counts one and only an unseen dashboard counts none.
 const ADD_ENTRY: &str = "INSERT INTO folder_entries
 (insight_tenant_id, folder_id, dashboard, placed_by, carries, created_at)
 SELECT {tenant}, ?, dashboards.id, ?, ? AND (dashboards.owner_person_id IS NULL
