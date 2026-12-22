@@ -17,6 +17,10 @@ on:
         required: false
       TEST_STAND_PERSONA_PASSWORD:
         required: false
+      CI_CACHE_RW_KEY_ID:
+        required: false
+      CI_CACHE_RW_SECRET:
+        required: false
 
 permissions:
   contents: write
@@ -314,6 +318,9 @@ jobs:
     uses: ./.github/workflows/e2e-bronze-to-api.yml
     with:
       candidate_artifact: candidate-inputs
+    secrets:
+      CI_CACHE_RW_KEY_ID: ${{ secrets.CI_CACHE_RW_KEY_ID }}
+      CI_CACHE_RW_SECRET: ${{ secrets.CI_CACHE_RW_SECRET }}
 
   validate-chart:
     needs: package-chart
