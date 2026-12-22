@@ -247,11 +247,11 @@ row for the instance to `ingestion_history.sync_events`, with the
   again. When the spec answer is unreadable, or the spec marks no field, each
   config value is a secret value.
 
-  A Secret value is a string. When the spec gives a direct property the type
+  A Secret value is a string. An empty value is an absent value, so the config
+  does not get its key. When the spec gives a direct property the type
   `integer`, `number` or `boolean`, and does not also allow `string`, the run
   converts the value to that type. The check and the source in Airbyte get the
-  converted value. An empty value of such a property is an absent value, so the
-  config does not get its key. A `number` value has the JSON form, without a
+  converted value. A `number` value has the JSON form, without a
   leading zero, and is finite. When a value does not convert, the run records
   `connector.check_failed` with a reason that names the field and not the
   value, for example "The field page_size needs a whole number." The config

@@ -19,6 +19,7 @@ SPEC = json.dumps(
                 "lookback": {"type": ["null", "integer"]},
                 "label": {"type": ["string", "integer"]},
                 "org": {"type": "string"},
+                "names": {"type": "array", "items": {"type": "string"}},
             }
         }
     }
@@ -92,14 +93,14 @@ def test_a_value_without_the_type_of_the_spec_is_refused_with_its_key_only(
     assert (done.returncode, done.stdout.strip()) == (3, reason), f"should refuse {value[:20]!r}"
 
 
-def test_an_empty_value_for_a_typed_field_is_absent(tmp_path: Path) -> None:
-    data = {"page_size": "", "ratio": "", "dry_run": "", "lookback": "", "label": "", "org": ""}
-
-    done = compose(tmp_path, data, SPEC)
+@pytest.mark.parametrize("spec", [SPEC, ""], ids=["spec", "no readable spec"])
+@pytest.mark.parametrize("key", ["page_size", "ratio", "dry_run", "lookback", "label", "org", "names", "undeclared"])
+def test_an_empty_saved_value_is_absent(tmp_path: Path, key: str, spec: str) -> None:
+    done = compose(tmp_path, {key: "", "kept": "example"}, spec)
 
     assert done.returncode == 0, done.stderr
     composed = json.loads(done.stdout)
-    assert {key: composed[key] for key in data if key in composed} == {"label": "", "org": ""}
+    assert (key in composed, composed["kept"]) == (False, "example"), f"should leave out {key}"
 
 
 @pytest.mark.parametrize("spec", ["", "{}", json.dumps({"connectionSpecification": {"properties": []}})])
