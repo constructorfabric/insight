@@ -18,6 +18,28 @@ const run: ConnectorRun = {
 const now = "2026-11-20T01:03:00Z";
 
 describe("connector run state", () => {
+  it("omits duration when cancelled during the initial wait", () => {
+    const queued = new Date(Date.parse(run.started_at) + 2_000).toISOString();
+    const cancelled: ConnectorRun = {
+      ...run,
+      status: "cancelled",
+      finished_at: now,
+      duration_ms: 2_000,
+      stages: [
+        {
+          stage: "bronze",
+          attempt: 1,
+          status: "cancelled",
+          queued_at: queued,
+          finished_at: now,
+          waits: [{ kind: "lock", started_at: queued, ended_at: now }],
+        },
+      ],
+    };
+    expect(runDuration(cancelled, now)).toBe("—");
+    expect(projectRun(cancelled).duration_ms).toBeNull();
+  });
+
   it.each([
     [0, "3m 0s", 180_000],
     [60_000, "2m 0s", 120_000],

@@ -193,7 +193,8 @@ fn run_duration(
     if matches!(
         status,
         "queued" | "wait_warning" | "starting" | "checking_start"
-    ) {
+    ) || initial_waits.iter().any(|&(_, stop)| stop == end)
+    {
         return None;
     }
     Some(ms(start, end).saturating_sub(total(initial_waits)))
@@ -581,6 +582,30 @@ mod tests {
         let runs = grouped(vec![own], at(5));
         assert!(lock(&runs[&key][0])["holder_started_at"].is_null());
         Ok(())
+    }
+
+    #[test]
+    fn cancellation_during_the_initial_wait_has_no_run_duration() {
+        let start = DateTime::UNIX_EPOCH;
+        let queued = start + chrono::Duration::seconds(2);
+        let end = start + chrono::Duration::minutes(3);
+        let record = Record {
+            run_start: start,
+            run_status: Some("cancelled".into()),
+            run_end: Some(end),
+            status: "cancelled".into(),
+            finished_at: Some(end),
+            waits: Some(
+                serde_json::json!([{
+                    "kind": "lock", "started_at": queued, "ended_at": end
+                }])
+                .to_string(),
+            ),
+            ..queued_record(queued)
+        };
+        let run = build(&[record], end);
+        assert_eq!(run.duration_ms, None);
+        assert_eq!(run.wait_ms, Some(178_000));
     }
 
     #[test]

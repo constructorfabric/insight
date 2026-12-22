@@ -141,8 +141,12 @@ function measuredDuration(
   let cursor = start;
   for (const wait of stages[0]?.waits ?? []) {
     const from = Math.max(cursor, parseStamp(wait.started_at) ?? stop);
-    const to = Math.min(stop, parseStamp(wait.ended_at) ?? stop);
+    const to = Math.min(
+      stop,
+      parseStamp(wait.ended_at ?? stages[0].finished_at) ?? stop
+    );
     if (to <= from) continue;
+    if (to === stop) return null;
     duration -= to - from;
     cursor = to;
   }
@@ -176,8 +180,13 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
     gold.length > 0 && gold.every((stage) => stage.status === "succeeded");
   const checksWithoutGold =
     execution == null && gold.length === 0 && stages.length < run.stages.length;
-  if (failure || (!goldCompleted && !checksWithoutGold))
+  if (failure || (!goldCompleted && !checksWithoutGold)) {
+    if (run.finished_at && stages[0]?.waits?.length) {
+      const duration_ms = measuredDuration(run, stages, run.finished_at);
+      return { ...run, stages, duration_ms };
+    }
     return stages.length === run.stages.length ? run : { ...run, stages };
+  }
 
   const ready = Math.max(
     ...gold.map((stage) => parseStamp(stage.finished_at) ?? NaN)

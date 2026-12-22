@@ -576,7 +576,8 @@ Each active group shows the oldest sync first.
 The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
 The timeline starts at the workflow start time and includes the initial wait.
 The run duration starts at the earliest stage start time and excludes post-sync checks.
-If all stage start times are absent, the service uses elapsed workflow time and subtracts recorded waits on the first attempt.
+If no stage starts before the run ends in the initial queue, the run duration is null.
+For other runs without recorded stage starts, the service subtracts recorded waits on the first attempt from elapsed workflow time.
 Before the first stage starts, the table shows **Queued** with the elapsed wait time.
 The selected run shows this time once in **Run steps**.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
