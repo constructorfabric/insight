@@ -337,13 +337,6 @@ def test_form_fields_follow_their_order_and_unordered_fields_come_last(tmp_path:
             id="maxLength in items",
         ),
         pytest.param(
-            {"example_b": Property(type="array", items=Items(type="string"), pattern="^a$")},
-            {},
-            {},
-            id="pattern beside items",
-        ),
-        pytest.param({"example_b": Property(type="boolean", multiline=True)}, {}, {}, id="multiline switch"),
-        pytest.param(
             {},
             {"if": {"required": ["example_a"]}, "then": {"required": ["example_b"]}},
             {},
@@ -376,11 +369,6 @@ def test_a_feature_a_flat_form_cannot_show_leaves_the_connector_to_the_operator(
             Property(type="array", items=Items(type="string", minLength=1)),
             "example_a sets minLength on its items. Delete it: the API refuses an empty item in every list",
         ),
-        (
-            Property(type="array", items=Items(type="string"), format="regex"),
-            "example_a sets format or pattern on the list. Set it on the items",
-        ),
-        (Property(type="integer", multiline=True), "example_a is multiline, but it is not text or a list"),
     ],
 )
 def test_the_reason_names_what_the_form_cannot_show(tmp_path: Path, example: Property, reason: str) -> None:
@@ -388,6 +376,48 @@ def test_the_reason_names_what_the_form_cannot_show(tmp_path: Path, example: Pro
     (connector,) = (catalog.load_connector(tmp_path, path) for path in tmp_path.rglob("descriptor.yaml"))
 
     assert catalog.unsupported_reason(connector) == reason
+
+
+@pytest.mark.parametrize(
+    ("example", "message"),
+    [
+        (
+            Property(type="array", items=Items(type="string"), format="regex"),
+            "example.example_a: move format from the list to its items",
+        ),
+        (
+            Property(type="array", items=Items(type="string"), pattern="^a$"),
+            "example.example_a: move pattern from the list to its items",
+        ),
+        (
+            Property(type="integer", multiline=True),
+            "example.example_a: delete multiline, only a text or a list can have it",
+        ),
+        (
+            Property(type="boolean", multiline=True),
+            "example.example_a: delete multiline, only a text or a list can have it",
+        ),
+    ],
+)
+def test_a_word_in_the_wrong_place_stops_the_build(tmp_path: Path, example: Property, message: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": example}))
+
+    with pytest.raises(CatalogError, match=re.escape(message)):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize("args", [[], ["--check"]], ids=["write", "check"])
+def test_a_run_names_each_connector_without_a_form_and_the_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    (tmp_path / catalog.CATALOG_PATH).parent.mkdir(parents=True)
+    write_connector(tmp_path, descriptor("example-form"), spec({"example_a": Property(type="string")}))
+    write_connector(tmp_path, descriptor("example-plain"), spec({"example_a": Property(type="string", enum=["a"])}))
+
+    catalog.main([*args, "--repo-root", str(tmp_path)])
+
+    report = [line for line in capsys.readouterr().err.splitlines() if "has no form" in line]
+    assert report == ["connector catalog: example-plain has no form: example_a uses enum"]
 
 
 def test_documentation_keywords_keep_the_form(tmp_path: Path) -> None:

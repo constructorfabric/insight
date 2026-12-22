@@ -21,7 +21,7 @@ from compose_source_config import PLATFORM_FIELDS
 from git_proxy_injection import GIT_PROXY_FIELDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 CONNECTORS_DIR = Path("src/ingestion/connectors")
 CATALOG_PATH = Path("src/backend/services/connectors/connector-catalog.json")
@@ -50,7 +50,6 @@ KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 OPTIONAL_KEYS = frozenset({"multiline", "minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
-MULTILINE_TYPES = frozenset({"string", "array"})
 # https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute
 BROWSER_PATTERN_CHECK = """
 const patterns = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -287,9 +286,21 @@ def _names_a_credential(key: str) -> bool:
     return not CREDENTIAL_WORDS.isdisjoint(_key_words(key))
 
 
+def _check_words(name: str, field: Property) -> None:
+    if field.multiline and field.type in ("integer", "number", "boolean"):
+        raise CatalogError(f"{name}: delete multiline, only a text or a list can have it")
+    if field.type == "array":
+        for word, value in (("format", field.format), ("pattern", field.pattern)):
+            if value is not None:
+                raise CatalogError(f"{name}: move {word} from the list to its items")
+
+
 def check_connector(connector: Connector) -> None:
     descriptor = connector.descriptor
     form = form_properties(connector)
+
+    for key, field in form.items():
+        _check_words(f"{descriptor.name}.{key}", field)
 
     unlisted = sorted(
         key
@@ -343,10 +354,6 @@ def _field_problem(field: Property) -> str | None:
         item = field.items.type if field.items else None
         if item not in ITEM_TYPES:
             return f"is an array of {item}"
-        if field.format or field.pattern:
-            return "sets format or pattern on the list. Set it on the items"
-    if field.multiline and field.type not in MULTILINE_TYPES:
-        return "is multiline, but it is not text or a list"
     return None
 
 
@@ -461,9 +468,22 @@ def check_patterns(entries: Iterable[CatalogEntry]) -> None:
         )
 
 
-def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
+def load_connectors(repo_root: Path) -> list[Connector]:
     descriptors = sorted((repo_root / CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
-    connectors = [load_connector(repo_root, path) for path in descriptors]
+    return [load_connector(repo_root, path) for path in descriptors]
+
+
+def missing_forms(connectors: Iterable[Connector]) -> list[str]:
+    main = (connector for connector in connectors if not connector.descriptor.secret.from_connector)
+    reasons = ((connector.descriptor.name, unsupported_reason(connector)) for connector in main)
+    return [f"{name} has no form: {reason}" for name, reason in reasons if reason]
+
+
+def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
+    return catalog_of(load_connectors(repo_root))
+
+
+def catalog_of(connectors: Sequence[Connector]) -> tuple[CatalogEntry, ...]:
     for connector in connectors:
         check_connector(connector)
 
@@ -524,7 +544,9 @@ def main(argv: list[str] | None = None) -> int:
 
     output = args.repo_root / CATALOG_PATH
     try:
-        generated = render(build_catalog(args.repo_root))
+        connectors = load_connectors(args.repo_root)
+        generated = render(catalog_of(connectors))
+        sys.stderr.writelines(f"connector catalog: {line}\n" for line in missing_forms(connectors))
         if not args.check:
             output.write_text(generated, encoding="utf-8")
             return 0
