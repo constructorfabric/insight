@@ -240,15 +240,6 @@ async fn put_suspension(
     )
     .await
     .map_err(domain_error)?;
-    let response = with_status(
-        &state,
-        &catalog,
-        store.as_deref(),
-        &ctx,
-        &instance,
-        response,
-    )
-    .await;
     let pending = response
         .suspension
         .as_ref()
@@ -261,6 +252,15 @@ async fn put_suspension(
         &response,
         json!({"suspended": request.suspended, "pending": pending}),
     );
+    let response = with_status(
+        &state,
+        &catalog,
+        store.as_deref(),
+        &ctx,
+        &instance,
+        response,
+    )
+    .await;
     let status = if pending {
         StatusCode::ACCEPTED
     } else {
