@@ -40,7 +40,7 @@ import { ConnectorStatus } from "@/components/portal/connector-instances/connect
 import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
 import {
   isActiveRun,
-  isSyncing,
+  hasActiveSync,
   projectRun,
 } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
@@ -179,7 +179,7 @@ export function ConnectorHealthPane() {
                     <TableHead className="min-w-20 whitespace-normal">
                       {t("connectors.next_sync")}
                     </TableHead>
-                    <TableHead className="w-28 min-w-28 whitespace-normal">
+                    <TableHead className="whitespace-normal">
                       {t("connectors.state")}
                     </TableHead>
                     <TableHead className="min-w-24 whitespace-normal">
@@ -262,7 +262,7 @@ export function ConnectorHealthPane() {
                         <div className="flex flex-col items-start gap-1 ps-5">
                           <RowName row={row} />
                           <ConnectorStatus status={row.status} />
-                          {isSyncing(row) && lastSync}
+                          {hasActiveSync(row) && lastSync}
                         </div>
                       )}
                     </TableCell>

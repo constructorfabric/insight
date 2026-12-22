@@ -2174,14 +2174,7 @@ describe("connector workflow runs", () => {
     }
   );
 
-  it.each([
-    "queued",
-    "starting",
-    "loading",
-    "transforming",
-    "wait_warning",
-    "cancelling",
-  ])(
+  it.each(["loading", "transforming", "cancelling"])(
     "says Syncing with the running indicator while a run is %s",
     async (status) => {
       await openRun({ ...run(1), status, finished_at: null, stages: [] });
@@ -2193,8 +2186,104 @@ describe("connector workflow runs", () => {
     }
   );
 
+  it.each(["queued", "starting", "checking_start", "wait_warning"])(
+    "says Queued and how long it waits, with no running indicator, while a run is %s",
+    async (status) => {
+      await openRun({ ...run(1), status, finished_at: null, stages: [] });
+
+      expect(lastSync().textContent).toBe("Queued 1m 0s");
+      expect(
+        lastSync().querySelector("[data-slot=running-sync-indicator]")
+      ).toBeNull();
+    }
+  );
+
+  it("says only Queued while a run that already did a step waits for the next one", async () => {
+    await openRun({
+      ...run(1),
+      status: "queued",
+      finished_at: null,
+      stages: [
+        step("bronze", -60, -30),
+        {
+          stage: "transform-staging",
+          attempt: 1,
+          status: "queued",
+          queued_at: stamp(-30),
+        },
+      ],
+    });
+
+    expect(lastSync().textContent).toBe("Queued");
+  });
+
   it.each([
-    ["pending", "Syncing"],
+    [
+      "hover",
+      { kind: "connection", holder_started_at: stamp(-600) },
+      -60,
+      [
+        "15 Jan 2026 · 11:59:00 UTC",
+        "Waiting for the sync that started at 15 Jan 2026 · 11:50:00 UTC",
+      ],
+    ],
+    [
+      "focus",
+      { kind: "connection" },
+      -60,
+      ["15 Jan 2026 · 11:59:00 UTC", "Waiting for another sync to finish"],
+    ],
+    [
+      "focus",
+      { kind: "placement" },
+      -200 * 60,
+      [
+        "15 Jan 2026 · 08:40:00 UTC",
+        "Waiting for free resources",
+        "Wait exceeded three hours",
+      ],
+    ],
+  ] as const)(
+    "says on %s of a queued sync when it started and why it waits: %j",
+    async (gesture, wait, started, lines) => {
+      const started_at = stamp(started);
+      await openRun({
+        ...run(1),
+        status: "queued",
+        started_at,
+        finished_at: null,
+        stages: [
+          {
+            stage: "bronze",
+            attempt: 1,
+            status: "queued",
+            queued_at: started_at,
+            waits: [{ ...wait, started_at }],
+          },
+        ],
+      });
+      const queued = within(lastSync()).getByText(/^Queued /);
+      const trigger = queued.closest<HTMLElement>("[tabindex]")!;
+
+      if (gesture === "hover") await userEvent.hover(queued);
+      else
+        await act(async () => {
+          trigger.focus();
+        });
+
+      const tooltip = await screen.findByRole("tooltip");
+      expect(
+        Array.from(tooltip.querySelectorAll("span"), (line) => line.textContent)
+      ).toEqual(lines);
+      for (const line of lines)
+        expect(trigger).toHaveAccessibleDescription(
+          expect.stringContaining(line)
+        );
+    }
+  );
+
+  it.each([
+    ["pending", "Queued 1m 0s"],
     ["running", "Syncing"],
     ["succeeded", "1 min ago"],
     ["failed", "1 min ago"],
@@ -2716,9 +2805,14 @@ describe("connector workflow runs", () => {
     };
     render(<ConnectorHealthPane />);
     const row = rowFor("jira");
-    expect(within(row).getByText("Syncing")).toBeVisible();
+    expect(within(row).getByText("Queued 1m 0s")).toBeVisible();
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     await userEvent.click(row);
+    expect(
+      within(screen.getByRole("table", { name: "Recent syncs" })).getByText(
+        "Queued 1m 0s"
+      )
+    ).toBeVisible();
     const card = (heading: string) =>
       within(
         screen.getByRole("heading", { name: heading }).closest("section")!
@@ -2744,7 +2838,7 @@ describe("connector workflow runs", () => {
     const history = screen.getByRole("list", { name: /status/i });
     const marks = within(history).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks.at(-1)).toHaveAttribute("aria-pressed", "true");
+    expect(marks[0]).toHaveAttribute("aria-pressed", "true");
     const rows = () =>
       within(screen.getByRole("list", { name: "Run steps (UTC)" }));
     expect(rows().getByText("Bronze")).toBeVisible();
@@ -2805,13 +2899,11 @@ describe("connector workflow runs", () => {
       screen.getByRole("list", { name: /status/i })
     ).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Succeeded");
-    expect(marks.at(-2)).toHaveAccessibleName(
-      "15 Jan 2026 · 11:58:00 · Failed"
-    );
     expect(marks.at(-1)).toHaveAccessibleName(
-      "15 Jan 2026 · 11:59:00 · Succeeded"
+      "15 Jan 2026 · 11:10:00 · Succeeded"
     );
+    expect(marks[1]).toHaveAccessibleName("15 Jan 2026 · 11:58:00 · Failed");
+    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Succeeded");
     const older = screen.getByRole("button", { name: "Older runs" });
     for (let page = 1; page < 10; page++) await userEvent.click(older);
     expect(screen.getByText("46–50 of 50")).toBeVisible();

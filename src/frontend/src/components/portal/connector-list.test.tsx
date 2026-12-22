@@ -184,7 +184,7 @@ describe("the connector list", () => {
     }
   });
 
-  it("shows on a phone the connector, its name, its status and a running sync in one cell", async () => {
+  it("shows on a phone the connector, its name, its status and an active sync in one cell", async () => {
     shell.layout = "phone";
     const user = fakeTimers();
     renderPage();
@@ -204,6 +204,12 @@ describe("the connector list", () => {
         name: "Sync now",
       })
     );
+    await waitFor(async () =>
+      expect((await cell()).textContent).toMatch(
+        /^JiraExample SharedWorkingQueued \d+s$/
+      )
+    );
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
     await waitFor(async () =>
       expect((await cell()).textContent).toBe(
         "JiraExample SharedWorkingSyncing"
@@ -408,7 +414,7 @@ describe("the connector list", () => {
     expect(document.body).not.toHaveTextContent(/Suspended|Manual pause/);
   });
 
-  it("says Syncing from Sync now until the sync ends, then how long ago it started", async () => {
+  it("says Queued after Sync now, then Syncing until the sync ends, then how long ago it started", async () => {
     const user = fakeTimers();
     renderPage();
     const row = /Jira\s*Example Shared/;
@@ -424,7 +430,10 @@ describe("the connector list", () => {
         await screen.findByRole("dialog", { name: "Start sync now?" })
       ).getByRole("button", { name: "Sync now" })
     );
-    for (const seconds of [0, 6, 6]) {
+    await waitFor(async () =>
+      expect((await lastSync()).textContent).toMatch(/^Queued \d+s$/)
+    );
+    for (const seconds of [6, 6]) {
       await act(() => vi.advanceTimersByTimeAsync(seconds * 1_000));
       await waitFor(async () =>
         expect((await lastSync()).textContent).toBe("Syncing")

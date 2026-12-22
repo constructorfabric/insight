@@ -11,7 +11,7 @@ use super::compiler::{
     CompiledQuery, PeerQueryRow, PeriodQueryRow, compile_breakdown_query,
     compile_group_ranking_query, compile_histogram_query, compile_peer_batch_query,
     compile_period_batch_query, compile_pooled_histogram_query, compile_rollup_query,
-    compile_timeseries_query, compile_unattributed_query,
+    compile_source_presence_query, compile_timeseries_query, compile_unattributed_query,
 };
 use super::failure::ViewAbsence;
 use super::validation::{
@@ -98,6 +98,10 @@ pub enum PlannedQuery {
         query: CompiledQuery,
     },
     PeerBatch {
+        items: Vec<BatchItem>,
+        query: CompiledQuery,
+    },
+    SourcePresenceBatch {
         items: Vec<BatchItem>,
         query: CompiledQuery,
     },
@@ -261,6 +265,7 @@ pub fn plan_queries(
                         dimensions,
                     ));
                 }
+                ValidatedMetricView::SourcePresence => {}
                 ValidatedMetricView::Unattributed => {
                     singles.push(PlannedQuery::Single {
                         metric_index,
@@ -274,7 +279,7 @@ pub fn plan_queries(
         }
     }
 
-    let mut planned = Vec::with_capacity(period_groups.len() + peer_groups.len() + singles.len());
+    let mut planned = plan_source_presence(req);
     for ((_, filters), items) in period_groups {
         let defs: Vec<&MetricDefinition> = items.iter().map(|item| &item.def).collect();
         let query = compile_period_batch_query(&defs, req, &filters);
@@ -287,6 +292,35 @@ pub fn plan_queries(
     }
     planned.extend(singles);
     Ok(planned)
+}
+
+fn plan_source_presence(req: &ValidatedMetricResultsRequest) -> Vec<PlannedQuery> {
+    let mut groups: BTreeMap<(&str, &str), Vec<BatchItem>> = BTreeMap::new();
+    for (metric_index, metric) in req.metrics.iter().enumerate() {
+        for (view_index, view) in metric.views.iter().enumerate() {
+            if !matches!(view, ValidatedMetricView::SourcePresence) {
+                continue;
+            }
+            groups
+                .entry((
+                    metric.def.observation_source().source_ref(),
+                    metric.def.source_key(),
+                ))
+                .or_default()
+                .push(BatchItem {
+                    metric_index,
+                    view_index,
+                    def: metric.def.clone(),
+                });
+        }
+    }
+    groups
+        .into_values()
+        .filter_map(|items| {
+            let query = compile_source_presence_query(&items.first()?.def, req);
+            Some(PlannedQuery::SourcePresenceBatch { items, query })
+        })
+        .collect()
 }
 
 fn plan_rollup(
@@ -621,6 +655,39 @@ mod tests {
     }
 
     #[test]
+    fn plan_reads_source_presence_once_for_each_source() -> Result<(), CanonicalError> {
+        let mut other_source = views(vec![ValidatedMetricView::SourcePresence], "m_c");
+        let ComputationSpec::Sum { value } = &mut other_source.def.spec else {
+            panic!("fixture must be sum");
+        };
+        value.source_key = "ai_cost".to_owned();
+        let req = request(vec![
+            views(vec![ValidatedMetricView::SourcePresence], "m_a"),
+            views(vec![ValidatedMetricView::SourcePresence], "m_b"),
+            other_source,
+        ]);
+
+        let planned = plan_queries(
+            &req,
+            &RankingResults::default(),
+            PeerPopulation::DeclaredCohort,
+        )?;
+
+        let mut batches: Vec<Vec<usize>> = planned
+            .iter()
+            .map(|query| match query {
+                PlannedQuery::SourcePresenceBatch { items, .. } => {
+                    items.iter().map(|item| item.metric_index).collect()
+                }
+                other => panic!("expected a presence batch, got {other:?}"),
+            })
+            .collect();
+        batches.sort();
+        assert_eq!(batches, vec![vec![0, 1], vec![2]]);
+        Ok(())
+    }
+
+    #[test]
     fn plan_groups_period_and_peer_views_into_batches() -> Result<(), CanonicalError> {
         let req = request(
             ["m_a", "m_b", "m_c"]
@@ -683,6 +750,7 @@ mod tests {
                     assert!(*metric_index < 3);
                 }
                 PlannedQuery::Single { .. } => panic!("unexpected single view kind"),
+                PlannedQuery::SourcePresenceBatch { .. } => panic!("no presence view was asked"),
                 PlannedQuery::Unanswered { .. } => {
                     panic!("no view should settle before planning here")
                 }

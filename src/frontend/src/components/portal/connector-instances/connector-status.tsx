@@ -32,7 +32,7 @@ export function ConnectorStatus({
 
   return (
     <div className="flex flex-col items-start gap-1">
-      <RunTooltip lines={detail && !inline ? [detail] : []} passClick>
+      <RunTooltip lines={detail && !inline ? [detail] : []} propagateClick>
         <Badge variant={STATUS_BADGE[status.state]} dot>
           {t(`connectors.status.${status.state}`)}
         </Badge>

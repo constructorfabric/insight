@@ -24,7 +24,14 @@ type ConnectorRunWait = {
   started_at: string;
   ended_at?: string | null;
 } & (
-  | { kind: "lock"; holder?: string | null }
+  | {
+      kind: "lock";
+      holder?: string | null;
+    }
+  | {
+      kind: "connection";
+      holder_started_at?: string | null;
+    }
   | {
       kind: "placement";
       blocked_by_sync?: boolean;

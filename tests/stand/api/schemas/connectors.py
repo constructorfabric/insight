@@ -28,6 +28,10 @@ class CancelRequest(BaseModel):
     execution_started_at: AwareDatetime
 
 
+class ConnectionWaitKind(StrEnum):
+    connection = 'connection'
+
+
 class ConnectorAction(StrEnum):
     sync_now = 'sync_now'
     pause = 'pause'
@@ -293,6 +297,16 @@ class CatalogField(BaseModel):
     type: FieldType
 
 
+class ConnectionWait(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ended_at: AwareDatetime | None = None
+    holder_started_at: AwareDatetime | None = None
+    kind: Literal['connection']
+    started_at: AwareDatetime
+
+
 class ConnectorInstance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -375,8 +389,8 @@ class ResourceState(BaseModel):
     status: ScheduleStatus | None = None
 
 
-class RunStageWait(RootModel[LockWait | PlacementWait]):
-    root: LockWait | PlacementWait = Field(..., discriminator='kind')
+class RunStageWait(RootModel[ConnectionWait | LockWait | PlacementWait]):
+    root: ConnectionWait | LockWait | PlacementWait = Field(..., discriminator='kind')
 
 
 class ScheduleObservation(BaseModel):
