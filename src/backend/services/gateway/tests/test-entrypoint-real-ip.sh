@@ -35,6 +35,7 @@ fail() {
 
 run_entrypoint() {
     cidr_list=$1
+    rm -f "$workdir/nginx.conf"
     : > "$errfile"
     (
         cd "$globdir"
