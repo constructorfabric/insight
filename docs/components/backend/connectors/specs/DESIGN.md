@@ -745,7 +745,7 @@ loaded by `dev-compose.sh` so the routes have instances to address.
 reading the connectors spec too.
 
 **CI registrations.** `src/backend/Cargo.toml` member; `scripts/ci/components.py` entry
-(`live_db`, `live_ch`, `include_ignored`, `cover: False`, `drift_test`, paths including its `openapi.json`); the logging
+(`live_db`, `live_ch`, `include_ignored`, `cover: False`, paths including its `openapi.json`); the logging
 bar's two test files; `GEARS_SERVICES` in the identity-resolution helm test;
 `.github/workflows/build-images.yml` jobs and their `needs`, `release-helm.yml`,
 `.github/workflows/scripts/bump-service-appversions.sh`, `ghcr-cleanup.yml`, `trivy-images.yml`,

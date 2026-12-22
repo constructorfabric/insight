@@ -18,6 +18,9 @@ import ast
 import json
 import subprocess
 import sys
+import tomllib
+from collections.abc import Iterable
+from pathlib import Path
 
 from components import COMPARE_BRANCH, COMPONENTS, ROOT, component_for
 
@@ -25,12 +28,13 @@ from components import COMPARE_BRANCH, COMPONENTS, ROOT, component_for
 # but linting has cross-crate reach: a change to a workspace-level Rust file
 # (clippy.toml, Cargo.*) or a shared lib/plugin should re-lint EVERY backend
 # crate (catches a shared change breaking a dependent), while a service change
-# lints only itself. A crate with `drift_test` also runs its tests on such a
-# change: the committed OpenAPI document it pins depends on shared crates and
-# on the dependency graph. Coverage stays strictly per-changed-crate regardless.
+# lints only itself. Tests follow the Cargo graph: a changed crate also tests
+# every workspace crate that depends on it, and a workspace-level Rust file
+# tests every backend crate. Coverage stays strictly per-changed-crate.
 BACKEND_RUST_ROOT = "src/backend"
 _SHARED_RUST_SUFFIXES = (".rs", ".toml", ".lock")
 _SHARED_BACKEND_DIRS = ("src/backend/libs/", "src/backend/plugins/")
+_DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 # CI files that no component owns. A change to one of them runs the listed
 # components, so each producer job that uses the file runs once and exercises
@@ -41,9 +45,9 @@ CI_FILE_PROBES = {
     # The rust job wires sccache and the download cache through this action.
     ".github/actions/ci-cache": ("insight-print-config",),
     # Probes that together enter every conditional step of the producer jobs:
-    # analytics is the only covered crate with a database, insight-v3-core the
-    # only one with live_test and include_ignored, ingestion-scripts the only
-    # Python job with a ClickHouse.
+    # analytics is the only covered crate with a database, insight-v3-core
+    # enters the live_test and include_ignored steps, ingestion-scripts is the
+    # only Python job with a ClickHouse.
     ".github/workflows/ci.yml": (*_CI_PROBES_EVERY_LANG, "analytics", "insight-v3-core", "ingestion-scripts"),
     "scripts/ci": _CI_PROBES_EVERY_LANG,
     # The rust and python jobs start their live ClickHouse with this script.
@@ -91,6 +95,57 @@ def registry_changes(compare_branch: str, components: list[dict]) -> set[str]:
     return {c["name"] for c in components if before.get(c["name"]) != c}
 
 
+def _load_toml(path: Path) -> dict:
+    with path.open("rb") as manifest:
+        return tomllib.load(manifest)
+
+
+def _package_name(key: str, spec: object, workspace_dependencies: dict) -> str:
+    """The package a dependency entry names. A `workspace = true` entry takes its
+    `package` rename from `[workspace.dependencies]` of the root manifest."""
+    if isinstance(spec, dict) and spec.get("workspace"):
+        spec = workspace_dependencies.get(key, {})
+    return spec.get("package", key) if isinstance(spec, dict) else key
+
+
+def _manifest_dependencies(manifest: dict, workspace_dependencies: dict) -> set[str]:
+    """Package names of every dependency a Cargo manifest declares, in any
+    dependency table, including `[target.*]` ones."""
+    tables = [manifest.get(kind, {}) for kind in _DEPENDENCY_TABLES]
+    for target in manifest.get("target", {}).values():
+        tables.extend(target.get(kind, {}) for kind in _DEPENDENCY_TABLES)
+
+    names: set[str] = set()
+    for table in tables:
+        for key, spec in table.items():
+            names.add(_package_name(key, spec, workspace_dependencies))
+    return names
+
+
+def backend_reverse_dependencies() -> dict[str, set[str]]:
+    """Cargo package -> the backend workspace members that depend on it directly."""
+    workspace_root = ROOT / BACKEND_RUST_ROOT
+    workspace = _load_toml(workspace_root / "Cargo.toml")["workspace"]
+    workspace_dependencies = workspace.get("dependencies", {})
+    dependents: dict[str, set[str]] = {}
+    for member in workspace["members"]:
+        manifest = _load_toml(workspace_root / member / "Cargo.toml")
+        for dependency in _manifest_dependencies(manifest, workspace_dependencies):
+            dependents.setdefault(dependency, set()).add(manifest["package"]["name"])
+    return dependents
+
+
+def transitive_dependents(packages: Iterable[str], reverse: dict[str, set[str]]) -> set[str]:
+    """Every package that depends on one of `packages`, directly or through others."""
+    found: set[str] = set()
+    pending = list(packages)
+    while pending:
+        for dependent in reverse.get(pending.pop(), set()) - found:
+            found.add(dependent)
+            pending.append(dependent)
+    return found
+
+
 def ci_file_probes(path: str) -> tuple[str, ...]:
     """The probe components for a CI file (prefix match), or ()."""
     for prefix, probes in CI_FILE_PROBES.items():
@@ -116,7 +171,7 @@ def _matrix_entry(comp: dict, *, lint: bool = False, cover: bool = True, test: b
         entry["live_test"] = comp.get("live_test", "")  # optional executable integration-test script
         # True ⇒ the no-coverage test step passes `--include-ignored`: the crate
         # keeps its live MariaDB/Redis suites #[ignore]d so a plain local
-        # `cargo test` stays offline (insight-v3-core).
+        # `cargo test` stays offline.
         entry["include_ignored"] = comp.get("include_ignored", False)
         # MariaDB database the CI provisions for live_db entries (defaults to
         # the component name — analytics owns `analytics`, identity-resolution
@@ -152,14 +207,16 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
     """Map the diff (vs the merge-base with compare_branch) to changed components,
     grouped by language, as rich CI-matrix entries. CI runs one job per entry;
     coverage is strictly per-changed-crate, while a shared backend Rust change
-    fans lint (only) out to every backend crate."""
+    fans lint out to every backend crate and tests out to the crate's dependents."""
     out = subprocess.run(
         ["git", "diff", "--name-only", f"{compare_branch}...HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout
     by_name = {c["name"]: c for c in components}
     changed: set[str] = set()
-    fanout_lint = False  # a shared-config / lib / plugin change re-lints all backend crates and re-runs drift tests
+    fanout_lint = False  # a shared-config / lib / plugin change re-lints all backend crates
+    workspace_changed = False  # a workspace-level Rust file changed: test every backend crate
     probes: set[str] = set()  # CI_FILE_PROBES hits; they do not co-trigger dependents
+    changed_crates: set[str] = set()  # components with a changed file under src/backend
     for line in out.splitlines():
         path = line.strip()
         if not path:
@@ -168,6 +225,8 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
         if name:
             changed.add(name)
             comp = by_name[name]
+            if path.startswith(BACKEND_RUST_ROOT + "/"):
+                changed_crates.add(name)
             if (
                 comp["lang"] == "rust"
                 and comp.get("root") == BACKEND_RUST_ROOT
@@ -176,6 +235,7 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
                 fanout_lint = True  # a shared lib/plugin changed → re-lint dependents
         elif path.startswith(BACKEND_RUST_ROOT + "/") and path.endswith(_SHARED_RUST_SUFFIXES):
             fanout_lint = True  # workspace-level Rust file (clippy.toml, Cargo.*, …)
+            workspace_changed = True
         else:
             probes.update(ci_file_probes(path))
             if path == REGISTRY_PATH:
@@ -191,6 +251,13 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
             changed.add(comp["name"])
     changed |= probes
 
+    changed_packages = [
+        c.get("package", c["name"])
+        for c in components
+        if c["name"] in changed_crates and c["lang"] == "rust" and c.get("root") == BACKEND_RUST_ROOT
+    ]
+    dependents = transitive_dependents(changed_packages, backend_reverse_dependencies()) if changed_packages else set()
+
     result: dict[str, list] = {lang: [] for lang in ("rust", "python", "js")}
     for comp in components:  # registry order → deterministic matrix
         name, lang = comp["name"], comp["lang"]
@@ -200,8 +267,9 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
             # change, but no Cobertura is produced or gated (authenticator — no
             # in-process tests yet; 0% would hard-fail the overall gate).
             cover = name in changed and comp.get("cover", True)
-            lint = name in changed or (fanout_lint and is_backend)
-            test = name in changed or (fanout_lint and is_backend and comp.get("drift_test", False))
+            is_dependent = is_backend and comp.get("package", name) in dependents
+            lint = name in changed or is_dependent or (fanout_lint and is_backend)
+            test = name in changed or is_dependent or (workspace_changed and is_backend)
             if lint or cover:
                 result["rust"].append(_matrix_entry(comp, lint=lint, cover=cover, test=test))
         elif name in changed:  # python / js: in the matrix iff changed

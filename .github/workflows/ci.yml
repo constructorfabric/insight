@@ -444,9 +444,9 @@ jobs:
 
       # Changed crates with cover=false (authenticator — no in-process tests yet) still
       # run plain `cargo test`: a failure fails this job; only the Cobertura
-      # collection and the coverage gates are skipped. Lint-only fanout entries
-      # (test=false) skip this too — coverage/tests stay per-changed-crate.
-      # include_ignored entries (insight-v3-core, connectors) keep their live
+      # collection and the coverage gates are skipped. A crate that only depends
+      # on a changed crate runs here too; lint-only entries (test=false) skip it.
+      # include_ignored entries keep their live
       # database suites #[ignore]d so a plain local `cargo test` stays offline; the
       # containers are up and the URLs exported here, so they run.
       - name: Test (${{ matrix.entry.name }}, no coverage)
