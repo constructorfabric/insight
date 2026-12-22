@@ -9,12 +9,14 @@ use crate::domain::connector_catalog::{CatalogEntry, CatalogField, FieldType, It
 use crate::domain::connector_schedules::validation::Violation;
 
 const DATE_FORMAT: &str = "date";
+const REGEX_FORMAT: &str = "regex";
 const DATE_CHARS: usize = "YYYY-MM-DD".len();
 const BYTES_PER_KIB: usize = 1024;
 // INVARIANT: Kubernetes refuses a Secret whose data values hold more than 1 MiB.
 const SECRET_DATA_MAX_BYTES: usize = 1024 * BYTES_PER_KIB;
-const VALUE_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
-const LIST_MAX_ITEMS: u64 = 1_000;
+const TEXT_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
+const DEFAULT_LIST_MAX_ITEMS: u64 = 1_000;
+const REGEX_PROGRAM_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
 const FIELDS: &str = "fields";
 const ECMASCRIPT_SPACE: &str =
     r"\t\n\v\f\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
@@ -28,6 +30,9 @@ const TEXTS: &str = "Enter a list of text values.";
 const INTEGERS: &str = "Enter a list of whole numbers.";
 const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
+const REGEX: &str = "Enter a valid regular expression.";
+const EMPTY_ITEM: &str = "Remove this empty item.";
+const JSON_REGEX: &str = "Put the expression in parentheses, for example ([a-z]).";
 const JSON_TEXT: &str = "Remove the brackets at the start and the end of the text.";
 const SEND_AGAIN: &str =
     "Enter this value again. A changed destination does not get a saved secret value.";
@@ -127,7 +132,8 @@ impl StoredData {
     }
 
     fn text(&self, key: &str) -> Option<&str> {
-        std::str::from_utf8(self.0.get(key)?).ok()
+        let text = std::str::from_utf8(self.0.get(key)?).ok()?;
+        (!text.is_empty()).then_some(text)
     }
 
     fn is_set(&self, key: &str) -> bool {
@@ -245,27 +251,26 @@ fn parse(field: &CatalogField, value: &Value) -> Result<Option<String>, String> 
             parse_list(field, items)?
         }
     };
-    if stored.len() > VALUE_MAX_BYTES {
-        return Err(format!(
-            "Enter a value of {} KiB or less.",
-            VALUE_MAX_BYTES / BYTES_PER_KIB
-        ));
-    }
     Ok(Some(stored))
 }
 
-fn parse_list(field: &CatalogField, items: &[Value]) -> Result<String, &'static str> {
+fn parse_list(field: &CatalogField, items: &[Value]) -> Result<String, String> {
     let typed = match field.items.unwrap_or(ItemType::String) {
         ItemType::String => items.iter().all(Value::is_string),
         ItemType::Integer => items.iter().all(|item| item.as_i64().is_some()),
     };
     if !typed {
-        return Err(list_problem(field));
+        return Err(list_problem(field).to_owned());
     }
-    if let Some(kind) = field.network {
-        for item in items.iter().filter_map(Value::as_str) {
-            network::check(kind, item)?;
-        }
+
+    let check_form = form_check(field);
+    for (number, item) in (1..).zip(items.iter().filter_map(Value::as_str)) {
+        let checked = if item.trim().is_empty() {
+            Err(EMPTY_ITEM)
+        } else {
+            check_form(item)
+        };
+        checked.map_err(|problem| format!("Item {number}: {problem}"))?;
     }
     Ok(Value::from(items).to_string())
 }
@@ -278,23 +283,54 @@ fn list_problem(field: &CatalogField) -> &'static str {
 }
 
 fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
+    if text.len() > TEXT_MAX_BYTES {
+        return Err(format!(
+            "Enter a value of {} KiB or less.",
+            TEXT_MAX_BYTES / BYTES_PER_KIB
+        ));
+    }
     if reconcile_reads_as_list_or_object(text) {
-        return Err(JSON_TEXT.to_owned());
+        let regex = field.format.as_deref() == Some(REGEX_FORMAT);
+        return Err(if regex { JSON_REGEX } else { JSON_TEXT }.to_owned());
     }
     check_length(field, text.chars().count())?;
-    if let Some(pattern) = &field.pattern {
-        let matches = whole_value(pattern).is_ok_and(|pattern| pattern.is_match(text));
-        if !matches {
-            return Err(PATTERN.to_owned());
-        }
-    }
-    if field.format.as_deref() == Some(DATE_FORMAT) && !is_date(text) {
-        return Err(DATE.to_owned());
-    }
-    if let Some(kind) = field.network {
-        network::check(kind, text)?;
-    }
+    form_check(field)(text)?;
     Ok(())
+}
+
+fn form_check(field: &CatalogField) -> impl Fn(&str) -> Result<(), &'static str> {
+    let pattern = field.pattern.as_deref().map(whole_value);
+    move |text| {
+        if let Some(pattern) = &pattern
+            && !pattern.as_ref().is_ok_and(|pattern| pattern.is_match(text))
+        {
+            return Err(PATTERN);
+        }
+        match field.format.as_deref() {
+            Some(DATE_FORMAT) if !is_date(text) => return Err(DATE),
+            Some(REGEX_FORMAT) if !is_regex(text) => return Err(REGEX),
+            _ => {}
+        }
+        field
+            .network
+            .map_or(Ok(()), |kind| network::check(kind, text))
+    }
+}
+
+// INVARIANT: the limit bounds the CPU time of the check. An expression over the limit
+// counts as valid, because the parser read it before the limit applied.
+fn is_regex(text: &str) -> bool {
+    let compiled = fancy_regex::RegexBuilder::new(text)
+        .delegate_size_limit(REGEX_PROGRAM_MAX_BYTES)
+        .build();
+    match compiled {
+        Ok(_) => true,
+        Err(fancy_regex::Error::CompileError(problem)) => match *problem {
+            fancy_regex::CompileError::InnerError(problem) => problem.size_limit().is_some(),
+            _ => false,
+        },
+        Err(_) => false,
+    }
 }
 
 // INVARIANT: the browser reads a catalog pattern as an HTML `pattern`
@@ -349,10 +385,7 @@ fn check_length(field: &CatalogField, chars: usize) -> Result<(), String> {
 
 fn check_count(field: &CatalogField, items: usize) -> Result<(), String> {
     let items = u64::try_from(items).unwrap_or(u64::MAX);
-    let most = field
-        .max_items
-        .unwrap_or(LIST_MAX_ITEMS)
-        .min(LIST_MAX_ITEMS);
+    let most = field.max_items.unwrap_or(DEFAULT_LIST_MAX_ITEMS);
     match field.min_items {
         Some(least) if items < least => Err(format!("Enter {least} items or more.")),
         _ if items > most => Err(format!("Enter {most} items or fewer.")),

@@ -279,7 +279,7 @@ class CatalogField(BaseModel):
     credential_route: bool = Field(..., description='True when the field picks the host, port, transport security or account that a saved credential is used for. A change to the field needs every secret field again in the same change.')
     default: Any | None = None
     description: str | None = None
-    format: str | None = None
+    format: str | None = Field(None, description='For an array, the format of each item.')
     items: ItemType | None = None
     key: str
     max_items: int | None = Field(None, ge=0)
@@ -288,9 +288,10 @@ class CatalogField(BaseModel):
     min_items: int | None = Field(None, ge=0)
     min_length: int | None = Field(None, ge=0)
     minimum: int | None = None
+    multiline: bool | None = Field(None, description='True when the value can be long. The form shows a box with many lines. For an array, each line is one item.')
     network: Network | None = None
     order: int | None = None
-    pattern: str | None = None
+    pattern: str | None = Field(None, description='For an array, the pattern of each item.')
     required: bool
     secret: bool
     title: str | None = None

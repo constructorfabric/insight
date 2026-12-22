@@ -47,9 +47,10 @@ CREDENTIAL_WORDS = frozenset(
     }
 )
 KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
-LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
+OPTIONAL_KEYS = frozenset({"multiline", "minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
+MULTILINE_TYPES = frozenset({"string", "array"})
 # https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute
 BROWSER_PATTERN_CHECK = """
 const patterns = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -100,6 +101,8 @@ class _Combinators(_Schema):
 
 class Items(_Schema):
     type: JsonType = None
+    format: str | None = None
+    pattern: str | None = None
 
 
 class Property(_Combinators):
@@ -112,6 +115,7 @@ class Property(_Combinators):
     order: int | None = None
     format: str | None = None
     pattern: str | None = None
+    multiline: bool = False
     minimum: int | None = None
     maximum: int | None = None
     min_length: int | None = Field(default=None, alias="minLength", ge=0)
@@ -190,6 +194,7 @@ class CatalogField:
     pattern: str | None
     network: Network | None
     credential_route: bool
+    multiline: bool | None
     minimum: int | None
     maximum: int | None
     min_length: int | None
@@ -325,6 +330,8 @@ def _field_problem(field: Property) -> str | None:
     combinator = field.combinator()
     if combinator:
         return f"uses {combinator}"
+    if field.items and "minLength" in (field.items.model_extra or {}):
+        return "sets minLength on its items. Delete it: the API refuses an empty item in every list"
     unknown = field.unknown_keywords() + (field.items.unknown_keywords() if field.items else [])
     if unknown:
         return f"uses {', '.join(unknown)}"
@@ -336,6 +343,10 @@ def _field_problem(field: Property) -> str | None:
         item = field.items.type if field.items else None
         if item not in ITEM_TYPES:
             return f"is an array of {item}"
+        if field.format or field.pattern:
+            return "sets format or pattern on the list. Set it on the items"
+    if field.multiline and field.type not in MULTILINE_TYPES:
+        return "is multiline, but it is not text or a list"
     return None
 
 
@@ -356,20 +367,22 @@ def unsupported_reason(connector: Connector) -> str | None:
 
 
 def _catalog_field(key: str, field: Property, connector: Connector) -> CatalogField:
+    text = field.items if field.type == "array" and field.items else field
     return CatalogField(
         key=key,
         title=field.title,
         description=field.description,
         type=str(field.type),
-        items=str(field.items.type) if field.type == "array" and field.items else None,
+        items=None if text is field else str(text.type),
         required=key in _required(connector),
         secret=field.airbyte_secret,
         default=field.default,
         order=field.order,
-        format=field.format,
-        pattern=field.pattern,
+        format=text.format,
+        pattern=text.pattern,
         network=connector.descriptor.egress_fields.get(key),
         credential_route=key in connector.descriptor.credential_route_fields,
+        multiline=field.multiline or None,
         minimum=field.minimum,
         maximum=field.maximum,
         min_length=field.min_length,
@@ -475,12 +488,12 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
     return catalog
 
 
-def _without_absent_limits(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    return {key: value for key, value in pairs if value is not None or key not in LIMIT_KEYS}
+def _without_absent_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    return {key: value for key, value in pairs if value is not None or key not in OPTIONAL_KEYS}
 
 
 def render(entries: Iterable[CatalogEntry]) -> str:
-    document = {"connectors": [dataclasses.asdict(entry, dict_factory=_without_absent_limits) for entry in entries]}
+    document = {"connectors": [dataclasses.asdict(entry, dict_factory=_without_absent_keys) for entry in entries]}
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 

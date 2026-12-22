@@ -84,6 +84,7 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         "pattern": None,
         "network": None,
         "credential_route": False,
+        "multiline": None,
         "minimum": None,
         "maximum": None,
         "min_length": None,
@@ -200,6 +201,41 @@ def test_the_form_leaves_out_the_fields_that_reconcile_injects(
             id="item count bounds",
         ),
         pytest.param(
+            {"example_filter": Property(type="string", format="regex")},
+            (),
+            {},
+            field("example_filter", format="regex"),
+            id="regular expression",
+        ),
+        pytest.param(
+            {"example_filters": Property(type="array", items=Items(type="string", format="regex"))},
+            (),
+            {},
+            field("example_filters", type="array", items="string", format="regex"),
+            id="list of regular expressions",
+        ),
+        pytest.param(
+            {"example_names": Property(type="array", items=Items(type="string", pattern="^[a-z]+$"))},
+            (),
+            {},
+            field("example_names", type="array", items="string", pattern="^[a-z]+$"),
+            id="list with a pattern for each item",
+        ),
+        pytest.param(
+            {"example_certificate": Property(type="string", multiline=True)},
+            (),
+            {},
+            field("example_certificate", multiline=True),
+            id="long text",
+        ),
+        pytest.param(
+            {"example_names": Property(type="array", items=Items(type="string"), multiline=True, maxItems=5000)},
+            (),
+            {},
+            field("example_names", type="array", items="string", multiline=True, max_items=5000),
+            id="long list",
+        ),
+        pytest.param(
             {"example_url": Property(type="string")},
             (),
             {"egress_fields": {"example_url": "url"}},
@@ -301,6 +337,13 @@ def test_form_fields_follow_their_order_and_unordered_fields_come_last(tmp_path:
             id="maxLength in items",
         ),
         pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string"), pattern="^a$")},
+            {},
+            {},
+            id="pattern beside items",
+        ),
+        pytest.param({"example_b": Property(type="boolean", multiline=True)}, {}, {}, id="multiline switch"),
+        pytest.param(
             {},
             {"if": {"required": ["example_a"]}, "then": {"required": ["example_b"]}},
             {},
@@ -325,11 +368,26 @@ def test_a_feature_a_flat_form_cannot_show_leaves_the_connector_to_the_operator(
     assert (entry.ui_supported, entry.fields) == (False, ())
 
 
-def test_the_reason_names_the_keyword_a_flat_form_does_not_know(tmp_path: Path) -> None:
-    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string", enum=["a"])}))
+@pytest.mark.parametrize(
+    ("example", "reason"),
+    [
+        (Property(type="string", enum=["a"]), "example_a uses enum"),
+        (
+            Property(type="array", items=Items(type="string", minLength=1)),
+            "example_a sets minLength on its items. Delete it: the API refuses an empty item in every list",
+        ),
+        (
+            Property(type="array", items=Items(type="string"), format="regex"),
+            "example_a sets format or pattern on the list. Set it on the items",
+        ),
+        (Property(type="integer", multiline=True), "example_a is multiline, but it is not text or a list"),
+    ],
+)
+def test_the_reason_names_what_the_form_cannot_show(tmp_path: Path, example: Property, reason: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": example}))
     (connector,) = (catalog.load_connector(tmp_path, path) for path in tmp_path.rglob("descriptor.yaml"))
 
-    assert catalog.unsupported_reason(connector) == "example_a uses enum"
+    assert catalog.unsupported_reason(connector) == reason
 
 
 def test_documentation_keywords_keep_the_form(tmp_path: Path) -> None:
@@ -408,9 +466,13 @@ def test_a_bare_subdomain_field_is_not_a_network_field(connector: str, key: str)
     ],
 )
 def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pattern: str) -> None:
-    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string", pattern=pattern)}))
+    properties = {
+        "example_a": Property(type="string", pattern=pattern),
+        "example_b": Property(type="array", items=Items(type="string", pattern=pattern)),
+    }
+    write_connector(tmp_path, descriptor(), spec(properties))
 
-    with pytest.raises(CatalogError, match="example.example_a"):
+    with pytest.raises(CatalogError, match="example.example_a, example.example_b"):
         catalog.build_catalog(tmp_path)
 
 

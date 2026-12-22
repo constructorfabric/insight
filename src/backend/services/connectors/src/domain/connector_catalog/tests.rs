@@ -58,7 +58,13 @@ fn a_field_serves_the_limits_its_connector_enforces_and_omits_the_absent_ones() 
 
     assert_eq!(served["minimum"], 1);
     assert_eq!(served["maximum"], 300);
-    for absent in ["min_length", "max_length", "min_items", "max_items"] {
+    for absent in [
+        "multiline",
+        "min_length",
+        "max_length",
+        "min_items",
+        "max_items",
+    ] {
         assert!(served.get(absent).is_none(), "page_size serves {absent}");
     }
     Ok(())
