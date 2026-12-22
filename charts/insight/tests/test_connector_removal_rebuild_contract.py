@@ -38,6 +38,8 @@ def test_the_rebuild_only_runs_full_refreshes_of_dbt_under_the_locks_of_a_sync(
     assert parameters["identity-inputs"]["lock_group"] == "staging"
     assert parameters["identity-inputs"]["dbt_select"] == "identity_inputs"
     assert parameters["downstream"]["lock_group"] == "downstream"
+    for name in ("dbt_select", "dbt_exclude"):
+        assert parameters["downstream"][name] == f"{{{{workflow.parameters.{name}}}}}"
     assert tasks["downstream"]["depends"] == "identity-inputs.Succeeded"
 
 

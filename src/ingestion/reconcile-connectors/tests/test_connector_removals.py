@@ -251,3 +251,4 @@ def test_the_rebuild_command_marks_a_finished_run_and_plans_the_next(ledger: Rem
     assert [
         name for _, name, _, _ in json.loads(json.loads(workflow)["metadata"]["annotations"][REMOVALS_ANNOTATION])
     ] == ["zoom"]
+    assert [removal.connector for removal in ledger.not_rebuilt()] == ["zoom"]
