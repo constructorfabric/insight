@@ -288,12 +288,25 @@ impl Datasets {
 
     #[cfg(test)]
     pub(crate) fn holding(url: &str, declared: &[(&str, serde_json::Value)]) -> Self {
+        Self::holding_in(url, &[crate::domain::access::TenantId::TEST], declared)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holding_in(
+        url: &str,
+        tenants: &[crate::domain::access::TenantId],
+        declared: &[(&str, serde_json::Value)],
+    ) -> Self {
         use crate::domain::datasets::{Datasets as _, Finish};
 
-        let rows = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+        let all = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
 
         futures::executor::block_on(async {
-            for (named, declaration) in declared {
+            for (tenant, (named, declaration)) in tenants
+                .iter()
+                .flat_map(|tenant| declared.iter().map(move |entry| (*tenant, entry)))
+            {
+                let rows = all.scoped(tenant);
                 let name = crate::domain::definition::DefinitionId::parse(named)
                     .unwrap_or_else(|error| panic!("`{named}` should be a dataset name: {error}"));
                 let attempt = rows
@@ -310,7 +323,7 @@ impl Datasets {
         });
 
         Self::new(
-            Arc::new(rows),
+            Arc::new(all),
             DatasetTables::new(insight_clickhouse::Client::new(
                 insight_clickhouse::Config::new(url, "insight_datasets"),
             )),

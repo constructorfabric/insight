@@ -5,7 +5,6 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::auth::McpAdministrator;
 use super::tools::{CustomSurfaces, refuse};
 use crate::api::TenantState;
 use crate::api::alerts::{
@@ -13,7 +12,7 @@ use crate::api::alerts::{
     rule_response, shown, summary_response,
 };
 use crate::api::audit::ALERT;
-use crate::domain::access::{Caller, PersonId, TenantId};
+use crate::domain::access::Caller;
 use crate::domain::alerts::RuleDraft;
 use crate::domain::alerts::rules::{AlertRules, AlertsError, PreviewDraft};
 use crate::domain::definition::Page;
@@ -78,8 +77,15 @@ pub(crate) struct AlertNotificationsRequest {
 }
 
 impl CustomSurfaces {
-    pub(crate) async fn alerts_list(&self, request: ListAlertsRequest) -> CallToolResult {
-        let view = self.view();
+    pub(crate) async fn alerts_list(
+        &self,
+        parts: &Parts,
+        request: ListAlertsRequest,
+    ) -> CallToolResult {
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
@@ -111,8 +117,15 @@ impl CustomSurfaces {
         }
     }
 
-    pub(crate) async fn alerts_preview(&self, request: PreviewAlertRequest) -> CallToolResult {
-        let view = self.view();
+    pub(crate) async fn alerts_preview(
+        &self,
+        parts: &Parts,
+        request: PreviewAlertRequest,
+    ) -> CallToolResult {
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
@@ -129,8 +142,15 @@ impl CustomSurfaces {
         }
     }
 
-    pub(crate) async fn alerts_get(&self, request: AlertIdRequest) -> CallToolResult {
-        let view = self.view();
+    pub(crate) async fn alerts_get(
+        &self,
+        parts: &Parts,
+        request: AlertIdRequest,
+    ) -> CallToolResult {
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
@@ -151,12 +171,15 @@ impl CustomSurfaces {
         parts: &Parts,
         request: CreateAlertRequest,
     ) -> CallToolResult {
-        let view = self.view();
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts, self.tenant()) {
+        let caller = match caller(parts) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -176,12 +199,15 @@ impl CustomSurfaces {
         parts: &Parts,
         request: UpdateAlertRequest,
     ) -> CallToolResult {
-        let view = self.view();
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts, self.tenant()) {
+        let caller = match caller(parts) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -205,12 +231,15 @@ impl CustomSurfaces {
         parts: &Parts,
         request: SetAlertEnabledRequest,
     ) -> CallToolResult {
-        let view = self.view();
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts, self.tenant()) {
+        let caller = match caller(parts) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -242,12 +271,15 @@ impl CustomSurfaces {
         parts: &Parts,
         request: AlertIdRequest,
     ) -> CallToolResult {
-        let view = self.view();
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts, self.tenant()) {
+        let caller = match caller(parts) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -272,9 +304,13 @@ impl CustomSurfaces {
 
     pub(crate) async fn alerts_notifications(
         &self,
+        parts: &Parts,
         request: AlertNotificationsRequest,
     ) -> CallToolResult {
-        let view = self.view();
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
@@ -308,8 +344,11 @@ impl CustomSurfaces {
         }
     }
 
-    pub(crate) fn alerts_destinations(&self) -> CallToolResult {
-        let view = self.view();
+    pub(crate) fn alerts_destinations(&self, parts: &Parts) -> CallToolResult {
+        let view = match self.view_of(parts) {
+            Ok(view) => view,
+            Err(refusal) => return refusal,
+        };
         let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
@@ -325,13 +364,8 @@ impl CustomSurfaces {
     }
 }
 
-fn caller(parts: &Parts, tenant: TenantId) -> Result<Caller, CallToolResult> {
-    parts
-        .extensions
-        .get::<McpAdministrator>()
-        .and_then(|McpAdministrator(subject)| PersonId::parse(subject))
-        .map(|person| Caller::administrator(person, tenant))
-        .ok_or_else(|| refuse("only an administrator writes alerts"))
+fn caller(parts: &Parts) -> Result<Caller, CallToolResult> {
+    super::tools::subject(parts).map_err(|_| refuse("only an administrator writes alerts"))
 }
 
 fn parse_id(raw: &str) -> Result<uuid::Uuid, CallToolResult> {

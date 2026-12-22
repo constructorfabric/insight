@@ -8,6 +8,7 @@ members = [
     "libs/insight-http-retry-after",
     "libs/insight-identity",
     "libs/insight-log-context",
+    "libs/insight-mcp",
     "libs/insight-migration",
     "libs/insight-openapi",
     "libs/insight-print-config",
@@ -146,6 +147,7 @@ insight-http-client = { path = "libs/insight-http-client" }
 insight-identity = { path = "libs/insight-identity" }
 insight-audit = { path = "libs/insight-audit" }
 insight-log-context = { path = "libs/insight-log-context" }
+insight-mcp = { path = "libs/insight-mcp" }
 insight-migration = { path = "libs/insight-migration" }
 insight-openapi = { path = "libs/insight-openapi" }
 insight-print-config = { path = "libs/insight-print-config" }

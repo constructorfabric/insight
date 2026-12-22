@@ -175,7 +175,7 @@ def test_both_v3_routes_go_to_analytics(umbrella: Path) -> None:
     assert routes["/api/v3"]["rewrite_prefix"] == "/v3"
     assert "strip_prefix" not in routes["/api/v3"]
     assert routes["/api/v3"]["api_tokens"] is True
-    assert routes["/mcp/v3"]["upstream"] == f"http://{RELEASE}-analytics:8087"
+    assert routes["/mcp/v3"]["upstream"] == f"http://{RELEASE}-analytics:8086"
     assert routes["/mcp/v3"]["mcp_scope"] == "mcp:author"
     assert routes["/mcp/v3"]["api_tokens"] is True
 
@@ -222,16 +222,39 @@ def test_the_seed_finds_the_v3_gear_in_the_analytics_config_map(
     assert (seed_match is not None) is hosts_v3, f"deploy={hosts_v3}"
 
 
-def test_the_gateway_sends_mcp_v3_to_the_port_the_analytics_pod_listens_on(umbrella: Path) -> None:
-    docs = rendered(umbrella)
-    port = urlsplit(gateway_routes(docs)["/mcp/v3"]["upstream"]).port
+def test_both_mcp_paths_go_to_the_one_mcp_listener_of_the_analytics_pod(umbrella: Path) -> None:
+    docs = rendered(umbrella, **{"global.mcp.enabled": "true"})
+    routes = gateway_routes(docs)
+    port = urlsplit(routes["/mcp/v3"]["upstream"]).port
 
+    assert urlsplit(routes["/mcp"]["upstream"]).port == port
     container = analytics_container(docs)
-    assert {"name": "mcp-v3", "containerPort": port, "protocol": "TCP"} in container["ports"]
-    assert env_values(container)["APP__gears__insight_v3_core__config__mcp__bind_addr"] == f"0.0.0.0:{port}"
+    assert {"name": "mcp", "containerPort": port, "protocol": "TCP"} in container["ports"]
+    assert analytics_gears(docs)["analytics"]["config"]["mcp"]["bind_addr"] == f"0.0.0.0:{port}"
+    assert not any("insight_v3_core__config__mcp" in name for name in env_values(container))
     service = named(docs, "Service", f"{RELEASE}-analytics")
     assert service is not None
-    assert {"port": port, "targetPort": "mcp-v3", "protocol": "TCP", "name": "mcp-v3"} in service["spec"]["ports"]
+    assert {"port": port, "targetPort": "mcp", "protocol": "TCP", "name": "mcp"} in service["spec"]["ports"]
+
+
+def test_with_query_sql_off_the_gateway_routes_only_mcp_v3(umbrella: Path) -> None:
+    routes = gateway_routes(rendered(umbrella, **{"global.mcp.enabled": "true", "global.mcp.querySql": "false"}))
+
+    assert "/mcp" not in routes, sorted(routes)
+    assert routes["/mcp/v3"]["upstream"] == f"http://{RELEASE}-analytics:8086"
+
+
+@pytest.mark.parametrize(("query_sql", "provisioned"), [("true", True), ("false", False)])
+def test_the_clickhouse_hook_provisions_the_mcp_reader_only_for_query_sql(
+    umbrella: Path, query_sql: str, provisioned: bool
+) -> None:
+    docs = rendered(umbrella, **{"global.mcp.enabled": "true", "global.mcp.querySql": query_sql})
+    jobs = [doc for doc in docs if doc.get("kind") == "Job" and doc["metadata"]["name"].endswith("-clickhouse-migrate")]
+    assert len(jobs) == 1, [doc["metadata"]["name"] for doc in docs if doc.get("kind") == "Job"]
+    env = {item["name"]: item for item in jobs[0]["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+    assert env["MCP_ENABLED"]["value"] == str(provisioned).lower(), f"querySql={query_sql}"
+    assert ("CLICKHOUSE_MCP_PASSWORD" in env) is provisioned, f"querySql={query_sql}"
 
 
 def test_the_migrate_hook_runs_the_v3_migrations_with_the_migrate_login(umbrella: Path) -> None:
@@ -456,45 +479,9 @@ def test_without_v3_no_pod_rolls_on_a_change_of_the_tenants(umbrella: Path) -> N
     assert "checksum/known-tenants" not in pod_annotations(docs, f"{RELEASE}-analytics")
 
 
-V3_MCP = "APP__gears__insight_v3_core__config__mcp__"
 REDIS_URL = "APP__gears__insight_v3_core__config__alerts__redis_url"
 REDIS_PASSWORD = "APP__gears__insight_v3_core__config__alerts__redis_password"
 ALERTS_ON = {"analytics.v3.alerts.enabled": "true", "analytics.v3.alerts.redis.host": "redis"}
-
-
-@pytest.mark.parametrize(
-    ("overrides", "expected"),
-    [
-        ({}, "false"),
-        ({"global.mcp.allowInsecurePrivateNetwork": "true"}, "true"),
-        ({"analytics.v3.mcp.allowInsecurePrivateNetwork": "true"}, "true"),
-        (
-            {"global.mcp.allowInsecurePrivateNetwork": "false", "analytics.v3.mcp.allowInsecurePrivateNetwork": "true"},
-            "true",
-        ),
-    ],
-)
-def test_the_v3_mcp_allows_an_insecure_private_network_only_when_a_switch_says_so(
-    umbrella: Path, overrides: dict, expected: str
-) -> None:
-    env = env_values(analytics_container(rendered(umbrella, **overrides)))
-
-    assert env[V3_MCP + "allow_insecure_private_network"] == expected, f"overrides: {overrides}"
-
-
-@pytest.mark.parametrize(
-    ("overrides", "expected"),
-    [
-        ({}, f"http://{RELEASE}-gateway.default.svc.cluster.local:8080/.well-known/jwks.json"),
-        ({"global.mcp.jwksUrl": ""}, ""),
-    ],
-)
-def test_the_v3_mcp_jwks_url_renders_the_global_template_or_stays_empty(
-    umbrella: Path, overrides: dict, expected: str
-) -> None:
-    env = env_values(analytics_container(rendered(umbrella, **overrides)))
-
-    assert env[V3_MCP + "jwks_url"] == expected, f"overrides: {overrides}"
 
 
 def test_no_v3_alerts_setting_renders_while_alerts_are_off(umbrella: Path) -> None:

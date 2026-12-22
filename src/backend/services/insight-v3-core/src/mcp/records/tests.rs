@@ -6,18 +6,16 @@ use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderValue, Request, StatusCode};
 use chrono::{DateTime, Utc};
 use clickhouse::test::{Mock, handlers};
+use insight_mcp::test_support::Issuer;
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
-use crate::config::McpConfig;
+use crate::domain::access::{Caller, PersonId};
 use crate::domain::query::metric_query::{People, Warehouse};
-use crate::mcp::auth::MCP_PATH;
-use crate::mcp::test_support::Issuer;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
@@ -42,7 +40,7 @@ struct Landed {
 }
 
 fn surfaces(mock: &Mock) -> CustomSurfaces {
-    CustomSurfaces::new(Arc::new(state(mock)), TenantId::TEST)
+    CustomSurfaces::new(Arc::new(state(mock)))
 }
 
 fn audited(
@@ -54,10 +52,7 @@ fn audited(
     let (emitter, records) = insight_audit::Emitter::recording("insight-v3-core");
     let state = state(mock).with_audit(emitter);
 
-    (
-        CustomSurfaces::new(Arc::new(state), TenantId::TEST),
-        records,
-    )
+    (CustomSurfaces::new(Arc::new(state)), records)
 }
 
 fn caller() -> Caller {
@@ -75,8 +70,8 @@ fn correlated() -> Parts {
 
 async fn put(surfaces: &CustomSurfaces, request: PutRecordsRequest) -> CallToolResult {
     put_records(
-        &surfaces.view(),
-        surfaces.tenant(),
+        &surfaces.view(TenantId::TEST),
+        TenantId::TEST,
         surfaces.audit(&correlated(), caller()),
         request,
     )
@@ -126,7 +121,7 @@ fn mcp_call(token: &str, arguments: &Value) -> Result<Request<Body>, Box<dyn Err
 
     Ok(Request::builder()
         .method("POST")
-        .uri(MCP_PATH)
+        .uri(insight_mcp::V3.path)
         .header("host", "localhost")
         .header(CONTENT_TYPE, "application/json")
         .header(ACCEPT, "application/json, text/event-stream")
@@ -142,15 +137,9 @@ async fn call_over_http(
     claims: impl FnOnce(&mut Value),
 ) -> Result<Value, Box<dyn Error>> {
     let issuer = Issuer::start().await;
-    let config = McpConfig {
-        enabled: true,
-        bind_addr: "127.0.0.1:0".to_owned(),
-        public_url: issuer.origin.clone(),
-        jwks_url: String::new(),
-        allow_insecure_private_network: true,
-    };
-    let router = super::super::router(&config, surfaces(mock), CancellationToken::new())?;
-    let mut signed = issuer.claims();
+    let router = super::super::router(&issuer, surfaces(mock));
+    let mut signed = issuer.claims(insight_mcp::V3);
+    signed["tenant_id"] = json!(TenantId::TEST.to_string());
     claims(&mut signed);
     let token = issuer.sign(&signed);
 
@@ -182,6 +171,24 @@ async fn an_administrator_stores_records_over_http() -> R {
         "{answered}"
     );
     assert_eq!(rows.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_of_another_tenant_stores_nothing_in_the_dataset_of_this_one() -> R {
+    let mock = Mock::new();
+    let tenant_b = Uuid::from_u128(0x7e57_0000_0000_4000_8000_0000_0000_00b2);
+
+    let answered = call_over_http(&mock, |claims| {
+        claims["tenant_id"] = json!(tenant_b.to_string());
+    })
+    .await?;
+
+    assert_eq!(answered["result"]["isError"], true, "{answered}");
+    let said = answered["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(said.contains("no dataset named `commits`"), "{answered}");
     Ok(())
 }
 

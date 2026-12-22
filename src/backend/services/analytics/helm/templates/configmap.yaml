@@ -132,6 +132,7 @@ data:
             enabled: {{ .Values.global.sqlApi.enabled }}
           mcp:
             enabled: {{ .Values.global.mcp.enabled }}
+            query_sql_enabled: {{ .Values.global.mcp.querySql }}
             bind_addr: "0.0.0.0:{{ .Values.mcp.port }}"
             public_url: {{ if .Values.global.mcp.enabled }}{{ required "global.mcp.publicUrl is required when MCP is enabled" .Values.global.mcp.publicUrl | quote }}{{ else }}""{{ end }}
             jwks_url: {{ tpl ((((.Values.global).mcp).jwksUrl) | default "") . | quote }}

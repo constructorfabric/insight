@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
-use crate::domain::access::PersonId;
+use crate::domain::access::{PersonId, TenantId};
 use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem, WidgetSize};
 use crate::domain::personal::{Direction, MetricFormat, PersonalSettings};
 use crate::domain::query::metric_query::{People, Warehouse};
@@ -104,7 +104,7 @@ fn built_with(
 ) -> CustomSurfaces {
     let state = state_with(catalog, datasets, warehouse, identity);
 
-    CustomSurfaces::new(Arc::new(state), crate::domain::access::TenantId::TEST)
+    CustomSurfaces::new(Arc::new(state))
 }
 
 fn state_with(
@@ -191,20 +191,33 @@ struct NoTable {
 }
 
 fn parts(caller: Option<&str>) -> Extension<Parts> {
-    let Extension(mut parts) = parts_without_data_write(caller);
-    parts.extensions.insert(super::super::auth::McpDataWrite);
-    Extension(parts)
+    parts_of(caller, insight_mcp::SubjectType::User, TenantId::TEST)
 }
 
 fn parts_without_data_write(caller: Option<&str>) -> Extension<Parts> {
+    parts_of(caller, insight_mcp::SubjectType::ApiToken, TenantId::TEST)
+}
+
+fn parts_of(
+    caller: Option<&str>,
+    subject_type: insight_mcp::SubjectType,
+    tenant: TenantId,
+) -> Extension<Parts> {
     let Ok(request) = axum::http::Request::builder().body(()) else {
         panic!("an empty request builds");
     };
     let (mut parts, ()) = request.into_parts();
     if let Some(caller) = caller {
-        parts
-            .extensions
-            .insert(super::super::auth::McpAdministrator(caller.to_owned()));
+        let Some(grant) = insight_mcp::Grant::new(
+            caller.to_owned(),
+            subject_type,
+            tenant.uuid(),
+            "mcp:author",
+            "admin",
+        ) else {
+            panic!("a real tenant makes a grant");
+        };
+        parts.extensions.insert(grant);
     }
 
     Extension(parts)
@@ -591,11 +604,8 @@ fn put_metric_tells_a_client_how_to_fold_the_groups_after_the_top() {
 
 #[test]
 fn the_instructions_point_a_client_at_the_discovery_tool_first() {
-    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
 
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
     assert!(instructions.contains("list_datasets"), "{instructions}");
 }
 
@@ -838,11 +848,14 @@ async fn deleting_a_definition_that_was_never_stored_says_so() {
 #[tokio::test]
 async fn running_a_metric_that_was_never_stored_says_so() {
     let result = surfaces()
-        .run_metric(Parameters(RunRequest {
-            id: "absent".to_owned(),
-            range: None,
-            bucket: None,
-        }))
+        .run_metric(
+            administrator(),
+            Parameters(RunRequest {
+                id: "absent".to_owned(),
+                range: None,
+                bucket: None,
+            }),
+        )
         .await;
 
     assert_refused(&result, "was not found");
@@ -851,11 +864,14 @@ async fn running_a_metric_that_was_never_stored_says_so() {
 #[tokio::test]
 async fn a_range_the_server_does_not_know_is_refused_by_the_tool() {
     let result = surfaces()
-        .run_metric(Parameters(RunRequest {
-            id: "absent".to_owned(),
-            range: Some("P14D".to_owned()),
-            bucket: None,
-        }))
+        .run_metric(
+            administrator(),
+            Parameters(RunRequest {
+                id: "absent".to_owned(),
+                range: Some("P14D".to_owned()),
+                bucket: None,
+            }),
+        )
         .await;
 
     assert_refused(&result, "P14D");
@@ -917,11 +933,14 @@ async fn a_bucketed_run_answers_its_rows_without_the_periods_the_portal_reads() 
 
     let answer = assert_accepted(
         &surfaces
-            .run_metric(Parameters(RunRequest {
-                id: metric,
-                range: Some("2026-09-09/2026-09-12".to_owned()),
-                bucket: None,
-            }))
+            .run_metric(
+                administrator(),
+                Parameters(RunRequest {
+                    id: metric,
+                    range: Some("2026-09-09/2026-09-12".to_owned()),
+                    bucket: None,
+                }),
+            )
             .await,
     );
 
@@ -1023,7 +1042,9 @@ async fn a_metric_that_declares_a_clock_and_a_cap_is_stored() -> R {
 
 #[tokio::test]
 async fn with_nothing_declared_the_listing_says_who_declares_a_dataset() {
-    let result = surfaces_without_a_dataset().list_datasets().await;
+    let result = surfaces_without_a_dataset()
+        .list_datasets(administrator())
+        .await;
 
     assert_eq!(result.is_error, Some(false), "{result:?}");
     let said = format!("{result:?}");
@@ -1421,7 +1442,7 @@ async fn a_declared_dataset_is_listed_for_a_metric_to_read() {
     );
     assert_eq!(stored["declaration"], reviews());
 
-    let listed = assert_accepted(&surfaces.list_datasets().await);
+    let listed = assert_accepted(&surfaces.list_datasets(administrator()).await);
     let Some(datasets) = listed["datasets"].as_str() else {
         panic!("the listing describes the datasets: {listed}");
     };
@@ -1728,11 +1749,8 @@ async fn folders_of(surfaces: &CustomSurfaces, dashboard: &str) -> Value {
 
 #[test]
 fn the_instructions_name_the_folder_tools() {
-    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
 
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
     for tool in [
         "list_folders",
         "create_folder",
@@ -1979,11 +1997,8 @@ async fn tags_of(surfaces: &CustomSurfaces, dashboard: &str) -> Value {
 
 #[test]
 fn the_instructions_name_the_tag_tools() {
-    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
 
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
     for tool in ["list_tags", "set_dashboard_tags"] {
         assert!(instructions.contains(tool), "{tool}: {instructions}");
     }
@@ -2480,7 +2495,7 @@ async fn personal_of(surfaces: &CustomSurfaces, metric: &str) -> Option<Personal
     let id = DefinitionId::parse(metric).unwrap_or_else(|error| panic!("an id: {error}"));
 
     surfaces
-        .view()
+        .view(TenantId::TEST)
         .store()
         .personal_of(&id)
         .await
@@ -2817,7 +2832,7 @@ async fn recalculating_scores_without_an_administrator_is_refused_and_stores_no_
         .await;
 
     assert_refused(&refused, "only an administrator");
-    let stored = surfaces.view().scoring().has_run().await;
+    let stored = surfaces.view(TenantId::TEST).scoring().has_run().await;
     assert!(matches!(stored, Ok(false)), "{stored:?}");
 }
 
@@ -2844,7 +2859,12 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
 #[tokio::test]
 async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
     let surfaces = surfaces();
-    let Ok(created) = surfaces.view().scoring().create_role("Analyst").await else {
+    let Ok(created) = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .create_role("Analyst")
+        .await
+    else {
         panic!("a role is created");
     };
 
@@ -2861,7 +2881,12 @@ async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
         .await;
 
     assert_refused(&refused, "formula_id");
-    let roles = surfaces.view().scoring().list_roles().await.ok();
+    let roles = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .list_roles()
+        .await
+        .ok();
     let link = roles
         .unwrap_or_default()
         .iter()
@@ -2880,7 +2905,7 @@ fn audited() -> (CustomSurfaces, mpsc::Receiver<Record>) {
     )
     .with_audit(emitter);
 
-    let surfaces = CustomSurfaces::new(Arc::new(state), crate::domain::access::TenantId::TEST);
+    let surfaces = CustomSurfaces::new(Arc::new(state));
     (surfaces, records)
 }
 
@@ -2964,7 +2989,12 @@ async fn a_put_is_audited_as_created_and_a_replacement_as_updated() {
 #[tokio::test]
 async fn a_role_update_is_audited_with_the_formula_it_leaves_the_role() {
     let (surfaces, mut records) = audited();
-    let Ok(role) = surfaces.view().scoring().create_role("Analyst").await else {
+    let Ok(role) = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .create_role("Analyst")
+        .await
+    else {
         panic!("a role is created");
     };
 
@@ -2995,7 +3025,12 @@ async fn a_role_update_is_audited_with_the_formula_it_leaves_the_role() {
 #[tokio::test]
 async fn a_saved_main_role_rule_is_audited_with_the_rule() {
     let (surfaces, mut records) = audited();
-    let Ok(role) = surfaces.view().scoring().create_role("Analyst").await else {
+    let Ok(role) = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .create_role("Analyst")
+        .await
+    else {
         panic!("a role is created");
     };
 
@@ -3094,7 +3129,12 @@ mod person_role_rows {
     }
 
     async fn role(surfaces: &CustomSurfaces, name: &str) -> uuid::Uuid {
-        let Ok(created) = surfaces.view().scoring().create_role(name).await else {
+        let Ok(created) = surfaces
+            .view(TenantId::TEST)
+            .scoring()
+            .create_role(name)
+            .await
+        else {
             panic!("a role is created");
         };
         created.id
@@ -3125,7 +3165,7 @@ mod person_role_rows {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
         let reviewer = role(&surfaces, "Reviewer").await;
-        let view = surfaces.view();
+        let view = surfaces.view(TenantId::TEST);
         let scoring = view.scoring();
         let _ = scoring
             .set_main(PERSON, Some(analyst), day(2026, 3, 2))
@@ -3218,7 +3258,12 @@ mod person_role_rows {
             }
         }
 
-        let rows = surfaces.view().scoring().assignments().await.ok();
+        let rows = surfaces
+            .view(TenantId::TEST)
+            .scoring()
+            .assignments()
+            .await
+            .ok();
         assert_eq!(rows, Some(Vec::new()));
     }
 
@@ -3240,7 +3285,7 @@ mod person_role_rows {
                 .await,
         );
 
-        let Ok(rows) = surfaces.view().scoring().assignments().await else {
+        let Ok(rows) = surfaces.view(TenantId::TEST).scoring().assignments().await else {
             panic!("assignments read");
         };
         let stored: Vec<&str> = rows.iter().map(|row| row.person_id.as_str()).collect();
@@ -3268,7 +3313,7 @@ mod person_role_rows {
     async fn clearing_sends_the_person_back_to_the_rule_on_the_next_resolution() {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
-        let view = surfaces.view();
+        let view = surfaces.view(TenantId::TEST);
         let scoring = view.scoring();
         let Ok(mut rule) = scoring.rule().await else {
             panic!("the rule reads");
@@ -3327,7 +3372,7 @@ mod person_role_rows {
     async fn clearing_a_main_role_the_rule_gave_changes_nothing_and_says_so() {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
-        let view = surfaces.view();
+        let view = surfaces.view(TenantId::TEST);
         let scoring = view.scoring();
         let Ok(mut rule) = scoring.rule().await else {
             panic!("the rule reads");
@@ -3451,10 +3496,7 @@ mod person_role_rows {
 #[test]
 fn a_client_learns_that_dataset_records_arrive_over_http_not_mcp() {
     const RAW_DATA_ROUTE: &str = "POST /api/v3/v1/raw-data";
-    let info = rmcp::ServerHandler::get_info(&surfaces());
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_dataset) = tools.iter().find(|tool| tool.name == "put_dataset") else {
         panic!("put_dataset is a tool");

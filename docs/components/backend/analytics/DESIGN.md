@@ -409,7 +409,7 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 | `GET` | `/v1/usage/summary`, `/people`, `/pages`, `/actions` | Usage read model | admin |
 | `POST`, `GET` | `/v1/feedback` | Send feedback; list it | send authenticated; list admin |
 
-The SQL explorer listens separately: an MCP tool authenticated by an OAuth access token with the `mcp:query` scope, and an HTTP query endpoint authenticated by a static bearer token.
+The SQL explorer listens separately, on the MCP port. One MCP server there serves the tool `query_sql` at `/mcp` and the tools of the insight-v3-core gear at `/mcp/v3`. A token reaches a path only when its audience names that path, and it lists and calls only the tools its scopes allow: `query_sql` needs `mcp:query`, and the v3 tools need `mcp:author`. The server mounts a path only when a tool set serves it. The same port serves an HTTP query endpoint authenticated by a static bearer token.
 
 **Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for AI routes while the feature is off; 415 for a body that is not JSON; 429 when export, drilldown or explanation capacity is exhausted; 500 when identity cannot answer an authorization question.
 

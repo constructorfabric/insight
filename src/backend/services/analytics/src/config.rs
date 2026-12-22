@@ -23,6 +23,7 @@ pub enum VisibilityPolicy {
 #[serde(default)]
 pub struct McpConfig {
     pub enabled: bool,
+    pub query_sql_enabled: bool,
     pub bind_addr: String,
     pub public_url: String,
     pub jwks_url: String,
@@ -42,6 +43,7 @@ impl Default for McpConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            query_sql_enabled: true,
             bind_addr: "0.0.0.0:8086".to_owned(),
             public_url: String::new(),
             jwks_url: String::new(),

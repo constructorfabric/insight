@@ -78,8 +78,9 @@ gateway:
       auth: bearer
       timeoutMs: 40000
       mcpOnly: true
+      querySqlOnly: true
     - prefix: /mcp/v3
-      upstream: 'http://{{ .Release.Name }}-analytics:8087'
+      upstream: 'http://{{ .Release.Name }}-analytics:8086'
       auth: bearer
       mcpScope: "mcp:author"
       timeoutMs: 40000

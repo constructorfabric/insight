@@ -108,13 +108,12 @@ dependencies = [
  "insight-http-retry-after",
  "insight-identity",
  "insight-log-context",
+ "insight-mcp",
  "insight-migration",
  "insight-openapi",
  "insight-print-config",
  "insight-v3-core",
- "jsonwebtoken",
  "opentelemetry 0.32.0",
- "p256",
  "reqwest 0.12.28",
  "rmcp",
  "rust_xlsxwriter",
@@ -3940,6 +3939,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "insight-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "cf-gears-toolkit-security",
+ "futures",
+ "insight-http-client",
+ "jsonwebtoken",
+ "p256",
+ "reqwest 0.12.28",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "insight-migration"
 version = "0.1.0"
 dependencies = [
@@ -3996,8 +4019,8 @@ dependencies = [
  "insight-http-retry-after",
  "insight-identity",
  "insight-log-context",
+ "insight-mcp",
  "insight-openapi",
- "jsonwebtoken",
  "p256",
  "redis",
  "regex",

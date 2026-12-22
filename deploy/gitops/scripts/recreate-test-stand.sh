@@ -101,7 +101,7 @@ if [ "$V3_ENABLED" = "true" ]; then
     require_key "$v3_service_key" "$(yq -r '.analytics.v3.serviceKey.key // "key.pem"' "$VALUES")"
   fi
 fi
-if [ "$(yq -r '.global.mcp.enabled // false' "$VALUES")" = "true" ] || [ "$(yq -r '.global.sqlApi.enabled // false' "$VALUES")" = "true" ]; then
+if { [ "$(yq -r '.global.mcp.enabled // false' "$VALUES")" = "true" ] && [ "$(yq -r '.global.mcp.querySql != false' "$VALUES")" = "true" ]; } || [ "$(yq -r '.global.sqlApi.enabled // false' "$VALUES")" = "true" ]; then
   require_key "$(yq -r '.analytics.mcp.credentialsSecret // "insight-mcp-creds"' "$VALUES")" \
     "$(yq -r '.analytics.mcp.clickhousePasswordKey // "clickhouse-password"' "$VALUES")"
 fi

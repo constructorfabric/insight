@@ -16,7 +16,7 @@ const AUDIT_SERVICE: &str = "analytics";
 #[toolkit::gear(
     name = "analytics",
     capabilities = [rest],
-    deps = [authn_resolver]
+    deps = [authn_resolver, insight_v3_core]
 )]
 pub struct AnalyticsApiGear {
     state: OnceLock<Arc<api::AppState>>,
@@ -115,6 +115,7 @@ impl Gear for AnalyticsApiGear {
             &mcp,
             &sql_api,
             ctx.client_hub().get::<dyn AuthNResolverClient>()?,
+            ctx.client_hub().try_get::<dyn insight_mcp::ToolSet>(),
             &mcp_clickhouse_url,
             &mcp_clickhouse_database,
             ctx.cancellation_token().child_token(),

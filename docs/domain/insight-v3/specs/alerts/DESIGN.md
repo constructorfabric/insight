@@ -338,7 +338,7 @@ The rule form's destination picker lists shared destinations and the caller's ow
 | [Metric runs](../../../../../src/backend/services/insight-v3-core/src/domain/metric_run.rs) | The stored-metric run over a window request | The same execution an on-demand run has |
 | [Metric query](../../../../../src/backend/services/insight-v3-core/src/domain/query/metric_query.rs) | Compiler and runner | Existing fetch timeout and result bound |
 | [API authorization](../../../../../src/backend/services/insight-v3-core/src/api/mod.rs) | Administrator identity check | REST authority |
-| [MCP authorization](../../../../../src/backend/services/insight-v3-core/src/mcp/auth.rs) | Validated token, administrator role and the person its subject names | MCP authority; the owner of a personal destination written over MCP |
+| [MCP authorization](../../../../../src/backend/libs/insight-mcp/src/verifier.rs) | Validated token, administrator role and the person its subject names | MCP authority; the owner of a personal destination written over MCP |
 | [Definition storage](../../../../../src/backend/services/insight-v3-core/src/store/definitions/sql/001_definitions.sql) | Stored metric body by name | A rule names a metric that exists; a check runs the metric as stored at check time |
 
 A metric edit takes effect at the next check without resetting the rule; only a rule edit resets what its checks found. Definitions carry no revision, and versioning them is a feature of its own.

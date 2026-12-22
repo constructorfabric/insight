@@ -84,8 +84,8 @@ not refuse the last two: check them yourself before each deploy.
 | Value | Chart refuses | Why |
 |---|---|---|
 | `global.sqlApi.enabled: false` | Yes | The SQL explorer and the SQL API run raw SQL with no tenant filter. One tenant can read the rows of all tenants (#4378). |
-| `global.mcp.enabled: false` | Yes | The MCP tools run raw SQL with no tenant filter (#4378). This value also starts the MCP server of insight-v3-core. |
-| `global.insightV3Core.deploy: false` | Yes | The MCP server of insight-v3-core runs for the install tenant only (#4593). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
+| `global.mcp.enabled: false` | Yes | The MCP tool `query_sql` runs raw SQL with no tenant filter (#4590). The other MCP tools are the v3 tools, and the next row keeps them off. The chart refuses an MCP server with no tool set (#4593). |
+| `global.insightV3Core.deploy: false` | Yes | The people queries of insight-v3-core can map a person of one tenant to a person of another tenant (#4485). |
 | `authenticator.overrideEnabled: false` | No | View-as (`/auth/login?__override=`) is for dev and demo stands only. |
 | `authenticator.tokenLoginEnabled: false` | No | Token sign-in is for stand smoke tests only. |
 
@@ -428,6 +428,11 @@ ClickHouse and MariaDB tables hold the rows of all tenants.
 
 ## Upgrade notes
 
+- **One MCP server (#4593).** One MCP server in analytics serves `query_sql`
+  at `/mcp` and the v3 tools at `/mcp/v3`. The chart refuses
+  `global.mcp.enabled` when the server has no tool set: turn on
+  `global.mcp.querySql` or `global.insightV3Core.deploy`. In an install with
+  more than one tenant, both are refused, so keep `global.mcp.enabled: false`.
 - **Features that read every tenant (#4589).** After this upgrade, the render
   of an install with more than one tenant fails when `global.sqlApi.enabled`,
   `global.mcp.enabled` or `global.insightV3Core.deploy` is on. Turn these

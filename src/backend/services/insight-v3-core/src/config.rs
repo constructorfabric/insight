@@ -16,36 +16,11 @@ const DEFAULT_DATASET_PREVIEW_ROWS: u64 = 200;
 const MAX_DATASET_PREVIEW_ROWS: u64 = 500;
 const MAX_DATASET_LEASE_SECS: i64 = 3600;
 const DEFAULT_CHAT_MODEL: &str = "claude-sonnet-5";
-const DEFAULT_MCP_BIND_ADDR: &str = "0.0.0.0:8087";
 const DEFAULT_DELIVERY_ATTEMPTS: u32 = 5;
 const DEFAULT_DELIVERY_BACKOFF_SECS: u64 = 30;
 const DEFAULT_DELIVERY_TIMEOUT_SECS: u64 = 10;
 const DEFAULT_DELIVERY_CONCURRENCY: usize = 4;
 const MAX_DESTINATION_NAME_CHARS: usize = 128;
-
-/// It binds a second port because the gears api-gateway authenticates the REST
-/// router against its own audience, which an MCP access token does not carry.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
-pub(crate) struct McpConfig {
-    pub(crate) enabled: bool,
-    pub(crate) bind_addr: String,
-    pub(crate) public_url: String,
-    pub(crate) jwks_url: String,
-    pub(crate) allow_insecure_private_network: bool,
-}
-
-impl Default for McpConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            bind_addr: DEFAULT_MCP_BIND_ADDR.to_owned(),
-            public_url: String::new(),
-            jwks_url: String::new(),
-            allow_insecure_private_network: false,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "provider", rename_all = "lowercase")]
@@ -323,7 +298,6 @@ pub(crate) struct GearConfig {
     pub(crate) service_token_endpoint: String,
     pub(crate) service_private_key_path: String,
     pub(crate) tenant_id: String,
-    pub(crate) mcp: McpConfig,
     pub(crate) alerts: AlertsConfig,
     pub(crate) scoring_nightly: ScoringNightlyConfig,
     pub(crate) audit: insight_audit::AuditConfig,
@@ -357,7 +331,6 @@ impl Default for GearConfig {
             service_token_endpoint: String::new(),
             service_private_key_path: String::new(),
             tenant_id: String::new(),
-            mcp: McpConfig::default(),
             alerts: AlertsConfig::default(),
             scoring_nightly: ScoringNightlyConfig::default(),
             audit: insight_audit::AuditConfig::default(),
@@ -418,8 +391,6 @@ pub(crate) struct ValidatedConfig {
     service_name: String,
     service_token_endpoint: String,
     service_private_key_path: String,
-    install_tenant: Option<crate::domain::access::TenantId>,
-    mcp: McpConfig,
     alerts: AlertsConfig,
     scoring_nightly: ScoringNightlyConfig,
     audit: insight_audit::AuditConfig,
@@ -431,10 +402,6 @@ pub(crate) struct ValidatedConfig {
 impl ValidatedConfig {
     pub(crate) fn scoring_tenants(&self) -> &[crate::domain::access::TenantId] {
         &self.scoring_tenants
-    }
-
-    pub(crate) fn install_tenant(&self) -> Option<crate::domain::access::TenantId> {
-        self.install_tenant
     }
 
     pub(crate) fn route_prefix(&self) -> &str {
@@ -464,10 +431,6 @@ impl ValidatedConfig {
 
     pub(crate) fn database_url(&self) -> &SecretString {
         &self.database_url
-    }
-
-    pub(crate) fn mcp(&self) -> &McpConfig {
-        &self.mcp
     }
 
     pub(crate) fn alerts(&self) -> &AlertsConfig {
@@ -619,12 +582,8 @@ impl GearConfig {
             self.clickhouse_query_password,
             ConfigError::MissingQueryCredentials,
         )?;
-        validate_mcp(&self.mcp)?;
-        let install_tenant = parse_install_tenant(&self.tenant_id)?;
+        parse_install_tenant(&self.tenant_id)?;
         validate_service_credential(&self.service_token_endpoint, &self.service_private_key_path)?;
-        if install_tenant.is_none() && self.mcp.enabled {
-            return Err(ConfigError::NoTenantForWork);
-        }
         let alerts = validate_alerts(self.alerts)?;
         let scoring_nightly = validate_scoring_nightly(self.scoring_nightly, &alerts)?;
         let scoring_tenants = parse_scoring_tenants(&scoring_nightly.tenants)?;
@@ -657,8 +616,6 @@ impl GearConfig {
             service_name: self.service_name,
             service_token_endpoint: self.service_token_endpoint,
             service_private_key_path: self.service_private_key_path,
-            install_tenant: install_tenant.and_then(crate::domain::access::TenantId::new),
-            mcp: self.mcp,
             alerts,
             scoring_nightly,
             audit: self.audit,
@@ -744,19 +701,6 @@ fn validate_service_credential(endpoint: &str, key_path: &str) -> Result<(), Con
     if endpoint.is_empty() != key_path.is_empty() {
         return Err(ConfigError::IncompleteServiceCredential);
     }
-    Ok(())
-}
-
-fn validate_mcp(mcp: &McpConfig) -> Result<(), ConfigError> {
-    if !mcp.enabled {
-        return Ok(());
-    }
-
-    require_non_empty("mcp.public_url", &mcp.public_url)?;
-    mcp.bind_addr
-        .parse::<std::net::SocketAddr>()
-        .map_err(|_| ConfigError::McpBindAddr)?;
-
     Ok(())
 }
 
@@ -937,10 +881,6 @@ pub(crate) enum ConfigError {
     #[error("gears.insight-v3-core.config.tenant_id must be empty or a UUID that is not nil")]
     InstallTenant,
     #[error(
-        "gears.insight-v3-core.config.tenant_id is required when MCP is on. MCP works in the install tenant"
-    )]
-    NoTenantForWork,
-    #[error(
         "gears.insight-v3-core.config.scoring_nightly.tenants is required when the nightly scoring job is on. List every tenant of the install, comma-separated"
     )]
     NoScoringTenants,
@@ -948,8 +888,6 @@ pub(crate) enum ConfigError {
         "gears.insight-v3-core.config.scoring_nightly.tenants must be UUIDs that are not nil, comma-separated"
     )]
     ScoringTenant,
-    #[error("gears.insight-v3-core.config.mcp.bind_addr is not a socket address")]
-    McpBindAddr,
     #[error("gears.insight-v3-core.config.dataset_preview_rows must be 1 to {0}")]
     PreviewRows(u64),
     #[error("gears.insight-v3-core.config.dataset_lease_secs must be 1 to {0}")]

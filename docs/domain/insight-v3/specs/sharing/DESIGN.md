@@ -387,7 +387,7 @@ The picker searches `GET /v1/persons?q=` and offers every person it returns exce
 |------------|----------------|---------|
 | [API authorization](../../../../../src/backend/services/insight-v3-core/src/api/mod.rs) | `caller`, resolving any signed-in person and their role; `require_admin` over it | Who every operation acts as, and what they may reach |
 | [Metric runs](../../../../../src/backend/services/insight-v3-core/src/api/metric_run.rs) | The stored-metric run and drilldown | What a dashboard-scoped widget run executes |
-| [MCP authorization](../../../../../src/backend/services/insight-v3-core/src/mcp/auth.rs) | The token's subject | Who MCP acts as |
+| [MCP authorization](../../../../../src/backend/libs/insight-mcp/src/verifier.rs) | The token's subject | Who MCP acts as |
 | [Identity client](../../../../../src/backend/services/insight-v3-core/src/store/identity.rs) | `/v1/me`, administrator assignments | Caller, grant targets, orphaned dashboards and folders |
 | [Chat storage](../../../../../src/backend/services/insight-v3-core/src/api/chat.rs) | `store_proposed` | Gains the caller and the access rule |
 | [In-use refusal](../../../../../src/backend/services/insight-v3-core/src/domain/surfaces.rs) | `CustomError::InUse` | Holder names filtered to visible ones |

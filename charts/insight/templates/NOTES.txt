@@ -28,7 +28,7 @@ Application services (always-on):
 {{- if (((.Values.global).insightV3Core).deploy) }}
   ✓ v3 Core            http://{{ include "insight.analytics.host" . }}:8081/v3  (in analytics)
 {{- if ((.Values.global).mcp).enabled }}
-  ✓ v3 Core MCP        http://{{ include "insight.analytics.host" . }}:8087
+  ✓ v3 Core MCP        http://{{ include "insight.analytics.host" . }}:8086/mcp/v3  (the analytics MCP server)
 {{- end }}
 {{- else }}
   · v3 Core            not deployed (raw-data ingestion; enable via global.insightV3Core.deploy=true)

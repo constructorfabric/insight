@@ -646,13 +646,15 @@ Other notable (non-placeholder) settings in this file:
 
 ### Where insight-v3-core runs
 
-`global.insightV3Core.deploy: true` turns insight-v3-core on. It runs as a second gear in the analytics pod, with its settings under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8087.
+`global.insightV3Core.deploy: true` turns insight-v3-core on. It runs as a second gear in the analytics pod, with its settings under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8086.
 
 The ClickHouse users, the MariaDB database and the `insight-v3-core-config` Secret are the same as for the standalone service of earlier releases. The gear uses the gateway settings of analytics.
 
+In the analytics pod, one MCP server on port 8086 serves `/mcp` and `/mcp/v3`. A token sees only the tools its scopes allow: `query_sql` needs `mcp:query`, and the v3 tools need `mcp:author` and the admin role. The v3 tools are on when both `global.insightV3Core.deploy` and `global.mcp.enabled` are on. `global.mcp.querySql: false` turns off `query_sql` only. The server mounts a path only when a tool set serves it, and the chart refuses `global.mcp.enabled` with no tool set.
+
 The standalone pod `<release>-v3-core` is removed. The chart refuses the top-level `insightV3Core` block and `global.insightV3Core.inAnalytics: false`. To move an install that still runs the standalone pod:
 
-1. On a release that has `global.insightV3Core.inAnalytics`, copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey`, `mcp.allowInsecurePrivateNetwork` and `alerts`.
+1. On a release that has `global.insightV3Core.inAnalytics`, copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey` and `alerts`. The gear uses `global.mcp.allowInsecurePrivateNetwork`.
 2. Set `global.insightV3Core.inAnalytics: true`. Make sure that analytics serves `/api/v3`. To roll back, set it to `false`.
 3. In the change that upgrades to this release, move `databaseName` and `clickhouseReaderUsername` from `insightV3Core` to `analytics.v3`, then delete the `insightV3Core` block.
 4. This release accepts `inAnalytics: true` and ignores it. Delete the key after the upgrade.

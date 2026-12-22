@@ -65,7 +65,7 @@ trap cleanup EXIT
 
 say "initialize names this server"
 init="$(rpc '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"mcp-e2e","version":"0.0.0"}}}')"
-grep -q 'insight-custom-surfaces' <<<"${init}" || fail "unexpected initialize: ${init}"
+grep -q '"insight-mcp"' <<<"${init}" || fail "unexpected initialize: ${init}"
 
 say "every tool is advertised"
 tools="$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"

@@ -23,7 +23,6 @@ fn valid_config() -> GearConfig {
         clickhouse_query_password: Some(SecretString::from("reader-secret")),
         clickhouse_query: insight_clickhouse::QueryBounds::default(),
         anthropic_token: SecretString::from("test-anthropic-token"),
-        mcp: McpConfig::default(),
         chat_model: "claude-sonnet-5".to_owned(),
         database_url: SecretString::from(
             "mysql://insight:secret@mariadb.example.test:3306/insight_v3",
@@ -608,86 +607,6 @@ fn the_configured_query_bounds_reach_every_clickhouse_client() -> Result<(), ser
     }
     Ok(())
 }
-fn mcp_on() -> McpConfig {
-    mcp(true, "0.0.0.0:8087", "https://insight.example.test")
-}
-
-fn mcp(enabled: bool, bind_addr: &str, public_url: &str) -> McpConfig {
-    McpConfig {
-        enabled,
-        bind_addr: bind_addr.to_owned(),
-        public_url: public_url.to_owned(),
-        jwks_url: String::new(),
-        allow_insecure_private_network: false,
-    }
-}
-
-#[test]
-fn the_mcp_server_is_off_and_bound_to_the_documented_port_by_default() {
-    let config = McpConfig::default();
-
-    assert!(!config.enabled);
-    assert_eq!(config.bind_addr, "0.0.0.0:8087");
-    assert!(config.public_url.is_empty());
-}
-
-#[test]
-fn a_disabled_mcp_server_needs_no_public_url() {
-    assert!(validate_mcp(&McpConfig::default()).is_ok());
-}
-
-#[test]
-fn an_enabled_mcp_server_without_a_public_url_is_refused() {
-    let Err(error) = validate_mcp(&mcp(true, "0.0.0.0:8087", "")) else {
-        panic!("a server with no origin has no issuer to verify a token against");
-    };
-
-    assert!(
-        matches!(error, ConfigError::Empty("mcp.public_url")),
-        "{error:?}"
-    );
-}
-
-#[test]
-fn an_enabled_mcp_server_with_an_unparseable_bind_address_is_refused() {
-    let Err(error) = validate_mcp(&mcp(
-        true,
-        "not-an-address",
-        "https://insight.example.invalid",
-    )) else {
-        panic!("an address that is not a socket address cannot be bound");
-    };
-
-    assert!(matches!(error, ConfigError::McpBindAddr), "{error:?}");
-}
-
-#[test]
-fn an_enabled_mcp_server_is_accepted_with_an_origin_and_an_address() {
-    assert!(
-        validate_mcp(&mcp(
-            true,
-            "0.0.0.0:8087",
-            "https://insight.example.invalid"
-        ))
-        .is_ok()
-    );
-}
-
-#[test]
-fn a_config_whose_mcp_section_is_invalid_is_refused_as_a_whole() {
-    let mut raw = valid_config();
-    raw.mcp = mcp(true, "0.0.0.0:8087", "");
-
-    let Err(error) = raw.validate() else {
-        panic!("an enabled server with no origin makes the whole config invalid");
-    };
-
-    assert!(
-        matches!(error, ConfigError::Empty("mcp.public_url")),
-        "{error:?}"
-    );
-}
-
 #[test]
 fn a_telegram_chat_id_is_read_whether_the_environment_gave_digits_or_text() {
     let cases = [
@@ -967,15 +886,11 @@ fn the_install_tenant_is_kept_without_a_service_credential() {
 }
 
 #[test]
-fn mcp_without_the_install_tenant_is_refused_and_alerts_need_none() {
-    let mut mcp = valid_config();
-    mcp.tenant_id = String::new();
-    mcp.mcp = mcp_on();
+fn alerts_need_no_install_tenant() {
     let mut alerts = valid_config();
     alerts.tenant_id = String::new();
     alerts.alerts = alerts_on();
 
-    assert!(matches!(mcp.validate(), Err(ConfigError::NoTenantForWork)));
     assert!(
         alerts.validate().is_ok(),
         "alerts run as each rule's tenant"
