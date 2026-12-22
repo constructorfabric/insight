@@ -79,16 +79,13 @@ describe("connector instance mocks", () => {
     });
   });
 
-  it("serve the fields of the real catalog for every mocked connector", async () => {
+  it("serve the real catalog, without the test connector that the service hides by default", async () => {
     const catalog = await getConnectorCatalog();
 
-    for (const entry of catalog) {
-      const real = realCatalog.connectors.find((r) => r.name === entry.name);
-      expect(real, entry.name).toBeDefined();
-      expect(
-        entry.fields.map((f) => [f.key, f.type, f.secret, f.required])
-      ).toEqual(real?.fields.map((f) => [f.key, f.type, f.secret, f.required]));
-    }
+    expect(realCatalog.connectors.map(({ name }) => name)).toContain("mock");
+    expect(catalog).toEqual(
+      realCatalog.connectors.filter(({ name }) => name !== "mock")
+    );
   });
 
   it("seed a working, an operator-paused and a read-only operator connector", async () => {
@@ -270,7 +267,7 @@ describe("connector instance mocks", () => {
 
     const changed = await patchConnectorInstance(created, {
       fields: {
-        jira_email: "ops@example.com",
+        jira_start_date: "2026-01-01",
         jira_story_points_field_id: null,
       },
     });
@@ -280,7 +277,8 @@ describe("connector instance mocks", () => {
     expect(changed.secret_fields.jira_api_token).toEqual({ set: true });
     expect(changed.fields).toEqual({
       jira_instance_url: "https://tracker.example.com",
-      jira_email: "ops@example.com",
+      jira_email: "admin@example.com",
+      jira_start_date: "2026-01-01",
     });
   });
 

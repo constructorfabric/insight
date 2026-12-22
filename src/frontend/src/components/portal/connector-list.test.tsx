@@ -1052,6 +1052,107 @@ describe("adding and changing a connector", () => {
     );
   });
 
+  async function openPicker(user: UserEvent) {
+    await user.click(
+      await screen.findByRole("button", { name: "Add connector" })
+    );
+    const picker = await screen.findByRole("dialog", { name: "Add connector" });
+    const search = within(picker).getByRole("searchbox", {
+      name: "Search connectors",
+    });
+    const groups = () =>
+      within(picker)
+        .queryAllByRole("list")
+        .map((group) => [
+          document.getElementById(group.getAttribute("aria-labelledby")!)!
+            .textContent,
+          within(group)
+            .getAllByRole("button")
+            .map((item) => item.textContent),
+        ]);
+    return { picker, search, groups };
+  }
+
+  it.each([
+    [
+      "title, in any case and with spaces around it",
+      " JIRA ",
+      [["Task tracking", ["Jira"]]],
+    ],
+    ["neither title nor group, and then says so", "tube", []],
+    [
+      "group name, with every connector of the group",
+      "people dir",
+      [
+        [
+          "People directory",
+          ["Active Directory", "BambooHR", "Microsoft Entra ID"],
+        ],
+      ],
+    ],
+    [
+      "title in more than one group",
+      "team",
+      [["AI tools", ["ChatGPT Team", "Claude Team", "Claude Team Invoices"]]],
+    ],
+  ])("finds a connector by %s", async (_rule, query, expected) => {
+    const user = userEvent.setup();
+    renderPage();
+    const { picker, search, groups } = await openPicker(user);
+    await waitFor(() => expect(search).toHaveFocus());
+
+    await user.keyboard(query);
+
+    expect(groups()).toEqual(expected);
+    expect(within(picker).queryByText("No connectors match.") !== null).toBe(
+      expected.length === 0
+    );
+  });
+
+  it("opens the form of a match with Tab and Enter from the search box", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const { search } = await openPicker(user);
+    await waitFor(() => expect(search).toHaveFocus());
+
+    await user.keyboard("jira{Tab}{Enter}");
+
+    expect(
+      await screen.findByRole("dialog", { name: "Add Jira" })
+    ).toBeInTheDocument();
+  });
+
+  it("puts what only an operator can add after the rest of its group, says it once, and keeps it in reach of the keyboard", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const { picker, search, groups } = await openPicker(user);
+    await user.type(search, "git");
+
+    expect(groups()).toEqual([
+      [
+        "Git",
+        [
+          "Bitbucket Cloud",
+          "GitHub",
+          "GitHub DirectoryAsk your operator to add it",
+          "GitLabAsk your operator to add it",
+        ],
+      ],
+    ]);
+
+    await user.clear(search);
+    await user.type(search, "gitlab{Tab}");
+    const gitlab = within(picker).getByRole("button", { name: /GitLab/ });
+    expect(gitlab).toHaveFocus();
+    expect(gitlab).toHaveAttribute("aria-disabled", "true");
+    expect(gitlab).toHaveAccessibleName(/Ask your operator to add it/);
+
+    await user.keyboard("{Enter}");
+    await user.click(gitlab);
+    expect(picker).toBeVisible();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
   it("keeps optional fields in a closed Advanced section that opens for an error", async () => {
     const user = userEvent.setup();
     renderPage();

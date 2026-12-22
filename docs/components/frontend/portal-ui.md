@@ -157,7 +157,7 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
 - Items shown only to people who may use them.
 - Connectors: per connector: state, last sync, records reported, recent syncs. Never read ≠ read with nothing recorded.
 - Connections (on the Connectors page): administrators add, change and remove the connectors of their tenant.
-  - Add connector opens the catalog, grouped by area. A connector that the portal cannot draw shows "Ask your operator".
+  - Add connector opens the catalog, grouped by area. A search box filters the list by connector title and group name. A connector that the portal cannot draw shows "Ask your operator".
   - The form shows the catalog fields in their order. A secret field is a password input. On edit, a set secret shows "Set", with Replace and Clear.
   - Save closes the form. A notice says "Saved. Not confirmed yet. The connection check runs now."
   - States, with the same labels everywhere: Checking (pending), Working (configured), Failing with its reason. While a row shows Checking, the list reads the states again by itself.

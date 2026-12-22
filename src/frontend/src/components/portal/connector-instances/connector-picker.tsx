@@ -8,20 +8,21 @@ import {
   ListChecks,
   MessagesSquare,
   Plug,
+  Search,
   Sparkles,
   TestTube,
   Users,
   type LucideIcon,
 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  Badge,
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Input,
   Item,
-  ItemActions,
   ItemContent,
   ItemDescription,
   ItemGroup,
@@ -44,10 +45,23 @@ const AREA_ICON: Record<string, LucideIcon> = {
   wiki: BookOpen,
 };
 
-function byArea(catalog: readonly CatalogEntry[]): [string, CatalogEntry[]][] {
+function matchesByArea(
+  catalog: readonly CatalogEntry[],
+  query: string,
+  areaName: (area: string) => string
+): [string, CatalogEntry[]][] {
+  const wanted = query.trim().toLowerCase();
+  const matches = catalog.filter((entry) =>
+    [entry.title, areaName(entry.area)].some((text) =>
+      text.toLowerCase().includes(wanted)
+    )
+  );
+
   const areas = new Map<string, CatalogEntry[]>();
-  for (const entry of catalog.toSorted((a, b) =>
-    a.title.localeCompare(b.title)
+  for (const entry of matches.toSorted(
+    (a, b) =>
+      Number(b.ui_supported) - Number(a.ui_supported) ||
+      a.title.localeCompare(b.title)
   ))
     areas.set(entry.area, [...(areas.get(entry.area) ?? []), entry]);
   return [...areas].sort(([a], [b]) => a.localeCompare(b));
@@ -61,6 +75,10 @@ export function ConnectorPicker({
   onPick: (entry: CatalogEntry) => void;
 }) {
   const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const areaName = (area: string) =>
+    t(`connectors.manage.areas.${area}`, { defaultValue: area });
+  const groups = matchesByArea(catalog, query, areaName);
 
   return (
     <>
@@ -70,14 +88,30 @@ export function ConnectorPicker({
           {t("connectors.manage.pick_description")}
         </DialogDescription>
       </DialogHeader>
-      <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
-        {byArea(catalog).map(([area, entries]) => {
+      <div>
+        <Input
+          type="search"
+          autoFocus
+          icon={<Search />}
+          placeholder={t("connectors.manage.search")}
+          aria-label={t("connectors.manage.search")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <div className="flex h-[60vh] flex-col gap-3 overflow-y-auto">
+        {groups.length === 0 && (
+          <p role="status" className="px-1 text-sm text-muted-foreground">
+            {t("connectors.manage.no_matches")}
+          </p>
+        )}
+        {groups.map(([area, entries]) => {
           const Icon = AREA_ICON[area] ?? Plug;
           const heading = `connector-area-${area}`;
           return (
             <section key={area} className="flex flex-col gap-2">
               <p id={heading} className="px-1 text-xs text-muted-foreground">
-                {t(`connectors.manage.areas.${area}`, { defaultValue: area })}
+                {areaName(area)}
               </p>
               <ItemGroup aria-labelledby={heading} className="gap-2">
                 {entries.map((entry) => (
@@ -88,11 +122,13 @@ export function ConnectorPicker({
                     render={
                       <button
                         type="button"
-                        disabled={!entry.ui_supported}
-                        onClick={() => onPick(entry)}
+                        aria-disabled={!entry.ui_supported || undefined}
+                        onClick={
+                          entry.ui_supported ? () => onPick(entry) : undefined
+                        }
                       />
                     }
-                    className="text-left enabled:cursor-pointer disabled:opacity-70"
+                    className="cursor-pointer text-left aria-disabled:cursor-default"
                   >
                     <ItemMedia variant="icon">
                       <Icon />
@@ -105,13 +141,6 @@ export function ConnectorPicker({
                         </ItemDescription>
                       )}
                     </ItemContent>
-                    {!entry.ui_supported && (
-                      <ItemActions>
-                        <Badge variant="secondary">
-                          {t("connectors.manage.operator_only")}
-                        </Badge>
-                      </ItemActions>
-                    )}
                   </Item>
                 ))}
               </ItemGroup>

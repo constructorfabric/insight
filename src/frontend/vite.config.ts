@@ -4,7 +4,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { execSync } from "child_process";
 import path from "path";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, searchForWorkspaceRoot } from "vite";
 
 import { backendProxy } from "./vite.backend-proxy";
 import { frontxWidgets } from "./vite.frontx-widgets";
@@ -38,6 +38,17 @@ export default defineConfig(({ mode }) => {
       backendProxy(env),
       frontxWidgets(),
     ],
+    server: {
+      fs: {
+        allow: [
+          searchForWorkspaceRoot(__dirname),
+          path.resolve(
+            __dirname,
+            "../backend/services/connectors/connector-catalog.json"
+          ),
+        ],
+      },
+    },
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),
