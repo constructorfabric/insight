@@ -400,18 +400,24 @@ it.each(
 );
 
 it.each(["save", "reset"])(
-  "says that a refused %s changed nothing, without the service detail, and reloads what runs",
+  "says that a refused %s changed nothing, and reloads what runs",
   async (operation) => {
-    const reason =
+    const [status, reason] =
       operation === "save"
-        ? "The schedule was not changed: synthetic cluster refusal"
-        : "The schedule was not changed: Reset requires the deployment schedule annotation";
+        ? [
+            503,
+            "The schedule did not change. Try again. If this repeats, ask your operator.",
+          ]
+        : [
+            409,
+            "The default schedule is not known yet. Try again after the next check.",
+          ];
     const running = read();
     running.schedule.status = "applied";
     running.schedule.live!.crons = ["0 6 * * *"];
     mocks.query.refetch.mockResolvedValue({ data: running });
     mocks.save.mockRejectedValue(
-      new ConnectorsApiError(503, { detail: reason })
+      new ConnectorsApiError(status, { detail: reason })
     );
     render(pane());
     await editCustom("0 7 * * *");

@@ -22,8 +22,7 @@ const INSTANCE_LIMIT = 20;
 const REFUSED_SECRET = "bad";
 const SYNC_FAILED = "The last sync failed. Sync now to try again.";
 const OVER_LIMIT_NAME = "over limit";
-const SEND_AGAIN =
-  "Enter this value again. A changed destination does not get a saved secret value.";
+const SEND_AGAIN = "The address or account changed. Enter this value again.";
 
 type Check =
   | { kind: "checking"; dueAt: number }
@@ -406,13 +405,13 @@ export function createConnectorInstanceMocks(
       key(String(params.connector), String(params.sourceId))
     );
     if (!stored)
-      return { refusal: problem(404, "No such connector instance.") };
+      return { refusal: problem(404, "The connector was not found.") };
     if (stored.instance.read_only)
       return {
         refusal: conflict(
           409,
           "READ_ONLY",
-          "An operator manages this connector instance. Only an operator can change or delete it."
+          "Your operator manages this connector. Only your operator can change or remove it."
         ),
       };
     const match = request.headers.get("If-Match");
@@ -467,7 +466,7 @@ export function createConnectorInstanceMocks(
         return conflict(
           409,
           "SOURCE_ID_IN_USE",
-          "Another connector instance of this tenant uses this source id."
+          "Another connector already uses this ID. Enter a different name."
         );
       if (
         store.size >= INSTANCE_LIMIT ||
@@ -476,7 +475,7 @@ export function createConnectorInstanceMocks(
         return conflict(
           409,
           "INSTANCE_LIMIT",
-          "The tenant has the largest number of connector instances it can have."
+          "You cannot add more connectors. Remove one first."
         );
       const { plain, secrets } = split(entry, body.fields);
       const at = new Date().toISOString();

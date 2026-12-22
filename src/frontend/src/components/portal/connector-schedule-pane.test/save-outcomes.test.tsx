@@ -17,7 +17,8 @@ it("does not announce Applied when a pending revision rolls back", () => {
 });
 
 it("does not announce Applied after a refused save reloads the same revision", async () => {
-  const reason = "The schedule was not changed: synthetic refusal";
+  const reason =
+    "The schedule did not change. Try again. If this repeats, ask your operator.";
   const restored = read();
   restored.schedule.status = "applied";
   mocks.query.refetch.mockImplementation(async () => {
@@ -40,7 +41,8 @@ it("announces a newer revision becoming Applied after a failed save", async () =
   mocks.query.refetch.mockResolvedValue({ data: read() });
   mocks.save.mockRejectedValue(
     new ConnectorsApiError(503, {
-      detail: "The schedule was not changed: synthetic refusal",
+      detail:
+        "The schedule did not change. Try again. If this repeats, ask your operator.",
     })
   );
   const { rerender } = render(pane());
@@ -82,16 +84,11 @@ it("shows a neutral loading state until the schedule arrives", () => {
 });
 
 it.each([
-  "the instance is busy; try again",
-  "the cluster refused the change: synthetic private server detail",
-  "the cluster did not answer in time: synthetic timeout detail",
-])("states a refused save without the service detail: %s", async (reason) => {
+  "The schedule did not change because another change is running. Try again.",
+  "The schedule did not change. Try again. If this repeats, ask your operator.",
+])("states a refused save and what to do next: %s", async (detail) => {
   mocks.query.refetch.mockResolvedValue({ data: read() });
-  mocks.save.mockRejectedValue(
-    new ConnectorsApiError(503, {
-      detail: `The schedule was not changed: ${reason}`,
-    })
-  );
+  mocks.save.mockRejectedValue(new ConnectorsApiError(503, { detail }));
   render(pane());
   await editCustom();
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -102,7 +99,7 @@ it.each([
 
 it("says that a saved schedule is not in use when the service could not restore the previous one", async () => {
   const detail =
-    "The request is saved but not applied: the cluster refused the change: synthetic server detail; restoring the previous schedule failed";
+    "The schedule is saved but not in use yet. If this lasts, ask your operator.";
   mocks.query.refetch.mockResolvedValue({ data: read() });
   mocks.save.mockRejectedValue(new ConnectorsApiError(503, { detail }));
   render(pane());
@@ -113,25 +110,17 @@ it("says that a saved schedule is not in use when the service could not restore 
   );
 });
 
-it.each([409, 503])(
-  "says when to try again when Reset loses its fallback: %s",
-  async (status) => {
-    const reason =
-      "Reset requires the deployment schedule annotation; run reconcile before resetting";
-    const detail =
-      status === 503 ? `The schedule was not changed: ${reason}` : reason;
-    mocks.query.refetch.mockResolvedValue({ data: read() });
-    mocks.save.mockRejectedValue(new ConnectorsApiError(status, { detail }));
-    render(pane());
-    await editCustom();
-    await userEvent.click(screen.getByRole("button", { name: /Reset to/ }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "Can't reset yet. Try after the next check."
-    );
-    expect(alert).not.toHaveTextContent(/Try again|annotation|reconcile/);
-  }
-);
+it("says when to try again when Reset loses its fallback", async () => {
+  const detail =
+    "The default schedule is not known yet. Try again after the next check.";
+  mocks.query.refetch.mockResolvedValue({ data: read() });
+  mocks.save.mockRejectedValue(new ConnectorsApiError(409, { detail }));
+  render(pane());
+  await editCustom();
+  await userEvent.click(screen.getByRole("button", { name: /Reset to/ }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Can't reset yet. Try after the next check.");
+});
 
 it.each([true, false])(
   "shows Paused without next runs with a saved override: %s",

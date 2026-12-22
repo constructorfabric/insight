@@ -8,15 +8,15 @@ export function saveError(error: unknown, nextCheck?: string | null): string {
       ? (error.body as { detail?: unknown } | null)
       : null;
   const detail = typeof body?.detail === "string" ? body.detail : "";
-  if (detail.startsWith("The request is saved but not applied:"))
+  if (detail.startsWith("The schedule is saved but not in use yet"))
     return i18n.t("connectors.save_error.request_not_applied");
-  if (detail.includes("Reset requires the deployment schedule annotation"))
+  if (detail.startsWith("The default schedule is not known yet"))
     return nextCheck
       ? i18n.t("connectors.save_error.reset_error_at", {
           time: scheduleTime(nextCheck),
         })
       : i18n.t("connectors.save_error.reset_error");
-  if (detail.startsWith("The schedule was not changed:"))
+  if (detail.startsWith("The schedule did not change"))
     return i18n.t("connectors.save_error.not_changed");
   return i18n.t("connectors.save_error.save_error");
 }

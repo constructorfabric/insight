@@ -242,9 +242,7 @@ it.each(["PUT", "DELETE"])(
         : {}),
     });
     expect(response.status).toBe(503);
-    expect((await response.json()).detail).toContain(
-      "schedule was not changed"
-    );
+    expect((await response.json()).detail).toContain("schedule did not change");
     expect(mocks.read("example-tracker", "main")).toEqual(before);
   }
 );
@@ -259,7 +257,7 @@ it("a Reset without the deployment annotation preserves the request", async () =
   });
   expect(response.status).toBe(409);
   expect((await response.json()).detail).toContain(
-    "Reset requires the deployment schedule annotation"
+    "default schedule is not known yet"
   );
   expect(state).toEqual(before);
 });
