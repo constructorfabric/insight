@@ -6,7 +6,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Activity, Ban, Check, Circle, Clock3, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Badge,
@@ -47,14 +46,11 @@ import {
 } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useHeightTransition } from "@/hooks/use-height-transition";
-import {
-  historySegmentStyle,
-  TONE_BADGE,
-  TONE_STYLE,
-} from "./connector-health-tone";
+import { historySegmentStyle, TONE_BADGE } from "./connector-health-tone";
 import { ConnectorRunBands } from "./connector-run-bands";
 import {
   ConnectorRunState,
+  RunMark,
   RunningSyncIndicator,
   RunTooltip,
 } from "./connector-run-state";
@@ -87,18 +83,6 @@ function StepEvent({
       ? "connectors.runs.step_complete"
       : `connectors.runs.${kind}`
   );
-  const Icon =
-    status === "succeeded"
-      ? Check
-      : status === "cancelled"
-        ? Ban
-        : tone === "failing"
-          ? X
-          : status === "queued"
-            ? Clock3
-            : tone === "active"
-              ? Activity
-              : Circle;
   const stamp = at == null ? undefined : new Date(at).toISOString();
   return (
     <li
@@ -110,26 +94,14 @@ function StepEvent({
         className="col-span-3 row-start-2 text-xs text-muted-foreground tabular-nums"
       />
       <span className="col-start-1 row-start-1 flex justify-center">
-        <span
-          role="img"
-          aria-label={pending ? undefined : stateLabel}
-          aria-hidden={pending || undefined}
-          title={pending ? undefined : stateLabel}
-          className={cn(
-            "grid size-4 place-items-center rounded-full",
-            pending
-              ? "border border-dashed border-muted-foreground/50 bg-card"
-              : TONE_STYLE[tone],
-            current && "inset-ring-1 inset-ring-current/45"
-          )}
-        >
-          {!pending &&
-            (kind === "running" && current ? (
-              <RunningSyncIndicator />
-            ) : (
-              <Icon className="size-3" aria-hidden="true" strokeWidth={2.5} />
-            ))}
-        </span>
+        <RunMark
+          status={status}
+          tone={tone}
+          label={stateLabel}
+          title={stateLabel}
+          current={current}
+          pending={pending}
+        />
       </span>
       <div className="col-start-2 row-start-1 whitespace-nowrap">
         {children}

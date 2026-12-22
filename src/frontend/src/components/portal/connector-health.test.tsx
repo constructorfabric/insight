@@ -2310,11 +2310,20 @@ describe("connector workflow runs", () => {
   ])(
     "marks a last run that is %j after its time, and names the outcome first",
     async (state, outcome, tone) => {
-      await openRun({ ...run(1), ...state, stages: [] });
+      await openRun({
+        ...run(1),
+        ...state,
+        stages: [{ ...step("bronze", -60, 0), ...state }],
+      });
       const icon = within(lastSync()).getByRole("img", { name: outcome });
 
       expect(lastSync().textContent).toBe("1 min ago");
       expect(icon).toHaveClass(tone);
+      expect(icon.outerHTML).toBe(
+        runSteps()
+          .getByRole("img", { name: outcome })
+          .outerHTML.replace(` title="${outcome}"`, "")
+      );
       expect(icon.previousElementSibling).toHaveTextContent("1 min ago");
       expect(selectedRun().getByText(outcome)).toBeVisible();
 

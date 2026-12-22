@@ -1,5 +1,13 @@
 import { useId, type ReactNode } from "react";
-import { Ban, LoaderCircle, X } from "lucide-react";
+import {
+  Activity,
+  Ban,
+  Check,
+  Circle,
+  Clock3,
+  LoaderCircle,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Badge,
@@ -21,11 +29,13 @@ import {
   elapsedMs,
   formatStarted,
   holderStartTime,
+  type ConnectorTone,
 } from "@/lib/portal/connector-health";
 import type { RunTiming } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   describeQueued,
+  describeRun,
   hasActiveSync,
   projectRun,
   queueDetails,
@@ -35,7 +45,7 @@ import {
   stageFailureReason,
 } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
-import { TONE_BADGE } from "./connector-health-tone";
+import { TONE_BADGE, TONE_STYLE } from "./connector-health-tone";
 
 export function RunTooltip({
   children,
@@ -162,6 +172,57 @@ export function ConnectorRunState({
   );
 }
 
+export function RunMark({
+  status,
+  tone,
+  label,
+  title,
+  current = false,
+  pending = false,
+}: {
+  status: string;
+  tone: ConnectorTone;
+  label: string;
+  title?: string;
+  current?: boolean;
+  pending?: boolean;
+}) {
+  const Icon =
+    status === "succeeded"
+      ? Check
+      : status === "cancelled"
+        ? Ban
+        : tone === "failing"
+          ? X
+          : status === "queued"
+            ? Clock3
+            : tone === "active"
+              ? Activity
+              : Circle;
+  return (
+    <span
+      role="img"
+      aria-label={pending ? undefined : label}
+      aria-hidden={pending || undefined}
+      title={pending ? undefined : title}
+      className={cn(
+        "grid size-4 place-items-center rounded-full",
+        pending
+          ? "border border-dashed border-muted-foreground/50 bg-card"
+          : TONE_STYLE[tone],
+        current && "inset-ring-1 inset-ring-current/45"
+      )}
+    >
+      {!pending &&
+        (describeRun(status).kind === "running" && current ? (
+          <RunningSyncIndicator />
+        ) : (
+          <Icon className="size-3" aria-hidden="true" strokeWidth={2.5} />
+        ))}
+    </span>
+  );
+}
+
 export function ConnectorLastSync({
   row,
   asOf,
@@ -179,10 +240,11 @@ export function ConnectorLastSync({
   const run =
     row.latest_run && describeRunState(projectRun(row.latest_run), asOf);
   const outcome = run ?? (row.last_sync && describeSync(row.last_sync));
-  const cancelled = (row.latest_run ?? row.last_sync)?.status === "cancelled";
+  const status = (row.latest_run ?? row.last_sync)?.status ?? "unknown";
   const problem =
-    !active && (cancelled || outcome?.tone === "failing") ? outcome : null;
-  const ProblemIcon = cancelled ? Ban : X;
+    !active && (status === "cancelled" || outcome?.tone === "failing")
+      ? outcome
+      : null;
 
   return (
     <RunTooltip
@@ -206,13 +268,10 @@ export function ConnectorLastSync({
             {describeAge(elapsedMs(asOf, startedAt) ?? 0)}
           </time>
           {problem && (
-            <ProblemIcon
-              role="img"
-              aria-label={problem.label}
-              className={cn(
-                "size-3.5 shrink-0",
-                cancelled ? "text-muted-foreground" : "text-destructive"
-              )}
+            <RunMark
+              status={status}
+              tone={problem.tone}
+              label={problem.label}
             />
           )}
         </span>
