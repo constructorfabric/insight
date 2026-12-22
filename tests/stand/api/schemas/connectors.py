@@ -41,7 +41,6 @@ class CreateRequest(BaseModel):
     connector: str
     display_name: str
     fields: dict[str, Any] | None = None
-    source_id: str | None = Field(None, description='Omit it to get `<connector>-<slug of display_name>`.', max_length=63, pattern='^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
 
 
 class FieldType(StrEnum):

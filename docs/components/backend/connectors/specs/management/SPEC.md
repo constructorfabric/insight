@@ -25,7 +25,7 @@ There is no credstore in version 1. Connector settings and credentials stay in K
 | Connector | A data source type that Insight ships, for example `jira`. Defined by `descriptor.yaml` and its config spec |
 | Catalog | The list of all connectors with their fields, built from the descriptors and specs |
 | Instance | One configured source of one connector in one tenant, for example `jira / jira-main`. Key: (tenant, connector, `source_id`) |
-| `source_id` | The instance name inside the tenant. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
+| `source_id` | The id of the instance inside the tenant. The API generates it on create. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
 | Field | One config value of an instance. A **secret field** has `airbyte_secret: true` in the spec; all others are **plain fields** |
 | Connector Secret | The Kubernetes Secret that holds all fields of one instance |
 | Bundled connector | A connector with no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
@@ -217,7 +217,7 @@ All routes are under `/api/connectors/v1`. Admin only. The tenant always comes f
 | `GET /connector-catalog` | The catalog |
 | `GET /connectors` | Instances of the caller's tenant, with their status (section 7.4) |
 | `GET /connectors/{connector}/{source_id}` | One instance |
-| `POST /connectors` | Create: `{connector, source_id?, display_name, fields}` |
+| `POST /connectors` | Create: `{connector, display_name, fields}` |
 | `PATCH /connectors/{connector}/{source_id}` | Change fields. Needs `If-Match` |
 | `DELETE /connectors/{connector}/{source_id}` | Delete. Needs `If-Match` |
 
@@ -228,8 +228,9 @@ Rules:
 - `PATCH` is a merge patch. For a secret field: absent means keep, a string means replace, `null` means clear (optional fields only).
 - When a `PATCH` changes the value of a `network` field or a `credential_route` field, it must also send each secret field of the connector. Otherwise it answers 400, with one violation for each secret field that it did not send. So an admin cannot send a secret value that another person saved to an address that the admin chooses. A `PATCH` that sends such a field with its stored value needs no secret field.
 - `PATCH` starts from all the data of the stored Secret. It keeps each key that the patch does not name, also a key that is not a catalog field, for example a setting that an operator added. It keeps the stored bytes of such a key, also when they are not UTF-8 text. A secret field that the patch does not name counts as present when its stored value is not empty, also when the value is not UTF-8 text. A patch cannot set or clear a key that is not a catalog field.
-- `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the connector Secrets of all connectors, also the Secrets of an operator (else 409). The API reads each connector Secret in the `connector-secrets` namespace whose tenant label is the tenant in its lowercase hyphenated form. The API does not see a Secret with another spelling of the label, so this check does not include it. For a Secret with the name that the API gives, the `source_id` check is atomic. For a Secret with another name, the API lists the Secrets and then creates the new one. The check also includes each row of the instance list, so an operator instance that only the ledger shows also blocks its `source_id`. The list does not show an instance that the API deleted while Argo shows that the API made it (connectors DESIGN, section 3.11). So its `source_id` is free again before its reconcile run removes it from the ledger. A bundled instance uses the `source_id` of its main instance (section 4).
-- The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
+- The API generates the `source_id` on create: `<connector>-<12 random hex characters>`, for example `github-3f9a1c07be52`. A body with a `source_id` answers 400. The id is a valid label value of at most 39 characters, because a connector name has at most 26 (section 5.5). A bundled instance uses the `source_id` of its main instance (section 4). An operator Secret keeps the `source_id` of its annotation.
+- A new instance never gets the `source_id` of another instance, of an operator instance or of a deleted instance. The caller cannot choose the id, and 48 random bits do not repeat in practice. So the API does not compare the new id with the ledger or with the other Secrets. Kubernetes still refuses a second Secret with the same name in one atomic create, and the API then answers 409 (section 5.2).
+- The API does not detect a repeated `POST`. Each accepted `POST` makes a new instance, also when the display name and the fields are the same.
 - A tenant has at most 20 instances in version 1. The limit counts only the connector Secrets of the tenant, not the rows of the ledger. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile converts the stored text to the type of the connector spec.
 - An optional field can be absent. In a `PATCH`, `null` removes an optional field and is a violation for a required field.
@@ -244,7 +245,7 @@ Rules:
 - An instance that an operator manages, or whose connector has `ui_supported: false` or no catalog entry, is read-only. A `PATCH` or `DELETE` of it answers 409, and its row has no revision.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 - A `PATCH` that changes no stored value and not the display name writes nothing. It answers 200 with the current revision, starts no run and records no audit event. A stale `If-Match` still answers 412.
-- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
+- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again, and that makes a second instance.
 
 ## 7. Flows
 

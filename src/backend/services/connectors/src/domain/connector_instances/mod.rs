@@ -23,7 +23,7 @@ use crate::domain::connector_status::Decision;
 use crate::infra::cluster::{self, Cluster};
 use dto::{ConnectorInstance, CreateRequest, PatchRequest};
 pub(crate) use fields::{Fields, SecretData, StoredData};
-use model::SourceId;
+use model::generate_source_id;
 pub(crate) use model::{DisplayName, ManagedBy, Revision};
 use reconcile_run::{CONNECTOR_LABEL, TENANT_LABEL};
 pub(crate) use rows::InstanceStatus;
@@ -31,7 +31,6 @@ use store::{ConnectorStore, StoreError, Stored, Write};
 
 const INSTANCE_LIMIT: usize = 20;
 const DISPLAY_NAME: &str = "Enter a name of 1 to 100 characters.";
-const SOURCE_ID: &str = "Enter lowercase letters, digits and hyphens, 63 characters or fewer, that start and end with a letter or a digit.";
 const UNKNOWN_CONNECTOR: &str = "Choose a connector from the catalog.";
 const OPERATOR_ONLY: &str = "Only an operator can add this connector.";
 
@@ -114,15 +113,8 @@ impl From<StoreError> for Error {
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    with_health(caller, store.list(caller.tenant).map_err(Error::from)).await
-}
-
-async fn with_health(
-    caller: &Caller<'_>,
-    stored: impl Future<Output = Result<Vec<Stored>, Error>>,
-) -> Result<Vec<ConnectorInstance>, Error> {
     let (signals, health) = tokio::try_join!(
-        tenant_signals(caller, stored),
+        tenant_signals(caller, store.list(caller.tenant).map_err(Error::from)),
         read_health(caller.ledger).map_err(Error::from),
     )?;
     rows_of(caller, signals, &health.summaries, rows::rows).await
@@ -328,18 +320,7 @@ pub(crate) async fn create(
     let form = NewInstance::parse(caller.catalog, &request).map_err(Error::Invalid)?;
     let store = caller.store.ok_or(Error::Unavailable)?;
 
-    let existing = store.list(caller.tenant).await?;
-    let at_limit = existing.len() >= INSTANCE_LIMIT;
-    let listed = with_health(caller, async { Ok(existing) }).await?;
-    // INVARIANT: not atomic for a Secret of another name shape until every Secret has the API name shape.
-    // SAFETY: reconcile prefers this Secret to an operator Secret of the app namespace, which only the ledger shows.
-    if listed
-        .iter()
-        .any(|row| row.source_id == form.instance.source_id())
-    {
-        return Err(Conflict::SourceIdInUse.into());
-    }
-    if at_limit {
+    if store.list(caller.tenant).await?.len() >= INSTANCE_LIMIT {
         return Err(Conflict::Limit.into());
     }
 
@@ -485,15 +466,6 @@ impl NewInstance {
         if display_name.is_none() {
             violations.push(Violation::new("display_name", DISPLAY_NAME));
         }
-        let source_id = match request.source_id.as_deref() {
-            Some(raw) => SourceId::parse(raw),
-            None => display_name
-                .as_ref()
-                .and_then(|name| SourceId::derive(&request.connector, name)),
-        };
-        if source_id.is_none() && (request.source_id.is_some() || display_name.is_some()) {
-            violations.push(Violation::new("source_id", SOURCE_ID));
-        }
         let fields = match entry.map(|entry| Fields::validate(entry, &request.fields)) {
             Some(Ok(fields)) => Some(fields),
             Some(Err(problems)) => {
@@ -503,12 +475,12 @@ impl NewInstance {
             None => None,
         };
 
-        let (Some(display_name), Some(source_id), Some(fields)) = (display_name, source_id, fields)
-        else {
+        let (Some(display_name), Some(fields)) = (display_name, fields) else {
             return Err(violations);
         };
-        let instance = Instance::parse(&request.connector, source_id.as_str())
-            .map_err(|_| vec![Violation::new("source_id", SOURCE_ID)])?;
+        let source_id = generate_source_id(&request.connector);
+        let instance =
+            Instance::parse(&request.connector, &source_id).map_err(|violation| vec![violation])?;
         Ok(Self {
             instance,
             display_name,

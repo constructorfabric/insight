@@ -1,37 +1,13 @@
 use serde::Serialize;
-
-use crate::domain::connector_schedules::{SLUG_MAX_CHARS, is_slug};
+use uuid::Uuid;
 
 const DISPLAY_NAME_MAX_CHARS: usize = 100;
+const SOURCE_ID_RANDOM_HEX_CHARS: usize = 12;
 
-#[derive(Debug)]
-pub(crate) struct SourceId(String);
-
-impl SourceId {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        is_slug(raw).then(|| Self(raw.to_owned()))
-    }
-
-    pub(crate) fn derive(connector: &str, display_name: &DisplayName) -> Option<Self> {
-        let slug = display_name
-            .as_str()
-            .to_ascii_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-            .join("-");
-        let joined = if slug.is_empty() {
-            connector.to_owned()
-        } else {
-            format!("{connector}-{slug}")
-        };
-        let cut: String = joined.chars().take(SLUG_MAX_CHARS).collect();
-        Self::parse(cut.trim_end_matches('-'))
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
+// INVARIANT: the id of a deleted instance is never given again, because its stored rows stay hidden.
+pub(crate) fn generate_source_id(connector: &str) -> String {
+    let random = Uuid::new_v4().simple().to_string();
+    format!("{connector}-{}", &random[..SOURCE_ID_RANDOM_HEX_CHARS])
 }
 
 #[derive(Debug)]

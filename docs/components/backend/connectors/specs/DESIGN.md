@@ -600,9 +600,12 @@ comes from the session. An instance of another tenant answers 404. The full cont
   is, a number or a boolean as its text, and a list as JSON. Reconcile converts the stored text to
   the type of the connector spec. The vectors in
   `src/ingestion/reconcile-connectors/testdata/connector-secrets.json` prove the round trip.
-- **Validation.** Before a write, the service checks the fields against the catalog and the source id
-  against the tenant. A field problem answers 400 and names the catalog key. A source id in use, a
-  21st instance and a change to an operator instance answer 409.
+- **Validation.** Before a write, the service checks the fields against the catalog. A field problem
+  answers 400 and names the catalog key. A 21st instance and a change to an operator instance
+  answer 409.
+- **Source id.** The service generates the source id of a new instance:
+  `<connector>-<12 random hex characters>`. A caller cannot choose it, so a create cannot take over
+  another instance, an operator instance or the data of a deleted instance.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
   more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that

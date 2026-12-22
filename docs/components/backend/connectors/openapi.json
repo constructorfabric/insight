@@ -535,15 +535,6 @@
               "type": "string"
             },
             "type": "object"
-          },
-          "source_id": {
-            "description": "Omit it to get `<connector>-<slug of display_name>`.",
-            "maxLength": 63,
-            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
