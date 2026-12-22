@@ -256,11 +256,11 @@ impl MigrationTrait for Migration {
     }
 }
 
-const NO_INSTALL_TENANT: &str = "the definitions migration needs the install tenant: set gears.insight-v3-core.config.tenant_id. Every existing row and every row a store writes takes it";
+const NO_INSTALL_TENANT: &str = "the definitions migration needs the install tenant: set gears.insight-v3-core.config.tenant_id. Every existing row takes it";
 
-/// SAFETY: the stores do not write the tenant yet, and the previous build may
-/// still serve while this runs, so the column takes the install tenant as its
-/// default. The same default fills every row that is already there.
+/// SAFETY: replicas of the previous release still serve while this runs, and
+/// they write rows without the tenant. The column takes the install tenant
+/// as its default, which also fills every row that is already there.
 fn steps(tenant: Uuid) -> Vec<String> {
     let default = format!("X'{}'", tenant.simple());
     let mut steps = Vec::new();
