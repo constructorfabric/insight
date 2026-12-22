@@ -39,6 +39,15 @@ const DELETE_ONE: &str = "DELETE FROM {table} WHERE insight_tenant_id = {tenant}
 const OWN: &str =
     "UPDATE dashboards SET owner_person_id = ? WHERE insight_tenant_id = {tenant} AND id = ?";
 
+/// INVARIANT: [`CARRY_ENTRIES`] runs after this lock. At READ COMMITTED its
+/// read takes no lock, and a folder grant change holds the folder row.
+const LOCK_KEPT_FOLDERS: &str = "SELECT kept_folder.id FROM folder_entries kept
+JOIN folders kept_folder ON kept_folder.insight_tenant_id = {tenant}
+AND kept_folder.id = kept.folder_id
+WHERE kept.insight_tenant_id = {tenant} AND kept.dashboard = ?
+ORDER BY kept_folder.id
+FOR UPDATE";
+
 const CARRY_ENTRIES: &str = "INSERT INTO folder_entries
 (insight_tenant_id, folder_id, dashboard, placed_by, carries, created_at)
 SELECT {tenant}, kept.folder_id, ?, ?, TRUE, UTC_TIMESTAMP(6) FROM folder_entries kept
@@ -274,7 +283,16 @@ impl MariaDefinitions {
                 OWN,
                 [owner.to_string().into(), dashboard.as_str().into()],
             ),
-            Change::CarryEntries { from, to, placer } => carry_entries(from, to, *placer),
+            Change::CarryEntries { from, to, placer } => {
+                transaction
+                    .query_all_raw(self.bound(Statement::from_sql_and_values(
+                        DbBackend::MySql,
+                        LOCK_KEPT_FOLDERS,
+                        [from.as_str().into()],
+                    )))
+                    .await?;
+                carry_entries(from, to, *placer)
+            }
             Change::CarryTags { from, to, scope } => {
                 return tags::carry_tags(transaction, self.tenant, from, to, *scope).await;
             }

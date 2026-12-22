@@ -65,6 +65,11 @@ pub(super) const COUNT_DASHBOARD: &str =
 
 /// INVARIANT: the driver reports found rows, so adding an entry already
 /// there still counts one and only an unseen dashboard counts none.
+/// INVARIANT: [`ADD_ENTRY`] runs after this lock. At READ COMMITTED its
+/// read takes no lock, and a grant change holds this row while it runs.
+const LOCK_DASHBOARD: &str =
+    "SELECT id FROM dashboards WHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE";
+
 const ADD_ENTRY: &str = "INSERT INTO folder_entries
 (insight_tenant_id, folder_id, dashboard, placed_by, carries, created_at)
 SELECT {tenant}, ?, dashboards.id, ?, ? AND (dashboards.owner_person_id IS NULL
@@ -387,6 +392,9 @@ impl Folders for MariaDefinitions {
         entry: Entry,
     ) -> Result<Entry, FolderError> {
         let transaction = crate::store::begin_read_committed(&self.db).await?;
+        transaction
+            .query_one_raw(self.bound(statement(LOCK_DASHBOARD, vec![dashboard.as_str().into()])))
+            .await?;
         let added = transaction
             .execute_raw(self.bound(add_entry_statement(folder, dashboard, caller, entry)))
             .await
