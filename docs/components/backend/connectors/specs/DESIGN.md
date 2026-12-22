@@ -575,6 +575,7 @@ Each active group shows the oldest sync first.
 The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
 The timeline starts at the workflow start time and includes the initial wait.
 The run duration starts at the earliest stage start time and excludes post-sync checks.
+If all stage start times are absent, the service uses elapsed workflow time and subtracts recorded waits on the first attempt.
 Until a stage starts, the page labels the elapsed time as a wait.
 
 ### 3.10 Starting and cancelling an instance sync

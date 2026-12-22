@@ -125,6 +125,30 @@ function firstStageStart(stages: ConnectorRunStage[]) {
   return first == null ? null : new Date(first).toISOString();
 }
 
+function measuredDuration(
+  run: ConnectorRun,
+  stages: ConnectorRunStage[],
+  end?: string | null
+) {
+  if (!end) return run.duration_ms;
+  const first = firstStageStart(stages);
+  if (first) return elapsedMs(end, first);
+
+  const start = parseStamp(run.started_at);
+  const stop = parseStamp(end);
+  if (start == null || stop == null || stop < start) return run.duration_ms;
+  let duration = stop - start;
+  let cursor = start;
+  for (const wait of stages[0]?.waits ?? []) {
+    const from = Math.max(cursor, parseStamp(wait.started_at) ?? stop);
+    const to = Math.min(stop, parseStamp(wait.ended_at) ?? stop);
+    if (to <= from) continue;
+    duration -= to - from;
+    cursor = to;
+  }
+  return duration;
+}
+
 export function projectRun(run: ConnectorRun): ConnectorRun {
   const stages = run.stages.filter(
     (stage) => stage.stage !== "connector-checks"
@@ -144,7 +168,7 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
 
   if (failure?.status === "not_started" || failure?.status === "wait_timeout") {
     const finished_at = failure.finished_at ?? run.finished_at;
-    const duration_ms = elapsedMs(finished_at ?? "", firstStageStart(stages));
+    const duration_ms = measuredDuration(run, stages, finished_at);
     return { ...run, stages, status: failure.status, finished_at, duration_ms };
   }
 
@@ -160,7 +184,7 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
   );
   if (Number.isFinite(ready)) {
     const finished_at = new Date(ready).toISOString();
-    const duration_ms = elapsedMs(finished_at, firstStageStart(stages));
+    const duration_ms = measuredDuration(run, stages, finished_at);
     return { ...run, stages, status: "succeeded", finished_at, duration_ms };
   }
 
@@ -290,8 +314,7 @@ export function runDuration(run: ConnectorRun, asOf: string): string {
     run.finished_at ?? (active && state.kind !== "unknown" ? asOf : null);
   let duration = run.duration_ms;
   if (run.stages.length > 0) {
-    if (!start) return UNMEASURED;
-    if (end) duration = elapsedMs(end, start);
+    duration = measuredDuration(run, run.stages, end);
   } else if (active && end && duration == null) {
     duration = elapsedMs(end, run.started_at);
   }

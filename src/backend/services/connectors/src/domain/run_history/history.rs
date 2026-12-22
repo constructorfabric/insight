@@ -173,10 +173,52 @@ fn waits(r: &Record) -> Vec<StageWait> {
         .unwrap_or_default()
 }
 
+fn run_duration(
+    stages: &[RunStage],
+    status: &str,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    initial_waits: &mut [(DateTime<Utc>, DateTime<Utc>)],
+) -> Option<u64> {
+    let first = stages
+        .iter()
+        .filter(|stage| stage.stage != "connector-checks")
+        .filter_map(|stage| stage.started_at)
+        .min();
+    if let Some(first) = first {
+        return Some(ms(first, end));
+    }
+    if matches!(
+        status,
+        "queued" | "wait_warning" | "starting" | "checking_start"
+    ) {
+        return None;
+    }
+    Some(ms(start, end).saturating_sub(total(initial_waits)))
+}
+
+fn run_status(first: &Record, stages: &[RunStage]) -> String {
+    first.run_status.clone().unwrap_or_else(|| {
+        if stages
+            .iter()
+            .any(|s| s.status == "wait_timeout" && s.finished_at.is_none())
+        {
+            return "wait_timeout".to_owned();
+        }
+        stages
+            .iter()
+            .rev()
+            .find(|s| s.finished_at.is_none())
+            .map_or("starting", |s| s.status.as_str())
+            .to_owned()
+    })
+}
+
 fn build(records: &[Record], now: DateTime<Utc>) -> Run {
     let first = &records[0];
     let end = first.run_end.unwrap_or(now);
     let mut wait_intervals = Vec::new();
+    let mut initial_waits = 0;
     let mut loads = Vec::new();
     let mut transforms = Vec::new();
     let mut wait_known = true;
@@ -208,8 +250,12 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
         if r.stage != "connector-checks" {
             wait_intervals.extend(stage_waits.iter().filter_map(|wait| {
                 let stop = wait.ended_at.unwrap_or(until).min(end);
-                (wait.started_at < stop).then_some((wait.started_at, stop))
+                let start = wait.started_at.max(first.run_start);
+                (start < stop).then_some((start, stop))
             }));
+            if stages.is_empty() {
+                initial_waits = wait_intervals.len();
+            }
         }
         if let Some(start) = r.started_at {
             if r.stage == "bronze" {
@@ -242,32 +288,20 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
             peak_query_memory_bytes: r.peak_query_memory_bytes,
         });
     }
-    let status = first.run_status.clone().unwrap_or_else(|| {
-        if stages
-            .iter()
-            .any(|s| s.status == "wait_timeout" && s.finished_at.is_none())
-        {
-            return "wait_timeout".to_owned();
-        }
-        stages
-            .iter()
-            .rev()
-            .find(|s| s.finished_at.is_none())
-            .map_or("starting", |s| s.status.as_str())
-            .to_owned()
-    });
+    let status = run_status(first, &stages);
     Run {
         sync_id: first.sync_id.clone(),
         execution_started_at: first.execution_started_at,
+        duration_ms: run_duration(
+            &stages,
+            &status,
+            first.run_start,
+            end,
+            &mut wait_intervals[..initial_waits],
+        ),
         status,
         started_at: first.run_start,
         finished_at: first.run_end,
-        duration_ms: stages
-            .iter()
-            .filter(|stage| stage.stage != "connector-checks")
-            .filter_map(|stage| stage.started_at)
-            .min()
-            .map(|start| ms(start, end)),
         wait_ms: wait_known.then(|| total(&mut wait_intervals)),
         load_ms: load_known.then(|| total(&mut loads)),
         transform_ms: transform_known.then(|| total(&mut transforms)),
@@ -515,6 +549,28 @@ mod tests {
         };
         let runs = grouped(vec![other, waiting], at(4));
         assert!(name(&runs[&key][0]).is_null());
+    }
+
+    #[test]
+    fn unobserved_stage_starts_keep_elapsed_time_except_initial_waits() {
+        let at = |minute| DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute);
+        for (minutes, expected) in [(0, 3_600_000), (10, 3_000_000)] {
+            let record = Record {
+                status: "succeeded".into(),
+                run_status: Some("succeeded".into()),
+                run_end: Some(at(60)),
+                finished_at: Some(at(60)),
+                waits: Some(
+                    serde_json::json!([{
+                        "kind": "lock", "started_at": at(0), "ended_at": at(minutes)
+                    }])
+                    .to_string(),
+                ),
+                ..queued_record(at(0))
+            };
+            let run = build(&[record], at(90));
+            assert_eq!(run.duration_ms, Some(expected), "waited {minutes} minutes");
+        }
     }
 
     #[test]

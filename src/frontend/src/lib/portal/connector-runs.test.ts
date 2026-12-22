@@ -19,6 +19,47 @@ const now = "2026-11-20T01:03:00Z";
 
 describe("connector run state", () => {
   it.each([
+    [0, "3m 0s", 180_000],
+    [60_000, "2m 0s", 120_000],
+  ] as const)(
+    "keeps elapsed time without stage starts and excludes %i ms of initial wait",
+    (wait, text, duration) => {
+      const waits = wait
+        ? [
+            {
+              kind: "lock" as const,
+              started_at: run.started_at,
+              ended_at: new Date(
+                Date.parse(run.started_at) + wait
+              ).toISOString(),
+            },
+          ]
+        : [];
+      const finished = {
+        ...run,
+        status: "succeeded",
+        finished_at: now,
+        duration_ms: 180_000,
+        stages: [
+          {
+            stage: "transform-legacy",
+            attempt: 1,
+            status: "succeeded",
+            finished_at: now,
+            waits,
+          },
+        ],
+      };
+      expect(runDuration(finished, now)).toBe(text);
+      expect(projectRun(finished).duration_ms).toBe(duration);
+      expect(runDuration(projectRun(finished), now)).toBe(text);
+      expect(runDuration({ ...finished, finished_at: null }, now)).toBe(
+        "3m 0s"
+      );
+    }
+  );
+
+  it.each([
     ["airbyte_launch_rejected", "Airbyte refused the sync request"],
     ["airbyte_launch_unconfirmed", "Airbyte did not confirm the sync launch"],
     [
