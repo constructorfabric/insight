@@ -90,9 +90,11 @@ def test_in_pod_kubectl_calls_keep_the_in_cluster_endpoint() -> None:
     ("name", "source", "flag"),
     [
         ("timeout.sh", "kubectl get pods --request-timeout=30s", "--request-timeout"),
+        ("fractional.sh", "kubectl get pods --request-timeout=0.5s", "--request-timeout"),
         ("separate.sh", "kubectl get pods --request-timeout 5s", "--request-timeout"),
         ("user.sh", "kubectl --as=system:x get pods", "--as"),
         ("compression.sh", "kubectl get pods --disable-compression", "--disable-compression"),
+        ("explicit.sh", "kubectl get pods --disable-compression=true", "--disable-compression"),
         ("proxy.sh", "kubectl get pods --proxy-url=http://x", "--proxy-url"),
         ("wrapper.sh", "disc_get_secret x --request-timeout=5s", "--request-timeout"),
         ("argv.py", 'run(["kubectl", "get", "pods", "--request-timeout", "5s"])', "--request-timeout"),
