@@ -42,5 +42,12 @@ data:
         {{- with .apiTokens }}
         api_tokens: {{ . }}
         {{- end }}
+        {{- with .bodyLimits }}
+        body_limits:
+          {{- range . }}
+          - path: {{ .path | quote }}
+            max_bytes: {{ .maxBytes | int64 }}
+          {{- end }}
+        {{- end }}
       {{- end }}
       {{- end }}

@@ -464,3 +464,47 @@ fn reports_all_violations_at_once() {
     assert!(e.contains("must start with '/api/'"), "{e}");
     assert!(e.contains("invalid upstream"), "{e}");
 }
+
+#[test]
+fn a_body_limit_raises_the_cap_on_its_exact_path_only() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://analytics:8081\n    rewrite_prefix: /v3\n    api_tokens: true\n    body_limits:\n      - path: /v1/raw-data/batch\n        max_bytes: 8388608\n";
+    let conf = generate(routes, &Settings::default()).unwrap();
+
+    let exact = conf
+        .split("        location = /api/v3/v1/raw-data/batch {\n")
+        .nth(1)
+        .and_then(|rest| rest.split("        }\n").next())
+        .unwrap_or_else(|| panic!("an exact location for the batch path: {conf}"));
+    assert!(exact.contains("client_max_body_size 8388608;"), "{exact}");
+    assert!(exact.contains("session_or_api_token()"), "{exact}");
+    assert!(
+        exact.contains("rewrite ^/api/v3(/.*)?$ /v3$1 break;"),
+        "{exact}"
+    );
+    assert_eq!(
+        conf.matches("client_max_body_size").count(),
+        1,
+        "no other location raises the cap: {conf}"
+    );
+}
+
+#[test]
+fn a_body_limit_names_a_plain_path_and_a_bounded_size() {
+    let cases = [
+        ("v1/raw-data/batch", 8, "must start with /"),
+        ("/", 8, "must start with /"),
+        ("/v1/raw data", 8, "must start with /"),
+        ("/v1/(.*)", 8, "must start with /"),
+        ("/v1/raw-data/batch", 0, "max_bytes"),
+        ("/v1/raw-data/batch", 64 * 1024 * 1024 + 1, "max_bytes"),
+    ];
+    for (path, bytes, expected) in cases {
+        let routes = format!(
+            "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://core:8086\n    strip_prefix: true\n    body_limits:\n      - path: \"{path}\"\n        max_bytes: {bytes}\n"
+        );
+        let err = generate(&routes, &Settings::default())
+            .expect_err(&format!("should reject {path:?} with {bytes}"))
+            .to_string();
+        assert!(err.contains(expected), "{path:?} {bytes}: {err}");
+    }
+}

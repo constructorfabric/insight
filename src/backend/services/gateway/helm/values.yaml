@@ -64,6 +64,9 @@ gateway:
   # the platform prefix).
   # rewritePrefix replaces the route prefix instead: `/api/v3/v1/dashboards`
   # reaches analytics as `/v3/v1/dashboards`.
+  # bodyLimits raises the nginx body cap (1 MiB by default) on one exact path.
+  # The batch ingest caps its body at 8 MiB; the 1 MiB above that lets the
+  # service, not nginx, answer an oversized batch.
   routes:
     - prefix: /api/sql/query
       upstream: 'http://{{ .Release.Name }}-analytics:8086'
@@ -110,6 +113,9 @@ gateway:
       stripPrefix: true
       v3Only: true
       apiTokens: true
+      bodyLimits:
+        - path: /v1/raw-data/batch
+          maxBytes: 9437184
     - prefix: /api/v3
       upstream: 'http://{{ .Release.Name }}-analytics:8081'
       timeoutMs: 40000
@@ -117,6 +123,9 @@ gateway:
       v3Only: true
       v3InAnalytics: true
       apiTokens: true
+      bodyLimits:
+        - path: /v1/raw-data/batch
+          maxBytes: 9437184
     - prefix: /api/identity
       upstream: 'http://{{ .Release.Name }}-identity-resolution:8082'
       stripPrefix: true
