@@ -1219,7 +1219,9 @@ seed_identity_projection() {
   local env_file="$1"; shift
   local compose_cmd=("$@")
 
-  # The seed step just wrote the manifest: it names every tenant it seeded.
+  # The seed step just wrote the manifest: it names every tenant with activity.
+  # INVARIANT: the lead tenants (`tenants.leads`) get no run here. They hold no
+  # activity, and a data-path batch runs persons-seed for each lead tenant it uses.
   local manifest_in_container manifest
   manifest_in_container="$(env_file_value "$env_file" SEED_MANIFEST_PATH)"
   manifest="$ROOT_DIR/src/ingestion/${manifest_in_container#/ingestion/}"

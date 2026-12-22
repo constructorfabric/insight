@@ -58,7 +58,7 @@ def test_twins_cover_every_team_and_all_report_up_to_the_reader() -> None:
 def test_the_seed_writes_the_second_tenant_only_when_asked(
     cross_tenant: str, expected: tuple[str, ...]
 ) -> None:
-    assert profiles.seeded_tenants(_env(cross_tenant)) == expected
+    assert profiles.activity_tenants(_env(cross_tenant)) == expected
 
 
 def test_rows_of_the_second_tenant_are_not_foreign_to_a_re_seed() -> None:
@@ -77,7 +77,7 @@ def test_rows_of_the_second_tenant_are_not_foreign_to_a_re_seed() -> None:
             return SimpleNamespace(result_rows=[])
 
     client = _Client()
-    preflight._foreign_silver_rows(client, profiles.seeded_tenants(_env("1")))
+    preflight._foreign_silver_rows(client, profiles.activity_tenants(_env("1")))
 
     assert client.parameters == [{"tenants": [_TENANT, profiles.TENANT_OTHER]}]
 
@@ -158,7 +158,7 @@ def test_the_manifest_names_exactly_the_tenants_the_seed_writes() -> None:
     for flag in ("1", "0"):
         tenants = manifest.build_manifest(_env(flag))["tenants"]
         named = tuple(t for t in (tenants["default"], tenants["other"]) if t)
-        assert named == profiles.seeded_tenants(_env(flag)), flag
+        assert named == profiles.activity_tenants(_env(flag)), flag
 
 
 class _InsertCursor:

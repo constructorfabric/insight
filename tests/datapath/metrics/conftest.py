@@ -2,6 +2,10 @@
 
 A spec module may also name another spec in `NEIGHBOUR`, seeded and minted under a
 second tenant beside it, so the module's reads prove that tenant stays out of sight.
+
+A module marked `own_tenant` seeds and reads under a lead tenant of its own. Up to one
+module per lead tenant share one build, and each module's exact totals prove that no
+other module's rows reach it.
 """
 
 from __future__ import annotations
@@ -20,21 +24,34 @@ from insight_datapath.instance import InstanceConfig
 from insight_datapath.metric_definitions import collect
 from insight_datapath.metric_expect import Ledger
 from insight_datapath.shared_dataset import Scenario, combine, namespace
-from insight_datapath.spec_runner import NEIGHBOUR_TENANT, Neighbour, SpecRun, run_spec
+from insight_datapath.spec_runner import (
+    NEIGHBOUR_TENANT,
+    Neighbour,
+    OwnTenant,
+    SpecRun,
+    run_own_tenants,
+    run_spec,
+)
 from insight_datapath.subjects import Subjects
 from insight_stand.manifest import Manifest
-from insight_stand.personas import PersonaSession
-from insight_stand.stand import artifact_dir
+from insight_stand.personas import PersonaSession, open_session
+from insight_stand.stand import artifact_dir, resolve_endpoint
 
 METRICS_ROOT = Path(__file__).parent
 REPO_ROOT = METRICS_ROOT.parents[2]
 
 LEDGER = Ledger()
 BATCHES = pytest.StashKey[dict[Path, int]]()
+OWN_TENANT_MODULES = pytest.StashKey[list[Path]]()
 
 
 def batch_number(config: pytest.Config, module_path: Path) -> int:
     return config.stash[BATCHES].get(module_path.resolve(), 0)
+
+
+def own_tenant_batch(config: pytest.Config, module_path: Path, size: int) -> int:
+    """The batch of an own-tenant module: one module for each of the stand's `size` lead tenants."""
+    return config.stash[OWN_TENANT_MODULES].index(module_path.resolve()) // size
 
 
 @pytest.fixture(scope="session")
@@ -60,10 +77,19 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         ).resolve(): group + 1
         for path, group in plan_batches(tokens).items()
     }
+    own_tenant_modules = sorted(
+        {item.path.resolve() for item in items if item.get_closest_marker("own_tenant")}
+    )
+    config.stash[OWN_TENANT_MODULES] = own_tenant_modules
+    # A module that clears the warehouse between two members of a batch would
+    # erase the rows the later member reads, so the own-tenant modules run as one
+    # block, in the order their batches take them.
+    rank = {path: index for index, path in enumerate(own_tenant_modules)}
     items.sort(
         key=lambda item: (
             item.get_closest_marker("shared_dataset") is None,
             batch_number(config, item.path),
+            rank.get(item.path.resolve(), -1),
         )
     )
 
@@ -123,6 +149,65 @@ def shared_batch(
     return readers
 
 
+@pytest.fixture(scope="session")
+def own_tenant_readers() -> dict[int, dict[Path, SpecRun]]:
+    return {}
+
+
+@pytest.fixture(scope="module")
+def own_tenant_runs(
+    request: pytest.FixtureRequest,
+    own_tenant_readers: dict[int, dict[Path, SpecRun]],
+    ch_seeder: CHSeeder,
+    dbt_runner: DbtRunner,
+    subjects: Subjects,
+    stand_manifest: Manifest,
+) -> dict[Path, SpecRun]:
+    """Every module of this one's batch, each under a lead tenant of its own, built once."""
+    leads = sorted(stand_manifest.tenants.leads.items())
+    if not leads:
+        raise pytest.UsageError("own-tenant modules need a stand seeded with lead tenants")
+    group = own_tenant_batch(request.config, request.node.path, len(leads))
+    if group in own_tenant_readers:
+        return own_tenant_readers[group]
+    own_tenant_readers.clear()
+    paths: list[Path] = []
+    for item in request.session.items:
+        if not item.get_closest_marker("own_tenant"):
+            continue
+        if own_tenant_batch(request.config, item.path, len(leads)) != group:
+            continue
+        path = Path(item.module.__file__).parent / f"{item.module.SPEC}.test.yaml"
+        if path not in paths:
+            paths.append(path)
+    base_url = resolve_endpoint().base_url
+    members = []
+    for path, (fixture, tenant) in zip(paths, leads[: len(paths)], strict=True):
+        session = open_session(fixture, stand_manifest, base_url)
+        loaded = load(
+            path,
+            substitutions={
+                "tenant": tenant,
+                "supervisor_email": session.email,
+                "supervisor_name": session.person.display_name,
+            },
+        )
+        if loaded.skip:
+            continue
+        members.append(
+            OwnTenant(
+                spec=loaded,
+                subjects=subjects.for_tenant(tenant),
+                caller=StandCaller(session.client),
+                caller_email=session.email,
+            )
+        )
+    runs = run_own_tenants(members, ch_seeder=ch_seeder, dbt_runner=dbt_runner, ledger=LEDGER)
+    readers = {run.spec.path: run for run in runs}
+    own_tenant_readers[group] = readers
+    return readers
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _write_coverage_inputs(instance_cfg: InstanceConfig) -> Iterator[None]:
     """The coverage gate reads what this run asserted, and what it was owed, from here."""
@@ -158,6 +243,13 @@ def spec(
     if loaded.skip:
         pytest.skip(loaded.skip)
     neighbour = _neighbour(request, module_dir, substitutions, subjects)
+    if request.node.get_closest_marker("own_tenant"):
+        if neighbour is not None or request.node.get_closest_marker("shared_dataset"):
+            raise pytest.UsageError(
+                f"{request.module.__name__}: an own-tenant module neither shares a batch "
+                "nor seeds a NEIGHBOUR"
+            )
+        return request.getfixturevalue("own_tenant_runs")[loaded.path]
     if request.node.get_closest_marker("shared_dataset"):
         if neighbour is not None:
             raise pytest.UsageError(

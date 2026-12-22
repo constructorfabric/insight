@@ -121,6 +121,13 @@ metric-coverage gate still run. Use one pytest process per stand. Add the `share
 marker only to read-only person-metric scenarios; new fixture fields or configuration tables
 require an isolation review.
 
+A seed-and-read module marked `own_tenant` seeds and reads under a lead tenant of its own.
+The minimal stand seeds 16 lead tenants, each with one lead who signs in. Up to 16 marked
+modules share one bronze-to-gold preparation, and each module reads through its own lead.
+Each module asserts exact totals, so a row of another module in its tenant fails the module.
+Do not mark a module that carries bindings, a `NEIGHBOUR`, a full refresh, or dbt test
+assertions across tenants.
+
 **Bronze DDL cache.** The destination creates bronze from every connector's `discover`. This takes minutes and
 gives the same tables for the same tree. The first run dumps the DDL of every `bronze_*` database. Later runs
 replay that dump. The key is a hash of the inputs that shape bronze:
