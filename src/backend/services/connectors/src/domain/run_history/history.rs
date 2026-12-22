@@ -157,6 +157,16 @@ struct Record {
     peak_query_memory_bytes: Option<u64>,
 }
 
+impl Record {
+    fn unobserved_start(&self, waits: &[StageWait]) -> bool {
+        self.started_at.is_none()
+            && (matches!(
+                self.status.as_str(),
+                "succeeded" | "failed" | "loading" | "transforming"
+            ) || self.status == "cancelled" && waits.is_empty())
+    }
+}
+
 const RUN_COLUMNS: &str = "r.sync_id,r.workflow_name,r.insight_tenant_id,r.connector,r.source_id,IF(r.ready_at IS NOT NULL,'succeeded',r.status) AS run_status,r.started_at AS run_start,r.execution AS execution_started_at,COALESCE(r.ready_at,r.finished_at) AS run_end,r.finished_at AS workflow_end,CAST(s.waits AS CHAR) AS waits,s.airbyte_job_id,COALESCE(s.stage,'') AS stage,CAST(COALESCE(s.attempt,0) AS UNSIGNED) AS attempt,COALESCE(s.status,'') AS status,COALESCE(s.queued_at,r.started_at) AS queued_at,s.started_at,s.finished_at,s.reason,s.records_reported,CAST(s.resources AS CHAR) AS resources,s.peak_query_memory_bytes";
 fn ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
     u64::try_from((to - from).num_milliseconds()).unwrap_or_default()
@@ -192,6 +202,7 @@ fn total(intervals: &mut [(DateTime<Utc>, DateTime<Utc>)]) -> u64 {
     }
     sum
 }
+
 fn waits(r: &Record) -> Vec<StageWait> {
     r.waits
         .as_deref()
@@ -256,8 +267,8 @@ fn build(records: &[Record], now: DateTime<Utc>, workflows: &HashMap<&str, &Reco
     let mut transforms = Vec::new();
     let mut wait_known = true;
     let mut load_known = true;
-    let mut unobserved_bronze = false;
     let mut transform_known = true;
+    let mut latest_bronze = None;
     let mut stages = Vec::new();
     let mut reported = None;
     for r in records {
@@ -266,18 +277,16 @@ fn build(records: &[Record], now: DateTime<Utc>, workflows: &HashMap<&str, &Reco
         }
         let stage_waits = waits(r);
         let until = r.finished_at.or(r.workflow_end).unwrap_or(now);
-        let unobserved_start = r.started_at.is_none()
-            && (matches!(
-                r.status.as_str(),
-                "succeeded" | "failed" | "loading" | "transforming"
-            ) || r.status == "cancelled" && stage_waits.is_empty());
+        let unobserved_start = r.unobserved_start(&stage_waits);
         if unobserved_start && r.stage != "connector-checks" {
             wait_known = false;
+        }
+        if r.stage == "bronze" && latest_bronze.is_none_or(|(attempt, _)| r.attempt > attempt) {
+            latest_bronze = Some((r.attempt, unobserved_start));
         }
         if r.status == "checking_start" || r.status == "unknown" || unobserved_start {
             if r.stage == "bronze" {
                 load_known = false;
-                unobserved_bronze |= unobserved_start;
             } else if r.stage != "connector-checks" {
                 transform_known = false;
             }
@@ -336,7 +345,7 @@ fn build(records: &[Record], now: DateTime<Utc>, workflows: &HashMap<&str, &Reco
             first.run_start,
             end,
             &mut wait_intervals[..initial_waits],
-            unobserved_bronze,
+            latest_bronze.is_some_and(|(_, unobserved)| unobserved),
         ),
         status,
         started_at: first.run_start,
@@ -638,6 +647,39 @@ mod tests {
         let run = build(&[record], end);
         assert_eq!(run.duration_ms, None);
         assert_eq!(run.wait_ms, Some(178_000));
+    }
+
+    #[test]
+    fn a_superseded_bronze_attempt_does_not_extend_an_observed_retry() {
+        let at = |minute| DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute);
+        let cancelled = Record {
+            run_status: Some("succeeded".into()),
+            execution_started_at: at(100),
+            run_end: Some(at(165)),
+            status: "cancelled".into(),
+            finished_at: Some(at(100)),
+            waits: None,
+            ..queued_record(at(0))
+        };
+        let retry = Record {
+            attempt: 2,
+            status: "succeeded".into(),
+            queued_at: at(100),
+            started_at: Some(at(100)),
+            finished_at: Some(at(165)),
+            ..cancelled.clone()
+        };
+        let mut records = [cancelled, retry];
+        for _ in 0..2 {
+            let run = build(&records, at(180));
+            assert_eq!(
+                run.duration_ms,
+                Some(3_900_000),
+                "first attempt {}",
+                records[0].attempt
+            );
+            records.reverse();
+        }
     }
 
     #[test]

@@ -126,7 +126,7 @@ function firstStageStart(stages: ConnectorRunStage[]) {
 }
 
 function hasUnobservedBronze(stages: ConnectorRunStage[]) {
-  return stages.some(
+  return latestStageAttempts(stages).some(
     (stage) =>
       stage.stage === "bronze" &&
       stage.started_at == null &&

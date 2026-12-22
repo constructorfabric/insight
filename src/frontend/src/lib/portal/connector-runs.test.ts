@@ -17,16 +17,53 @@ const run: ConnectorRun = {
   stages: [],
 };
 const now = "2026-11-20T01:03:00Z";
+const at = (minute: number) =>
+  new Date(Date.parse(run.started_at) + minute * 60_000).toISOString();
 
 describe("connector run state", () => {
+  it("excludes a superseded Bronze attempt from an observed retry", () => {
+    const stages: ConnectorRun["stages"] = [
+      {
+        stage: "bronze",
+        attempt: 1,
+        status: "cancelled",
+        finished_at: at(100),
+        waits: [],
+      },
+      {
+        stage: "bronze",
+        attempt: 2,
+        status: "succeeded",
+        started_at: at(100),
+        finished_at: at(160),
+      },
+      {
+        stage: "transform-legacy",
+        attempt: 1,
+        status: "succeeded",
+        started_at: at(160),
+        finished_at: at(165),
+      },
+    ];
+    for (const attempts of [stages, stages.toReversed()]) {
+      const retry = {
+        ...run,
+        status: "succeeded",
+        execution_started_at: at(100),
+        finished_at: at(165),
+        stages: attempts,
+      };
+      expect(runDuration(retry, at(180))).toBe("1h 5m");
+      expect(projectRun(retry).duration_ms).toBe(3_900_000);
+    }
+  });
+
   it.each([
     [0, "1h 5m", 3_900_000],
     [10, "55m 0s", 3_300_000],
   ] as const)(
     "includes an unobserved Bronze start before a transformation after %i minutes queued",
     (minutes, text, duration) => {
-      const at = (minute: number) =>
-        new Date(Date.parse(run.started_at) + minute * 60_000).toISOString();
       const finished: ConnectorRun = {
         ...run,
         status: "succeeded",
