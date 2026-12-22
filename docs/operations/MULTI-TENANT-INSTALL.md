@@ -299,8 +299,9 @@ for the details and for resume.
 ## Delete a tenant
 
 Do not plan to delete a tenant in an install with more than one tenant. The
-tenant delete refuses to run there, and changes nothing, until
-insight-v3-core has a tenant model (#4379).
+tenant delete refuses to run there, and changes nothing. The relations in
+`insight_datasets` and `presentation` hold tenant data without a tenant
+column (#4379, #4390), so the delete cannot separate the tenants.
 
 To stop the service for a tenant now, keep the tenant suspended. See
 [Suspend a tenant](#suspend-a-tenant).
