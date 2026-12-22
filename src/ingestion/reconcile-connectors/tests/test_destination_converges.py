@@ -27,7 +27,7 @@ from threading import Thread
 from urllib.parse import quote, quote_plus
 
 import pytest
-from reconcile_inputs import sync_user, write_sync_secret
+from reconcile_inputs import NO_SYNC_SCHEDULES, sync_user, write_sync_secret
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -556,6 +556,7 @@ def test_reconcile_writes_a_masked_password_once_per_secret_revision(tmp_path: P
     export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_NAMESPACE=fixture CONNECTORS_DIR=/nonexistent
     source "{ROOT}/lib/reconcile.sh"
     {STUB.format(workspace=WORKSPACE, log=log, answers=answers)}
+    {NO_SYNC_SCHEDULES}
     {sync_user(tmp_path / "sync-user", username="etl")}
     {WAREHOUSE_ENV}
     ab_list_connections() {{ printf '%s' '{json.dumps(connections)}'; }}

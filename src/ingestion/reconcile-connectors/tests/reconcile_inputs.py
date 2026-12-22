@@ -116,6 +116,10 @@ removals_forget() { :; }
 removals_rebuild() { :; }
 """
 
+NO_SYNC_SCHEDULES = """
+kubectl() { [[ "$*" == *' get cronworkflows.argoproj.io '* ]] || command kubectl "$@"; }
+"""
+
 SECRETS_STILL_GONE = """
 disc_load_instances() { :; }
 removals_record() { :; }
