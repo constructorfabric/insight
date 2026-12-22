@@ -135,7 +135,7 @@ fn pending_pipeline_records_the_connection_lock_and_holder_before_bronze() -> Re
     assert_eq!(stage.started_at, None);
     assert_eq!(stage.job, None);
     let wait = stage.wait.context("missing connection lock")?;
-    assert_eq!(wait.kind, WaitKind::Lock);
+    assert_eq!(wait.kind, WaitKind::Connection);
     assert_eq!(wait.started_at, at(2));
     assert_eq!(wait.holder.as_deref(), Some("earlier-sync"));
 
@@ -292,7 +292,11 @@ fn stops_no_workflow_after_gold_is_ready() -> Result<()> {
 fn stops_strictly_after_six_hours_and_only_for_writer_locks() -> Result<()> {
     let workflow = workflow(&json!({"phase":"Running"}))?;
     let (mut run, _) = identity(&workflow, at(8), false).context("expected ingestion pipeline")?;
-    for (kind, stop) in [(WaitKind::Placement, false), (WaitKind::Lock, true)] {
+    for (kind, stop) in [
+        (WaitKind::Connection, false),
+        (WaitKind::Placement, false),
+        (WaitKind::Lock, true),
+    ] {
         let mut attempt = StageSnapshot::new("transform-staging", 1, at(1));
         attempt.status = "queued";
         attempt.wait = Some(nodes::wait(kind, at(1), None));

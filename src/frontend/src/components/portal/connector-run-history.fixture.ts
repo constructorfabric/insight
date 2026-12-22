@@ -59,7 +59,7 @@ export const waiting: ConnectorRun = {
       queued_at: "2026-01-15T11:40:00Z",
       waits: [
         {
-          kind: "lock",
+          kind: "connection",
           started_at: "2026-01-15T11:40:00Z",
           holder_started_at: running.started_at,
         },

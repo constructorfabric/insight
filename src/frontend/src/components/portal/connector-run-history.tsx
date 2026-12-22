@@ -231,12 +231,7 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
           <ol aria-label={heading} className="flex flex-wrap gap-1.5 pt-1.5">
             {timing.steps.map(({ step, queued, failure, ...event }) => {
               const state = describeRun(event.status);
-              if (
-                step === "bronze" &&
-                connectionWait &&
-                queued?.current &&
-                event.at == null
-              )
+              if (connectionWait && queued?.current && event.at == null)
                 return <QueuedEvent key={step} queue={queued} />;
               return (
                 <Fragment key={step}>

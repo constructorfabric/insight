@@ -231,10 +231,7 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
             ? state.tone
             : "idle",
         reasons: [queueReason(wait)],
-        connectionEnd:
-          stage.stage === "bronze" && wait.kind === "lock"
-            ? waiting.end
-            : undefined,
+        connectionEnd: wait.kind === "connection" ? waiting.end : undefined,
         episodeStarted:
           !wait.ended_at &&
           state.kind === "queued" &&

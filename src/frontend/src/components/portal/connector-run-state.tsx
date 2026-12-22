@@ -15,7 +15,7 @@ import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   queueDetails,
   queueReason,
-  type LockWait,
+  type ConnectionWait,
   stageFailureDetails,
   stageFailureReason,
 } from "@/lib/portal/connector-runs";
@@ -65,7 +65,7 @@ export function ConnectionHint({
   wait,
   runStartedAt,
 }: {
-  wait: LockWait;
+  wait: ConnectionWait;
   runStartedAt: string | null | undefined;
 }) {
   const { t } = useTranslation();

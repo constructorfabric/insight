@@ -549,15 +549,17 @@ The observer records the largest query memory and preserves the pod memory failu
 The observer deletes old completed runs in batches. The foreign key removes their attempts and waits.
 History reads use the instance index to select the latest run and the latest successful run.
 
-The observer records a pending connection mutex on the `pipeline` DAG as a Bronze lock wait.
+The observer records a pending connection mutex on the `pipeline` DAG as a `connection` wait on Bronze.
 It reads the mutex key from `synchronizationStatus.waiting` and the holder from the matching entry in `status.synchronization.mutex.waiting`.
 The wait starts at the DAG start time or, if absent, the queue time.
 If Argo coalesces the run, the observer closes open Bronze attempts and their waits at the workflow end time.
 The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
-For a connection lock, `holder` is null. The field `holder_started_at` contains the UTC start time of that run in RFC 3339 format.
+For a `connection` wait, the API returns the UTC start time in `holder_started_at` in RFC 3339 format.
+The service reads a stored Bronze `lock` as a `connection` wait.
+A `connection` wait has no warning or timeout.
 If the result contains no matching run, `holder_started_at` is null and the page shows a generic lock message.
 
-The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock.
+The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock (`lock`).
 The Connectors page shows the scheduler reason and renders a generic label from the flag.
 The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
 If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
@@ -567,9 +569,9 @@ If the page has no readable run history, it uses the job history. That view coun
 The page sorts the combined history before it applies the limit.
 The strip and table use this order.
 
-1. Active syncs with status `running`, `loading` or `transforming` and no open Bronze connection lock wait.
+1. Active syncs with status `running`, `loading` or `transforming` and no open `connection` wait.
 2. All other active syncs without that wait, including syncs that start, wait for a writer or capacity, or cancel.
-3. Active syncs with an open Bronze connection lock wait.
+3. Active syncs with an open `connection` wait.
 4. Finished syncs, newest first.
 
 Each active group shows the oldest sync first.

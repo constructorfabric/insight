@@ -27,6 +27,9 @@ type ConnectorRunWait = {
   | {
       kind: "lock";
       holder?: string | null;
+    }
+  | {
+      kind: "connection";
       holder_started_at?: string | null;
     }
   | {

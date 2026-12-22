@@ -14,10 +14,12 @@ use crate::domain::connector_schedules::resources::Resources;
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 #[serde(untagged)]
 #[schema(discriminator(property_name = "kind", mapping(
+    ("connection" = "#/components/schemas/ConnectionWait"),
     ("lock" = "#/components/schemas/LockWait"),
     ("placement" = "#/components/schemas/PlacementWait")
 )))]
 pub(crate) enum RunStageWait {
+    Connection(ConnectionWait),
     Lock(LockWait),
     Placement(PlacementWait),
 }
@@ -35,6 +37,20 @@ pub(crate) struct LockWait {
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
     pub holder: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum ConnectionWaitKind {
+    Connection,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConnectionWait {
+    kind: ConnectionWaitKind,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
     pub holder_started_at: Option<DateTime<Utc>>,
 }
 
@@ -56,15 +72,20 @@ pub(crate) struct PlacementWait {
     pub episode_started_at: Option<DateTime<Utc>>,
 }
 
-impl From<StageWait> for RunStageWait {
-    fn from(wait: StageWait) -> Self {
+impl RunStageWait {
+    fn new(wait: StageWait, record: &Record, workflows: &HashMap<&str, &Record>) -> Self {
         match wait.kind {
+            WaitKind::Connection => Self::Connection(ConnectionWait {
+                kind: ConnectionWaitKind::Connection,
+                started_at: wait.started_at,
+                ended_at: wait.ended_at,
+                holder_started_at: holder_start(&wait, record, workflows),
+            }),
             WaitKind::Lock => Self::Lock(LockWait {
                 kind: LockWaitKind::Lock,
                 started_at: wait.started_at,
                 ended_at: wait.ended_at,
                 holder: wait.holder,
-                holder_started_at: None,
             }),
             WaitKind::Placement => Self::Placement(PlacementWait {
                 kind: PlacementWaitKind::Placement,
@@ -140,16 +161,19 @@ const RUN_COLUMNS: &str = "r.sync_id,r.workflow_name,r.insight_tenant_id,r.conne
 fn ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
     u64::try_from((to - from).num_milliseconds()).unwrap_or_default()
 }
-fn stage_status(stage: &str, status: &str, waits: &[StageWait], now: DateTime<Utc>) -> String {
+fn stage_status(status: &str, waits: &[StageWait], now: DateTime<Utc>) -> String {
     let episode = waits
         .iter()
         .filter_map(|wait| wait.episode_started_at)
         .min();
     if status == "queued"
         && waits.iter().any(|wait| {
-            wait.ended_at.is_none()
-                && !(stage == "bronze" && wait.kind == WaitKind::Lock)
-                && now - episode.unwrap_or(wait.started_at) > chrono::Duration::hours(3)
+            let start = match wait.kind {
+                WaitKind::Connection => return false,
+                WaitKind::Lock => wait.started_at,
+                WaitKind::Placement => episode.unwrap_or(wait.started_at),
+            };
+            wait.ended_at.is_none() && now - start > chrono::Duration::hours(3)
         })
     {
         return "wait_warning".into();
@@ -171,7 +195,7 @@ fn total(intervals: &mut [(DateTime<Utc>, DateTime<Utc>)]) -> u64 {
 fn waits(r: &Record) -> Vec<StageWait> {
     r.waits
         .as_deref()
-        .and_then(|json| super::stored_waits(json).ok())
+        .and_then(|json| super::stored_waits(&r.stage, json).ok())
         .unwrap_or_default()
 }
 
@@ -217,7 +241,7 @@ fn run_status(first: &Record, stages: &[RunStage]) -> String {
     })
 }
 
-fn build(records: &[Record], now: DateTime<Utc>) -> Run {
+fn build(records: &[Record], now: DateTime<Utc>, workflows: &HashMap<&str, &Record>) -> Run {
     let first = &records[0];
     let end = first.run_end.unwrap_or(now);
     let mut wait_intervals = Vec::new();
@@ -271,8 +295,11 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
             reported = r.records_reported;
         }
         stages.push(RunStage {
-            status: stage_status(&r.stage, &r.status, &stage_waits, now),
-            waits: stage_waits.into_iter().map(RunStageWait::from).collect(),
+            status: stage_status(&r.status, &stage_waits, now),
+            waits: stage_waits
+                .into_iter()
+                .map(|wait| RunStageWait::new(wait, r, workflows))
+                .collect(),
             airbyte_job_id: r.airbyte_job_id.clone(),
             stage: r.stage.clone(),
             attempt: r.attempt,
@@ -315,32 +342,22 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
 
 type Instance = (Uuid, String, String);
 
-fn resolve_connection_locks(run: &mut Run, record: &Record, workflows: &HashMap<&str, &Record>) {
-    for stage in run
-        .stages
-        .iter_mut()
-        .filter(|stage| stage.stage == "bronze")
-    {
-        for wait in &mut stage.waits {
-            let RunStageWait::Lock(lock) = wait else {
-                continue;
-            };
-            lock.holder_started_at = lock
-                .holder
-                .take()
-                .as_deref()
-                .and_then(|name| workflows.get(name))
-                .filter(|holder| {
-                    holder.insight_tenant_id == record.insight_tenant_id
-                        && holder.connector == record.connector
-                        && holder.source_id == record.source_id
-                        && holder.sync_id != record.sync_id
-                        && holder.run_start <= lock.started_at
-                        && holder.workflow_end.is_none_or(|end| end >= lock.started_at)
-                })
-                .map(|holder| holder.run_start);
-        }
-    }
+fn holder_start(
+    wait: &StageWait,
+    record: &Record,
+    workflows: &HashMap<&str, &Record>,
+) -> Option<DateTime<Utc>> {
+    workflows
+        .get(wait.holder.as_deref()?)
+        .filter(|holder| {
+            holder.insight_tenant_id == record.insight_tenant_id
+                && holder.connector == record.connector
+                && holder.source_id == record.source_id
+                && holder.sync_id != record.sync_id
+                && holder.run_start <= wait.started_at
+                && holder.workflow_end.is_none_or(|end| end >= wait.started_at)
+        })
+        .map(|holder| holder.run_start)
 }
 
 fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>> {
@@ -355,8 +372,7 @@ fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>
         .collect();
     for rs in jobs.values() {
         let r = &rs[0];
-        let mut run = build(rs, now);
-        resolve_connection_locks(&mut run, r, &workflows);
+        let run = build(rs, now, &workflows);
         instances
             .entry((
                 r.insight_tenant_id,
@@ -487,10 +503,16 @@ pub(crate) async fn runs(
 mod tests {
     use super::*;
 
+    fn build(records: &[Record], now: DateTime<Utc>) -> Run {
+        super::build(records, now, &HashMap::new())
+    }
+
     fn queued_record(start: DateTime<Utc>) -> Record {
         Record {
             workflow_name: "example-sync".into(),
-            waits: Some(serde_json::json!([{"kind": "lock", "started_at": start}]).to_string()),
+            waits: Some(
+                serde_json::json!([{"kind": "connection", "started_at": start}]).to_string(),
+            ),
             airbyte_job_id: None,
             sync_id: "example".into(),
             insight_tenant_id: super::super::TEST_TENANT.id(),
@@ -529,7 +551,7 @@ mod tests {
         let waiting = Record {
             waits: Some(
                 serde_json::json!([{
-                    "kind": "lock", "started_at": at(3), "holder": "earlier"
+                    "kind": "connection", "started_at": at(3), "holder": "earlier"
                 }])
                 .to_string(),
             ),
@@ -547,7 +569,8 @@ mod tests {
             lock(&runs[0])["holder_started_at"],
             serde_json::json!(at(1))
         );
-        assert!(lock(&runs[0])["holder"].is_null());
+        assert_eq!(lock(&runs[0])["kind"], "connection");
+        assert!(lock(&runs[0]).get("holder").is_none());
         assert_eq!(runs[0].duration_ms, None);
         assert_eq!(runs[0].wait_ms, Some(60_000));
         assert_eq!(runs[1].duration_ms, Some(120_000));
@@ -572,7 +595,7 @@ mod tests {
                 .find(|r| r.sync_id == waiting.sync_id)
                 .ok_or_else(|| anyhow::anyhow!("missing queued run"))?;
             assert!(lock(waiter)["holder_started_at"].is_null());
-            assert!(lock(waiter)["holder"].is_null());
+            assert!(lock(waiter).get("holder").is_none());
         }
 
         let own = Record {
@@ -597,7 +620,7 @@ mod tests {
             finished_at: Some(end),
             waits: Some(
                 serde_json::json!([{
-                    "kind": "lock", "started_at": queued, "ended_at": end
+                    "kind": "connection", "started_at": queued, "ended_at": end
                 }])
                 .to_string(),
             ),
@@ -619,7 +642,7 @@ mod tests {
                 finished_at: Some(at(60)),
                 waits: Some(
                     serde_json::json!([{
-                        "kind": "lock", "started_at": at(0), "ended_at": at(minutes)
+                        "kind": "connection", "started_at": at(0), "ended_at": at(minutes)
                     }])
                     .to_string(),
                 ),
@@ -641,11 +664,15 @@ mod tests {
     #[test]
     fn queue_warning_starts_after_three_hours() {
         let start = DateTime::UNIX_EPOCH;
-        let record = queued_record(start);
+        let record = Record {
+            stage: "transform-staging".into(),
+            waits: Some(serde_json::json!([{"kind":"lock","started_at":start}]).to_string()),
+            ..queued_record(start)
+        };
         for (minutes, expected) in [(179, "queued"), (180, "queued"), (181, "wait_warning")] {
             let now = start + chrono::Duration::minutes(minutes);
             assert_eq!(
-                stage_status("transform-staging", &record.status, &waits(&record), now),
+                stage_status(&record.status, &waits(&record), now),
                 expected,
                 "waited {minutes} minutes"
             );
@@ -657,6 +684,7 @@ mod tests {
     -> anyhow::Result<()> {
         let at = |minutes| DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::minutes(minutes);
         let mut waits = super::super::stored_waits(
+            "bronze",
             &serde_json::json!([
                 {"kind": "placement", "started_at": at(1), "ended_at": at(20),
                  "episode_started_at": at(1), "withdrawn_job": "19"},
@@ -669,24 +697,19 @@ mod tests {
             if resent {
                 waits[1].ended_at = Some(at(170));
                 waits.extend(super::super::stored_waits(
+                    "bronze",
                     &serde_json::json!([
                         {"kind": "placement", "started_at": at(171)}
                     ])
                     .to_string(),
                 )?);
             }
-            assert_eq!(stage_status("bronze", "queued", &waits, at(181)), "queued");
-            assert_eq!(
-                stage_status("bronze", "queued", &waits, at(182)),
-                "wait_warning"
-            );
-            assert_eq!(
-                stage_status("bronze", "loading", &waits, at(182)),
-                "loading"
-            );
+            assert_eq!(stage_status("queued", &waits, at(181)), "queued");
+            assert_eq!(stage_status("queued", &waits, at(182)), "wait_warning");
+            assert_eq!(stage_status("loading", &waits, at(182)), "loading");
         }
         waits[2].ended_at = Some(at(182));
-        assert_eq!(stage_status("bronze", "queued", &waits, at(183)), "queued");
+        assert_eq!(stage_status("queued", &waits, at(183)), "queued");
         Ok(())
     }
 

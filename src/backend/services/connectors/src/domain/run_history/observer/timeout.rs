@@ -22,10 +22,6 @@ struct Marker {
     attempt: u32,
 }
 
-fn writer_stage(stage: &str) -> bool {
-    !matches!(stage, "bronze" | "connector-checks")
-}
-
 pub(super) fn apply(workflow: &DynamicObject, run: &mut RunSnapshot) {
     let marker = workflow
         .metadata
@@ -33,15 +29,18 @@ pub(super) fn apply(workflow: &DynamicObject, run: &mut RunSnapshot) {
         .as_ref()
         .and_then(|a| a.get(ANNOTATION))
         .and_then(|value| serde_json::from_str::<Marker>(value).ok());
-    let Some(marker) = marker
-        .filter(|m| writer_stage(&m.stage) && m.uid == run.uid && m.execution == run.execution)
-    else {
+    let Some(marker) = marker.filter(|m| m.uid == run.uid && m.execution == run.execution) else {
         return;
     };
     if let Some(stage) = run
         .stages
         .iter_mut()
         .find(|s| s.stage == marker.stage && s.attempt == marker.attempt)
+        .filter(|s| {
+            s.wait
+                .as_ref()
+                .is_none_or(|wait| wait.kind == WaitKind::Lock)
+        })
     {
         stage.status = "wait_timeout";
         stage.reason = Some("wait_timeout".into());
@@ -58,8 +57,7 @@ pub(super) fn expired(run: &RunSnapshot, now: DateTime<Utc>) -> Option<&StageSna
         return None;
     }
     run.stages.iter().find(|stage| {
-        writer_stage(stage.stage)
-            && stage.status == "queued"
+        stage.status == "queued"
             && stage.started_at.is_none()
             && stage.wait.as_ref().is_some_and(|wait| {
                 wait.kind == WaitKind::Lock && now - wait.started_at > WAIT_LIMIT

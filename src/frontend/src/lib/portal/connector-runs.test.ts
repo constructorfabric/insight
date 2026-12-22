@@ -3,6 +3,7 @@ import type { ConnectorRun } from "@/api/connector-health-client";
 import { describeRunState } from "./connector-run-view";
 import {
   describeRun,
+  historyPriority,
   isActiveRun,
   projectRun,
   runDuration,
@@ -32,7 +33,7 @@ describe("connector run state", () => {
           status: "cancelled",
           queued_at: queued,
           finished_at: now,
-          waits: [{ kind: "lock", started_at: queued, ended_at: now }],
+          waits: [{ kind: "connection", started_at: queued, ended_at: now }],
         },
       ],
     };
@@ -154,6 +155,30 @@ describe("connector run state", () => {
     expect(describeRun(status).label).toBe(label)
   );
 
+  it("uses the wait kind for priority and warning on the same stage", () => {
+    const asOf = "2026-11-20T08:00:00Z";
+    const queued = (kind: "connection" | "lock"): ConnectorRun => ({
+      ...run,
+      status: "queued",
+      stages: [
+        {
+          stage: "transform-staging",
+          attempt: 1,
+          status: "queued",
+          queued_at: run.started_at,
+          waits: [{ kind, started_at: run.started_at }],
+        },
+      ],
+    });
+    const connection = queued("connection");
+    const writer = queued("lock");
+    expect(historyPriority(connection)).toBeGreaterThan(
+      historyPriority(writer)
+    );
+    expect(describeRunState(connection, asOf).tone).toBe("idle");
+    expect(describeRunState(writer, asOf).tone).toBe("failing");
+  });
+
   it("keeps one queued label and explains the current Argo or placement wait", () => {
     const queued_at = "2026-11-20T01:00:00Z";
     const reasons = [
@@ -165,11 +190,12 @@ describe("connector run state", () => {
       ],
       [
         "bronze",
-        "lock",
+        "connection",
         { holder_started_at: "2026-11-20T01:30:00+02:00" },
         "Waiting for the sync that started at 19 Nov 2026 · 23:30:00 UTC",
       ],
-      ["bronze", "lock", {}, "Waiting for a lock"],
+      ["bronze", "connection", {}, "Waiting for a lock"],
+      ["transform-staging", "lock", {}, "Waiting for a lock"],
       ["bronze", "placement", {}, "Waiting for cluster capacity"],
     ] as const;
     for (const [stage, kind, detail, reason] of reasons) {

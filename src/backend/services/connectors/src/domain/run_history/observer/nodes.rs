@@ -67,7 +67,11 @@ pub(super) fn connection_wait(status: &Value, queued_at: DateTime<Utc>) -> Optio
         .find_map(|node| {
             let lock = waiting_lock(node)?;
             let start = time(node, "startedAt").unwrap_or(queued_at);
-            Some(wait(WaitKind::Lock, start, mutex_holder(status, lock)))
+            Some(wait(
+                WaitKind::Connection,
+                start,
+                mutex_holder(status, lock),
+            ))
         })
 }
 

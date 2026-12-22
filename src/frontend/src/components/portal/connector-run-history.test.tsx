@@ -18,33 +18,34 @@ const segments = () =>
   within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
 
 it.each([
-  ["starting", "bronze"],
-  ["queued", "transform-legacy"],
-  ["queued", "bronze"],
-  ["checking_start", "bronze"],
-  ["cancelling", "bronze"],
-])("keeps the %s holder at %s above the connection wait", (status, stage) => {
-  const kind = stage === "bronze" ? ("placement" as const) : ("lock" as const);
-  const holder = {
-    ...running,
-    status,
-    stages: [
-      {
-        stage,
-        status,
-        attempt: 1,
-        queued_at: running.started_at,
-        waits:
-          status === "queued" ? [{ kind, started_at: running.started_at }] : [],
-      },
-    ],
-  };
-  render(history([waiting, holder]));
-  expect(within(rows()[0]).getByRole("button")).toHaveTextContent("11:10:00");
-  expect(rows()[0]).toHaveAttribute("data-state", "selected");
-  expect(segments()[0]).toHaveAccessibleName(/11:10:00/);
-  expect(segments()[0]).toHaveAttribute("aria-pressed", "true");
-});
+  ["starting", "bronze", null],
+  ["queued", "transform-legacy", "lock"],
+  ["queued", "bronze", "placement"],
+  ["checking_start", "bronze", null],
+  ["cancelling", "bronze", null],
+] as const)(
+  "keeps the %s holder at %s above the connection wait",
+  (status, stage, kind) => {
+    const holder = {
+      ...running,
+      status,
+      stages: [
+        {
+          stage,
+          status,
+          attempt: 1,
+          queued_at: running.started_at,
+          waits: kind ? [{ kind, started_at: running.started_at }] : [],
+        },
+      ],
+    };
+    render(history([waiting, holder]));
+    expect(within(rows()[0]).getByRole("button")).toHaveTextContent("11:10:00");
+    expect(rows()[0]).toHaveAttribute("data-state", "selected");
+    expect(segments()[0]).toHaveAccessibleName(/11:10:00/);
+    expect(segments()[0]).toHaveAttribute("aria-pressed", "true");
+  }
+);
 
 it("keeps a seven-hour connection wait neutral", () => {
   render(
@@ -102,7 +103,7 @@ it("marks only running rows and segments with the motion-safe indicator", () => 
 
 it("includes the holder date across UTC midnight in the row and selected run", async () => {
   const lock = {
-    kind: "lock" as const,
+    kind: "connection" as const,
     started_at: waiting.started_at,
     holder_started_at: "2026-01-15T00:30:00+02:00",
   };

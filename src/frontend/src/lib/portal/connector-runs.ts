@@ -218,10 +218,10 @@ export function queueTone(
 }
 
 type StageWait = NonNullable<ConnectorRunStage["waits"]>[number];
-export type LockWait = Extract<StageWait, { kind: "lock" }>;
+export type ConnectionWait = Extract<StageWait, { kind: "connection" }>;
 
 export function queueReason(wait: StageWait): string {
-  if (wait.kind === "lock" && wait.holder_started_at) {
+  if (wait.kind === "connection") {
     const started = formatStarted(wait.holder_started_at);
     return started === UNMEASURED
       ? i18n.t("connectors.runs.queue_reason.lock")
@@ -279,11 +279,13 @@ export function isRunningSync(record: ConnectorRun | SyncFact) {
     : record.status === "running";
 }
 
-export function connectionWait(run: ConnectorRun): LockWait | undefined {
+export function connectionWait(run: ConnectorRun): ConnectionWait | undefined {
   return run.stages
-    .filter((stage) => stage.stage === "bronze")
     .flatMap((stage) => stage.waits ?? [])
-    .find((wait): wait is LockWait => wait.kind === "lock" && !wait.ended_at);
+    .find(
+      (wait): wait is ConnectionWait =>
+        wait.kind === "connection" && !wait.ended_at
+    );
 }
 
 export function historyPriority(record: ConnectorRun | SyncFact) {
