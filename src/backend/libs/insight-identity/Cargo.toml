@@ -1,0 +1,28 @@
+[package]
+name = "insight-identity"
+version = "0.1.0"
+description = "HTTP client for the identity-resolution service, shared by the services that call it"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+authenticator-sdk = { workspace = true }
+insight-http-client = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+authenticator-sdk = { workspace = true, features = ["test-util"] }
+axum = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

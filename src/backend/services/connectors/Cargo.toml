@@ -19,6 +19,7 @@ insight-clickhouse = { workspace = true }
 insight-http-client = { workspace = true }
 insight-http-metrics = { workspace = true }
 insight-http-retry-after = { workspace = true }
+insight-identity = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 insight-print-config = { workspace = true }

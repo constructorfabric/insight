@@ -415,7 +415,7 @@ mod tests {
                 warehouse.url(),
                 "example",
             )),
-            identity: crate::infra::identity::IdentityClient::new("")?,
+            identity: insight_identity::IdentityClient::new("")?,
             cluster: crate::infra::cluster::Cluster::disabled(),
             schedule_slots: tokio::sync::Semaphore::new(0),
             status_slots: tokio::sync::Semaphore::new(4),

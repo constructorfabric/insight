@@ -9,7 +9,7 @@ use serde_json::json;
 use toolkit_canonical_errors::CanonicalError;
 
 use super::{AppState, require_admin};
-use crate::infra::identity::IdentityClient;
+use insight_identity::IdentityClient;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

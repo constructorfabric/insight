@@ -37,12 +37,12 @@ use utoipa::openapi::schema::{
 use tokio::sync::Semaphore;
 
 use insight_external_sources::ExternalSourceRegistry;
+use insight_identity::IdentityClient;
 
 use crate::config::GearConfig;
 use crate::domain::ai::dto as ai_dto;
 use crate::domain::metric_definitions::listing as metric_definitions_listing;
 use crate::infra::anthropic::AnthropicClient;
-use crate::infra::identity::IdentityClient;
 
 const API_CONTRACT_VERSION: &str = "1.0.0";
 
@@ -73,10 +73,12 @@ pub(crate) async fn is_admin_caller(
 
     let bearer = Bearer::forwarded(headers)?;
 
-    state.identity.is_admin(&bearer).await.map_err(|error| {
+    let me = state.identity.me(&bearer).await.map_err(|error| {
         tracing::error!(error = %error, "admin role check failed");
         CanonicalError::internal("failed to verify caller permissions").create()
-    })
+    })?;
+
+    Ok(me.is_admin)
 }
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";

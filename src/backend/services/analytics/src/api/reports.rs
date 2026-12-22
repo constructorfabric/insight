@@ -9,6 +9,8 @@ use axum::http::HeaderMap;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
+use insight_identity::Profile;
+
 use super::AppState;
 use crate::api::error::ReportError;
 use crate::domain::metric_access::authorize_tenant_metrics;
@@ -23,7 +25,6 @@ use crate::domain::reports::row::ReportRow;
 use crate::domain::reports::validation::{
     ReportSubjectSelection, ValidatedReportRecipe, validate_preview,
 };
-use crate::infra::identity::IdentityProfile;
 
 mod export;
 pub(super) use export::export_report;
@@ -122,7 +123,7 @@ pub(super) async fn hydrate_profiles(
     ctx: &SecurityContext,
     headers: &HeaderMap,
     recipe: &ValidatedReportRecipe,
-) -> Result<Vec<IdentityProfile>, CanonicalError> {
+) -> Result<Vec<Profile>, CanonicalError> {
     let ReportSubjectSelection::People { ids } = &recipe.subject else {
         return Ok(Vec::new());
     };
@@ -158,8 +159,8 @@ pub(super) fn map_planning_error(
 fn preview_inputs(
     recipe: &ValidatedReportRecipe,
     full_plan: &ReportPlan,
-    profiles: Vec<IdentityProfile>,
-) -> Option<(ValidatedReportRecipe, Vec<IdentityProfile>)> {
+    profiles: Vec<Profile>,
+) -> Option<(ValidatedReportRecipe, Vec<Profile>)> {
     let period_count = full_plan.periods.len().min(MAX_PREVIEW_ROWS);
     let preview_to = full_plan.periods.get(period_count.checked_sub(1)?)?.to;
     let (subject, preview_profiles) = match &recipe.subject {
@@ -354,8 +355,8 @@ mod tests {
         }
     }
 
-    fn profile<const N: usize>(id: u128, attributes: [(&str, &str); N]) -> IdentityProfile {
-        IdentityProfile {
+    fn profile<const N: usize>(id: u128, attributes: [(&str, &str); N]) -> Profile {
+        Profile {
             person_id: Uuid::from_u128(id),
             attributes: attributes
                 .into_iter()

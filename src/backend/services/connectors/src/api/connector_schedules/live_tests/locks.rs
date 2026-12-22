@@ -72,10 +72,9 @@ async fn an_instance_lock_makes_only_its_own_tenant_wait() -> R {
 #[tokio::test]
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
 async fn an_older_handler_delayed_before_the_lock_cannot_overwrite_a_newer_save() -> R {
-    use crate::infra::{
-        cluster_stub::{Scenario, Stub},
-        identity::IdentityClient,
-    };
+    use insight_identity::IdentityClient;
+
+    use crate::infra::cluster_stub::{Scenario, Stub};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},

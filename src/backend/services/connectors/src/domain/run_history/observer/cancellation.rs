@@ -293,7 +293,9 @@ mod tests {
     #[tokio::test]
     async fn cancellation_waits_for_exact_airbyte_job_confirmation_within_the_limit() -> Result<()>
     {
-        use crate::infra::{cluster::Cluster, identity::IdentityClient};
+        use insight_identity::IdentityClient;
+
+        use crate::infra::cluster::Cluster;
         use axum::{
             Json, Router,
             routing::{get, patch, post},

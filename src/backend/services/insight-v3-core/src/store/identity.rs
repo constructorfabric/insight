@@ -1,124 +1,14 @@
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
 use authenticator_sdk::Bearer;
-use reqwest::header::AUTHORIZATION;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::domain::access::{Caller, PersonId, Role};
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-
-const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
-
-const ASSIGNMENTS_PAGE: usize = 500;
-
-const VISIBLE_PERSONS_BATCH: usize = 1000;
-
-const MAX_ROSTER: usize = 2000;
-
-const DIRECT_REPORTS_DEPTH: u8 = 1;
+pub(crate) use insight_identity::IdentityError;
 
 #[cfg(test)]
 const FIXED_CALLER: Uuid = Uuid::nil();
-
-#[derive(Debug, Deserialize)]
-struct MeResponse {
-    person_id: Uuid,
-    roles: Vec<MeRole>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MeRole {
-    role_id: Uuid,
-}
-
-#[derive(Debug, Deserialize)]
-struct NamedPeople {
-    items: Vec<NamedPerson>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PeoplePage {
-    items: Vec<NamedPerson>,
-    #[serde(default)]
-    next_cursor: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct NamedPerson {
-    person_id: Uuid,
-    display_name: Option<String>,
-    #[serde(default)]
-    username: Option<String>,
-    email: Option<String>,
-}
-
-impl NamedPerson {
-    fn shown(self) -> (PersonId, String) {
-        let name = [self.display_name, self.username, self.email]
-            .into_iter()
-            .flatten()
-            .find(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| self.person_id.to_string());
-
-        (PersonId::new(self.person_id), name)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct BatchProfiles {
-    profiles: Vec<BatchProfile>,
-}
-
-#[derive(Debug, Deserialize)]
-struct BatchProfile {
-    person_id: Uuid,
-    #[serde(default)]
-    attributes: std::collections::BTreeMap<String, String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Subchart {
-    root: SubchartRoot,
-}
-
-#[derive(Debug, Deserialize)]
-struct SubchartRoot {
-    #[serde(default)]
-    subordinates: Vec<PersonSummary>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PersonList {
-    items: Vec<PersonSummary>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PersonSummary {
-    person_id: Uuid,
-}
-
-#[derive(Debug, Serialize)]
-struct VisibleRequest<'a> {
-    person_ids: &'a [Uuid],
-}
-
-#[derive(Debug, Deserialize)]
-struct VisibleResponse {
-    visible: Vec<Uuid>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AssignmentList {
-    items: Vec<Assignment>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Assignment {
-    person_id: Uuid,
-}
 
 #[derive(Debug, Clone)]
 pub(crate) struct IdentityClient {
@@ -127,10 +17,7 @@ pub(crate) struct IdentityClient {
 
 #[derive(Debug, Clone)]
 enum Mode {
-    Live {
-        http: reqwest::Client,
-        base_url: String,
-    },
+    Live(insight_identity::IdentityClient),
     #[cfg(test)]
     Fixed(Fixed),
 }
@@ -190,15 +77,17 @@ impl Roster {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::infallible_destructuring_match,
+        reason = "Mode has a second variant, the Fixed test double, under cfg(test)"
+    )
+)]
 impl IdentityClient {
     pub(crate) fn new(base_url: &str) -> anyhow::Result<Self> {
         Ok(Self {
-            mode: Mode::Live {
-                http: insight_http_client::client_builder()?
-                    .timeout(REQUEST_TIMEOUT)
-                    .build()?,
-                base_url: base_url.trim_end_matches('/').to_owned(),
-            },
+            mode: Mode::Live(insight_identity::IdentityClient::new(base_url)?),
         })
     }
 
@@ -244,7 +133,7 @@ impl IdentityClient {
                     ..fixed
                 }),
             },
-            Mode::Live { .. } => unreachable!("a fixed answer is fixed"),
+            Mode::Live(_) => unreachable!("a fixed answer is fixed"),
         }
     }
 
@@ -322,27 +211,27 @@ impl IdentityClient {
             Mode::Fixed(fixed) => Self {
                 mode: Mode::Fixed(change(fixed)),
             },
-            Mode::Live { .. } => self,
+            Mode::Live(_) => self,
         }
     }
 
     pub(crate) fn is_configured(&self) -> bool {
         match &self.mode {
-            Mode::Live { base_url, .. } => !base_url.is_empty(),
+            Mode::Live(client) => client.is_configured(),
             #[cfg(test)]
             Mode::Fixed(_) => true,
         }
     }
 
     pub(crate) async fn caller(&self, bearer: &Bearer) -> Result<Option<Caller>, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => return Ok(fixed.caller(bearer)),
         };
 
-        let me: MeResponse = read(http, &format!("{base_url}/v1/me"), bearer).await?;
-        let role = if me.roles.iter().any(|role| role.role_id == ADMIN_ROLE_ID) {
+        let me = client.me(bearer).await?;
+        let role = if me.is_admin {
             Role::Administrator
         } else {
             Role::Member
@@ -359,8 +248,8 @@ impl IdentityClient {
         bearer: &Bearer,
         person: PersonId,
     ) -> Result<bool, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => {
                 return match fixed.roster {
@@ -372,13 +261,7 @@ impl IdentityClient {
             }
         };
 
-        let url = format!("{base_url}/v1/persons?q={person}&limit=1");
-        let listed: PersonList = read(http, &url, bearer).await?;
-
-        Ok(listed
-            .items
-            .iter()
-            .any(|found| found.person_id == person.uuid()))
+        client.knows(bearer, person.uuid()).await
     }
 
     pub(crate) async fn names(
@@ -386,8 +269,8 @@ impl IdentityClient {
         bearer: &Bearer,
         people: &[PersonId],
     ) -> Result<HashMap<PersonId, String>, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => {
                 if fixed.names_unreachable {
@@ -402,15 +285,10 @@ impl IdentityClient {
             }
         };
 
-        let ids: Vec<String> = people.iter().map(ToString::to_string).collect();
-        let url = format!(
-            "{base_url}/v1/people?visibility=tenant&limit={}&ids={}",
-            people.len(),
-            ids.join(",")
-        );
-        let named: NamedPeople = read(http, &url, bearer).await?;
+        let ids = uuids(people);
+        let named = client.people(bearer, &ids).await?;
 
-        Ok(named.items.into_iter().map(NamedPerson::shown).collect())
+        Ok(named.into_iter().map(shown).collect())
     }
 
     pub(crate) async fn visible(
@@ -418,8 +296,8 @@ impl IdentityClient {
         bearer: &Bearer,
         ids: &[PersonId],
     ) -> Result<HashSet<PersonId>, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => {
                 if ids
@@ -436,34 +314,17 @@ impl IdentityClient {
             }
         };
 
-        let url = format!("{base_url}/v1/visible-persons");
-        let asked: Vec<Uuid> = ids.iter().map(|person| person.uuid()).collect();
-        let mut visible = HashSet::new();
+        let visible = client.visible(bearer, &uuids(ids)).await?;
 
-        for batch in asked.chunks(VISIBLE_PERSONS_BATCH) {
-            let response = http
-                .post(&url)
-                .header(AUTHORIZATION, bearer.header_value())
-                .json(&VisibleRequest { person_ids: batch })
-                .send()
-                .await?;
-            if !response.status().is_success() {
-                return Err(IdentityError::Refused(response.status().as_u16()));
-            }
-
-            let answered: VisibleResponse = response.json().await?;
-            visible.extend(answered.visible.into_iter().map(PersonId::new));
-        }
-
-        Ok(visible)
+        Ok(visible.into_iter().map(PersonId::new).collect())
     }
 
     pub(crate) async fn tenant_people(
         &self,
         bearer: &Bearer,
     ) -> Result<Vec<(PersonId, String)>, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url.as_str()),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => {
                 if !fixed.names.is_empty() {
@@ -484,31 +345,9 @@ impl IdentityClient {
             }
         };
 
-        let mut people = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut seen = HashSet::new();
-        loop {
-            let mut url = format!("{base_url}/v1/people?visibility=tenant&limit=500");
-            if let Some(cursor) = &cursor {
-                url.push_str("&cursor=");
-                url.push_str(&encode_query(cursor));
-            }
-            let page: PeoplePage = read(http, &url, bearer).await?;
-            for person in page.items {
-                let (id, name) = person.shown();
-                if people.len() == MAX_ROSTER {
-                    return Err(IdentityError::Truncated);
-                }
-                people.push((id, name));
-            }
-            let Some(next) = page.next_cursor.filter(|value| !value.is_empty()) else {
-                return Ok(people);
-            };
-            if !seen.insert(next.clone()) {
-                return Err(IdentityError::Truncated);
-            }
-            cursor = Some(next);
-        }
+        let roster = client.tenant_roster(bearer).await?;
+
+        Ok(roster.into_iter().map(shown).collect())
     }
 
     pub(crate) async fn profile_attribute(
@@ -521,42 +360,15 @@ impl IdentityClient {
         if people.is_empty() || field.trim().is_empty() {
             return Ok(HashMap::new());
         }
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url.as_str()),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(_) => return Ok(HashMap::new()),
         };
 
-        let mut values = HashMap::new();
-        for batch in people.chunks(VISIBLE_PERSONS_BATCH) {
-            let mut body = serde_json::json!({
-                "person_ids": batch.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            });
-            if let Some(source) = source.map(str::trim).filter(|value| !value.is_empty()) {
-                body["source"] = serde_json::Value::String(source.to_owned());
-            }
-            let url = format!("{base_url}/v1/profiles/batch");
-            let response = http
-                .post(&url)
-                .header(AUTHORIZATION, bearer.header_value())
-                .json(&body)
-                .send()
-                .await?;
-            if !response.status().is_success() {
-                return Err(IdentityError::Refused(response.status().as_u16()));
-            }
-            let page: BatchProfiles = response.json().await?;
-            for profile in page.profiles {
-                let Some(value) = profile.attributes.get(field).cloned() else {
-                    continue;
-                };
-                if value.trim().is_empty() {
-                    continue;
-                }
-                values.insert(PersonId::new(profile.person_id), value);
-            }
-        }
-        Ok(values)
+        let profiles = client.profiles(bearer, &uuids(people), source).await?;
+
+        Ok(attribute_values(profiles, field))
     }
 
     pub(crate) async fn caller_has_reports(
@@ -565,8 +377,8 @@ impl IdentityClient {
         caller: PersonId,
         people: &[PersonId],
     ) -> Result<bool, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url.as_str()),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => return Ok(fixed.reports),
         };
@@ -574,15 +386,9 @@ impl IdentityClient {
             return Ok(false);
         }
 
-        let url = format!("{base_url}/v1/subchart/{caller}?depth={DIRECT_REPORTS_DEPTH}");
-        let chart: Subchart = read(http, &url, bearer).await?;
-        let roster: HashSet<Uuid> = people.iter().map(|person| person.uuid()).collect();
+        let reports = client.direct_reports(bearer, caller.uuid()).await?;
 
-        Ok(chart
-            .root
-            .subordinates
-            .iter()
-            .any(|report| roster.contains(&report.person_id)))
+        Ok(has_report_in(&reports, people))
     }
 
     pub(crate) async fn holds_admin(
@@ -590,25 +396,18 @@ impl IdentityClient {
         bearer: &Bearer,
         person: PersonId,
     ) -> Result<bool, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => return fixed.roster.holds(person),
         };
 
-        let url =
-            format!("{base_url}/v1/person-roles?role={ADMIN_ROLE_ID}&person={person}&active=true");
-        let listed: AssignmentList = read(http, &url, bearer).await?;
-
-        Ok(listed
-            .items
-            .iter()
-            .any(|assignment| assignment.person_id == person.uuid()))
+        client.holds_admin(bearer, person.uuid()).await
     }
 
     pub(crate) async fn admins(&self, bearer: &Bearer) -> Result<Vec<PersonId>, IdentityError> {
-        let (http, base_url) = match &self.mode {
-            Mode::Live { http, base_url } => (http, base_url),
+        let client = match &self.mode {
+            Mode::Live(client) => client,
             #[cfg(test)]
             Mode::Fixed(fixed) => {
                 return match &fixed.roster {
@@ -621,62 +420,44 @@ impl IdentityClient {
             }
         };
 
-        let url = format!(
-            "{base_url}/v1/person-roles?role={ADMIN_ROLE_ID}&active=true&limit={ASSIGNMENTS_PAGE}"
-        );
-        let listed: AssignmentList = read(http, &url, bearer).await?;
+        let admins = client.admins(bearer).await?;
 
-        administrators_in(&listed)
+        Ok(admins.into_iter().map(PersonId::new).collect())
     }
 }
 
-fn encode_query(value: &str) -> String {
-    use std::fmt::Write as _;
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                encoded.push(char::from(byte));
-            }
-            _ => {
-                let _ = std::write!(&mut encoded, "%{byte:02X}");
-            }
-        }
-    }
-    encoded
+fn uuids(people: &[PersonId]) -> Vec<Uuid> {
+    people.iter().map(|person| person.uuid()).collect()
 }
 
-fn administrators_in(listed: &AssignmentList) -> Result<Vec<PersonId>, IdentityError> {
-    if listed.items.len() >= ASSIGNMENTS_PAGE {
-        return Err(IdentityError::Truncated);
-    }
+fn shown(person: insight_identity::Person) -> (PersonId, String) {
+    let name = [person.display_name, person.username, person.email]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| person.person_id.to_string());
 
-    let mut people: Vec<PersonId> = listed
-        .items
-        .iter()
-        .map(|assignment| PersonId::new(assignment.person_id))
-        .collect();
-    people.sort_unstable();
-    people.dedup();
-
-    Ok(people)
+    (PersonId::new(person.person_id), name)
 }
 
-async fn read<T: serde::de::DeserializeOwned>(
-    http: &reqwest::Client,
-    url: &str,
-    bearer: &Bearer,
-) -> Result<T, IdentityError> {
-    let response = http
-        .get(url)
-        .header(AUTHORIZATION, bearer.header_value())
-        .send()
-        .await?;
-    if !response.status().is_success() {
-        return Err(IdentityError::Refused(response.status().as_u16()));
-    }
+fn attribute_values(
+    profiles: Vec<insight_identity::Profile>,
+    field: &str,
+) -> HashMap<PersonId, String> {
+    profiles
+        .into_iter()
+        .filter_map(|mut profile| {
+            let value = profile.attributes.remove(field)?;
+            let filled = !value.trim().is_empty();
+            filled.then(|| (PersonId::new(profile.person_id), value))
+        })
+        .collect()
+}
 
-    Ok(response.json().await?)
+fn has_report_in(reports: &[Uuid], people: &[PersonId]) -> bool {
+    let roster: HashSet<Uuid> = uuids(people).into_iter().collect();
+
+    reports.iter().any(|report| roster.contains(report))
 }
 
 #[cfg(test)]
@@ -684,22 +465,6 @@ fn named_in(authorization: &str) -> Option<Uuid> {
     let token = authorization.strip_prefix("Bearer ")?;
 
     Uuid::parse_str(token.trim()).ok()
-}
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum IdentityError {
-    #[error("the identity service could not be reached")]
-    Transport(#[from] reqwest::Error),
-    #[error("the identity service answered {0}")]
-    Refused(u16),
-    #[error("the identity service listed a full page of administrators, which may be cut short")]
-    Truncated,
-}
-
-impl IdentityError {
-    pub(crate) fn is_about_the_caller(&self) -> bool {
-        matches!(self, Self::Refused(401 | 403))
-    }
 }
 
 #[cfg(test)]
