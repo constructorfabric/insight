@@ -1,16 +1,18 @@
 name: Lint and test
 
 on:
-  # PR gate with trusted main cache warming (+ manual dispatch). Coverage is reported self-contained via the
-  # GitHub Actions job summary — no external service, and no PR comment (fork PRs
-  # only get a read-only token, so a comment post 403s). Works on any plan.
+  # Per-language producer jobs build, lint and test the changed components and
+  # upload a Cobertura report each. `coverage-gate` checks the reports with
+  # scripts/ci/coverage.py. `ci-gate` ("CI gate") is the one check the `main`
+  # ruleset requires: it fails when any job above it did not succeed.
   #
-  # Topology: per-language producer jobs build + test under coverage and upload a
-  # Cobertura artifact each; the `coverage-gate` job downloads them all and runs
-  # the single language-agnostic checker (scripts/ci/coverage.py gate). coverage.py
-  # runs no tests — it only checks reports. Make `coverage-gate` the required
-  # status check in branch protection.
+  # No `paths:` filter on pull_request or merge_group (merge_group supports
+  # none). A required check whose workflow never starts stays pending, so
+  # `changes` does the filtering and unchanged producers report as skipped.
   pull_request:
+    branches: [main]
+  merge_group:
+  push:
     branches: [main]
     paths:
       - "src/backend/**"
@@ -42,29 +44,6 @@ on:
       - "tests/fixtures/connector-resource-parameters.json"
       # The connectors guards compare the sync-failed alert with the Connectors page.
       - "deploy/gitops/system/grafana/values.yaml"
-  push:
-    branches: [main]
-    paths:
-      - "src/backend/**"
-      # Each service's drift test pins its committed OpenAPI contract.
-      - "docs/components/backend/*/openapi.json"
-      - "src/frontend/**"
-      - "src/ingestion/connectors/**"
-      - "scripts/ci/**"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/scripts/start-clickhouse.sh"
-      - "src/ingestion/scripts/**"
-      - "src/ingestion/dbt/**"
-      - "tests/datapath/meta/test_metric_evidence_contract.py"
-      - "src/ingestion/silver/**"
-      - "src/ingestion/gold/**"
-      - "src/ingestion/tests/connectors/**"
-      - "src/ingestion/tools/seed/**"
-      - "src/ingestion/tools/mock-source/**"
-      - "src/ingestion/tools/mock-airbyte-api/**"
-      - "src/ingestion/reconcile-connectors/**"
-      - "tests/fixtures/connector-resource-parameters.json"
-      - "deploy/gitops/system/grafana/values.yaml"
   workflow_dispatch:
     inputs:
       full:
@@ -74,6 +53,7 @@ on:
 
 # A new push obsoletes any run still in flight for the same ref — cancel it so a
 # rebase/force-push doesn't leave a slow instrumented build burning minutes.
+# The merge queue tests each merged tree, so a cancelled run on main loses no gate.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -129,12 +109,16 @@ jobs:
         env:
           FULL: ${{ github.event.inputs.full }}
           PUSH_BASE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "$FULL" = "true" ]; then
             changed=$(python3 scripts/ci/changed.py --all)
           elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
             : "${PUSH_BASE:?push event must provide a base revision}"
             changed=$(python3 scripts/ci/changed.py --compare-ref "$PUSH_BASE")
+          elif [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
+            : "${QUEUE_BASE:?merge_group event must provide a base revision}"
+            changed=$(python3 scripts/ci/changed.py --compare-ref "$QUEUE_BASE")
           else
             changed=$(python3 scripts/ci/changed.py)
           fi
@@ -737,13 +721,14 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 15
     steps:
-      # If detection failed, or any CHANGED component's producer job failed
-      # (compile error, test failure, crash), the report set is incomplete — fail
-      # rather than silently passing on a partial set. Skipped producers (an
-      # unchanged language) report 'skipped', not 'failure', so they're fine.
+      # A failed or cancelled producer leaves the report set incomplete. A
+      # skipped producer (an unchanged language) has nothing to report.
       - name: Guard against incomplete reports
         if: >-
-          needs.changes.result != 'success' || needs.rust.result == 'failure' || needs.python.result == 'failure' || needs.js.result == 'failure'
+          needs.changes.result != 'success'
+          || contains(fromJSON('["failure","cancelled"]'), needs.rust.result)
+          || contains(fromJSON('["failure","cancelled"]'), needs.python.result)
+          || contains(fromJSON('["failure","cancelled"]'), needs.js.result)
         run: |
           echo "changes=${{ needs.changes.result }} rust=${{ needs.rust.result }} python=${{ needs.python.result }} js=${{ needs.js.result }}"
           echo "::error::Change detection or a producer job failed — refusing to gate on an incomplete report set."
@@ -782,8 +767,7 @@ jobs:
           path: coverage
 
       # Writes a markdown report to the job summary and exits non-zero if either
-      # gate fails (so this is the required check). --require makes a *changed*
-      # component that produced no report a failure (not a silent skip); the
+      # gate fails. --require makes a *changed* component that produced no report a failure (not a silent skip); the
       # names come from the `changes` matrices, passed via env to avoid script
       # injection from interpolating untrusted-ish JSON into the shell.
       - name: Run coverage gate
@@ -805,3 +789,20 @@ jobs:
           # (there is no meaningful "patch" for a manual all-components run).
           extra=""; [ "$FULL" = "true" ] && extra="--no-patch"
           python3 scripts/ci/coverage.py gate $extra --require "$required" --summary "$GITHUB_STEP_SUMMARY"
+
+  # INVARIANT: the job name "CI gate" is a required context in the `main`
+  # ruleset. Renaming it holds every pull request and every merge group.
+  ci-gate:
+    name: CI gate
+    needs: [changes, guards, rust, python, js, coverage-gate]
+    if: ${{ always() }}
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have succeeded
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "::error::A job of this workflow failed or was cancelled: $RESULTS"
+          exit 1

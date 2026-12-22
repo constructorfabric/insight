@@ -153,25 +153,18 @@ class ChangedCliTests(unittest.TestCase):
         self.assertFalse(job["collect"])
 
     def test_ci_trigger_paths_cover_every_component_path(self) -> None:
-        """A path owned by a registered component must start ci.yml, or a PR
-        touching only that component never schedules its producer job."""
+        """A path owned by a registered component must start ci.yml on a push to
+        main, or a merge touching only that component never runs its producer job."""
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-        pull_request = trigger_paths(workflow, "pull_request")
         push = trigger_paths(workflow, "push")
-        self.assertTrue(pull_request and push, "both trigger blocks must parse to a non-empty glob list")
 
         paths = {owned for comp in COMPONENTS for owned in comp["paths"]}
         paths.update(RECONCILE_GUARD_PATHS)
-        for trigger, globs in (("pull_request", pull_request), ("push", push)):
-            for owned in sorted(paths):
-                probe = owned if "." in owned.rsplit("/", 1)[-1] else owned + "/file"
-                self.assertTrue(
-                    any(fnmatch.fnmatch(probe, g) for g in globs),
-                    f"ci.yml on.{trigger}.paths misses component path: {owned}",
-                )
-        self.assertEqual(
-            set(pull_request), set(push), "ci.yml on.pull_request.paths and on.push.paths must list the same globs"
-        )
+        for owned in sorted(paths):
+            probe = owned if "." in owned.rsplit("/", 1)[-1] else owned + "/file"
+            self.assertTrue(
+                any(fnmatch.fnmatch(probe, g) for g in push), f"ci.yml on.push.paths misses component path: {owned}"
+            )
 
     def test_lockfile_change_runs_every_openapi_drift_test(self) -> None:
         completed = subprocess.CompletedProcess(args=["git", "diff"], returncode=0, stdout="src/backend/Cargo.lock\n")
@@ -208,8 +201,7 @@ class ChangedCliTests(unittest.TestCase):
         self.assertIn("connectors", {job["name"] for job in matrix["rust"] if job["test"]})
         self.assertIn(fixture, RECONCILE_GUARD_PATHS)
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-        for event in ("pull_request", "push"):
-            self.assertIn(fixture, trigger_paths(ci, event), event)
+        self.assertIn(fixture, trigger_paths(ci, "push"))
         self.assertIn("pytest src/ingestion/reconcile-connectors/tests", ci)
 
         chart_ci = (ROOT / ".github" / "workflows" / "insight-helm.yml").read_text()
