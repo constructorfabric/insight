@@ -293,7 +293,9 @@ impl Gear for InsightV3CoreGear {
                 destinations: alerts.destinations(),
             });
         }
-        let mut app = with_scoring_settings(app, config.scoring(), db_for_scoring);
+        let mut app = with_scoring_settings(app, config.scoring(), db_for_scoring).with_audit(
+            insight_audit::Emitter::start(crate::api::audit::SERVICE, config.audit())?,
+        );
         app = app.with_host(ctx.client_hub());
         if let Some(credential) = config.service_credential() {
             let service = crate::api::scoring::ScoringService::open(

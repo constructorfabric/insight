@@ -4,11 +4,13 @@ use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::{Action, Target};
 use serde_json::json;
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 
 use super::AppState;
+use super::audit::{Audit, DASHBOARD};
 use super::definitions::listed_json;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
@@ -164,6 +166,11 @@ async fn pin_dashboard(
     pins::pin(state.of(caller.tenant).store(), caller, &dashboard)
         .await
         .map_err(pin_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::PinCreated,
+        Target::new(DASHBOARD, dashboard.as_str()),
+        serde_json::json!({}),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -179,6 +186,11 @@ async fn unpin_dashboard(
     pins::unpin(state.of(caller.tenant).store(), caller, &dashboard)
         .await
         .map_err(pin_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::PinDeleted,
+        Target::new(DASHBOARD, dashboard.as_str()),
+        serde_json::json!({}),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }

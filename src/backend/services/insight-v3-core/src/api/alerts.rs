@@ -6,12 +6,14 @@ use axum::extract::{Extension, Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::{Action, Target};
 use serde::{Deserialize, Serialize};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::{ALERT, Audit};
 use super::errors::ApiErrors;
 use crate::domain::alerts::condition::{ConditionShape, Witness};
 use crate::domain::alerts::rule::{AlertRule, AlertSummary, Notification};
@@ -659,6 +661,14 @@ fn parse_id(raw: &str) -> Result<uuid::Uuid, CanonicalError> {
         .map_err(|_| AlertApiError::missing(raw, format!("alert {raw} was not found")))
 }
 
+pub(crate) fn audit_rule(audit: &Audit<'_>, action: Action, rule: &AlertRule) {
+    audit.emit(
+        action,
+        Target::new(ALERT, rule.id.to_string()),
+        serde_json::json!({ "name": rule.spec.name.as_str(), "revision": rule.revision }),
+    );
+}
+
 async fn list_alerts(
     Extension(state): Extension<Arc<AppState>>,
     auth: crate::api::Authenticated,
@@ -698,6 +708,11 @@ async fn create_alert(
         .create(&draft, Some(actor.uuid()))
         .await
         .map_err(alerts_error)?;
+    audit_rule(
+        &Audit::of_request(&state, &auth, caller),
+        Action::AlertCreated,
+        &rule,
+    );
 
     Ok((StatusCode::CREATED, Json(rule_response(&rule))).into_response())
 }
@@ -722,6 +737,11 @@ async fn put_alert(
         .replace(id, &draft, Some(actor.uuid()))
         .await
         .map_err(alerts_error)?;
+    audit_rule(
+        &Audit::of_request(&state, &auth, caller),
+        Action::AlertUpdated,
+        &rule,
+    );
 
     Ok(Json(rule_response(&rule)).into_response())
 }
@@ -803,6 +823,11 @@ async fn delete_alert(
 
     let id = parse_id(&id)?;
     alerts.delete(id).await.map_err(alerts_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::AlertDeleted,
+        Target::new(ALERT, id.to_string()),
+        serde_json::json!({}),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -842,6 +867,12 @@ async fn set_enabled(
         .set_enabled(id, request.expected_revision, enabled)
         .await
         .map_err(alerts_error)?;
+    let action = if enabled {
+        Action::AlertEnabled
+    } else {
+        Action::AlertDisabled
+    };
+    audit_rule(&Audit::of_request(state, auth, caller), action, &rule);
 
     Ok(Json(rule_response(&rule)).into_response())
 }

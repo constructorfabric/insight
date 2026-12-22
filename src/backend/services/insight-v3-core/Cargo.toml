@@ -22,6 +22,7 @@ insight-clickhouse = { workspace = true }
 insight-http-retry-after = { workspace = true }
 insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
+insight-audit = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 
@@ -57,6 +58,7 @@ utoipa = { workspace = true, features = ["uuid"] }
 uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
+insight-audit = { workspace = true, features = ["test-support"] }
 authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }

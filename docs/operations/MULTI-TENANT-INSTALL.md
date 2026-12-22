@@ -85,7 +85,7 @@ not refuse the last two: check them yourself before each deploy.
 |---|---|---|
 | `global.sqlApi.enabled: false` | Yes | The SQL explorer and the SQL API run raw SQL with no tenant filter. One tenant can read the rows of all tenants (#4378). |
 | `global.mcp.enabled: false` | Yes | The MCP tools run raw SQL with no tenant filter (#4378). This value also starts the MCP server of insight-v3-core. |
-| `global.insightV3Core.deploy: false` | Yes | The background jobs and the MCP server of insight-v3-core run for the install tenant only (#4598, #4593). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
+| `global.insightV3Core.deploy: false` | Yes | The MCP server of insight-v3-core runs for the install tenant only (#4593). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
 | `authenticator.overrideEnabled: false` | No | View-as (`/auth/login?__override=`) is for dev and demo stands only. |
 | `authenticator.tokenLoginEnabled: false` | No | Token sign-in is for stand smoke tests only. |
 
@@ -154,6 +154,12 @@ Do these steps:
    each key. The `sourceType` is the source type that the HR or directory
    connector of the tenant writes. Do not write `$(env:...)` in a YAML
    comment: the Keycloak config Job substitutes comments too.
+
+   When insight-v3-core has a scoring service key (`serviceKey.secret`), add
+   the tenant to `authenticator.serviceTokens.services.insight-v3.tenants`
+   too. The nightly scoring asks for a service token of each tenant, and the
+   authenticator refuses a token for a tenant that is not in this list. The
+   chart refuses the render when the list does not have every tenant.
 4. Optional: give the tenant its own client secret for the authenticator.
    Set `clientSecretEnv` on the tenant, put the secret in
    `insight-keycloak-config`, and add the variable to

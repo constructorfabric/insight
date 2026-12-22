@@ -35,6 +35,7 @@ fn valid_config() -> GearConfig {
         tenant_id: INSTALL_TENANT.to_owned(),
         alerts: AlertsConfig::default(),
         scoring_nightly: ScoringNightlyConfig::default(),
+        audit: insight_audit::AuditConfig::default(),
         scoring: ScoringConfig::default(),
         external_sources: Vec::new(),
     }

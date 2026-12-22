@@ -7,8 +7,8 @@ use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use super::super::tests::{
-    CapturedRawDataRow, a_ready_dataset_in, app, collected, of_tenant, with_bearer, with_context,
-    with_datasets,
+    CapturedRawDataRow, a_ready_dataset_in, app, audited, collected, of_tenant, with_bearer,
+    with_context, with_datasets,
 };
 use super::*;
 use crate::domain::access::TenantId;
@@ -184,6 +184,56 @@ async fn each_tenant_stores_its_records_under_its_own_tenant_with_the_same_keys(
         };
         assert_eq!(row.insight_tenant_id, tenant, "the row of {tenant}");
     }
+}
+
+#[tokio::test]
+async fn a_batch_is_audited_once_in_the_tenant_of_the_caller() {
+    let mock = Mock::new();
+    mock.add(handlers::provide(vec![StoredId { id: id_of("b") }]));
+    let _recording = mock.add(handlers::record::<CapturedRawDataRow>());
+    let held = TenantId::new(TENANT_B).unwrap_or_else(|| panic!("not nil"));
+    let datasets = a_ready_dataset_in(mock.url(), "ds_synthetic_events_1", &[held]).await;
+    let (router, mut events) = audited(&mock, datasets);
+
+    let response = router
+        .oneshot(with_context(
+            post("application/json", records(&["a", "b"])),
+            of_tenant(TENANT_B),
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut seen = Vec::new();
+    while let Ok(record) = events.try_recv() {
+        seen.push(
+            record
+                .envelope()
+                .unwrap_or_else(|error| panic!("a record holds an envelope: {error}")),
+        );
+    }
+    assert_eq!(seen.len(), 1, "one batch is one event: {seen:?}");
+    let event = &seen[0];
+    assert_eq!(event.action, Action::DatasetRecordsIngested);
+    assert_eq!(Uuid::from(event.tenant_id), TENANT_B);
+    assert_eq!(event.target.target_type, "dataset");
+    assert_eq!(event.target.id, "synthetic_events");
+    assert_eq!(event.details, json!({ "received": 2, "stored": 1 }));
+}
+
+#[tokio::test]
+async fn a_refused_batch_is_not_audited() {
+    let mock = Mock::new();
+    let datasets = a_ready_dataset_in(mock.url(), "ds_synthetic_events_1", &[]).await;
+    let (router, mut events) = audited(&mock, datasets);
+
+    let response = router
+        .oneshot(with_bearer(post("application/json", "[]")))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_ne!(response.status(), StatusCode::OK);
+    assert!(events.try_recv().is_err(), "a refusal emits nothing");
 }
 
 #[tokio::test]

@@ -127,7 +127,7 @@ fn an_envelope_with_no_tenant_does_not_parse() -> R {
     Ok(())
 }
 
-const ACTIONS: [(Action, &str, Category); 36] = [
+const ACTIONS: [(Action, &str, Category); 66] = [
     (Action::Login, "login", Category::Auth),
     (Action::Logout, "logout", Category::Auth),
     (Action::SessionRefresh, "session_refresh", Category::Auth),
@@ -246,6 +246,100 @@ const ACTIONS: [(Action, &str, Category); 36] = [
     (
         Action::AiContextDeleted,
         "ai_context_deleted",
+        Category::Admin,
+    ),
+    (
+        Action::DefinitionCreated,
+        "definition_created",
+        Category::Content,
+    ),
+    (
+        Action::DefinitionUpdated,
+        "definition_updated",
+        Category::Content,
+    ),
+    (
+        Action::DefinitionDeleted,
+        "definition_deleted",
+        Category::Content,
+    ),
+    (Action::FolderCreated, "folder_created", Category::Content),
+    (Action::FolderUpdated, "folder_updated", Category::Content),
+    (Action::FolderDeleted, "folder_deleted", Category::Content),
+    (
+        Action::FolderDashboardAdded,
+        "folder_dashboard_added",
+        Category::Content,
+    ),
+    (
+        Action::FolderDashboardRemoved,
+        "folder_dashboard_removed",
+        Category::Content,
+    ),
+    (Action::GrantSaved, "grant_saved", Category::Content),
+    (Action::GrantDeleted, "grant_deleted", Category::Content),
+    (
+        Action::OwnerTransferred,
+        "owner_transferred",
+        Category::Content,
+    ),
+    (
+        Action::DashboardTagsSaved,
+        "dashboard_tags_saved",
+        Category::Content,
+    ),
+    (Action::PinCreated, "pin_created", Category::Content),
+    (Action::PinDeleted, "pin_deleted", Category::Content),
+    (Action::DatasetSaved, "dataset_saved", Category::Admin),
+    (Action::DatasetDeleted, "dataset_deleted", Category::Admin),
+    (
+        Action::DatasetRecordsIngested,
+        "dataset_records_ingested",
+        Category::Admin,
+    ),
+    (Action::AlertCreated, "alert_created", Category::Admin),
+    (Action::AlertUpdated, "alert_updated", Category::Admin),
+    (Action::AlertDeleted, "alert_deleted", Category::Admin),
+    (Action::AlertEnabled, "alert_enabled", Category::Admin),
+    (Action::AlertDisabled, "alert_disabled", Category::Admin),
+    (
+        Action::ScoringConfigSaved,
+        "scoring_config_saved",
+        Category::Admin,
+    ),
+    (
+        Action::ScoringRunPublished,
+        "scoring_run_published",
+        Category::Admin,
+    ),
+    (
+        Action::ScoringRoleCreated,
+        "scoring_role_created",
+        Category::Admin,
+    ),
+    (
+        Action::ScoringRoleUpdated,
+        "scoring_role_updated",
+        Category::Admin,
+    ),
+    (
+        Action::ScoringRoleDeleted,
+        "scoring_role_deleted",
+        Category::Admin,
+    ),
+    (
+        Action::ScoringRuleSaved,
+        "scoring_rule_saved",
+        Category::Admin,
+    ),
+    (
+        Action::ScoringPersonRoleSaved,
+        "scoring_person_role_saved",
+        Category::Admin,
+    ),
+    (
+        Action::ScoringPersonRoleDeleted,
+        "scoring_person_role_deleted",
         Category::Admin,
     ),
 ];

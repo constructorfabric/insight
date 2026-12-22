@@ -326,6 +326,7 @@ pub(crate) struct GearConfig {
     pub(crate) mcp: McpConfig,
     pub(crate) alerts: AlertsConfig,
     pub(crate) scoring_nightly: ScoringNightlyConfig,
+    pub(crate) audit: insight_audit::AuditConfig,
     pub(crate) scoring: ScoringConfig,
     pub(crate) external_sources: Vec<ExternalSourceConfig>,
 }
@@ -359,6 +360,7 @@ impl Default for GearConfig {
             mcp: McpConfig::default(),
             alerts: AlertsConfig::default(),
             scoring_nightly: ScoringNightlyConfig::default(),
+            audit: insight_audit::AuditConfig::default(),
             scoring: ScoringConfig::default(),
             external_sources: Vec::new(),
         }
@@ -420,6 +422,7 @@ pub(crate) struct ValidatedConfig {
     mcp: McpConfig,
     alerts: AlertsConfig,
     scoring_nightly: ScoringNightlyConfig,
+    audit: insight_audit::AuditConfig,
     scoring_tenants: Vec<crate::domain::access::TenantId>,
     scoring: ScoringConfig,
     external_sources: ExternalSourceRegistry,
@@ -473,6 +476,10 @@ impl ValidatedConfig {
 
     pub(crate) fn scoring_nightly(&self) -> &ScoringNightlyConfig {
         &self.scoring_nightly
+    }
+
+    pub(crate) fn audit(&self) -> &insight_audit::AuditConfig {
+        &self.audit
     }
 
     pub(crate) fn scoring(&self) -> &ScoringConfig {
@@ -654,6 +661,7 @@ impl GearConfig {
             mcp: self.mcp,
             alerts,
             scoring_nightly,
+            audit: self.audit,
             scoring_tenants,
             scoring,
             external_sources,

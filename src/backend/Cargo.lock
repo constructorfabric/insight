@@ -3988,6 +3988,7 @@ dependencies = [
  "chrono-tz",
  "clickhouse",
  "futures",
+ "insight-audit",
  "insight-clickhouse",
  "insight-external-sources",
  "insight-http-client",

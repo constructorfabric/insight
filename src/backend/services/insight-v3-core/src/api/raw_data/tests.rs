@@ -93,9 +93,13 @@ fn state(mock: &Mock, datasets: crate::api::Datasets) -> Arc<AppState> {
 }
 
 fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<AppState> {
+    Arc::new(plain_state(mock, datasets, is_admin))
+}
+
+fn plain_state(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> AppState {
     let url = mock.url();
     let definitions = Arc::new(MemoryDefinitions::new());
-    Arc::new(AppState::new(
+    AppState::new(
         Warehouse::for_tests(
             insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "insight")),
             crate::domain::query::metric_query::People::new("identity"),
@@ -105,7 +109,23 @@ fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<
         crate::store::identity::IdentityClient::fixed(is_admin),
         datasets,
         crate::store::catalog::Catalog::fixed(Vec::new()),
-    ))
+    )
+}
+
+pub(super) fn audited(
+    mock: &Mock,
+    datasets: crate::api::Datasets,
+) -> (Router, tokio::sync::mpsc::Receiver<insight_audit::Record>) {
+    let (emitter, records) = insight_audit::Emitter::recording("insight-v3-core");
+    let state = plain_state(mock, datasets, true).with_audit(emitter);
+    let router = register_routes(
+        Router::new(),
+        &OpenApiRegistryImpl::new(),
+        Arc::new(state),
+        IngestAdmission::new(),
+    );
+
+    (router, records)
 }
 
 pub(super) async fn app(mock: &Mock) -> Router {
@@ -211,6 +231,26 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
     assert_eq!(rows[0].table_name, "synthetic_events");
     assert_eq!(rows[0].raw_data, r#"[1,{"nested":true}]"#);
     assert!(rows[0].received_at <= Utc::now());
+}
+
+#[tokio::test]
+async fn a_single_record_is_stored_without_an_audit_event() {
+    let mock = Mock::new();
+    let recording = mock.add(handlers::record::<CapturedRawDataRow>());
+    let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
+    let (router, mut events) = audited(&mock, datasets);
+
+    let response = router
+        .oneshot(with_bearer(post(record_body())))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(collected(recording).await.len(), 1);
+    assert!(
+        events.try_recv().is_err(),
+        "a record loader must not fill the audit queue"
+    );
 }
 
 pub(super) fn of_tenant(tenant: Uuid) -> SecurityContext {

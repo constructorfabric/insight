@@ -1,4 +1,5 @@
 use axum::http::request::Parts;
+use insight_audit::{Action, Target};
 use rmcp::model::CallToolResult;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -8,9 +9,11 @@ use super::auth::McpAdministrator;
 use super::tools::{CustomSurfaces, refuse};
 use crate::api::TenantState;
 use crate::api::alerts::{
-    PREVIEWS_BUSY, notification_response, preview_response, preview_turn, rule_response, shown,
-    summary_response,
+    PREVIEWS_BUSY, audit_rule, notification_response, preview_response, preview_turn,
+    rule_response, shown, summary_response,
 };
+use crate::api::audit::ALERT;
+use crate::domain::access::{Caller, PersonId, TenantId};
 use crate::domain::alerts::RuleDraft;
 use crate::domain::alerts::rules::{AlertRules, AlertsError, PreviewDraft};
 use crate::domain::definition::Page;
@@ -153,14 +156,15 @@ impl CustomSurfaces {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts) {
+        let caller = match caller(parts, self.tenant()) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
 
         match alerts.create(&request.rule, None).await {
             Ok(rule) => {
-                tracing::info!(%caller, alert_id = %shown(rule.id), "alert created over MCP");
+                tracing::info!(caller = %caller.person, alert_id = %shown(rule.id), "alert created over MCP");
+                audit_rule(&self.audit(parts, caller), Action::AlertCreated, &rule);
                 structured(&rule_response(&rule))
             }
             Err(error) => alerts_error(&error),
@@ -177,7 +181,7 @@ impl CustomSurfaces {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts) {
+        let caller = match caller(parts, self.tenant()) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -188,7 +192,8 @@ impl CustomSurfaces {
 
         match alerts.replace(id, &request.rule, None).await {
             Ok(rule) => {
-                tracing::info!(%caller, alert_id = %shown(rule.id), revision = rule.revision, "alert replaced over MCP");
+                tracing::info!(caller = %caller.person, alert_id = %shown(rule.id), revision = rule.revision, "alert replaced over MCP");
+                audit_rule(&self.audit(parts, caller), Action::AlertUpdated, &rule);
                 structured(&rule_response(&rule))
             }
             Err(error) => alerts_error(&error),
@@ -205,7 +210,7 @@ impl CustomSurfaces {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts) {
+        let caller = match caller(parts, self.tenant()) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -219,7 +224,13 @@ impl CustomSurfaces {
             .await
         {
             Ok(rule) => {
-                tracing::info!(%caller, alert_id = %shown(rule.id), enabled = rule.enabled, "alert enabled state set over MCP");
+                tracing::info!(caller = %caller.person, alert_id = %shown(rule.id), enabled = rule.enabled, "alert enabled state set over MCP");
+                let action = if rule.enabled {
+                    Action::AlertEnabled
+                } else {
+                    Action::AlertDisabled
+                };
+                audit_rule(&self.audit(parts, caller), action, &rule);
                 structured(&rule_response(&rule))
             }
             Err(error) => alerts_error(&error),
@@ -236,7 +247,7 @@ impl CustomSurfaces {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
-        let caller = match caller(parts) {
+        let caller = match caller(parts, self.tenant()) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -247,7 +258,12 @@ impl CustomSurfaces {
 
         match alerts.delete(id).await {
             Ok(()) => {
-                tracing::info!(%caller, alert_id = %shown(id), "alert deleted over MCP");
+                tracing::info!(caller = %caller.person, alert_id = %shown(id), "alert deleted over MCP");
+                self.audit(parts, caller).emit(
+                    Action::AlertDeleted,
+                    Target::new(ALERT, id.to_string()),
+                    json!({}),
+                );
                 CallToolResult::structured(json!({"deleted": request.id}))
             }
             Err(error) => alerts_error(&error),
@@ -309,11 +325,12 @@ impl CustomSurfaces {
     }
 }
 
-fn caller(parts: &Parts) -> Result<&str, CallToolResult> {
+fn caller(parts: &Parts, tenant: TenantId) -> Result<Caller, CallToolResult> {
     parts
         .extensions
         .get::<McpAdministrator>()
-        .map(|McpAdministrator(subject)| subject.as_str())
+        .and_then(|McpAdministrator(subject)| PersonId::parse(subject))
+        .map(|person| Caller::administrator(person, tenant))
         .ok_or_else(|| refuse("only an administrator writes alerts"))
 }
 

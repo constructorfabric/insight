@@ -298,6 +298,7 @@ services:
       APP__gears__insight_v3_core__config__service_private_key_path: "/keys/insight-v3.key.pem"
       APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       APP__gears__insight_v3_core__config__scoring_nightly__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
+      APP__gears__insight_v3_core__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
       APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
       # The same MCP_ENABLED that serves the warehouse server serves this one;
