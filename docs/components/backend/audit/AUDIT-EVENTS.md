@@ -98,10 +98,6 @@ The authenticator logs these sign-in failures only, because they have no tenant:
 | `connector_instance_created` | `admin` | connectors | `connector_instance` | An admin added a connector instance. The details hold the new Secret revision and the keys of the fields that the request sent, never their values. |
 | `connector_instance_updated` | `admin` | connectors | `connector_instance` | An admin changed the display name or the fields of a connector instance. The details hold the new Secret revision and the keys of the fields that the merge patch sent, never their values. `renamed` is true when the patch sent `display_name`. |
 | `connector_instance_deleted` | `admin` | connectors | `connector_instance` | An admin deleted a connector instance. |
-| `metric_created` | `admin` | analytics | `metric` | An admin created a custom metric. |
-| `metric_replaced` | `admin` | analytics | `metric` | An admin replaced a custom metric. |
-| `metrics_imported` | `admin` | analytics | `metric` | An admin imported custom metrics. One event for each import request. |
-| `metric_deleted` | `admin` | analytics | `metric` | An admin deleted a custom metric. |
 | `ai_settings_saved` | `admin` | analytics | `ai_settings` | An admin saved the AI settings. |
 | `ai_settings_deleted` | `admin` | analytics | `ai_settings` | An admin deleted the AI settings. |
 | `ai_context_created` | `admin` | analytics | `ai_context` | An admin added a tenant-scope AI context entry. A person-scope entry emits no event. |

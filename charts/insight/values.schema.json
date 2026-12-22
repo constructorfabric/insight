@@ -181,6 +181,13 @@
             "enabled": { "type": "boolean" }
           }
         },
+        "insightV3Core": {
+          "type": "object",
+          "properties": {
+            "deploy":      { "type": "boolean" },
+            "inAnalytics": { "type": "boolean" }
+          }
+        },
         "mcp": {
           "type": "object",
           "properties": {

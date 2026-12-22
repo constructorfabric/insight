@@ -461,3 +461,11 @@ Invoked from NOTES.txt so they fire on every install.
 {{- end }}
 {{- end -}}
 
+{{/* The chart that runs insight-v3-core: its values and the path an error names. */}}
+{{- define "insight.v3.host" -}}
+{{- if (((.Values.global).insightV3Core).inAnalytics) -}}
+{{- dict "path" "analytics.v3" "values" .Values.analytics.v3 | toJson -}}
+{{- else -}}
+{{- dict "path" "insightV3Core" "values" .Values.insightV3Core | toJson -}}
+{{- end -}}
+{{- end }}

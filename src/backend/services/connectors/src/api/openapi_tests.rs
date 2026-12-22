@@ -65,6 +65,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("component schemas missing"))?;
     for expected in [
         "AppliedSchedule",
+        "ConnectorAction",
         "ConnectorHealth",
         "ConnectorHealthResponse",
         "ScheduleOrigin",
@@ -189,6 +190,51 @@ fn openapi_registers_the_connector_catalog() -> anyhow::Result<()> {
     Ok(())
 }
 
+struct SchemaOnlyResolver;
+
+#[async_trait::async_trait]
+impl authz_resolver_sdk::AuthZResolverApi for SchemaOnlyResolver {
+    async fn evaluate(
+        &self,
+        _ctx: toolkit_security::PlatformSecurityContext,
+        _req: authz_resolver_sdk::EvaluationRequest,
+    ) -> Result<authz_resolver_sdk::EvaluationResponse, toolkit_canonical_errors::CanonicalError>
+    {
+        Err(toolkit_canonical_errors::CanonicalError::internal("schema registration only").create())
+    }
+}
+
+#[test]
+fn connectors_openapi_schemas_register_beside_authz_resolver() -> anyhow::Result<()> {
+    let registry = toolkit::api::OpenApiRegistryImpl::new();
+    let _ = super::build_operations(axum::Router::new(), &registry);
+    let _ = authz_resolver_sdk::rest::register_auth_z_resolver_api_rest_routes(
+        axum::Router::new(),
+        &registry,
+        std::sync::Arc::new(SchemaOnlyResolver),
+    );
+    let document = registry.build_openapi(&toolkit::api::OpenApiInfo {
+        title: "Connectors API".to_owned(),
+        version: "1.0.0".to_owned(),
+        description: None,
+        servers: Vec::new(),
+    })?;
+    let json = serde_json::to_value(document)?;
+    let schemas = json["components"]["schemas"]
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("component schemas missing"))?;
+
+    assert_eq!(
+        schemas["ConnectorAction"]["enum"],
+        serde_json::json!(["sync_now", "pause", "resume"])
+    );
+    assert_eq!(
+        schemas["Action"]["properties"]["name"]["type"],
+        serde_json::json!("string")
+    );
+    Ok(())
+}
+
 #[test]
 fn openapi_document_names_the_connector_instance_operations() -> anyhow::Result<()> {
     let json = serde_json::to_value(openapi_document()?)?;
@@ -205,5 +251,45 @@ fn openapi_document_names_the_connector_instance_operations() -> anyhow::Result<
             "{method} {path}"
         );
     }
+    Ok(())
+}
+
+struct NoGearConfig;
+
+impl toolkit::ConfigProvider for NoGearConfig {
+    fn get_gear_config(&self, _gear_name: &str) -> Option<&serde_json::Value> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn schema_names_do_not_collide_with_the_authz_resolver_schemas() -> anyhow::Result<()> {
+    const AUTHZ_RESOLVER: &str = "authz-resolver";
+
+    let registry = toolkit::GearRegistry::discover_and_build()?;
+    let entry = registry
+        .gears()
+        .iter()
+        .find(|entry| entry.name() == AUTHZ_RESOLVER)
+        .ok_or_else(|| anyhow::anyhow!("the host does not link {AUTHZ_RESOLVER}"))?;
+    let rest = entry
+        .caps()
+        .query::<toolkit::registry::RestApiCap>()
+        .ok_or_else(|| anyhow::anyhow!("{AUTHZ_RESOLVER} has no REST capability"))?;
+    let gear = registry
+        .get_gear(AUTHZ_RESOLVER)
+        .ok_or_else(|| anyhow::anyhow!("{AUTHZ_RESOLVER} has no gear"))?;
+    let ctx = toolkit::GearCtx::new(
+        AUTHZ_RESOLVER,
+        uuid::Uuid::nil(),
+        std::sync::Arc::new(NoGearConfig),
+        std::sync::Arc::new(toolkit::ClientHub::default()),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    gear.init(&ctx).await?;
+
+    let openapi = toolkit::api::OpenApiRegistryImpl::new();
+    let router = rest.register_rest(&ctx, axum::Router::new(), &openapi)?;
+    let _ = super::build_operations(router, &openapi);
     Ok(())
 }

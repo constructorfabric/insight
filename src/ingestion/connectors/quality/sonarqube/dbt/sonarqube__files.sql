@@ -5,12 +5,12 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'deduplicate_merge_projection_mode': 'rebuild'},
-    pre_hook="{{ sonarqube_start_attempt('file') }}",
+    pre_hook=["{{ sonarqube_add_ranges() }}", "{{ sonarqube_start_attempt('file') }}"],
     projections=[{
         'name': 'sq_file_counts',
         'query': 'SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version, count() '
                  ~ 'GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version'
-    }],
+    }, {'name': 'sq_ranges', 'query': sonarqube_ranges()}],
     indexes=[{'name': 'sq_extracted', 'definition': '_airbyte_extracted_at TYPE minmax GRANULARITY 1'}],
     query_settings=instance_query_settings({
         'max_threads': 2,
@@ -19,7 +19,7 @@
         'max_bytes_before_external_group_by': 500000000,
         'max_bytes_before_external_sort': 500000000,
     }),
-    tags=['sonarqube']
+    tags=['sonarqube', 'silver_batch_feeder:class_quality_files']
 ) }}
 
 {% set batch_rows = sonarqube_batch('file') %}

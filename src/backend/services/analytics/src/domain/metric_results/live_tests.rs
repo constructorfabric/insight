@@ -18,9 +18,8 @@ use super::validation::{DateWindow, ValidatedEntitySelection, ValidatedMetricRes
 use super::view::Bucket;
 use crate::domain::metric_definitions::definition::ValueTransform;
 use crate::domain::metric_definitions::definition::{
-    AliasCollapse, ComputationSpec, CustomObservationSql, MetricBase, MetricDefinition,
-    MetricDirection, MetricFormat, MetricInput, MetricInputRole, MissingNumerator,
-    ObservationSource, RatioDenominatorAggregation,
+    AliasCollapse, ComputationSpec, MetricBase, MetricDefinition, MetricDirection, MetricFormat,
+    MetricInput, MetricInputRole, MissingNumerator, ObservationSource, RatioDenominatorAggregation,
 };
 use crate::domain::not_ready::NotReadyReason;
 use crate::live_clickhouse::client_or_skip;
@@ -80,11 +79,7 @@ fn nullable_date_metric() -> MetricDefinition {
         spec: ComputationSpec::Sum {
             value: MetricInput {
                 role: MetricInputRole::Value,
-                observation: ObservationSource::Custom(
-                    CustomObservationSql::new(nullable_date_sql()).unwrap_or_else(|reason| {
-                        panic!("fixture SQL must pass the gate: {reason}")
-                    }),
-                ),
+                observation: ObservationSource::Fixture(nullable_date_sql()),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_value".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
@@ -202,22 +197,14 @@ fn disjoint_ratio_metric() -> MetricDefinition {
         spec: ComputationSpec::Ratio {
             numerator: MetricInput {
                 role: MetricInputRole::Numerator,
-                observation: ObservationSource::Custom(
-                    CustomObservationSql::new(sql.clone()).unwrap_or_else(|reason| {
-                        panic!("fixture SQL must pass the gate: {reason}")
-                    }),
-                ),
+                observation: ObservationSource::Fixture(sql.clone()),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_value".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
             },
             denominator: MetricInput {
                 role: MetricInputRole::Denominator,
-                observation: ObservationSource::Custom(
-                    CustomObservationSql::new(sql).unwrap_or_else(|reason| {
-                        panic!("fixture SQL must pass the gate: {reason}")
-                    }),
-                ),
+                observation: ObservationSource::Fixture(sql),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_denominator".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
@@ -547,10 +534,7 @@ async fn callers_period_total(
         let ComputationSpec::Sum { value } = &mut def.spec else {
             anyhow::bail!("fixture must be a sum");
         };
-        value.observation = ObservationSource::Custom(
-            CustomObservationSql::new(source(&tables))
-                .map_err(|reason| anyhow::anyhow!("fixture SQL must pass the gate: {reason}"))?,
-        );
+        value.observation = ObservationSource::Fixture(source(&tables));
         let req = request();
         let query = compile_period_batch_query(&[&def], &req, &[]);
         let rows = fetch_rows::<PeriodWideRow>(&ch, &req, &query).await?;

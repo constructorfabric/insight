@@ -122,10 +122,9 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
 
     use crate::api::AppState;
     use crate::domain::connector_schedules::{Change, Instance, Revision, save, validation::Crons};
-    use crate::infra::{
-        cluster_stub::{Scenario, Stub},
-        identity::IdentityClient,
-    };
+    use insight_identity::IdentityClient;
+
+    use crate::infra::cluster_stub::{Scenario, Stub};
 
     #[derive(Debug, serde::Serialize, clickhouse::Row)]
     struct Member {

@@ -80,6 +80,14 @@ COMPONENTS = [
         "paths": ["src/backend/libs/insight-external-sources"],
     },
     {
+        "name": "insight-identity",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-identity",
+        "cover_ignore_regex": "src/backend/libs/authenticator-sdk/",
+        "paths": ["src/backend/libs/insight-identity"],
+    },
+    {
         "name": "insight-openapi",
         "lang": "rust",
         "root": "src/backend",
@@ -114,7 +122,7 @@ COMPONENTS = [
         "cover_ignore_regex": "src/backend/(libs|services/insight-v3-core)/",
         "paths": ["src/backend/services/analytics", "docs/components/backend/analytics/openapi.json"],
         "drift_test": True,
-        "triggered_by": ["insight-migration", "insight-v3-core"],
+        "triggered_by": ["insight-identity", "insight-migration", "insight-v3-core"],
     },
     # cover=False: readiness and real ClickHouse migration/insert behavior are
     # exercised by the live shell test below rather than llvm-cov. Formatting,
@@ -144,7 +152,7 @@ COMPONENTS = [
             "src/frontend/src/lib/custom/range-grains.json",
         ],
         "drift_test": True,
-        "triggered_by": ["insight-clickhouse"],
+        "triggered_by": ["insight-clickhouse", "insight-identity"],
     },
     # cover=False: the api/ and repository layers are still thin on tests, so the
     # 80% gate would block every change to this crate rather than the ones that
@@ -194,7 +202,7 @@ COMPONENTS = [
             "deploy/gitops/system/grafana/values.yaml",
             CONNECTOR_RESOURCE_FIXTURE,
         ],
-        "triggered_by": ["insight-clickhouse", "insight-migration"],
+        "triggered_by": ["insight-clickhouse", "insight-identity", "insight-migration"],
     },
     # git-cli-proxy shells out to the git CLI; its integration tests build
     # fixture repos with `git init` + file:// origins in tempdirs (hermetic —

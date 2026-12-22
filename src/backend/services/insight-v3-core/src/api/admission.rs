@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::HeaderValue;
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL};
-use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
-use super::{AppState, data_write};
+use super::{AppState, Authenticated, data_write};
 
 pub(crate) const MAX_CONCURRENT_WRITES: usize = 64;
 pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 1_048_576;
@@ -44,33 +44,29 @@ pub(crate) fn protect(router: Router, admission: IngestAdmission, state: Arc<App
         ))
 }
 
-fn screen(headers: &HeaderMap) -> Result<(), CanonicalError> {
-    if headers.contains_key(AUTHORIZATION) {
-        return Ok(());
+fn screen(request: &Request) -> Result<Authenticated, CanonicalError> {
+    if !request.headers().contains_key(AUTHORIZATION) {
+        return Err(unauthenticated());
     }
 
-    Err(unauthenticated())
+    Authenticated::from_parts(request.extensions(), request.headers())
 }
 
-async fn admit_bearer(gate: &Gate, headers: &HeaderMap) -> Result<(), CanonicalError> {
-    let admitted = data_write::admit_administrator(&gate.state, headers, admin_only).await?;
+async fn admit_bearer(gate: &Gate, auth: &Authenticated) -> Result<(), CanonicalError> {
+    let admitted = data_write::admit_administrator(&gate.state, auth, admin_only).await?;
 
     data_write::require_data_write(&admitted, data_write_refused).map(|_| ())
 }
 
-async fn authenticate(
-    State(gate): State<Gate>,
-    headers: HeaderMap,
-    request: Request,
-    next: Next,
-) -> Response {
-    if let Err(refusal) = screen(&headers) {
-        return no_store(refusal.into_response());
-    }
+async fn authenticate(State(gate): State<Gate>, request: Request, next: Next) -> Response {
+    let auth = match screen(&request) {
+        Ok(auth) => auth,
+        Err(refusal) => return no_store(refusal.into_response()),
+    };
     let Ok(permit) = gate.admission.write_slots.clone().try_acquire_owned() else {
         return no_store(capacity_error().into_response());
     };
-    if let Err(refusal) = admit_bearer(&gate, &headers).await {
+    if let Err(refusal) = admit_bearer(&gate, &auth).await {
         return no_store(refusal.into_response());
     }
 

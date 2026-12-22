@@ -18,6 +18,10 @@ global:
     enabled: true
 ```
 
+Enable the SQL API only in an installation with one tenant. The chart refuses
+`global.sqlApi.enabled` and `global.mcp.enabled` when `tenants` has more than
+one entry, because raw SQL cannot be bound to one tenant.
+
 MCP does not need to be enabled. The existing `analytics.mcp` values configure
 the shared listener, ClickHouse credentials, and concurrency budget. When either
 feature is enabled, database provisioning creates the read-only explorer access.
@@ -121,6 +125,7 @@ no-store`. Database details and the token are not returned in errors.
 ## Access scope
 
 A personal token with `sql:read` gives access to all SQL explorer data of the
-installation. There are no automatic tenant-row filters on this endpoint.
+installation. There are no automatic tenant-row filters on this endpoint, so
+the chart allows it only in an installation with one tenant.
 Give a token only to operators authorized to access the entire allowed dataset.
 To close the endpoint for every token, disable `global.sqlApi.enabled`.

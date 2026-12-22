@@ -19,14 +19,23 @@ const PATH = `${CONNECTORS_BASE}/connectors/:connector/:sourceId/schedule`;
 type MockSchedule = ConnectorSchedule & { suspension: ScheduleSuspension };
 
 function decision(
-  manual: boolean
+  manual: boolean,
+  job: Pick<AppliedSchedule, "suspended"> | null
 ): Pick<ConnectorSchedule, "instance_status" | "actions"> {
-  return manual
-    ? {
-        instance_status: { state: "paused", cause: "admin" },
-        actions: ["resume"],
-      }
-    : { instance_status: { state: "working" }, actions: ["sync_now", "pause"] };
+  if (manual)
+    return {
+      instance_status: { state: "paused", cause: "admin" },
+      actions: job ? ["resume"] : [],
+    };
+  if (job?.suspended)
+    return {
+      instance_status: { state: "paused", cause: "operator" },
+      actions: ["pause"],
+    };
+  return {
+    instance_status: { state: "working" },
+    actions: job ? ["sync_now", "pause"] : [],
+  };
 }
 
 function hasScheduledRun(crons: string[], now: Date): boolean {
@@ -102,7 +111,7 @@ export function createConnectorScheduleMocks(
     Object.assign(
       state,
       decide?.(state.connector, state.source_id) ??
-        decision(state.suspension?.manual === true)
+        decision(state.suspension?.manual === true, state.live ?? null)
     );
     state.resources = {
       requested: {},
@@ -321,16 +330,18 @@ export function createConnectorScheduleMocks(
         if (!scenario && live?.origin && live.origin !== "api")
           state.inherited = { crons: live.crons, origin: live.origin };
       }
+      const schedule = suspensionChanged ? (state.live ?? null) : live;
       const { instance_status: status, actions } = decision(
-        state.suspension.manual
+        state.suspension.manual,
+        schedule
       );
       return {
         status,
         actions,
-        schedule: suspensionChanged ? (state.live ?? null) : live,
+        schedule,
         schedule_request:
           state.requested ||
-          (suspensionChanged ? state.live?.suspended : live?.suspended) ||
+          schedule?.suspended ||
           (scenario && (state.status === "pending" || state.read_error))
             ? {
                 crons: state.requested?.crons ?? [],

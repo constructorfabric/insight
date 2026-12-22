@@ -12,7 +12,7 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::infra::identity::IdentityClient;
+use insight_identity::IdentityClient;
 
 pub(super) type R = Result<(), Box<dyn std::error::Error>>;
 pub(super) const CALLER: Uuid = Uuid::from_u128(1);

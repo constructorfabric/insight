@@ -1473,12 +1473,7 @@ mod tests {
         let ComputationSpec::Sum { value } = &mut custom.spec else {
             panic!("fixture must be sum");
         };
-        value.observation = ObservationSource::Custom(
-            crate::domain::metric_definitions::definition::CustomObservationSql::new(
-                "SELECT 1".to_owned(),
-            )
-            .unwrap_or_else(|reason| panic!("fixture SQL must pass the gate: {reason}")),
-        );
+        value.observation = ObservationSource::Fixture("SELECT 1".to_owned());
         let refused = [
             ("ratio", ratio_definition()),
             ("median", median_definition()),

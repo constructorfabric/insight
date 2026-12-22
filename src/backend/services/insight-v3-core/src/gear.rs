@@ -454,8 +454,17 @@ pub fn check_config(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
 }
 
 async fn migrate(config: crate::config::StoreConfig) -> anyhow::Result<()> {
-    crate::migration::migrate(config.clickhouse(), config.datasets_database()).await?;
-    tracing::info!("datasets database migration complete");
+    let healed = crate::migration::migrate(
+        config.clickhouse(),
+        config.datasets_database(),
+        config.install_tenant(),
+    )
+    .await?;
+    tracing::info!(
+        rebuilt = healed.rebuilt.len(),
+        restamped = healed.restamped.len(),
+        "datasets database migration complete"
+    );
 
     let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
     crate::store::definitions::migration::name_the_first_migration(&db).await?;

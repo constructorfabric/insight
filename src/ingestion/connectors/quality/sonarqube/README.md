@@ -1,7 +1,7 @@
 # SonarQube Server
 
 The Airbyte source reads the [SonarQube Web API](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api).
-It writes to `bronze_sonarqube` in ClickHouse. The ingestion workflow then stages analyses, files and line hits.
+It writes to `bronze_sonarqube` in ClickHouse. The ingestion workflow then builds [line coverage in Silver](SILVER.md).
 The [draft PRD](specs/PRD.md) describes the scope.
 
 ## Configuration
@@ -144,3 +144,6 @@ With a local ClickHouse profile and both coverage streams loaded, run the models
 ```sh
 dbt build --select tag:sonarqube+
 ```
+
+Run the [Silver transform tests](../../../dbt/tests/quality/transform/test_line_coverage.py) on a disposable ClickHouse server.
+Follow the [quality suite instructions](../../../dbt/tests/quality/transform/README.md) to install the pinned packages and configure the connection.

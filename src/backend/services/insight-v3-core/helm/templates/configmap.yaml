@@ -1,3 +1,4 @@
+{{- if not (((.Values.global).insightV3Core).inAnalytics) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -57,9 +58,13 @@ data:
             supported_algorithms: ["ES256"]
             clock_skew_leeway: 60s
             require_audience: true
-            expected_audience: ["internal-services"]
+            expected_audience:
+              - {{ .Values.gateway.audience | default "internal-services" | quote }}
             trusted_issuers:
-              - issuer: "https://gateway.invalid"
+              - issuer: {{ tpl (.Values.gateway.issuer | default "https://gateway.invalid") . | quote }}
+                {{- with .Values.gateway.discoveryUrl }}
+                discovery_url: {{ tpl . $ | quote }}
+                {{- end }}
             claim_mapping:
               subject_id: "sub"
               subject_tenant_id: "tenant_id"
@@ -68,8 +73,12 @@ data:
             required_claims: []
           http_client:
             request_timeout: 5s
+            {{- with .Values.gateway.caCertPaths }}
+            custom_ca_certificate_paths:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
           s2s_oauth:
-            discovery_url: "https://gateway.invalid"
+            discovery_url: {{ tpl (.Values.gateway.issuer | default "https://gateway.invalid") . | quote }}
             default_subject_type: "service"
             token_cache:
               ttl: 300s
@@ -114,3 +123,4 @@ data:
               provider: {{ .provider | quote }}
               web_base_url: {{ .webBaseUrl | quote }}
             {{- end }}
+{{- end }}

@@ -97,7 +97,14 @@ _INSERT_DATASET: Final = (
     "VALUES (%s, %s, 'ready', %s, %s)"
 )
 
-_DATASET_COLUMNS: Final = ["id", "table_name", "raw_data", "received_at"]
+# INVARIANT: insight-v3-core's ingest shape (store/dataset_tables.rs, COLUMNS and SORT_KEY).
+# The seed writes after the migration, so the heal never sees this table.
+_DATASET_COLUMNS: Final = ["insight_tenant_id", "id", "table_name", "raw_data", "received_at"]
+_CREATE_DATASET_TABLE: Final = (
+    "CREATE TABLE {table} (`insight_tenant_id` UUID, `id` UUID, `table_name` String, "
+    "`raw_data` String, `received_at` DateTime64(3, 'UTC')) "
+    "ENGINE = MergeTree ORDER BY (insight_tenant_id, table_name, received_at, id)"
+)
 
 
 def _json(body: Any) -> str:
@@ -163,17 +170,15 @@ def _write_dataset_table(anchor: _dt.date) -> int:
     client = clickhouse_connect.get_client(
         host=target.host, port=target.http_port, username=target.user, password=target.password
     )
+    tenant = uuid_mod.UUID(config.parse_tenant_id(os.environ))
     qualified = f"`{DATASETS_DATABASE}`.`{DATASET_TABLE}`"
     client.command(f"DROP TABLE IF EXISTS {qualified}")
-    client.command(
-        f"CREATE TABLE {qualified} (`id` UUID, `table_name` String, `raw_data` String, "
-        "`received_at` DateTime64(3, 'UTC')) "
-        "ENGINE = MergeTree ORDER BY (table_name, received_at, id)"
-    )
+    client.command(_CREATE_DATASET_TABLE.format(table=qualified))
 
     received = seeded_at(anchor).replace(tzinfo=_dt.UTC)
     rows = [
         [
+            tenant,
             uuid_mod.uuid5(uuid_mod.NAMESPACE_URL, f"insight-seed:{DATASET_NAME}:{index}"),
             DATASET_NAME,
             record.raw_data(),

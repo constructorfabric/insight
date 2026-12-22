@@ -1821,10 +1821,11 @@ enum EntityResolution {
 impl EntityResolution {
     fn of(source: &ObservationSource, entity: &ValidatedEntitySelection) -> Self {
         match (source, entity) {
-            (ObservationSource::Custom(_), _)
-            | (ObservationSource::Managed(_), ValidatedEntitySelection::Tenant { .. }) => {
+            (ObservationSource::Managed(_), ValidatedEntitySelection::Tenant { .. }) => {
                 Self::Canonical
             }
+            #[cfg(test)]
+            (ObservationSource::Fixture(_), _) => Self::Canonical,
             (ObservationSource::Managed(_), ValidatedEntitySelection::Person { .. }) => {
                 Self::QueryTime
             }
@@ -2203,8 +2204,8 @@ mod tests {
     use chrono::NaiveDate;
 
     use crate::domain::metric_definitions::definition::{
-        AliasCollapse, CustomObservationSql, MetricBase, MetricDirection, MetricFormat,
-        MetricInput, MetricInputRole, ObservationRelation, ObservationSource,
+        AliasCollapse, MetricBase, MetricDirection, MetricFormat, MetricInput, MetricInputRole,
+        ObservationRelation, ObservationSource,
     };
 
     fn base(dimensions: Vec<&str>) -> MetricBase {
@@ -2675,11 +2676,7 @@ mod tests {
             spec: ComputationSpec::Sum {
                 value: MetricInput {
                     role: MetricInputRole::Value,
-                    observation: ObservationSource::Custom(
-                        CustomObservationSql::new(CUSTOM_SQL.to_owned()).unwrap_or_else(|reason| {
-                            panic!("fixture SQL must pass the gate: {reason}")
-                        }),
-                    ),
+                    observation: ObservationSource::Fixture(CUSTOM_SQL.to_owned()),
                     source_key: "custom_ai_usage".to_owned(),
                     measure_key: "accepted_lines".to_owned(),
                     alias_collapse: AliasCollapse::Sum,

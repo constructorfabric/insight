@@ -464,6 +464,7 @@ services:
       # The metric, widget and dashboard definitions live here.
       APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
       APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
+      APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
       APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
     command:
@@ -531,6 +532,9 @@ services:
       APP__gears__insight_v3_core__config__external_sources: *external-sources
     volumes:
       - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro
+      # Full-auth plugin config (issuer + CA), as for analytics.
+      - ./deploy/compose/insight-v3-core-fullauth.yaml:/app/config/insight.yaml:ro
+      - ./deploy/compose/authn-tls-certs:/certs:ro
     command:
       - "/app/insight-v3-core" # <watched path>
       - "--"

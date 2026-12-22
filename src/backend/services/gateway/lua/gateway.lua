@@ -307,7 +307,8 @@ local V3_API_SCOPE = "v3:api"
 local V3_DATA_WRITE_SCOPE = "v3:data-write"
 local V3_MCP_SCOPE = "v3:mcp"
 local READ_METHODS = { GET = true, HEAD = true, OPTIONS = true }
-local V3_API_PREFIX = "/api/v3"
+-- INVARIANT: every path prefix a v3 request can carry in the access phase, after the route rewrite.
+local V3_PATH_PREFIXES = { "/api/v3", "/v3" }
 -- INVARIANT: these are every v3 path that writes data records or dataset declarations.
 local V3_DATA_WRITE_PREFIXES = { "/v1/raw-data", "/v1/datasets" }
 
@@ -319,8 +320,11 @@ local function v3_api_scope(method, path)
     if READ_METHODS[method] then
         return V3_API_SCOPE
     end
-    if under(path, V3_API_PREFIX) then
-        path = string.sub(path, #V3_API_PREFIX + 1)
+    for _, prefix in ipairs(V3_PATH_PREFIXES) do
+        if under(path, prefix) then
+            path = string.sub(path, #prefix + 1)
+            break
+        end
     end
     for _, prefix in ipairs(V3_DATA_WRITE_PREFIXES) do
         if under(path, prefix) then

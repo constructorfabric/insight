@@ -3,6 +3,10 @@ replicaCount: 1
 global:
   sqlApi:
     enabled: false
+  # deploy and inAnalytics both true run insight-v3-core in this pod.
+  insightV3Core:
+    deploy: false
+    inAnalytics: false
   mcp:
     enabled: false
     publicUrl: ""
@@ -127,6 +131,38 @@ clickhouseLogin:
   user: ""
   passwordSecret: ""
   passwordKey: ""
+
+# insight-v3-core as a second gear, served under /v3 on the service port.
+v3:
+  # Pre-created Secret carrying the APP__gears__insight_v3_core__config__*
+  # leaf overrides (ClickHouse, MariaDB, identity and analytics URLs).
+  existingSecret: ""
+  # Optional Secret read only by the migrate hook, after existingSecret.
+  migrateEnvSecret: ""
+  # The gear's own ClickHouse login, read by secretKeyRef. Empty keeps the
+  # login in existingSecret.
+  clickhouseLogin:
+    user: ""
+    passwordSecret: ""
+    passwordKey: ""
+  # Secret with the private key of the `insight-v3` service principal.
+  serviceKey:
+    secret: ""
+    key: key.pem
+  # The v3 MCP server's own listener. Enabled by global.mcp.
+  mcp:
+    allowInsecurePrivateNetwork: false
+  # Metric alerts. The Redis must persist (AOF or RDB on a volume).
+  alerts:
+    enabled: false
+    redis:
+      host: ""
+      port: 6379
+      passwordSecret: insight-db-creds
+      passwordKey: redis-password
+    # Optional Secret carrying
+    # APP__gears__insight_v3_core__config__alerts__destinations__<name>__<field>.
+    existingSecret: ""
 
 # Bounds of each ClickHouse query: timeoutSecs, maxThreads, maxMemoryBytes.
 # A key left out keeps the default of the insight-clickhouse library

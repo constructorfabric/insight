@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::api::AppState;
 use crate::infra::cluster_stub::{Scenario, Stub};
-use crate::infra::identity::IdentityClient;
+use insight_identity::IdentityClient;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

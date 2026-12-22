@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::domain::dataset_lifecycle::DatasetLifecycle;
+use crate::store::dataset_tables::Tenant;
 use crate::store::datasets::memory::MemoryDatasets;
 use crate::store::definitions::memory::MemoryDefinitions;
 
@@ -19,11 +20,19 @@ struct NoTable {
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct LandedRecord {
     #[serde(with = "clickhouse::serde::uuid")]
+    insight_tenant_id: Uuid,
+    #[serde(with = "clickhouse::serde::uuid")]
     id: Uuid,
     table_name: String,
     raw_data: String,
     #[serde(with = "clickhouse::serde::chrono::datetime64::millis")]
     received_at: DateTime<Utc>,
+}
+
+const TENANT: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00a1);
+
+fn tenant() -> Tenant {
+    Tenant::new(TENANT).unwrap_or_else(|| panic!("the fixture tenant is not nil"))
 }
 
 fn name(value: &str) -> DefinitionId {
@@ -88,13 +97,20 @@ async fn a_record_lands_whole_in_the_table_the_declaration_names() -> R {
     let landed = fixture.mock.add(handlers::record::<LandedRecord>());
     let sent = json!({ "day": "2026-09-16", "extra": 1 });
 
-    fixture.ingest().receive(&name("commits"), &sent).await?;
+    fixture
+        .ingest()
+        .receive(tenant(), &name("commits"), &sent)
+        .await?;
 
     let rows: Vec<LandedRecord> = landed.collect().await;
     let [record] = rows.as_slice() else {
         panic!("one record landed, got {rows:?}");
     };
     assert_eq!(record.table_name, "commits");
+    assert_eq!(
+        record.insight_tenant_id, TENANT,
+        "the record carries the tenant the caller named"
+    );
     assert_eq!(
         serde_json::from_str::<Value>(&record.raw_data)?,
         sent,
@@ -112,7 +128,7 @@ async fn a_dataset_nobody_declared_takes_no_records() -> R {
 
     let refused = fixture
         .ingest()
-        .receive(&name("commits"), &json!({ "day": "2026-09-16" }))
+        .receive(tenant(), &name("commits"), &json!({ "day": "2026-09-16" }))
         .await;
 
     assert!(matches!(refused, Err(IngestError::NotReady)), "{refused:?}");
@@ -130,7 +146,7 @@ async fn a_dataset_still_being_made_takes_no_records() -> R {
 
     let refused = fixture
         .ingest()
-        .receive(&name("commits"), &json!({ "day": "2026-09-16" }))
+        .receive(tenant(), &name("commits"), &json!({ "day": "2026-09-16" }))
         .await;
 
     assert!(matches!(refused, Err(IngestError::NotReady)), "{refused:?}");
@@ -146,7 +162,7 @@ async fn a_record_that_reached_no_table_is_refused_rather_than_accepted() -> R {
 
     let refused = fixture
         .ingest()
-        .receive(&name("commits"), &json!({ "day": "2026-09-16" }))
+        .receive(tenant(), &name("commits"), &json!({ "day": "2026-09-16" }))
         .await;
 
     assert!(matches!(refused, Err(IngestError::NotReady)), "{refused:?}");
@@ -162,7 +178,7 @@ async fn a_dataset_being_removed_takes_no_more_records() -> R {
 
     let refused = fixture
         .ingest()
-        .receive(&name("commits"), &json!({ "day": "2026-09-16" }))
+        .receive(tenant(), &name("commits"), &json!({ "day": "2026-09-16" }))
         .await;
 
     assert!(matches!(refused, Err(IngestError::NotReady)), "{refused:?}");

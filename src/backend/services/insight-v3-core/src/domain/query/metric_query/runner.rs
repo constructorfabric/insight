@@ -256,8 +256,8 @@ impl MetricRunner {
     }
 
     async fn fetch(&self, sql: &str, binds: &[FilterBind]) -> Result<Vec<u8>, MetricRunError> {
-        // SAFETY: returns the rows of every tenant. The routes carry no tenant, and
-        // `insight_datasets` tables have no tenant column.
+        // SAFETY: returns the rows of every tenant, because the runner gets no caller
+        // tenant. #4600 reads dataset tables through `Client::scoped`.
         // INVARIANT: a bucketed run fills the buckets of each series apart only with this setting.
         let mut query = self
             .client

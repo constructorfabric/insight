@@ -227,11 +227,14 @@ jobs:
             # INVARIANT: Workflow-only edits validate existing images; build-command edits require a manual full rebuild.
             analytics:
               - 'src/backend/services/analytics/!(helm)/**'
+              # INVARIANT: the analytics binary links the insight-v3-core gear.
+              - 'src/backend/services/insight-v3-core/!(helm)/**'
               - 'src/backend/Dockerfile'
               - 'src/backend/.dockerignore'
               - 'src/backend/libs/insight-clickhouse/**'
               - 'src/backend/libs/insight-external-sources/**'
               - 'src/backend/libs/insight-http-retry-after/**'
+              - 'src/backend/libs/insight-identity/**'
               - 'src/backend/libs/insight-print-config/**'
               # The shared entrypoint is baked into the image.
               - 'src/backend/docker-entrypoint.sh'
@@ -278,6 +281,7 @@ jobs:
               - 'src/backend/.dockerignore'
               - 'src/backend/libs/insight-clickhouse/**'
               - 'src/backend/libs/insight-external-sources/**'
+              - 'src/backend/libs/insight-identity/**'
               # The shared entrypoint is baked into the image.
               - 'src/backend/docker-entrypoint.sh'
               - 'src/backend/Cargo.toml'
@@ -293,6 +297,7 @@ jobs:
               - 'src/backend/libs/insight-migration/**'
               - 'src/backend/libs/insight-http-metrics/**'
               - 'src/backend/libs/insight-http-retry-after/**'
+              - 'src/backend/libs/insight-identity/**'
               - 'src/backend/libs/insight-log-context/**'
               - 'src/backend/libs/insight-openapi/**'
               - 'src/backend/libs/insight-print-config/**'

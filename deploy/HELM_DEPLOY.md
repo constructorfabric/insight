@@ -35,6 +35,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
 - [Step 7 — Seed demo data (test stands only)](#step-7--seed-demo-data-test-stands-only)
 - [Appendix — Reference](#appendix--reference)
   - [values/umbrella.yaml placeholders](#valuesumbrellayaml-placeholders)
+  - [Where insight-v3-core runs](#where-insight-v3-core-runs)
   - [secrets/insight-db-creds.yaml keys](#secretsinsight-db-credsyaml-keys)
   - [secrets/insight-authenticator-signing-keys.yaml keys](#secretsinsight-authenticator-signing-keysyaml-keys)
   - [secrets/insight-keycloak-config.yaml keys](#secretsinsight-keycloak-configyaml-keys)
@@ -522,6 +523,7 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
 - `--wait=legacy --timeout 15m` waits for Kubernetes resources that the legacy readiness checks cover.
 - The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.232 first, then this release.
 - Before an upgrade that changes the Keycloak minor version, back up the Keycloak database: see [Keycloak upgrade](../docs/operations/KEYCLOAK-UPGRADE.md).
+- Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
 ## Step 5 — Verify the install
@@ -641,6 +643,22 @@ Other notable (non-placeholder) settings in this file:
 - `authenticator.tlsDiscovery.issuerRef.name` — the cert-manager `ClusterIssuer` the JWKS-discovery Certificate is issued from. Always set this: the chart ships `local-ca`, which is the self-signed root that `make bootstrap-cert-manager ENV=local` creates for the local k3s sandbox, not anything a real cluster has.
 - There is no auth-off toggle anywhere in this chart. `tenants` is required. The chart refuses `authenticator.oidc.issuerUrl`, `redirectUri`, `sourceType` and `externalIdClaim`, and names the replacement in the error.
 - The Keycloak broker is required. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`. A direct connection from the authenticator to an upstream provider is not supported: its tokens carry no `tenant_id` claim, and the authenticator refuses them.
+
+### Where insight-v3-core runs
+
+`global.insightV3Core.deploy: true` turns insight-v3-core on. `global.insightV3Core.inAnalytics` selects where it runs:
+
+- `false` (the default): in its own pod, `<release>-v3-core`. The settings are under `insightV3Core`.
+- `true`: as a second gear in the analytics pod. The settings are under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8087.
+
+`insightV3Core.databaseName` and `insightV3Core.clickhouseReaderUsername` apply in both cases. The ClickHouse users, the MariaDB database and the `insight-v3-core-config` Secret do not change. In the analytics pod, the v3 MCP listener is always on port 8087, and the gear uses the gateway settings of analytics.
+
+To move an install:
+
+1. Copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey`, `mcp.allowInsecurePrivateNetwork` and `alerts`.
+2. Set `inAnalytics: true`.
+
+Do not copy `mcp.port` or `gateway`. To roll back, set `inAnalytics: false`. Keep both blocks until the standalone service is removed.
 
 ### secrets/insight-db-creds.yaml keys
 

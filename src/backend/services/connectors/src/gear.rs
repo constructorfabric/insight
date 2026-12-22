@@ -68,7 +68,7 @@ impl Gear for ConnectorsGear {
             schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
             db,
             ch: insight_clickhouse::Client::new(ch_config),
-            identity: infra::identity::IdentityClient::new(&config.identity_url)?,
+            identity: insight_identity::IdentityClient::new(&config.identity_url)?,
         };
         self.state
             .set(Arc::new(state))

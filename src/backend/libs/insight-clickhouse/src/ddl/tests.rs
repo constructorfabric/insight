@@ -272,6 +272,20 @@ fn a_partition_key_comes_between_the_engine_and_the_sort_key() {
 }
 
 #[test]
+fn a_comment_follows_the_key_with_its_quotes_escaped() {
+    let ddl = Ddl::create_table(
+        TableSpec::merge_tree("insight_datasets", "ds_a", &[("id", "UUID")], &["id"])
+            .comment(r"it's a \ copy"),
+    );
+
+    assert_eq!(
+        standalone(&ddl),
+        "CREATE TABLE `insight_datasets`.`ds_a` (\n    id UUID\n) ENGINE = MergeTree \
+         ORDER BY id COMMENT 'it\\'s a \\\\ copy'"
+    );
+}
+
+#[test]
 fn a_partition_replace_names_the_partition_by_its_value() {
     assert_eq!(
         standalone(&replace()),

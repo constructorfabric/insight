@@ -1,14 +1,6 @@
 {
   "components": {
     "schemas": {
-      "Action": {
-        "enum": [
-          "sync_now",
-          "pause",
-          "resume"
-        ],
-        "type": "string"
-      },
       "AppliedSchedule": {
         "properties": {
           "crons": {
@@ -251,6 +243,14 @@
         ],
         "type": "object"
       },
+      "ConnectorAction": {
+        "enum": [
+          "sync_now",
+          "pause",
+          "resume"
+        ],
+        "type": "string"
+      },
       "ConnectorCatalog": {
         "properties": {
           "connectors": {
@@ -270,7 +270,7 @@
           "actions": {
             "description": "The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.",
             "items": {
-              "$ref": "#/components/schemas/Action"
+              "$ref": "#/components/schemas/ConnectorAction"
             },
             "type": [
               "array",
@@ -427,7 +427,7 @@
           "actions": {
             "description": "The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.",
             "items": {
-              "$ref": "#/components/schemas/Action"
+              "$ref": "#/components/schemas/ConnectorAction"
             },
             "type": "array"
           },
@@ -1234,7 +1234,7 @@
           "actions": {
             "description": "The actions that the service accepts now. Absent when the status cannot be read or the\ninstance list does not list the instance. Empty when the instance has no sync `CronWorkflow`.",
             "items": {
-              "$ref": "#/components/schemas/Action"
+              "$ref": "#/components/schemas/ConnectorAction"
             },
             "type": [
               "array",

@@ -4,11 +4,14 @@
     schema='staging',
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
+    settings={'deduplicate_merge_projection_mode': 'rebuild'},
+    pre_hook="{{ sonarqube_add_ranges() }}",
+    projections=[{'name': 'sq_ranges', 'query': sonarqube_ranges()}],
     query_settings=instance_query_settings({
         'max_bytes_before_external_group_by': 500000000,
         'max_bytes_before_external_sort': 500000000,
     }),
-    tags=['sonarqube']
+    tags=['sonarqube', 'silver_batch_feeder:class_quality_analyses']
 ) }}
 
 WITH analyses AS (
@@ -70,7 +73,7 @@ SELECT
     s.reported_line_coverage_pct AS reported_line_coverage_pct,
     a.extracted_at AS _airbyte_extracted_at,
     ifNull(s._airbyte_extracted_at, toDateTime64(0, 3)) AS snapshot_extracted_at,
-    toUInt64(toUnixTimestamp64Milli(a.extracted_at) + toUnixTimestamp64Milli(snapshot_extracted_at)) AS _version
+    toUInt64(toUnixTimestamp64Micro(now64(6))) AS _version
 FROM analyses AS a
 LEFT JOIN {{ ref('sonarqube__snapshots') }} AS s FINAL USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
 {% if is_incremental() %}

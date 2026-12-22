@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use authenticator_sdk::Bearer;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, Path};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use chrono::{SecondsFormat, Utc};
@@ -15,7 +14,6 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::dashboard_widgets::{
     MAX_CONCURRENT_WIDGET_RUNS, WIDGET_RUN_ACQUIRE_TIMEOUT_SECS, run_slot,
 };
@@ -88,7 +86,8 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/personal-metrics")
         .operation_id("insight_v3_core.personal_metrics.list")
         .summary("List the personal metrics the caller sees, with who shared each and when")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_response(
             StatusCode::OK,
@@ -107,7 +106,8 @@ pub(crate) fn register_routes(
         .summary(
             "Read personal metrics the caller sees for each person and team asked for, over a period",
         )
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<values::ValuesRequest>(openapi, "The metrics, persons, teams and period")
         .json_response(
@@ -132,7 +132,8 @@ pub(crate) fn register_routes(
         .summary(
             "Read the rows behind one person's value of a personal metric the caller sees, newest first, one page at a time",
         )
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(ParamSpec::path("id").description("Metric id"))
         .json_request::<RecordsRequest>(openapi, "The person, the period and the cursor to the next page")
@@ -158,9 +159,9 @@ pub(crate) fn register_routes(
 
 async fn list_metrics(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let listed = state
         .personal_metrics(caller)
@@ -171,7 +172,7 @@ async fn list_metrics(
         .iter()
         .filter_map(|listed| listed.shown.shared_by.as_ref())
         .map(|grant| Owner::Person(grant.granted_by));
-    let bearer = Bearer::forwarded(&headers)?;
+    let bearer = auth.bearer()?;
     let names = owner_names(&state, &bearer, sharers).await;
 
     let metrics: Vec<Value> = listed
@@ -184,10 +185,10 @@ async fn list_metrics(
 async fn read_records(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<RecordsRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
     let Json(request) = body.map_err(|error| PersonalMetricApiError::unreadable_body(&error))?;
     let person = PersonId::parse(&request.person_id).ok_or_else(|| {
         invalid(
@@ -206,7 +207,7 @@ async fn read_records(
         .map_err(PersonalMetricApiError::custom_error)?
         .pop()
         .ok_or_else(missing)?;
-    require_visible(&state, &headers, &[person], "person_id").await?;
+    require_visible(&state, &auth, &[person], "person_id").await?;
 
     // INVARIANT: the permit lives until the records answer; it is what caps
     // concurrent metric runs at MAX_CONCURRENT_WIDGET_RUNS.
@@ -251,11 +252,11 @@ fn window(from: &str, to: &str) -> Result<Window, CanonicalError> {
 
 async fn require_visible(
     state: &AppState,
-    headers: &HeaderMap,
+    auth: &crate::api::Authenticated,
     persons: &[PersonId],
     field: &str,
 ) -> Result<(), CanonicalError> {
-    let bearer = Bearer::forwarded(headers)?;
+    let bearer = auth.bearer()?;
 
     let visible = state
         .identity()

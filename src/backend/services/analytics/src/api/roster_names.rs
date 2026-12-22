@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use authenticator_sdk::Bearer;
 use uuid::Uuid;
 
-use crate::infra::identity::{IdentityClient, RosterPerson};
+use insight_identity::{IdentityClient, Person};
 
-pub(crate) type Roster = HashMap<Uuid, RosterPerson>;
+pub(crate) type Roster = HashMap<Uuid, Person>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Naming {
@@ -16,7 +16,7 @@ pub(crate) struct Naming {
 
 impl Naming {
     pub(crate) fn of(
-        person: Option<&RosterPerson>,
+        person: Option<&Person>,
         journal_display_name: String,
         journal_username: String,
     ) -> Self {
@@ -37,7 +37,7 @@ impl Naming {
 }
 
 pub(crate) async fn roster(identity: &IdentityClient, ids: &[Uuid], bearer: &Bearer) -> Roster {
-    match identity.tenant_people(ids, bearer).await {
+    match identity.people(bearer, ids).await {
         Ok(people) => people
             .into_iter()
             .map(|person| (person.person_id, person))
@@ -54,7 +54,7 @@ pub(crate) async fn matching(
     needle: &str,
     bearer: &Bearer,
 ) -> Vec<Uuid> {
-    match identity.tenant_people_matching(needle, bearer).await {
+    match identity.people_matching(bearer, needle).await {
         Ok(ids) => ids,
         Err(error) => {
             tracing::warn!(error = %error, "searching the tenant roster failed");
@@ -67,12 +67,8 @@ pub(crate) async fn matching(
 mod tests {
     use super::*;
 
-    fn rostered(
-        display_name: Option<&str>,
-        username: Option<&str>,
-        email: Option<&str>,
-    ) -> RosterPerson {
-        RosterPerson {
+    fn rostered(display_name: Option<&str>, username: Option<&str>, email: Option<&str>) -> Person {
+        Person {
             person_id: Uuid::from_u128(1),
             display_name: display_name.map(str::to_owned),
             username: username.map(str::to_owned),

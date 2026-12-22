@@ -24,8 +24,6 @@ import pytest
 from insight_stand import ApiClient, analytics_path
 from insight_stand.api import JsonValue
 
-from .. import scratch
-
 pytestmark = pytest.mark.reliability
 
 #: Every route that reads a body. Ids are well-formed-but-unknown on purpose:
@@ -37,9 +35,6 @@ BODY_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/v1/reports/export"),
     ("POST", "/v1/metric-drilldown"),
     ("POST", "/v1/metric-drilldown/export"),
-    ("POST", "/v1/metrics"),
-    ("PUT", f"/v1/metrics/{scratch.UNKNOWN_METRIC_KEY}"),
-    ("POST", "/v1/metrics/import"),
     ("POST", "/v1/usage/events"),
     ("POST", "/v1/feedback"),
 )
@@ -77,9 +72,6 @@ OFF_SCHEMA_ROUTES: tuple[tuple[str, str, int], ...] = (
     ("POST", "/v1/reports/export", LEGACY_422),
     ("POST", "/v1/metric-drilldown", LEGACY_422),
     ("POST", "/v1/metric-drilldown/export", LEGACY_422),
-    ("POST", "/v1/metrics", LEGACY_422),
-    ("PUT", f"/v1/metrics/{scratch.UNKNOWN_METRIC_KEY}", LEGACY_422),
-    ("POST", "/v1/metrics/import", LEGACY_422),
 )
 
 #: A JSON STRING where every one of these routes declares an object. Two

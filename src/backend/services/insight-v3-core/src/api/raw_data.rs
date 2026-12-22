@@ -10,10 +10,10 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::admission::{self, IngestAdmission};
 use crate::domain::dataset_ingest::IngestError;
 use crate::domain::definition::DefinitionId;
+use crate::store::dataset_tables::Tenant;
 
 #[resource_error("gts.cf.insight.insight_v3_core.raw_data.v1~")]
 struct RawDataApiError;
@@ -37,7 +37,8 @@ pub(crate) fn register_routes(
     let api = OperationBuilder::post("/v1/raw-data")
         .operation_id("insight_v3_core.raw_data.ingest")
         .summary("Store raw JSON data")
-        .authenticated_by_admission()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<RawDataRequest>(openapi, "The dataset name and the record")
         .no_content_response(StatusCode::NO_CONTENT, "Raw data stored")
@@ -59,14 +60,16 @@ pub(crate) fn register_routes(
 
 async fn ingest_raw_data(
     Extension(state): Extension<Arc<AppState>>,
+    auth: crate::api::Authenticated,
     body: Result<Json<RawDataRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     let Json(request) = body.map_err(|error| request_rejection(&error))?;
     let dataset = DefinitionId::parse(&request.dataset).map_err(|_| not_ready(&request.dataset))?;
+    let tenant = Tenant::new(auth.context().subject_tenant_id()).ok_or_else(no_tenant)?;
 
     state
         .dataset_ingest()
-        .receive(&dataset, &request.raw_data)
+        .receive(tenant, &dataset, &request.raw_data)
         .await
         .map_err(|error| ingest_error(&dataset, error))?;
 
@@ -123,6 +126,13 @@ fn ingest_error(dataset: &DefinitionId, error: IngestError) -> CanonicalError {
             internal_error()
         }
     }
+}
+
+fn no_tenant() -> CanonicalError {
+    tracing::warn!("a record arrived with a token that names no tenant");
+    RawDataApiError::permission_denied()
+        .with_reason("the token names no tenant")
+        .create()
 }
 
 fn internal_error() -> CanonicalError {

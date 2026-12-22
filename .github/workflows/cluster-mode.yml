@@ -12,13 +12,12 @@ name: Cluster mode
 # replicated warehouse.
 # src/ingestion/tests/cluster-rig/README.md.
 #
-# The legs run in the merge queue, not on the pull request, the way the
-# data-path shards do (e2e-bronze-to-api.yml): the `pull_request` trigger
-# stays, with no `paths:` filter, so the required "Cluster rig" check exists
-# on every PR with every job skipped — a skipped required check counts as
-# passed, a check that never reported holds the queue. `changes` decides from
-# the merge base whether the diff can reach a warehouse creator; the umbrella
-# fails closed when it cannot tell.
+# The legs run in the merge queue, not on the pull request. The
+# `pull_request` trigger has no `paths:` filter, so the "Cluster rig" check
+# reports as skipped on every PR. The `main` ruleset does not require "Cluster
+# rig": a red result does not stop a merge. `changes` decides from the merge
+# base whether the diff can reach a warehouse creator; the umbrella fails
+# closed when it cannot tell.
 
 on:
   merge_group:
@@ -52,8 +51,8 @@ jobs:
   #   src/ingestion/            the deploy hook, its libraries and migrations,
   #                             the dbt project and every connector's models
   #   src/backend/libs/insight-clickhouse/   the services' DDL and consistency
-  #   src/backend/services/{identity-resolution,insight-v3-core}/{src,config,Cargo.toml}
-  #                             the two services the rig runs from the tree
+  #   src/backend/services/{identity-resolution,insight-v3-core}/{src,config,tests,Cargo.toml}
+  #                             the two services the rig runs from the tree, and their stubs
   #   charts/insight/           the Job the rig renders the hook from
   #   deploy/compose/           the server config and MariaDB init the rig mounts
   #   .github/workflows/scripts/warm-upgrade-sim.sh   the warm leg
@@ -98,7 +97,7 @@ jobs:
           IGNORED_PATHS='^src/backend/services/[^/]+/helm/|\.md$'
           # `|| true`: a grep selecting nothing exits 1 — set -e fails the step.
           changes_to_test="$(printf '%s\n' "$changed" | grep -vE "$IGNORED_PATHS" || true)"
-          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|insight-v3-core)/(src|config)/|src/backend/services/(identity-resolution|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
+          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|insight-v3-core)/(src|config|tests)/|src/backend/services/(identity-resolution|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -242,8 +241,7 @@ jobs:
         working-directory: src/backend
         run: cargo build -p identity-resolution -p insight-v3-core
 
-  # The required check the `main` ruleset names — the name is branch-protection
-  # config, so keep it even as `needs:` changes.
+  # The umbrella check of the legs. Keep the name stable: a ruleset can name it.
   cluster-rig:
     name: Cluster rig
     needs: [changes, rig]

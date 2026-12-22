@@ -7,24 +7,31 @@
 # log, counts it back, guards the published watermark and replaces the
 # partition of each tenant. insight-v3-core declares a
 # dataset into a table of its own, takes records into it from several callers
-# at once, pages them back and drops the table with the dataset.
+# at once, pages them back and drops the table with the dataset. Its migration
+# heals a dataset table from before tenants.
 #
 # Expects run.sh's RIG_DIR, WORKDIR, COMPOSE, RIG_PROXY, CLICKHOUSE_* and
 # check(). RIG_SERVICES_BIN names a directory holding both binaries; otherwise
 # they are built from the tree (debug, like ci.yml's live lanes).
 
 BACKEND="$(cd -- "${RIG_DIR}/../../../backend" && pwd)"
+# shellcheck source=SCRIPTDIR/../../../backend/services/insight-v3-core/tests/oidc-issuer.sh
+source "${BACKEND}/services/insight-v3-core/tests/oidc-issuer.sh"
 SERVICES_BIN="${RIG_SERVICES_BIN:-${CARGO_TARGET_DIR:-${BACKEND}/target}/debug}"
 MARIADB_URL="mysql://insight:insight@127.0.0.1:18306"
 V3_CORE_PORT=18086
 IDENTITY_STUB_PORT=18099
-# INVARIANT: the bearer is JWT-shaped. insight-v3-core reads `sub_type` from its claims before a data write.
-V3_CORE_WRITER_BEARER="Bearer e30.eyJzdWJfdHlwZSI6InVzZXIifQ.c3ludGhldGlj"
+ISSUER_PORT=18443
+# INVARIANT: the person of identity-stub.py; insight-v3-core refuses a token whose subject identity does not name.
+RIG_PERSON="00000000-0000-4000-8000-0000000000aa"
+V3_CORE_BEARER=""
 RIG_TENANT="a4d11000-0000-4000-8000-00000000c1a0"
 RIG_SOURCE="a4d11000-0000-4000-8000-00000000c1a1"
 PERSONS=5
 DATASET_RECORDS=32
 DATASET_WRITERS=8
+LEGACY_RECORDS=12
+UNSTAMPED_RECORDS=5
 
 services_build() {
   if [[ -n "${RIG_SERVICES_BIN:-}" ]]; then
@@ -68,8 +75,9 @@ v3_core_env() {
     "APP__gears__insight_v3_core__config__clickhouse_cluster_mode=${CLICKHOUSE_CLUSTER_MODE}"
     "APP__gears__insight_v3_core__config__clickhouse_cluster_name=${CLICKHOUSE_CLUSTER_NAME}"
     "APP__gears__insight_v3_core__config__identity_url=http://127.0.0.1:${IDENTITY_STUB_PORT}"
+    "APP__gears__insight_v3_core__config__tenant_id=${RIG_TENANT}"
     "APP__gears__api_gateway__config__bind_addr=127.0.0.1:${V3_CORE_PORT}"
-    "${SERVICES_BIN}/insight-v3-core" -c "${BACKEND}/services/insight-v3-core/config/insight.yaml"
+    "${SERVICES_BIN}/insight-v3-core" -c "${WORKDIR}/issuer/insight.yaml"
   )
 }
 
@@ -120,11 +128,17 @@ stop_v3_core() {
     fi
   done
   V3_CORE_PID="" IDENTITY_STUB_PID=""
+  oidc_issuer_stop
 }
 
 start_v3_core() {
   local round="$1" i
-  local log="${WORKDIR}/v3-core-${round}.log"
+  local log="${WORKDIR}/v3-core-${round}.log" issuer="${WORKDIR}/issuer"
+  mkdir -p "${issuer}"
+  oidc_issuer_start "${issuer}" "${ISSUER_PORT}" || return 1
+  oidc_issuer_config "${issuer}" "${ISSUER_PORT}" \
+    "${BACKEND}/services/insight-v3-core/config/insight.yaml" "${issuer}/insight.yaml"
+  V3_CORE_BEARER="Bearer $(oidc_issuer_mint "${issuer}" "${ISSUER_PORT}" "${RIG_PERSON}" "${RIG_TENANT}" user)"
   python3 "${BACKEND}/services/insight-v3-core/tests/identity-stub.py" "${IDENTITY_STUB_PORT}" &
   IDENTITY_STUB_PID=$!
   v3_core_env
@@ -168,7 +182,7 @@ dataset_lifecycle() {
 dataset_declared() {
   local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}" total i statuses
   local name="rig_events_${round}"
-  local admin=(--header "authorization: Bearer cluster-rig-administrator")
+  local admin=(--header "authorization: ${V3_CORE_BEARER}")
   v3_core_call 200 "declaring ${name}" --request PUT "${admin[@]}" \
     --header 'content-type: application/json' \
     --data-binary '{"title":"Rig events","fields":[{"name":"n","path":"n","type":"int"}]}' \
@@ -177,7 +191,7 @@ dataset_declared() {
   statuses="${WORKDIR}/dataset-${round}.statuses"
   seq 1 "${DATASET_RECORDS}" | xargs -P "${DATASET_WRITERS}" -I{} \
     curl -s -o /dev/null -w '%{http_code}\n' --max-time 20 \
-      --header 'content-type: application/json' --header "authorization: ${V3_CORE_WRITER_BEARER}" \
+      --header 'content-type: application/json' --header "authorization: ${V3_CORE_BEARER}" \
       --data-binary "{\"dataset\":\"${name}\",\"raw_data\":{\"n\":{}}}" "${url}/v1/raw-data" > "${statuses}" || return 1
   if [[ "$(grep -c '^204$' "${statuses}")" != "${DATASET_RECORDS}" ]]; then
     echo "  ${DATASET_RECORDS} records posted by ${DATASET_WRITERS} writers, statuses: $(sort "${statuses}" | uniq -c | tr -s ' \n' ' ')" >&2
@@ -202,7 +216,7 @@ dataset_declared() {
 dataset_dropped() {
   local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}" table
   local name="rig_events_${round}"
-  local admin=(--header "authorization: Bearer cluster-rig-administrator")
+  local admin=(--header "authorization: ${V3_CORE_BEARER}")
   table="$(curl -fs "${RIG_NODES%%,*}/?user=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}" \
     --data-binary "SELECT name FROM system.tables WHERE database = 'insight_datasets' AND name LIKE 'ds_${name}_%'")" || return 1
   if [[ "$(printf '%s\n' "${table}" | grep -c .)" != 1 ]]; then
@@ -215,12 +229,58 @@ dataset_dropped() {
   check absent --name "insight_datasets.${table}" || return 1
 }
 
+# A dataset table from before tenants: the migration rebuilds it with the
+# tenant column first in its sort key, every row on the install tenant, on
+# every node. Rows a writer of the old shape adds later carry the nil tenant;
+# the next migration restamps them and keeps each record once.
+dataset_heal() {
+  local table="ds_rig_legacy_$(printf '%032x' "$1")" engine=MergeTree log="${WORKDIR}/v3-core-heal-$1.log"
+  [[ "${CLICKHOUSE_CLUSTER_MODE}" == true ]] && engine=ReplicatedMergeTree
+  ch_on_node "${RIG_PROXY}" "CREATE TABLE insight_datasets.${table} \
+    (id UUID, table_name String, raw_data String, received_at DateTime64(3, 'UTC')) \
+    ENGINE = ${engine} ORDER BY (table_name, received_at, id)" > /dev/null || return 1
+  ch_on_node "${RIG_PROXY}" "INSERT INTO insight_datasets.${table} \
+    SELECT generateUUIDv4(number), 'rig_legacy', '{}', now64(3) FROM numbers(${LEGACY_RECORDS})" > /dev/null || return 1
+
+  v3_core_env
+  "${V3_CORE_ENV[@]}" migrate > "${log}" 2>&1 || { tail -n 30 "${log}" >&2; return 1; }
+  dataset_stamped "${table}" "${LEGACY_RECORDS}" || return 1
+
+  ch_on_node "${RIG_PROXY}" "INSERT INTO insight_datasets.${table} (id, table_name, raw_data, received_at) \
+    SELECT generateUUIDv4(number), 'rig_legacy', '{}', now64(3) FROM numbers(${UNSTAMPED_RECORDS})" > /dev/null || return 1
+  "${V3_CORE_ENV[@]}" migrate >> "${log}" 2>&1 || { tail -n 30 "${log}" >&2; return 1; }
+  dataset_stamped "${table}" "$((LEGACY_RECORDS + UNSTAMPED_RECORDS))" || return 1
+
+  ch_on_node "${RIG_PROXY}" "DROP TABLE insight_datasets.${table} SYNC" > /dev/null || return 1
+  echo "  ${table}: rebuilt with the tenant column, then restamped, on every node"
+}
+
+dataset_stamped() {
+  local table="$1" rows="$2" node found
+  local want="insight_tenant_id, table_name, received_at, id	${rows}	${rows}	${rows}"
+  for node in ${RIG_NODES//,/ }; do
+    if [[ "${CLICKHOUSE_CLUSTER_MODE}" == true ]]; then
+      ch_on_node "${node}" "SYSTEM SYNC REPLICA insight_datasets.${table}" > /dev/null || return 1
+    fi
+    found="$(ch_on_node "${node}" "SELECT \
+      (SELECT sorting_key FROM system.tables WHERE database = 'insight_datasets' AND name = '${table}'), \
+      count(), countIf(insight_tenant_id = toUUID('${RIG_TENANT}')), uniqExact(id) \
+      FROM insight_datasets.${table}")" || return 1
+    if [[ "${found}" != "${want}" ]]; then
+      echo "  ${node}: ${table} is '${found}', expected '${want}'" >&2
+      return 1
+    fi
+  done
+  check relation --name "insight_datasets.${table}" --rows "${rows}"
+}
+
 services_run() {
   local round="$1"
   local log="${WORKDIR}/v3-core-${round}.log"
   persons_sync "${round}"
+  # The heal migrates beside the running service, with the config it starts on.
   start_v3_core "${round}" || { stop_v3_core; return 1; }
-  if ! dataset_lifecycle "${round}"; then
+  if ! dataset_heal "${round}" || ! dataset_lifecycle "${round}"; then
     stop_v3_core
     grep -iE 'error|warn' "${log}" | tail -n 20 >&2
     return 1

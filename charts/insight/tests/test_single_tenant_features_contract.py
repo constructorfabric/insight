@@ -1,8 +1,9 @@
 """Features that read the rows of every tenant need an install with one tenant (#4589).
 
-insight-v3-core, the SQL explorer and SQL API, and the MCP servers do not
-filter by tenant (#4378, #4379). The render refuses each of them when the
-install has more than one tenant.
+insight-v3-core does not filter by tenant yet (#4379). The SQL explorer, the
+SQL API and MCP `query_sql` run raw SQL, so they stay single-tenant (#4590,
+#4593). The render refuses each of them when the install has more than one
+tenant.
 
 Run: pytest charts/insight/tests
 """
@@ -21,8 +22,8 @@ TENANT_A = "authenticator.oidc.defaultTenantId=aaaaaaaa-0000-4000-8000-000000000
 
 FEATURES = [
     pytest.param("global.insightV3Core.deploy", "insight-v3-core", "#4379", id="insight-v3-core"),
-    pytest.param("global.sqlApi.enabled", "SQL explorer and SQL API", "#4378", id="sql-api"),
-    pytest.param("global.mcp.enabled", "analytics MCP server", "#4378", id="mcp"),
+    pytest.param("global.sqlApi.enabled", "SQL explorer and SQL API", "#4590", id="sql-api"),
+    pytest.param("global.mcp.enabled", "analytics MCP server", "#4593", id="mcp"),
 ]
 
 

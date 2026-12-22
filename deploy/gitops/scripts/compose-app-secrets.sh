@@ -28,7 +28,9 @@
 #   .identityResolution.databaseName (defaults to "identity")
 #   .insightV3Core.existingSecret (optional; when set and
 #                                  .global.insightV3Core.deploy is true, compose
-#                                  that Secret)
+#                                  that Secret. With .global.insightV3Core.inAnalytics,
+#                                  .analytics.v3.existingSecret and
+#                                  .analytics.v3.serviceKey.secret instead)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -92,12 +94,17 @@ CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 # against a Replicated database (assert_database_topology).
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
-CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
+# INVARIANT: the chart reads the v3 settings from analytics.v3 when v3 runs in the analytics pod.
+V3_SETTINGS=.insightV3Core
+if [ "$(yq -r '.global.insightV3Core.inAnalytics // false' "$VALUES")" = "true" ]; then
+  V3_SETTINGS=.analytics.v3
+fi
+CORE_CONFIG_SECRET=$(yq -r "${V3_SETTINGS}.existingSecret // \"\"" "$VALUES")
 # A Secret name left behind after the service is turned off composes nothing.
 if [ "$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")" != "true" ]; then
   CORE_CONFIG_SECRET=""
 fi
-CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
+CORE_SERVICE_KEY_SECRET=$(yq -r "${V3_SETTINGS}.serviceKey.secret // \"\"" "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
 TENANT_ID=$(yq -r '.authenticator.oidc.defaultTenantId // ""' "$VALUES")
@@ -450,7 +457,7 @@ EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 
-# The scoring credential is set only with insightV3Core.serviceKey.secret: a
+# The scoring credential is set only with serviceKey.secret of the v3 settings: a
 # token endpoint without the mounted key stops the pod at start.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
@@ -467,9 +474,9 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}" \
+    --from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}" \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
-    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
     --dry-run=client -o yaml \
     | kubectl annotate --local -f - helm.sh/resource-policy=keep -o yaml \
     | put_secret "$CORE_CONFIG_SECRET"

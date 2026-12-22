@@ -1,0 +1,358 @@
+"""Umbrella render-contract for the switch of insight-v3-core into the analytics pod.
+
+`global.insightV3Core.inAnalytics` moves three things at once: the v3 gear into
+the analytics pod, the gateway's two v3 routes onto analytics, and the v3
+settings from `insightV3Core` to `analytics.v3`. A render that moves one of them
+and not the others still exits 0, so each move is asserted here against the
+same values. The flag off keeps the standalone service, which is the rollback.
+
+Renders the umbrella from a synthetic values set, never from a gitops overlay.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+import yaml
+from gitops_compose import GITOPS_VALUES, compose_secrets
+
+UMBRELLA = Path(__file__).resolve().parents[1]
+TENANT_FIXTURE = UMBRELLA.parents[1] / "deploy/compose/keycloak/tests/two-tenants.values.yaml"
+RELEASE = "ct"
+TENANT = "3e1d5a65-434c-95b4-8c1b-eb8f53a39bab"
+OTHER_TENANT = "0b6f1c0e-5a0e-4d8e-9f5e-2f0b9a1c7d11"
+
+BASE = {
+    "global.insightV3Core.deploy": "true",
+    "global.mcp.enabled": "true",
+    "global.mcp.publicUrl": "https://insight.example.test",
+    "authenticator.oidc.defaultTenantId": TENANT,
+    "identityResolution.deploy": "true",
+    "clickhouse.host": "ch",
+    "clickhouse.username": "u",
+    "clickhouse.database": "insight",
+    "mariadb.host": "m",
+    "mariadb.username": "insight",
+    "mariadb.database": "insight",
+    "redis.host": "redis",
+    "redpanda.brokers": "rp:9092",
+    "authenticator.oidc.clientId": "c",
+    "authenticator.oidc.clientSecret": "s",
+    "tenants[0].realm": "insight",
+    "tenants[0].tenantId": TENANT,
+    "tenants[0].host": "insight.example.test",
+    "tenants[0].identityProviders[0].alias": "entra",
+    "tenants[0].identityProviders[0].providerId": "oidc",
+    "tenants[0].identityProviders[0].sourceType": "ms-entra",
+    "tenants[0].identityProviders[0].externalIdClaim": "idp_sub",
+    "tenants[0].identityProviders[0].config.issuer": "https://idp.example.test",
+    "keycloak.deploy": "true",
+    "keycloak.admin.existingSecret": "kc-admin",
+    "keycloak.database.host": "m",
+    "keycloak.database.username": "keycloak",
+    "keycloak.database.passwordSecret.name": "kc-db",
+    "keycloak.database.passwordSecret.key": "password",
+    "keycloak.hostname": "https://insight.example.test/kc",
+    "keycloakConfig.enabled": "true",
+    "keycloakConfig.url": "https://insight.example.test/kc",
+}
+IN_ANALYTICS = {"global.insightV3Core.inAnalytics": "true"}
+SERVICE_KEY = {"authenticator.serviceTokens.services.insight-v3.public_key_paths[0]": "insight-v3.pub.pem"}
+WEBHOOK = "https://discord.example.test/api/webhooks/1/x"
+
+
+@pytest.fixture(scope="session")
+def umbrella() -> Path:
+    done = subprocess.run(
+        ["helm", "dependency", "update", str(UMBRELLA)], capture_output=True, text=True, timeout=300, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    return UMBRELLA
+
+
+def render(umbrella: Path, overrides: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    args = ["helm", "template", RELEASE, str(umbrella)]
+    for key, value in {**BASE, **overrides}.items():
+        args += ["--set", f"{key}={value}"]
+    return subprocess.run(args, capture_output=True, text=True, timeout=300, check=False)
+
+
+def rendered(umbrella: Path, **overrides: str) -> list[dict]:
+    done = render(umbrella, overrides)
+    assert done.returncode == 0, done.stderr
+    return [doc for doc in yaml.safe_load_all(done.stdout) if doc]
+
+
+def refused(umbrella: Path, **overrides: str) -> str:
+    done = render(umbrella, overrides)
+    assert done.returncode != 0, "render should have failed"
+    return done.stderr
+
+
+def named(docs: list[dict], kind: str, name: str) -> dict | None:
+    found = [doc for doc in docs if doc.get("kind") == kind and doc["metadata"]["name"] == name]
+    assert len(found) <= 1, f"{kind}/{name} rendered {len(found)} times"
+    return found[0] if found else None
+
+
+def v3_objects(docs: list[dict]) -> list[str]:
+    return [
+        f"{doc['kind']}/{doc['metadata']['name']}"
+        for doc in docs
+        if doc["metadata"]["name"].startswith(f"{RELEASE}-v3-core")
+    ]
+
+
+def analytics_container(docs: list[dict]) -> dict:
+    deployment = named(docs, "Deployment", f"{RELEASE}-analytics")
+    assert deployment is not None
+    return deployment["spec"]["template"]["spec"]["containers"][0]
+
+
+def analytics_gears(docs: list[dict]) -> dict:
+    configmap = named(docs, "ConfigMap", f"{RELEASE}-analytics-gears-config")
+    assert configmap is not None
+    return yaml.safe_load(configmap["data"]["analytics.yaml"])["gears"]
+
+
+def migrate_job(docs: list[dict]) -> dict:
+    job = named(docs, "Job", f"{RELEASE}-analytics-migrate")
+    assert job is not None
+    return job["spec"]["template"]["spec"]["containers"][0]
+
+
+def gateway_routes(docs: list[dict]) -> dict[str, dict]:
+    configmap = named(docs, "ConfigMap", f"{RELEASE}-gateway-routes")
+    assert configmap is not None
+    routes = yaml.safe_load(configmap["data"]["routes.yaml"])["routes"]
+    return {route["prefix"]: route for route in routes}
+
+
+def env_from(container: dict) -> list[str]:
+    return [ref["secretRef"]["name"] for ref in container.get("envFrom", []) if "secretRef" in ref]
+
+
+def env_values(container: dict) -> dict[str, str]:
+    return {entry["name"]: entry.get("value", "") for entry in container.get("env", [])}
+
+
+def config_secret(docs: list[dict]) -> dict[str, str]:
+    secret = named(docs, "Secret", "insight-v3-core-config")
+    assert secret is not None
+    return secret["stringData"]
+
+
+def test_the_flag_off_keeps_the_standalone_service_and_its_routes(umbrella: Path) -> None:
+    docs = rendered(umbrella)
+
+    assert named(docs, "Deployment", f"{RELEASE}-v3-core") is not None
+    assert "insight-v3-core" not in analytics_gears(docs)
+    routes = gateway_routes(docs)
+    assert routes["/api/v3"]["upstream"] == f"http://{RELEASE}-v3-core:8086"
+    assert routes["/api/v3"].get("strip_prefix") is True
+    assert "rewrite_prefix" not in routes["/api/v3"]
+    assert routes["/mcp/v3"]["upstream"] == f"http://{RELEASE}-v3-core:8087"
+
+
+def test_the_flag_on_renders_no_standalone_object(umbrella: Path) -> None:
+    assert v3_objects(rendered(umbrella, **IN_ANALYTICS)) == []
+
+
+def test_the_flag_on_sends_both_v3_routes_to_analytics(umbrella: Path) -> None:
+    routes = gateway_routes(rendered(umbrella, **IN_ANALYTICS))
+
+    assert routes["/api/v3"]["upstream"] == f"http://{RELEASE}-analytics:8081"
+    assert routes["/api/v3"]["rewrite_prefix"] == "/v3"
+    assert "strip_prefix" not in routes["/api/v3"]
+    assert routes["/api/v3"]["api_tokens"] is True
+    assert routes["/mcp/v3"]["upstream"] == f"http://{RELEASE}-analytics:8087"
+    assert routes["/mcp/v3"]["mcp_scope"] == "mcp:author"
+    assert routes["/mcp/v3"]["api_tokens"] is True
+
+
+def test_the_gear_prefix_is_the_prefix_the_gateway_rewrites_to(umbrella: Path) -> None:
+    docs = rendered(umbrella, **IN_ANALYTICS)
+
+    gear = analytics_gears(docs)["insight-v3-core"]["config"]
+    assert gear["route_prefix"] == gateway_routes(docs)["/api/v3"]["rewrite_prefix"]
+
+
+def test_the_analytics_pod_takes_the_v3_secret_and_its_own_clickhouse_login(umbrella: Path) -> None:
+    container = analytics_container(rendered(umbrella, **IN_ANALYTICS))
+
+    assert "insight-v3-core-config" in env_from(container)
+    login = {entry["name"]: entry for entry in container["env"]}
+    assert login["APP__gears__insight_v3_core__config__clickhouse_user"]["value"] == "insight_v3"
+    assert login["APP__gears__insight_v3_core__config__clickhouse_password"]["valueFrom"]["secretKeyRef"] == {
+        "name": "insight-db-creds",
+        "key": "clickhouse-v3-password",
+    }
+    assert login["APP__gears__analytics__config__clickhouse_user"]["value"] == "presentation"
+
+
+@pytest.mark.parametrize(("values", "hosts_v3"), [({}, False), (IN_ANALYTICS, True)])
+def test_the_seed_finds_the_v3_gear_in_the_analytics_config_map(
+    umbrella: Path, values: dict[str, str], hosts_v3: bool
+) -> None:
+    configmap = named(rendered(umbrella, **values), "ConfigMap", f"{RELEASE}-analytics-gears-config")
+    assert configmap is not None
+    labels = configmap["metadata"]["labels"]
+    seed_match = re.search(r"^[ \t]+insight-v3-core:[ \t]*$", configmap["data"]["analytics.yaml"], re.MULTILINE)
+
+    assert labels["app.kubernetes.io/name"] == "analytics"
+    assert labels["app.kubernetes.io/instance"] == RELEASE
+    assert (seed_match is not None) is hosts_v3, f"inAnalytics={hosts_v3}"
+
+
+def test_the_gateway_sends_mcp_v3_to_the_port_the_analytics_pod_listens_on(umbrella: Path) -> None:
+    docs = rendered(umbrella, **IN_ANALYTICS)
+    port = urlsplit(gateway_routes(docs)["/mcp/v3"]["upstream"]).port
+
+    container = analytics_container(docs)
+    assert {"name": "mcp-v3", "containerPort": port, "protocol": "TCP"} in container["ports"]
+    assert env_values(container)["APP__gears__insight_v3_core__config__mcp__bind_addr"] == f"0.0.0.0:{port}"
+    service = named(docs, "Service", f"{RELEASE}-analytics")
+    assert service is not None
+    assert {"port": port, "targetPort": "mcp-v3", "protocol": "TCP", "name": "mcp-v3"} in service["spec"]["ports"]
+
+
+def test_the_migrate_hook_runs_the_v3_migrations_with_the_migrate_login(umbrella: Path) -> None:
+    container = migrate_job(rendered(umbrella, **IN_ANALYTICS))
+
+    assert "insight-v3-core:" in container["command"][-1]
+    assert "route_prefix: /v3" in container["command"][-1]
+    refs = env_from(container)
+    assert refs.index("insight-v3-core-migrate-env") > refs.index("insight-v3-core-config")
+
+
+def test_the_flag_off_leaves_analytics_without_any_v3_part(umbrella: Path) -> None:
+    docs = rendered(umbrella)
+
+    container = analytics_container(docs)
+    assert "insight-v3-core-config" not in env_from(container)
+    assert not [name for name in env_values(container) if "insight_v3_core" in name]
+    assert "insight-v3-core" not in migrate_job(docs)["command"][-1]
+
+
+def test_deploy_off_turns_the_v3_gear_off_in_analytics_too(umbrella: Path) -> None:
+    docs = rendered(umbrella, **IN_ANALYTICS, **{"global.insightV3Core.deploy": "false"})
+
+    assert v3_objects(docs) == []
+    assert "insight-v3-core" not in analytics_gears(docs)
+    assert "/api/v3" not in gateway_routes(docs)
+    assert "/mcp/v3" not in gateway_routes(docs)
+
+
+def test_the_service_key_under_analytics_mounts_the_key_and_renders_the_scoring_credential(umbrella: Path) -> None:
+    docs = rendered(umbrella, **IN_ANALYTICS, **SERVICE_KEY, **{"analytics.v3.serviceKey.secret": "v3-key"})
+
+    pod = named(docs, "Deployment", f"{RELEASE}-analytics")["spec"]["template"]["spec"]
+    (volume,) = [volume for volume in pod["volumes"] if volume["name"] == "v3-service-key"]
+    assert volume["secret"]["secretName"] == "v3-key"
+    assert {"name": "v3-service-key", "mountPath": "/keys", "readOnly": True} in pod["containers"][0]["volumeMounts"]
+    assert config_secret(docs)["APP__gears__insight_v3_core__config__service_private_key_path"] == (
+        "/keys/insight-v3.key.pem"
+    )
+
+
+def test_the_service_key_check_reads_the_block_of_the_chart_that_runs_v3(umbrella: Path) -> None:
+    stderr = refused(umbrella, **IN_ANALYTICS, **{"analytics.v3.serviceKey.secret": "v3-key"})
+    assert "analytics.v3.serviceKey.secret is set" in stderr
+
+    docs = rendered(umbrella, **IN_ANALYTICS, **{"insightV3Core.serviceKey.secret": "v3-key"})
+    assert "APP__gears__insight_v3_core__config__service_token_endpoint" not in config_secret(docs)
+
+
+def test_alerts_under_analytics_reach_the_pod_and_the_config_secret(umbrella: Path) -> None:
+    docs = rendered(
+        umbrella,
+        **IN_ANALYTICS,
+        **{
+            "analytics.v3.alerts.enabled": "true",
+            "analytics.v3.alerts.redis.host": "redis",
+            "analytics.v3.alerts.destinations.ops.provider": "discord",
+            "analytics.v3.alerts.destinations.ops.webhook_url": WEBHOOK,
+        },
+    )
+
+    assert env_values(analytics_container(docs))["APP__gears__insight_v3_core__config__alerts__redis_url"] == (
+        "redis://redis:6379"
+    )
+    assert config_secret(docs)["APP__gears__insight_v3_core__config__alerts__destinations__ops__webhook_url"] == WEBHOOK
+
+
+def test_an_uppercase_destination_under_analytics_names_its_own_path(umbrella: Path) -> None:
+    stderr = refused(
+        umbrella,
+        **IN_ANALYTICS,
+        **{
+            "analytics.v3.alerts.enabled": "true",
+            "analytics.v3.alerts.redis.host": "redis",
+            "analytics.v3.alerts.destinations.Ops.provider": "discord",
+        },
+    )
+    assert "analytics.v3.alerts.destinations.Ops must be a lowercase name" in stderr
+
+
+def test_the_single_tenant_guard_still_refuses_v3_in_analytics(umbrella: Path) -> None:
+    stderr = refused(
+        umbrella,
+        **IN_ANALYTICS,
+        **{
+            "tenants[1].realm": "other",
+            "tenants[1].tenantId": OTHER_TENANT,
+            "tenants[1].host": "other.example.test",
+            "tenants[1].identityProviders[0].alias": "entra",
+            "tenants[1].identityProviders[0].providerId": "oidc",
+            "tenants[1].identityProviders[0].sourceType": "ms-entra",
+            "tenants[1].identityProviders[0].externalIdClaim": "idp_sub",
+            "tenants[1].identityProviders[0].config.issuer": "https://idp.example.test",
+        },
+    )
+    assert "global.insightV3Core.deploy" in stderr
+
+
+@pytest.mark.skipif(shutil.which("yq") is None, reason="compose-app-secrets.sh needs yq")
+@pytest.mark.parametrize(("in_analytics", "settings_key"), [(False, "insightV3Core"), (True, "analytics")])
+def test_the_gitops_composer_reads_the_v3_settings_the_chart_reads(
+    in_analytics: bool, settings_key: str, tmp_path: Path
+) -> None:
+    selected = {"existingSecret": "v3-config-selected", "serviceKey": {"secret": "v3-key"}}
+    ignored = {"existingSecret": "v3-config-ignored", "serviceKey": {"secret": ""}}
+    analytics = {**GITOPS_VALUES["analytics"], "v3": selected if in_analytics else ignored}
+    tenant = yaml.safe_load(TENANT_FIXTURE.read_text())["tenants"][0]
+    values = {
+        **GITOPS_VALUES,
+        "tenants": [tenant],
+        "global": {"insightV3Core": {"deploy": True, "inAnalytics": in_analytics}},
+        "analytics": analytics,
+        "insightV3Core": ignored if in_analytics else selected,
+    }
+
+    secrets = compose_secrets(values, tmp_path)
+
+    assert "v3-config-ignored" not in secrets, f"{settings_key}: composed the inactive block"
+    config = secrets["v3-config-selected"]
+    assert config["APP__gears__insight_v3_core__config__service_private_key_path"] == "/keys/insight-v3.key.pem"
+    assert config["APP__gears__insight_v3_core__config__tenant_id"] == tenant["tenantId"]
+
+
+@pytest.mark.skipif(shutil.which("yq") is None, reason="compose-app-secrets.sh needs yq")
+def test_the_gitops_composer_gives_the_install_tenant_without_a_service_key(tmp_path: Path) -> None:
+    tenant = yaml.safe_load(TENANT_FIXTURE.read_text())["tenants"][0]
+    values = {
+        **GITOPS_VALUES,
+        "tenants": [tenant],
+        "global": {"insightV3Core": {"deploy": True}},
+        "insightV3Core": {"existingSecret": "v3-config", "serviceKey": {"secret": ""}},
+    }
+
+    config = compose_secrets(values, tmp_path)["v3-config"]
+
+    assert "APP__gears__insight_v3_core__config__service_private_key_path" not in config
+    assert config["APP__gears__insight_v3_core__config__tenant_id"] == tenant["tenantId"]
