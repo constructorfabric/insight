@@ -260,8 +260,13 @@ CLICKHOUSE_CLUSTER_NAME="$(cm_value CLICKHOUSE_CLUSTER_NAME)"
 v3_core_deployments="$(kube -n "$NAMESPACE" get deployment \
   -l "app.kubernetes.io/name=insight-v3-core,app.kubernetes.io/instance=$RELEASE" -o name)" \
   || die "listing the insight-v3-core Deployment in namespace '$NAMESPACE' failed."
+# INVARIANT: the analytics gears ConfigMap has an insight-v3-core section only when analytics hosts the v3 gear.
+analytics_config="$(kube -n "$NAMESPACE" get configmap \
+  -l "app.kubernetes.io/name=analytics,app.kubernetes.io/instance=$RELEASE" \
+  -o jsonpath='{.items[*].data.analytics\.yaml}')" \
+  || die "listing the analytics ConfigMaps in namespace '$NAMESPACE' failed."
 V3_CORE="false"
-if [[ -n "$v3_core_deployments" ]]; then
+if [[ -n "$v3_core_deployments" ]] || grep -Eq '^[[:space:]]+insight-v3-core:[[:space:]]*$' <<<"$analytics_config"; then
   V3_CORE="true"
 fi
 

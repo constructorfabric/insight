@@ -149,3 +149,28 @@ data:
               provider: {{ .provider | quote }}
               web_base_url: {{ .webBaseUrl | quote }}
             {{- end }}
+      {{- if include "insight-analytics.v3Enabled" . }}
+
+      insight-v3-core:
+        config:
+          # INVARIANT: the gateway rewrites /api/v3 to this prefix.
+          route_prefix: "/v3"
+          {{- with $chQuery }}
+          clickhouse_query:
+            {{- if hasKey . "timeoutSecs" }}
+            timeout_secs: {{ .timeoutSecs | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxThreads" }}
+            max_threads: {{ .maxThreads | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxMemoryBytes" }}
+            max_memory_bytes: {{ .maxMemoryBytes | int64 }}
+            {{- end }}
+          {{- end }}
+          external_sources: {{- if not $externalSources }} []{{- end }}
+            {{- range $externalSources }}
+            - id: {{ .id | quote }}
+              provider: {{ .provider | quote }}
+              web_base_url: {{ .webBaseUrl | quote }}
+            {{- end }}
+      {{- end }}

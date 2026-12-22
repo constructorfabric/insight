@@ -159,6 +159,38 @@ fn a_v3_route_with_api_tokens_also_takes_a_personal_token() {
 }
 
 #[test]
+fn a_rewrite_prefix_replaces_the_route_prefix_upstream() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://analytics:8081\n    rewrite_prefix: /v3\n    api_tokens: true\n";
+    let conf = generate(routes, &Settings::default()).unwrap();
+
+    assert!(conf.contains("rewrite ^/api/v3(/.*)?$ /v3$1 break;"));
+    assert!(!conf.contains("rewrite ^/api/v3/?(.*)$ /$1 break;"));
+}
+
+#[test]
+fn a_rewrite_prefix_must_be_one_safe_path_segment_and_excludes_strip_prefix() {
+    let cases = [
+        ("/v3", "    strip_prefix: true\n", "not both"),
+        ("v3", "", "one path segment"),
+        ("/", "", "one path segment"),
+        ("/v3/x", "", "one path segment"),
+        ("/v3$1", "", "one path segment"),
+        ("/v3 break", "", "one path segment"),
+    ];
+    for (prefix, extra, expected) in cases {
+        let routes = format!(
+            "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://analytics:8081\n    rewrite_prefix: \"{prefix}\"\n{extra}"
+        );
+        let err = generate(&routes, &Settings::default())
+            .expect_err(&format!(
+                "should reject rewrite_prefix {prefix:?} with {extra:?}"
+            ))
+            .to_string();
+        assert!(err.contains(expected), "{prefix:?}: {err}");
+    }
+}
+
+#[test]
 fn api_tokens_are_refused_on_routes_outside_the_allowlist() {
     let cases = [
         ("/api/analytics", "session"),

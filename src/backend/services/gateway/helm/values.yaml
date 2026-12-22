@@ -62,6 +62,8 @@ gateway:
   # stripPrefix turns `/api/analytics/v1/metrics` into the service's own
   # `/v1/metrics` before proxying (the app services host at `/v1/*`, unaware of
   # the platform prefix).
+  # rewritePrefix replaces the route prefix instead: `/api/v3/v1/dashboards`
+  # reaches analytics as `/v3/v1/dashboards`.
   routes:
     - prefix: /api/sql/query
       upstream: 'http://{{ .Release.Name }}-analytics:8086'
@@ -73,6 +75,8 @@ gateway:
       auth: bearer
       timeoutMs: 40000
       mcpOnly: true
+    # Each v3 route has two forms: v3InAnalytics selects the one that matches
+    # global.insightV3Core.inAnalytics.
     - prefix: /mcp/v3
       upstream: 'http://{{ .Release.Name }}-v3-core:8087'
       auth: bearer
@@ -80,6 +84,15 @@ gateway:
       timeoutMs: 40000
       mcpOnly: true
       v3Only: true
+      apiTokens: true
+    - prefix: /mcp/v3
+      upstream: 'http://{{ .Release.Name }}-analytics:8087'
+      auth: bearer
+      mcpScope: "mcp:author"
+      timeoutMs: 40000
+      mcpOnly: true
+      v3Only: true
+      v3InAnalytics: true
       apiTokens: true
     - prefix: /api/connectors
       upstream: 'http://{{ .Release.Name }}-connectors:8088'
@@ -96,6 +109,13 @@ gateway:
       timeoutMs: 40000
       stripPrefix: true
       v3Only: true
+      apiTokens: true
+    - prefix: /api/v3
+      upstream: 'http://{{ .Release.Name }}-analytics:8081'
+      timeoutMs: 40000
+      rewritePrefix: /v3
+      v3Only: true
+      v3InAnalytics: true
       apiTokens: true
     - prefix: /api/identity
       upstream: 'http://{{ .Release.Name }}-identity-resolution:8082'

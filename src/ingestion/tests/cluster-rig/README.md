@@ -18,7 +18,8 @@ instead of building one; `RIG_SERVICES_BIN=<dir>` reuses built
 `RIG_KEEP=1` leaves the containers up.
 
 The lane runs in the merge queue, not on the pull request: its `Cluster rig`
-check is required on `main`, every leg is skipped on a pull request, and a
+check is not required on `main`, so a red result does not stop a merge. Every
+leg is skipped on a pull request, and a
 `changes` job decides from the merge base whether the diff touched a creator
 of a warehouse relation. Three legs, each on a machine of its own: `run.sh`
 on the standalone and on the replicated warehouse, and `warm-upgrade.sh` on

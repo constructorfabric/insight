@@ -59,7 +59,8 @@ A build is **promoted up** (CI → Test → Beta); a proven check is **gated dow
 
 - Line-coverage threshold is **80 %** per component, plus **80 % on new code** (diff-cover).
 - Enforced by `scripts/ci/coverage.py` over Cobertura reports: per-language jobs upload reports, the `coverage-gate`
-  job judges them and writes a job-summary. `coverage-gate` **must** be the required status check.
+  job judges them and writes a job-summary. The required check is `CI gate`: it fails when `coverage-gate` or any
+  other job of `ci.yml` does not succeed. `ci.yml` runs on each pull request and each merge-queue group.
 - Only **changed** components are measured on a PR (`scripts/ci/changed.py`).
 - Both gates only see files present in a Cobertura report. A path excluded from a component's own coverage
   config is invisible to the new-code gate too — it is not scored zero, it is omitted. For the frontend that
@@ -124,8 +125,8 @@ the HTTP contract lanes live on the deployed stand (`e2e-stand.yml`) with the en
 
 **CI:** `cluster-mode.yml` — the cluster rig (`src/ingestion/tests/cluster-rig`): the deploy hook, a connector's
 bronze, its dbt build and the two warehouse-writing services on a two-replica ClickHouse and on a single node, plus
-a warm upgrade and a standalone-to-cluster conversion. Merge queue only; the umbrella check "Cluster rig" is
-required and skips on pull requests.
+a warm upgrade and a standalone-to-cluster conversion. Merge queue only. The umbrella check "Cluster rig" is not
+required: a red result does not stop a merge.
 
 **CI:** `warm-upgrade.yml` — **non-required**: the base commit's deploy and last sync on a single node, then this
 branch's `apply-ch-migrations.sh` and whole dbt graph, proving a contract change ships its heal (AGENTS.md,

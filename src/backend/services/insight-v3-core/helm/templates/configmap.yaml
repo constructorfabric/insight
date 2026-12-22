@@ -1,3 +1,4 @@
+{{- if not (((.Values.global).insightV3Core).inAnalytics) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -122,3 +123,4 @@ data:
               provider: {{ .provider | quote }}
               web_base_url: {{ .webBaseUrl | quote }}
             {{- end }}
+{{- end }}

@@ -257,6 +257,31 @@ jobs:
       gateway_checks: ${{ needs.changes.outputs.gateway_checks == 'true' }}
       downstream_checks: ${{ needs.changes.outputs.downstream_checks == 'true' }}
 
+  # INVARIANT: the job name "Queue build and gateway" is a required context in
+  # the `main` ruleset. It is skipped on pull requests; a skipped check passes.
+  queue-gate:
+    name: Queue build and gateway
+    needs: [changes, build-pr-images, gateway]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require the image build and the gateway checks to have succeeded
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build-pr-images.result }}
+          GATEWAY: ${{ needs.gateway.result }}
+          GATEWAY_WANTED: ${{ needs.changes.outputs.gateway_checks == 'true' || needs.changes.outputs.downstream_checks == 'true' }}
+        run: |
+          echo "changes=$CHANGES build-pr-images=$BUILD gateway=$GATEWAY gateway wanted=$GATEWAY_WANTED"
+          failed=0
+          for job in CHANGES BUILD; do
+            [ "${!job}" = success ] || { echo "::error::$job finished as ${!job}."; failed=1; }
+          done
+          expected=skipped; [ "$GATEWAY_WANTED" = true ] && expected=success
+          [ "$GATEWAY" = "$expected" ] || { echo "::error::GATEWAY finished as $GATEWAY, expected $expected."; failed=1; }
+          exit "$failed"
+
   resolve-target:
     name: Resolve target
     needs: changes

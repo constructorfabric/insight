@@ -4,8 +4,10 @@ name: Security scans
 # (Semgrep) and secrets (TruffleHog). Two blocking jobs on a pull request, one
 # report job on main and nightly, two nightly secret sweeps.
 #
-#   secrets (diff)   — the PR's own commits, TruffleHog. BLOCKING, also in the
-#                      merge queue (#2025).
+#   secrets (diff)   — TruffleHog on the PR squashed onto the base tip, on each
+#                      PR push. BLOCKING. In the merge queue it reports success
+#                      without a scan: it is a required check, and the PR run
+#                      already scanned each entry of the group.
 #   security scan    — Trivy CRITICAL (the one pass that also scans secrets, so
 #                      its output stays in the log and never reaches a SARIF
 #                      upload) plus, on a pull request, Semgrep findings added
@@ -74,45 +76,50 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 15
     steps:
+      - name: Report without a scan (merge queue)
+        # INVARIANT: the PR scan below covers the full squash of the PR onto the current
+        # base tip, and `synchronize` re-runs it on each push. A merge group adds only
+        # entries whose own PR passed that scan, so a scan here finds nothing new.
+        if: github.event_name == 'merge_group'
+        run: echo "The pull_request run of this check scanned each PR in this group."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
         with:
-          # Full history so --since-commit can reach the merge base.
+          # Full history so the scan can reach the base tip.
           fetch-depth: 0
           persist-credentials: false
 
       - name: Install TruffleHog
+        if: github.event_name == 'pull_request'
         uses: ./.github/actions/install-scanners
         with:
           trufflehog: "true"
 
-      - name: TruffleHog scan (commits added by this PR)
-        # `pull_request.base.sha` lags main, so it pulls unrelated commits into range.
-        # The merge ref's first parent is the current base tip — that is the PR's own range.
-        # `--since-commit` alone only prunes what the base can reach: with fetch-depth 0 the
-        # checkout carries every branch, and commits on unmerged ones are scanned too, so an
-        # unrelated branch fails this PR. `--branch` confines the walk to the merge ref.
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      - name: TruffleHog scan (the squash of this PR)
+        if: github.event_name == 'pull_request'
+        # WORKAROUND: `--since-commit` stops a date-ordered `git log` at the base commit, so
+        # a PR commit older than the base tip is never scanned. One new commit with the
+        # merge ref's tree on top of the base tip holds what the squash lands. It needs a
+        # branch ref: TruffleHog clones the repository, and a clone drops an unreferenced commit.
         run: |
           set -euo pipefail
-          if [ "${GITHUB_EVENT_NAME}" = "merge_group" ]; then
-            SINCE="$BASE_SHA"
-          else
-            SINCE="$(git rev-parse 'HEAD^1' 2>/dev/null || echo "$BASE_SHA")"
-          fi
-          HEAD_SHA="$(git rev-parse HEAD)"
-          echo "Scanning ${SINCE}..HEAD"
+          BASE="$(git rev-parse 'HEAD^1')"
+          SQUASH="$(git log --format=%B 'HEAD^1..HEAD^2' \
+            | git -c user.name=ci -c user.email=ci@invalid commit-tree 'HEAD^{tree}' -p "$BASE" -F -)"
+          git update-ref refs/heads/trufflehog-squash "$SQUASH"
+          echo "Scanning ${BASE}..${SQUASH} (the merge ref as one squashed commit)"
           trufflehog git "file://${GITHUB_WORKSPACE}" \
             --json \
             --no-update \
             --exclude-detectors=lob \
-            --since-commit "$SINCE" \
-            --branch "$HEAD_SHA" \
+            --since-commit "$BASE" \
+            --branch "$SQUASH" \
             --results=verified,unknown,unverified,filtered_unverified \
             > trufflehog-findings.jsonl
 
       - name: Summarize (redacted)
-        if: always()
+        if: always() && github.event_name == 'pull_request'
         # Blocks on findings whose fingerprint is not in the allowlist. Known false
         # positives live there with a reason, so adding one is reviewed like any diff.
         run: |
@@ -122,7 +129,7 @@ jobs:
             "${GITHUB_STEP_SUMMARY:-/dev/null}" \
             .github/trufflehog-allowlist.txt \
             block \
-            "commits added by this PR"
+            "the squash of this PR"
 
 
   scan:

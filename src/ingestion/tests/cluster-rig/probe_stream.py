@@ -18,7 +18,11 @@ EMITTED_AT_MS = 1760000000000
 def catalog() -> dict[str, object]:
     schema = {
         "type": "object",
-        "properties": {"unique_key": {"type": "string"}, "tenant_id": {"type": "string"}, "value": {"type": "integer"}},
+        "properties": {
+            "unique_key": {"type": "string"},
+            "insight_tenant_id": {"type": "string"},
+            "value": {"type": "integer"},
+        },
     }
 
     return {
@@ -49,7 +53,7 @@ def messages(rows: int) -> list[dict[str, object]]:
                 "stream": STREAM,
                 "namespace": NAMESPACE,
                 "emitted_at": EMITTED_AT_MS,
-                "data": {"unique_key": f"k{i}", "tenant_id": "rig", "value": i},
+                "data": {"unique_key": f"k{i}", "insight_tenant_id": "rig", "value": i},
             },
         }
         for i in range(rows)
