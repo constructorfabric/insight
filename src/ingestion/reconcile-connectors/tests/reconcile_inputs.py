@@ -73,7 +73,10 @@ def write_sync_secret(directory: Path, version: str, password: str) -> None:
     )
 
 
-def sync_user(directory: Path, *current: str, username: str = "etl", password: str = "example-secret") -> str:
+def sync_user(directory: Path, *current: str, username: str = "etl", password: str | None = None) -> str:
+    if password is None:
+        password = "example-secret"
+
     write_sync_secret(directory, "10", password)
     revision = json.dumps(["example-secret-uid", "10", "password", username], separators=(",", ":"))
     state = directory / "state.json"
