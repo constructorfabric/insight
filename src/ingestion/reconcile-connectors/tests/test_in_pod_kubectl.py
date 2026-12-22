@@ -3,6 +3,8 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
+
 INGESTION = Path(__file__).resolve().parents[2]
 TEMPLATES = INGESTION.parents[1] / "charts/insight/templates"
 SCRIPTS_WITH_CALLER_KUBECONFIG = {
@@ -15,6 +17,7 @@ INACTIVE_OVERRIDE = re.compile(
     r"--(?:request-timeout(?:=|[,\s]+)(?:0[smh]?)+|disable-compression=(?:false|0)|(?:as|proxy-url)=)(?=[\s,)\]]|$)"
 )
 HELM_COMMENT = re.compile(r"{{-?\s*/\*.*?\*/\s*-?}}", re.DOTALL)
+QUOTED_OR_COMMENT = re.compile(r"""(\\.|'[^']*'|"(?:\\.|[^"\\])*")|(?<!\S)#.*""")
 
 
 def toolbox_sources() -> Iterator[Path]:
@@ -30,13 +33,20 @@ def toolbox_sources() -> Iterator[Path]:
             yield path
 
 
-def without_docstrings(source: str) -> str:
-    lines = source.splitlines()
-    for node in ast.walk(ast.parse(source)):
+def blank_string(lines: list[bytearray], node: ast.Constant) -> None:
+    for number in range(node.lineno, (node.end_lineno or node.lineno) + 1):
+        line = lines[number - 1]
+        start = node.col_offset if number == node.lineno else 0
+        end = node.end_col_offset if number == node.end_lineno else None
+        line[start:end] = b" " * len(line[start:end])
+
+
+def without_docstrings(source: str, path: Path) -> str:
+    lines = bytearray(source, "utf-8").split(b"\n")
+    for node in ast.walk(ast.parse(source, filename=str(path))):
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-            for index in range(node.lineno - 1, node.end_lineno or node.lineno):
-                lines[index] = ""
-    return "\n".join(lines)
+            blank_string(lines, node.value)
+    return b"\n".join(lines).decode()
 
 
 def code_only(path: Path) -> str:
@@ -44,19 +54,48 @@ def code_only(path: Path) -> str:
     if path.suffix in {".tpl", ".yaml"}:
         source = HELM_COMMENT.sub(lambda match: "\n" * match[0].count("\n"), source)
     if path.suffix == ".py" or re.match(r"#!.*python", source):
-        source = without_docstrings(source)
-    return re.sub(r"(?<!\S)#.*", "", source)
+        source = without_docstrings(source, path)
+    return QUOTED_OR_COMMENT.sub(r"\1", source)
+
+
+def kubectl_overrides(path: Path) -> Iterator[tuple[int, str]]:
+    source = code_only(path)
+    if not KUBECTL_CALL.search(source):
+        return
+
+    for number, line in enumerate(source.splitlines(), 1):
+        unquoted = line.replace('"', "").replace("'", "")
+        for flag in OVERRIDE.finditer(INACTIVE_OVERRIDE.sub("", unquoted)):
+            yield number, flag[0]
 
 
 def test_in_pod_kubectl_calls_keep_the_in_cluster_endpoint() -> None:
     violations = []
     for path in toolbox_sources():
-        source = code_only(path)
-        if not KUBECTL_CALL.search(source):
-            continue
-        for number, line in enumerate(source.splitlines(), 1):
-            unquoted = line.replace('"', "").replace("'", "")
-            for flag in OVERRIDE.finditer(INACTIVE_OVERRIDE.sub("", unquoted)):
-                violations.append(f"{path}:{number} {flag[0]}")
+        violations.extend(f"{path}:{number} {flag}" for number, flag in kubectl_overrides(path))
 
     assert not violations, f"Remove these kubectl overrides in the pod. Use a process timeout. {violations}"
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "line"),
+    [
+        ("inline.py", '"""Doc."""; run(["kubectl", "-n", "ns", "patch", "--request-timeout=10s"])', 1),
+        ("multiline.py", '"""Doc.\nRésumé."""; run(["kubectl", "--request-timeout=10s"])', 2),
+        ("double.sh", 'msg="  # note"; kubectl -n ns patch configmap x --request-timeout=10s', 1),
+        ("single.sh", "msg='  # note'; kubectl get pods --request-timeout=10s", 1),
+        ("multiline.sh", 'msg="first\n  # note"; kubectl get pods --request-timeout=10s', 2),
+    ],
+)
+def test_strings_before_a_call_do_not_hide_kubectl_overrides(tmp_path: Path, name: str, source: str, line: int) -> None:
+    path = tmp_path / name
+    path.write_text(source)
+    assert list(kubectl_overrides(path)) == [(line, "--request-timeout")]
+
+
+def test_python_syntax_errors_identify_the_script(tmp_path: Path) -> None:
+    path = tmp_path / "invalid.py"
+    path.write_text("run(")
+    with pytest.raises(SyntaxError) as error:
+        code_only(path)
+    assert error.value.filename == str(path)
