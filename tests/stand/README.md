@@ -306,6 +306,10 @@ These markers are registered in `tests/pyproject.toml`
 (`[tool.pytest.ini_options] markers`, with `--strict-markers`) — that is the
 one place to look if a new capability marker needs adding.
 
+`connector_secrets` states that the connectors service has a Kubernetes Secret
+store. `.github/workflows/scripts/stand-suite-in-image.sh` sets it from the
+deployed connectors config. A compose manifest does not declare it.
+
 ## UI vs API: the governing rule
 
 **A new UI test must state, in writing, why it cannot instead be an API
