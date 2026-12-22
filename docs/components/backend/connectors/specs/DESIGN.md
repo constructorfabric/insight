@@ -552,6 +552,7 @@ History reads use the instance index to select the latest run and the latest suc
 The observer records a pending connection mutex on the `pipeline` DAG as a Bronze lock wait.
 It reads the mutex key from `synchronizationStatus.waiting` and the holder from the matching entry in `status.synchronization.mutex.waiting`.
 The wait starts at the DAG start time or, if absent, the queue time.
+If Argo coalesces the run, the observer closes open Bronze attempts and their waits at the workflow end time.
 The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
 For a connection lock, `holder` is null. The field `holder_started_at` contains the UTC start time of that run in RFC 3339 format.
 If the result contains no matching run, `holder_started_at` is null and the page shows a generic lock message.

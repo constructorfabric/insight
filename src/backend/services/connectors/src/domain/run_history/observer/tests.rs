@@ -173,6 +173,43 @@ fn seven_hours_on_the_connection_lock_never_expire() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn coalescing_closes_the_open_bronze_attempt_and_lock_at_workflow_end() -> Result<()> {
+    use sea_orm::Database;
+    use sea_orm_migration::MigratorTrait;
+
+    use crate::domain::run_history::history;
+    use crate::migration::Migrator;
+
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    Migrator::up(&db, None).await?;
+    let stand = uuid::Uuid::new_v4().to_string();
+    let mut wf = waiting_pipeline()?;
+    wf.metadata.uid = Some(uuid::Uuid::new_v4().to_string());
+    let (mut run, _) = identity(&wf, at(2), false).context("missing workflow")?;
+    run.stages
+        .push(bronze::snapshot(&wf, at(1), &HashMap::new(), None));
+    store::save(&db, &stand, &run, at(2)).await?;
+
+    wf.metadata.annotations.get_or_insert_default().insert(
+        "insight.cyberfabric.com/sync-admission".into(),
+        "coalesced".into(),
+    );
+    wf.data["status"] = json!({"startedAt":at(1),"phase":"Succeeded","finishedAt":at(8)});
+    let (run, has_bronze) = identity(&wf, at(9), false).context("missing workflow")?;
+    assert!(!has_bronze);
+    store::save(&db, &stand, &run, at(9)).await?;
+    store::save(&db, &stand, &run, at(10)).await?;
+    let runs = history::runs(&db, &stand, "jira", TEST_TENANT, Some("example")).await?;
+    let stage = &runs[0].stages[0];
+    assert_eq!(stage.finished_at, Some(at(8)));
+    assert_eq!(stage.status, "coalesced");
+    assert_eq!(stage.reason, None);
+    assert_eq!(json!(stage.waits[0])["ended_at"], json!(at(8)));
+    Ok(())
+}
+
 #[test]
 fn argo_lock_holder_is_distinct_from_placement() -> Result<()> {
     let mut workflow = workflow(&json!({
