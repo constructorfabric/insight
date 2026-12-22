@@ -11,6 +11,9 @@ import { AppTooltips } from "@/test/tooltip";
 
 import { ConnectorHealthPane } from "./connector-health";
 
+vi.mock("@/lib/portal/use-shell-layout", () => ({
+  useShellLayout: () => "wide",
+}));
 vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
 vi.mock("@/auth/use-auth", () => ({
   useAuth: () => ({ session: null }),

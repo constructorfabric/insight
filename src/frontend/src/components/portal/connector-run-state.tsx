@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import {
   Badge,
   Tooltip,
@@ -7,17 +8,22 @@ import {
   TooltipTrigger,
 } from "@gears-frontx/ui-kit";
 
-import type { ConnectorRun, SyncFact } from "@/api/connector-health-client";
+import type {
+  ConnectorHealth,
+  ConnectorRun,
+} from "@/api/connector-health-client";
 import i18n from "@/i18n";
 import {
   UNMEASURED,
-  describeSync,
-  formatShortStarted,
+  connectorTimestamp,
+  describeAge,
+  elapsedMs,
   formatStarted,
 } from "@/lib/portal/connector-health";
 import type { RunTiming } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
+  isSyncing,
   queueDetails,
   stageFailureDetails,
   stageFailureReason,
@@ -73,7 +79,22 @@ export function ConnectorRunState({
   timing?: RunTiming;
   inlineReason?: boolean;
 }) {
-  const { view, detail, reason } = runNotes(run, asOf, timing);
+  const view = describeRunState(run, asOf, timing);
+  const detail =
+    view.kind === "queued"
+      ? queueDetails(view.queueReasons, view.tone)
+      : view.failure
+        ? stageFailureDetails(view.failure)
+        : [];
+  const reason =
+    view.kind !== "failed"
+      ? null
+      : view.failure
+        ? stageFailureReason(view.failure)
+        : view.state === "wait_timeout"
+          ? i18n.t("connectors.runs.reason.wait_timeout")
+          : null;
+
   return (
     <div
       className={cn(
@@ -107,67 +128,34 @@ export function ConnectorRunState({
   );
 }
 
-function runNotes(run: ConnectorRun, asOf: string, timing?: RunTiming) {
-  const view = describeRunState(run, asOf, timing);
-  const detail =
-    view.kind === "queued"
-      ? queueDetails(view.queueReasons, view.tone)
-      : view.failure
-        ? stageFailureDetails(view.failure)
-        : [];
-  const reason =
-    view.kind !== "failed"
-      ? null
-      : view.failure
-        ? stageFailureReason(view.failure)
-        : view.state === "wait_timeout"
-          ? i18n.t("connectors.runs.reason.wait_timeout")
-          : null;
-  return { view, detail, reason };
-}
-
 export function ConnectorLastSync({
-  run,
-  sync,
-  startedAt,
+  row,
   asOf,
 }: {
-  run: ConnectorRun | null;
-  sync: SyncFact | null | undefined;
-  startedAt: string | null | undefined;
+  row: ConnectorHealth;
   asOf: string;
 }) {
-  const notes = run ? runNotes(run, asOf) : null;
-  const result = notes ? notes.view : sync ? describeSync(sync) : null;
-  const time = formatShortStarted(startedAt, asOf);
-  if (!result && !time) return UNMEASURED;
+  const { t } = useTranslation();
+  const startedAt = (row.latest_run ?? row.last_sync)?.started_at;
+  const started = connectorTimestamp(startedAt);
+  const syncing = isSyncing(row);
+  if (!syncing && !started) return UNMEASURED;
 
-  const lines = [
-    ...(time ? [`${formatStarted(startedAt)} UTC`] : []),
-    ...(notes?.reason ? [notes.reason] : []),
-    ...(notes?.detail ?? []),
-  ];
-  const running = notes
-    ? notes.view.kind === "running"
-    : result?.state === "syncing";
   return (
-    <RunTooltip lines={lines} passClick>
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        {result && (
-          <Badge variant={TONE_BADGE[result.tone]} data-tone={result.tone}>
-            {running && <RunningSyncIndicator />}
-            {result.label}
-          </Badge>
-        )}
-        {time && (
-          <time
-            dateTime={startedAt ?? undefined}
-            className={result ? "hidden @3xl:inline" : undefined}
-          >
-            {time}
-          </time>
-        )}
-      </span>
+    <RunTooltip
+      lines={started ? [`${formatStarted(startedAt)} UTC`] : []}
+      passClick
+    >
+      {syncing ? (
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <RunningSyncIndicator />
+          {t("connectors.sync_running")}
+        </span>
+      ) : (
+        <time dateTime={started?.iso} className="whitespace-nowrap">
+          {describeAge(elapsedMs(asOf, startedAt) ?? 0)}
+        </time>
+      )}
     </RunTooltip>
   );
 }

@@ -39,8 +39,8 @@ import {
 import { ConnectorStatus } from "@/components/portal/connector-instances/connector-status";
 import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
 import {
-  describeRun,
   isActiveRun,
+  isSyncing,
   projectRun,
 } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
@@ -52,16 +52,17 @@ import {
   describeNextRun,
   describeRecording,
   describeSchedule,
-  describeSync,
   instanceKey,
   panelIdFor,
 } from "@/lib/portal/connector-health";
 import { canEdit, type ConnectorRow } from "@/lib/portal/connector-rows";
+import { useShellLayout } from "@/lib/portal/use-shell-layout";
 import { useConnectorList } from "@/queries/connector-list";
 import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
 const COLUMNS = 6;
+const STACKED_COLUMNS = 2;
 
 export function ConnectorHealthPane() {
   const { t } = useTranslation();
@@ -73,6 +74,7 @@ export function ConnectorHealthPane() {
     isError,
     retry,
   } = useConnectorList();
+  const stacked = useShellLayout() === "phone";
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
 
@@ -169,18 +171,22 @@ export function ConnectorHealthPane() {
                 <TableHead className="whitespace-normal">
                   {t("connectors.connector")}
                 </TableHead>
-                <TableHead className="w-full whitespace-normal">
-                  {t("connectors.instance")}
-                </TableHead>
-                <TableHead className="min-w-20 whitespace-normal">
-                  {t("connectors.next_sync")}
-                </TableHead>
-                <TableHead className="w-32 min-w-32 whitespace-normal">
-                  {t("connectors.state")}
-                </TableHead>
-                <TableHead className="whitespace-normal">
-                  {t("connectors.last_sync")}
-                </TableHead>
+                {!stacked && (
+                  <>
+                    <TableHead className="w-full whitespace-normal">
+                      {t("connectors.instance")}
+                    </TableHead>
+                    <TableHead className="min-w-20 whitespace-normal">
+                      {t("connectors.next_sync")}
+                    </TableHead>
+                    <TableHead className="w-28 min-w-28 whitespace-normal">
+                      {t("connectors.state")}
+                    </TableHead>
+                    <TableHead className="min-w-24 whitespace-normal">
+                      {t("connectors.last_sync")}
+                    </TableHead>
+                  </>
+                )}
                 <TableHead
                   pinned
                   style={{ insetInlineEnd: 0 }}
@@ -193,17 +199,6 @@ export function ConnectorHealthPane() {
             <TableBody>
               {rows.map((row) => {
                 const run = row.latest_run && projectRun(row.latest_run);
-                const showRun =
-                  run &&
-                  (row.configured ||
-                    isActiveRun(run) ||
-                    data.checked_at == null ||
-                    Date.parse(run.started_at) > Date.parse(data.checked_at));
-                const state = showRun
-                  ? describeRun(run.status)
-                  : row.last_sync
-                    ? describeSync(row.last_sync)
-                    : null;
                 const entry = entryOf(row.connector);
                 const edit = () => {
                   if (entry && row.instance)
@@ -237,10 +232,12 @@ export function ConnectorHealthPane() {
                       })
                     );
                 };
+                const lastSync = (
+                  <ConnectorLastSync row={row} asOf={data.as_of} />
+                );
                 return [
                   <TableRow
                     key={key}
-                    data-state-name={state?.state}
                     data-state={open ? "selected" : undefined}
                     aria-expanded={open}
                     aria-controls={panelId}
@@ -250,7 +247,7 @@ export function ConnectorHealthPane() {
                       syncActions && "[&>td]:px-3!"
                     )}
                   >
-                    <TableCell className="whitespace-normal @5xl:whitespace-nowrap">
+                    <TableCell className="whitespace-normal @2xl:whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
                         <ChevronRight
                           aria-hidden="true"
@@ -261,20 +258,28 @@ export function ConnectorHealthPane() {
                         />
                         {row.title}
                       </span>
+                      {stacked && (
+                        <div className="flex flex-col items-start gap-1 ps-5">
+                          <RowName row={row} />
+                          <ConnectorStatus status={row.status} />
+                          {isSyncing(row) && lastSync}
+                        </div>
+                      )}
                     </TableCell>
-                    <NameCell row={row} />
-                    <ScheduleCell row={row} />
-                    <TableCell className="whitespace-normal">
-                      <ConnectorStatus status={row.status} />
-                    </TableCell>
-                    <TableCell className="tabular-nums">
-                      <ConnectorLastSync
-                        run={showRun ? run : null}
-                        sync={row.last_sync}
-                        startedAt={(run ?? row.last_sync)?.started_at}
-                        asOf={data.as_of}
-                      />
-                    </TableCell>
+                    {!stacked && (
+                      <>
+                        <TableCell className="max-w-0 min-w-24">
+                          <RowName row={row} />
+                        </TableCell>
+                        <ScheduleCell row={row} />
+                        <TableCell className="whitespace-normal">
+                          <ConnectorStatus status={row.status} />
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {lastSync}
+                        </TableCell>
+                      </>
+                    )}
                     <TableCell
                       pinned
                       style={{ insetInlineEnd: 0 }}
@@ -320,7 +325,7 @@ export function ConnectorHealthPane() {
                     className="hidden has-[[data-slot=connector-details]:not([hidden])]:table-row"
                   >
                     <TableCell
-                      colSpan={COLUMNS}
+                      colSpan={stacked ? STACKED_COLUMNS : COLUMNS}
                       id={panelId}
                       className="h-auto! border-b-0! py-0! whitespace-normal"
                     >
@@ -404,37 +409,38 @@ function PaneShell({
   );
 }
 
-function NameCell({ row }: { row: ConnectorRow }) {
+function RowName({ row }: { row: ConnectorRow }) {
   const { t } = useTranslation();
   const note = row.includedWith
     ? t("connectors.manage.included_with", { name: row.includedWith })
     : row.instance?.read_only
       ? t("connectors.manage.operator_managed")
       : null;
+  if (!row.name && !note) return UNMEASURED;
 
   return (
-    <TableCell className="max-w-0 min-w-24">
-      <div className="flex flex-col">
+    <div className="flex flex-col">
+      {row.name && (
         <span
           className="line-clamp-2 break-words whitespace-normal"
           title={row.name}
         >
-          {row.name || UNMEASURED}
+          {row.name}
         </span>
-        {note && (
-          <span
-            className="line-clamp-2 text-xs whitespace-normal text-muted-foreground"
-            title={
-              row.instance?.read_only
-                ? t("connectors.manage.operator_managed_detail")
-                : undefined
-            }
-          >
-            {note}
-          </span>
-        )}
-      </div>
-    </TableCell>
+      )}
+      {note && (
+        <span
+          className="line-clamp-2 text-xs whitespace-normal text-muted-foreground"
+          title={
+            row.instance?.read_only
+              ? t("connectors.manage.operator_managed_detail")
+              : undefined
+          }
+        >
+          {note}
+        </span>
+      )}
+    </div>
   );
 }
 

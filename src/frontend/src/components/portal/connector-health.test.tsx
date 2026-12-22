@@ -33,6 +33,7 @@ function expectTooltipLines(tooltip: HTMLElement, expected: string[]): void {
 }
 
 const mocks = vi.hoisted(() => ({
+  layout: "wide" as "wide" | "phone",
   summary: {
     data: undefined as ConnectorHealthSummary | undefined,
     isPending: false,
@@ -47,6 +48,9 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/lib/portal/use-shell-layout", () => ({
+  useShellLayout: () => mocks.layout,
+}));
 vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
 vi.mock("@/components/portal/connector-instances", () => ({
   ConnectorDialogs: () => null,
@@ -189,6 +193,7 @@ function summary(
 }
 
 beforeEach(() => {
+  mocks.layout = "wide";
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   mocks.summary.refetch.mockClear();
@@ -642,7 +647,7 @@ describe("the pane prints what it was served", () => {
       "Name",
       "Next sync",
       "Status",
-      "Last sync (UTC)",
+      "Last sync",
       "Actions",
     ]);
     const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
@@ -1276,7 +1281,7 @@ describe("a row expands to its recent syncs", () => {
     });
     render(<ConnectorHealthPane />);
 
-    await userEvent.click(screen.getByText("Succeeded"));
+    await userEvent.click(screen.getByText("just now"));
 
     expect(rowFor("alpha")).toHaveAttribute("aria-expanded", "true");
   });
@@ -1693,23 +1698,10 @@ describe("connector workflow runs", () => {
   const runBand = () =>
     within(screen.getByRole("figure", { name: "Steps of the selected sync" }));
 
-  async function lastSyncTooltip(connector = "example") {
-    const cell = within(rowFor(connector)).getAllByRole("cell")[4];
-    const trigger = cell.querySelector<HTMLElement>("[tabindex]")!;
-    await act(async () => {
-      trigger.focus();
-    });
-    const tooltip = await screen.findByRole("tooltip");
-    const lines = Array.from(
-      tooltip.querySelectorAll("span"),
-      (line) => line.textContent
-    );
-    await act(async () => {
-      trigger.blur();
-    });
-    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
-    return lines;
-  }
+  const selectedRun = () =>
+    within(document.querySelector("section strong")!.parentElement!);
+  const lastSync = (connector = "example") =>
+    within(rowFor(connector)).getAllByRole("cell")[4];
 
   it.each([
     [
@@ -1744,10 +1736,6 @@ describe("connector workflow runs", () => {
         ],
       });
 
-      expect(await lastSyncTooltip()).toEqual([
-        "15 Jan 2026 · 11:50:00 UTC",
-        detail,
-      ]);
       const user = userEvent.setup();
       const queued = runSteps().getByText("Queued");
       await user.hover(queued);
@@ -1813,10 +1801,11 @@ describe("connector workflow runs", () => {
       expect(bronze.querySelector('[role="img"]')).not.toHaveClass(
         "text-destructive"
       );
-      const row = within(rowFor("example"));
       const expectedTone = job ? "active" : "idle";
       expectTone(
-        row.getByText(job ? "Running" : closed ? "Cancelled" : "Queued"),
+        selectedRun().getByText(
+          job ? "Running" : closed ? "Cancelled" : "Queued"
+        ),
         expectedTone
       );
       expect
@@ -1959,7 +1948,6 @@ describe("connector workflow runs", () => {
         ],
       });
 
-      expectTone(within(rowFor("example")).getByText("Queued"), tone);
       expectTone(currentRun().getByText("Queued"), tone);
     }
   );
@@ -1981,7 +1969,6 @@ describe("connector workflow runs", () => {
         ],
       });
 
-      expectTone(within(rowFor("example")).getByText("Queued"), tone);
       expectTone(currentRun().getByText("Queued"), tone);
     }
   );
@@ -1998,7 +1985,7 @@ describe("connector workflow runs", () => {
         finished_at: status === "succeeded" ? NOW : null,
       });
 
-      expectTone(within(rowFor("example")).getByText(label), tone);
+      expectTone(selectedRun().getByText(label), tone);
     }
   );
 
@@ -2014,10 +2001,6 @@ describe("connector workflow runs", () => {
         duration_ms: null,
         stages: [step("bronze", started, -60)],
       });
-      expectTone(within(rowFor("example")).getByText("Queued"), "idle");
-      expect(await lastSyncTooltip()).toEqual([
-        `15 Jan 2026 · ${String(11 - hours).padStart(2, "0")}:59:00 UTC`,
-      ]);
       const queued = currentRun().getByText("Queued");
       expectTone(queued, "idle");
       await userEvent.hover(queued);
@@ -2055,11 +2038,6 @@ describe("connector workflow runs", () => {
           },
         ],
       });
-      expectTone(within(rowFor("example")).getByText("Queued"), "idle");
-      expect(await lastSyncTooltip()).toEqual([
-        "15 Jan 2026 · 07:00:00 UTC",
-        "Waiting for a lock",
-      ]);
       const state = currentRun().getByText("Queued");
       expectTone(state, "idle");
       await userEvent.hover(state);
@@ -2105,19 +2083,6 @@ describe("connector workflow runs", () => {
     expect(segment).toHaveAccessibleDescription("Metrics computed");
   });
 
-  it("opens a managed row by clicking its Succeeded badge", async () => {
-    await openRun({
-      ...run(1),
-      status: "succeeded",
-      stages: [step("transform-legacy", -60, 0)],
-    });
-    const row = rowFor("example");
-    await userEvent.click(row);
-    expect(row).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(within(row).getByText("Succeeded"));
-    expect(row).toHaveAttribute("aria-expanded", "true");
-  });
-
   it("opens a managed row by clicking its last sync time", async () => {
     await openRun({
       ...run(1),
@@ -2132,7 +2097,7 @@ describe("connector workflow runs", () => {
     const row = rowFor("example");
     await userEvent.click(row);
     expect(row).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(within(row).getByText("15 Jan, 11:59"));
+    await userEvent.click(within(row).getByText("1 min ago"));
     expect(row).toHaveAttribute("aria-expanded", "true");
   });
 
@@ -2150,11 +2115,6 @@ describe("connector workflow runs", () => {
         ],
       });
       const user = userEvent.setup();
-      expectTone(within(rowFor("example")).getByText("Queued"), "unknown");
-      expect(await lastSyncTooltip()).toEqual([
-        "15 Jan 2026 · 08:40:00 UTC",
-        "Wait exceeded three hours",
-      ]);
       const queued = currentRun().getByText("Queued");
       expectTone(queued, "unknown");
       const trigger = queued.closest<HTMLElement>("[aria-describedby]")!;
@@ -2172,7 +2132,88 @@ describe("connector workflow runs", () => {
     }
   );
 
-  it("describes the last sync on focus and closes the open row when its badge is clicked", async () => {
+  it.each(["hover", "focus"] as const)(
+    "gives the exact UTC time of the last sync on %s",
+    async (gesture) => {
+      await openRun({ ...run(1), stages: [] });
+      const time = within(lastSync()).getByText("1 min ago");
+      const trigger = time.closest<HTMLElement>("[tabindex]")!;
+
+      if (gesture === "hover") await userEvent.hover(time);
+      else
+        await act(async () => {
+          trigger.focus();
+        });
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^15 Jan 2026 · 11:59:00 UTC$/
+      );
+      expect(trigger).toHaveAccessibleDescription("15 Jan 2026 · 11:59:00 UTC");
+      expect(time).toHaveAttribute("datetime", "2026-01-15T11:59:00.000Z");
+    }
+  );
+
+  it.each([
+    ["succeeded", -45, "just now"],
+    ["failed", -5 * 60, "5 min ago"],
+    ["cancelled", -2 * 60 * 60, "2 h ago"],
+    ["coalesced", -13 * 24 * 60 * 60, "13 d ago"],
+    ["succeeded", 5, "just now"],
+  ])(
+    "says only how long ago a %s sync started (%s s from now)",
+    async (status, started, text) => {
+      await openRun({
+        ...run(1),
+        status,
+        started_at: stamp(started),
+        stages: [],
+      });
+
+      expect(lastSync().textContent).toBe(text);
+      expect(lastSync().querySelector("[data-tone]")).toBeNull();
+    }
+  );
+
+  it.each([
+    "queued",
+    "starting",
+    "loading",
+    "transforming",
+    "wait_warning",
+    "cancelling",
+  ])(
+    "says Syncing with the running indicator while a run is %s",
+    async (status) => {
+      await openRun({ ...run(1), status, finished_at: null, stages: [] });
+
+      expect(lastSync().textContent).toBe("Syncing");
+      expect(
+        lastSync().querySelector("[data-slot=running-sync-indicator]")
+      ).toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    ["pending", "Syncing"],
+    ["running", "Syncing"],
+    ["succeeded", "1 min ago"],
+    ["failed", "1 min ago"],
+  ] as const)("reads a last sync with no run as %s: %s", (status, text) => {
+    mocks.summary.data = summary({
+      connectors: [
+        {
+          connector: "example",
+          configured: true,
+          last_sync: { job_id: "1", status, started_at: stamp(-60) },
+        },
+      ],
+    });
+    render(<ConnectorHealthPane />);
+
+    expect(lastSync().textContent).toBe(text);
+  });
+
+  it("keeps the reason of a failed sync in the history, not in the row", async () => {
     await openRun({
       ...run(1),
       stages: [
@@ -2183,77 +2224,10 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    const row = rowFor("example");
-    const badge = within(row).getByText("Failed");
-    const trigger = badge.closest<HTMLElement>("[tabindex]")!;
-    await act(async () => {
-      trigger.focus();
-    });
-    const tooltip = await screen.findByRole("tooltip");
-    expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
-    expect(trigger).toHaveAccessibleDescription(/transform-legacy.*pod_oom/);
-    expect(row).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(badge);
-    expect(row).toHaveAttribute("aria-expanded", "false");
-  });
 
-  it.each([
-    [
-      "a recorded reason",
-      [
-        {
-          ...step("transform-legacy", -60, 0),
-          status: "failed",
-          reason: "pod_oom",
-        },
-      ],
-      "The sync ran out of memory.",
-    ],
-    [
-      "no recorded reason",
-      [{ ...step("bronze", -60, 0), status: "failed" }],
-      "No detailed failure reason was recorded.",
-    ],
-  ])(
-    "shows a failed last sync as one line and keeps %s and the exact time on hover",
-    async (_, stages, reason) => {
-      await openRun({ ...run(1), stages });
-      const row = rowFor("example");
-      const cell = within(row).getAllByRole("cell")[4];
-      expect(cell).toHaveTextContent(/^Failed\s*15 Jan, 11:59$/);
-      expect(row).not.toHaveTextContent(reason);
-
-      const trigger = within(cell)
-        .getByText("Failed")
-        .closest<HTMLElement>("[tabindex]")!;
-      expect(trigger).toContainElement(within(cell).getByText("15 Jan, 11:59"));
-      await act(async () => {
-        trigger.focus();
-      });
-      const tooltip = await screen.findByRole("tooltip");
-      expect(tooltip).toHaveTextContent("15 Jan 2026 · 11:59:00 UTC");
-      expect(tooltip).toHaveTextContent(reason);
-      expect(trigger).toHaveAccessibleDescription(
-        expect.stringContaining(reason)
-      );
-
-      const panel = document.getElementById(
-        row.getAttribute("aria-controls")!
-      )!;
-      expect(
-        within(panel).getAllByText((text) => text.includes(reason))
-      ).not.toHaveLength(0);
-    }
-  );
-
-  it.each([
-    ["2025-12-31T23:30:05.000Z", "31 Dec 2025, 23:30"],
-    ["2026-01-02T08:05:59.000Z", "2 Jan, 08:05"],
-  ])("dates a last sync started at %s as %s", async (started_at, text) => {
-    await openRun({ ...run(1), status: "succeeded", started_at, stages: [] });
-    expect(within(rowFor("example")).getAllByRole("cell")[4].textContent).toBe(
-      `Succeeded${text}`
-    );
+    expect(rowFor("example")).not.toHaveTextContent(/Failed|memory/);
+    expectTone(selectedRun().getByText("Failed"), "failing");
+    expect(selectedRun().getByText(/The sync ran out of memory/)).toBeVisible();
   });
 
   it("shows the current step and its running state in text", async () => {
@@ -2291,12 +2265,11 @@ describe("connector workflow runs", () => {
     expect(rowFor("example")).not.toHaveTextContent(
       /The step failed|dbt_compile_error/
     );
-    expect(await lastSyncTooltip()).toEqual([
-      "15 Jan 2026 · 11:59:00 UTC",
-      "The step failed",
-      "transform-legacy",
-      "dbt_compile_error",
-    ]);
+    expect(selectedRun().getByText("The step failed")).toBeVisible();
+    await userEvent.hover(selectedRun().getByText("Failed"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "transform-legacydbt_compile_error"
+    );
   });
 
   it("counts overlapping Bronze attempts once and keeps a recovered run Succeeded", async () => {
@@ -2317,7 +2290,7 @@ describe("connector workflow runs", () => {
     expect(bronze).toHaveTextContent("3m 20s");
     expect(within(bronze).getByRole("img", { name: "Complete" })).toBeVisible();
     expect(runBand().getAllByLabelText(/Bronze · /)).toHaveLength(1);
-    expect(within(rowFor("example")).getByText("Succeeded")).toBeVisible();
+    expect(selectedRun().getByText("Succeeded")).toBeVisible();
   });
 
   it("extends a running step's band to the snapshot without a Queued tail", async () => {
@@ -2360,7 +2333,7 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    expect(within(rowFor("example")).getByText("Cancelled")).toBeVisible();
+    expect(selectedRun().getByText("Cancelled")).toBeVisible();
     expect(screen.getByText("No active run")).toBeVisible();
     expect(
       screen.getByRole("button", {
@@ -2394,10 +2367,7 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    const row = within(rowFor("example"));
-    expectTone(row.getByText("Failed"), "failing");
-    expect(await lastSyncTooltip()).toContain("Waited over 6 hours");
-    expect(row.queryByText("Queued")).not.toBeInTheDocument();
+    expect(lastSync()).toHaveTextContent(/^7 h ago$/);
     expect(
       screen.getByRole("button", {
         name: "15 Jan 2026 · 05:00:00 · Failed",
@@ -2433,9 +2403,8 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    const row = within(rowFor("example"));
-    expectTone(row.getByText("Queued"), "idle");
-    expect(row.queryByText("Unknown")).not.toBeInTheDocument();
+    expectTone(currentRun().getByText("Queued"), "idle");
+    expect(currentRun().queryByText("Unknown")).not.toBeInTheDocument();
     const rows = runSteps().getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent(/Queued5m 0s/);
@@ -2456,7 +2425,7 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    expect(within(rowFor("example")).getByText("Succeeded")).toBeVisible();
+    expect(selectedRun().getByText("Succeeded")).toBeVisible();
     expect(screen.queryByText(/Quality checks failed/)).not.toBeInTheDocument();
   });
 
@@ -2479,7 +2448,7 @@ describe("connector workflow runs", () => {
     const timeline = within(
       screen.getByRole("list", { name: "Run steps (UTC)" })
     );
-    expect(within(rowFor("example")).getByText("Succeeded")).toBeVisible();
+    expect(selectedRun().getByText("Succeeded")).toBeVisible();
     expect(timeline.queryByText("Queued")).not.toBeInTheDocument();
   });
 
@@ -2507,7 +2476,6 @@ describe("connector workflow runs", () => {
           },
         ],
       });
-      const row = within(rowFor("example"));
       const page = screen.getByTestId("page-manage-connector-health");
       expect(within(page).queryAllByText(/\bchecks\b/i)).toHaveLength(0);
       const accessibleText = [
@@ -2520,7 +2488,7 @@ describe("connector workflow runs", () => {
         )
         .join(" ");
       expect(accessibleText).not.toMatch(/\bchecks\b/i);
-      expect(row.getByText("Succeeded")).toBeVisible();
+      expect(selectedRun().getByText("Succeeded")).toBeVisible();
       expect(screen.getByText("No active run")).toBeVisible();
       expect(
         screen.queryByText("No successful sync yet")
@@ -2598,9 +2566,8 @@ describe("connector workflow runs", () => {
           },
         ],
       });
-      const row = within(rowFor("example"));
-      const badge = row.getByText("Failed");
-      expect(await lastSyncTooltip()).toContain(label);
+      const badge = selectedRun().getByText("Failed");
+      expect(selectedRun().getByText(label)).toBeVisible();
       expect(screen.queryByText(reason)).not.toBeInTheDocument();
       expect(screen.getByText("No active run")).toBeVisible();
       const timeline = within(
@@ -2626,13 +2593,12 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    const row = within(rowFor("example"));
-    const badge = row.getByText("Failed");
-    expect(await lastSyncTooltip()).toContain(
-      "A calculation refers to an unknown field"
-    );
+    const badge = selectedRun().getByText("Failed");
     expect(
-      row.queryByText(/UNKNOWN_IDENTIFIER|transform-jira-silver/)
+      selectedRun().getByText("A calculation refers to an unknown field")
+    ).toBeVisible();
+    expect(
+      selectedRun().queryByText(/UNKNOWN_IDENTIFIER|transform-jira-silver/)
     ).not.toBeInTheDocument();
     await userEvent.hover(badge);
     const tooltip = await screen.findByRole("tooltip");
@@ -2645,8 +2611,13 @@ describe("connector workflow runs", () => {
   });
 
   it.each([
-    { status: "loading", finished_at: null, checked_at: NOW, label: "Running" },
-    { status: "failed", finished_at: NOW, checked_at: null, label: "Failed" },
+    { status: "loading", finished_at: null, checked_at: NOW, label: "Syncing" },
+    {
+      status: "failed",
+      finished_at: NOW,
+      checked_at: null,
+      label: "1 min ago",
+    },
   ])(
     "shows $label for a managed row missing from inventory",
     ({ status, finished_at, checked_at, label }) => {
@@ -2745,7 +2716,7 @@ describe("connector workflow runs", () => {
     };
     render(<ConnectorHealthPane />);
     const row = rowFor("jira");
-    expect(within(row).getByText("Queued")).toBeVisible();
+    expect(within(row).getByText("Syncing")).toBeVisible();
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     await userEvent.click(row);
     const card = (heading: string) =>
@@ -2923,7 +2894,8 @@ describe("connector workflow runs", () => {
     expect(screen.getByText("No active run")).toBeVisible();
     expect(screen.getByText("No successful sync yet")).toBeVisible();
     expect(screen.getByText("No recorded steps")).toBeVisible();
-    expectTone(within(rowFor("github")).getByText("Failed"), "failing");
-    expect(await lastSyncTooltip("github")).toContain("Waited over 6 hours");
+    expect(lastSync("github")).toHaveTextContent(/^1 min ago$/);
+    expectTone(selectedRun().getByText("Failed"), "failing");
+    expect(selectedRun().getByText("Waited over 6 hours")).toBeVisible();
   });
 });

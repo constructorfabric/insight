@@ -19,6 +19,16 @@ export function bundledTitles(entry: CatalogEntry | undefined) {
   return { titles: TITLE_LIST.format(titles), count: titles.length };
 }
 
+const UNNAMED_SOURCE = "main";
+
+const nameOf = ({ managed_by, display_name }: ConnectorInstance) =>
+  managed_by === "operator" && display_name === UNNAMED_SOURCE
+    ? ""
+    : display_name;
+
+export const rowLabel = ({ title, name }: ConnectorRow) =>
+  name ? `${title} · ${name}` : title;
+
 const keyOf = (connector: string, sourceId: string | null | undefined) =>
   `${connector}/${sourceId ?? ""}`;
 
@@ -58,7 +68,7 @@ export function joinConnectorRows(
       status: instance.status,
       actions: instance.actions,
       title: titleOf(instance.connector),
-      name: instance.display_name,
+      name: nameOf(instance),
       instance,
       includedWith: null,
     });
@@ -71,7 +81,7 @@ export function joinConnectorRows(
       rows.push({
         ...row,
         title: titleOf(bundled),
-        name: instance.display_name,
+        name: nameOf(instance),
         instance: null,
         includedWith: titleOf(instance.connector),
       });

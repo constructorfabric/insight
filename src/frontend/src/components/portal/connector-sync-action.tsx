@@ -8,7 +8,7 @@ import type {
 } from "@/api/connector-health-client";
 import { refusalSentence } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import type { ConnectorRow } from "@/lib/portal/connector-rows";
+import { rowLabel, type ConnectorRow } from "@/lib/portal/connector-rows";
 import { isActiveRun } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncAction } from "@/queries/connector-health";
@@ -90,7 +90,7 @@ export function ConnectorSyncAction({
           cancel
             ? "connectors.actions.cancel_description"
             : "connectors.actions.start_description",
-          { connector: row.title, name: row.name }
+          { name: rowLabel(row) }
         )}
         confirmLabel={t(
           cancel ? "connectors.actions.cancel" : "connectors.actions.start"

@@ -12,7 +12,11 @@ import {
 } from "@gears-frontx/ui-kit";
 import type { CatalogEntry } from "@/api/connector-instances-client";
 import { refusalSentence } from "@/api/connectors-client";
-import { canEdit, type ConnectorRow } from "@/lib/portal/connector-rows";
+import {
+  canEdit,
+  rowLabel,
+  type ConnectorRow,
+} from "@/lib/portal/connector-rows";
 import { useConnectorScheduleSuspension } from "@/queries/connector-health";
 
 export function ConnectorRowMenu({
@@ -43,9 +47,7 @@ export function ConnectorRowMenu({
             variant="ghost"
             size="sm"
             icon={<Ellipsis />}
-            aria-label={t("connectors.manage.more", {
-              name: `${row.title} · ${row.name}`,
-            })}
+            aria-label={t("connectors.manage.more", { name: rowLabel(row) })}
           />
         }
       />

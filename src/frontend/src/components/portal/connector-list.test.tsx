@@ -15,7 +15,11 @@ import {
 } from "vitest";
 
 const toast = vi.hoisted(() => vi.fn());
+const shell = vi.hoisted(() => ({ layout: "wide" as "wide" | "phone" }));
 
+vi.mock("@/lib/portal/use-shell-layout", () => ({
+  useShellLayout: () => shell.layout,
+}));
 vi.mock("@/api/fetch-with-auth", () => ({
   fetchWithAuth: (input: string, init?: RequestInit) =>
     fetch(new URL(input, window.location.origin), init),
@@ -40,6 +44,7 @@ const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 beforeEach(() => {
   toast.mockReset();
+  shell.layout = "wide";
   mocks = createConnectorMocks();
   server.use(...mocks.handlers);
 });
@@ -154,11 +159,60 @@ describe("the connector list", () => {
     expect(
       within(operatorPaused).queryByRole("button", { name: "Sync now" })
     ).not.toBeInTheDocument();
+  });
+
+  it("shows no name for an operator connector called main, and names it by its title", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    for (const [title, note] of [
+      ["Zoom", "Managed by your operator"],
+      ["Zoom Joined Meetings", "Included with Zoom"],
+    ]) {
+      const row = await rowOf(new RegExp(`^${title}\\s*${note}`));
+      expect(within(row).getAllByRole("cell")[1].textContent).toBe(note);
+      expect(
+        within(row).getByRole("button", { name: `More actions for ${title}` })
+      ).toBeInTheDocument();
+      await user.click(within(row).getByRole("button", { name: "Sync now" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveAccessibleDescription(
+        `Start a sync outside the schedule for ${title}.`
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+  });
+
+  it("shows on a phone the connector, its name, its status and a running sync in one cell", async () => {
+    shell.layout = "phone";
+    const user = fakeTimers();
+    renderPage();
+    const row = /Jira\s*Example Shared/;
+
     expect(
-      within(await rowOf(/Zoom Joined Meetings\s*main/)).getByText(
-        "Included with Zoom"
+      (await rowOf(row)).closest("table")!.querySelectorAll("thead th")
+    ).toHaveLength(2);
+    const cell = async () => within(await rowOf(row)).getAllByRole("cell")[0];
+    expect((await cell()).textContent).toBe("JiraExample SharedWorking");
+
+    await user.click(
+      within(await rowOf(row)).getByRole("button", { name: "Sync now" })
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Sync now",
+      })
+    );
+    await waitFor(async () =>
+      expect((await cell()).textContent).toBe(
+        "JiraExample SharedWorkingSyncing"
       )
-    ).toBeInTheDocument();
+    );
+    await act(() => vi.advanceTimersByTimeAsync(22_000));
+    await waitFor(async () =>
+      expect((await cell()).textContent).toBe("JiraExample SharedWorking")
+    );
   });
 
   it("opens and closes a row by a click on its Status badge", async () => {
@@ -200,7 +254,7 @@ describe("the connector list", () => {
       "Name",
       "Next sync",
       "Status",
-      "Last sync (UTC)",
+      "Last sync",
       "Actions",
     ]);
     await user.click(row);
@@ -238,9 +292,11 @@ describe("the connector list", () => {
     renderPage();
 
     expect(
-      within(await rowOf(/^Zoom\s*main/)).getByText("Managed by your operator")
+      within(await rowOf(/^Zoom\s*Managed/)).getByText(
+        "Managed by your operator"
+      )
     ).toBeInTheDocument();
-    const menu = await menuOf(user, /^Zoom\s*main/);
+    const menu = await menuOf(user, /^Zoom\s*Managed/);
     expect(
       within(menu)
         .getAllByRole("menuitem")
@@ -352,13 +408,13 @@ describe("the connector list", () => {
     expect(document.body).not.toHaveTextContent(/Suspended|Manual pause/);
   });
 
-  it("names a finished sync Succeeded and a running one Running, never by its step", async () => {
+  it("says Syncing from Sync now until the sync ends, then how long ago it started", async () => {
     const user = fakeTimers();
     renderPage();
     const row = /Jira\s*Example Shared/;
     const lastSync = async () =>
       within(await rowOf(row)).getAllByRole("cell")[4];
-    expect(await lastSync()).toHaveTextContent(/^Succeeded/);
+    expect(await lastSync()).toHaveTextContent(/^\d+ (min|h) ago$/);
 
     await user.click(
       within(await rowOf(row)).getByRole("button", { name: "Sync now" })
@@ -368,13 +424,19 @@ describe("the connector list", () => {
         await screen.findByRole("dialog", { name: "Start sync now?" })
       ).getByRole("button", { name: "Sync now" })
     );
-    for (const seconds of [6, 6]) {
+    for (const seconds of [0, 6, 6]) {
       await act(() => vi.advanceTimersByTimeAsync(seconds * 1_000));
       await waitFor(async () =>
-        expect(await lastSync()).toHaveTextContent(/^Running/)
+        expect((await lastSync()).textContent).toBe("Syncing")
       );
-      expect(await lastSync()).not.toHaveTextContent(/Bronze|Silver|Gold/);
+      expect(
+        (await lastSync()).querySelector("[data-slot=running-sync-indicator]")
+      ).toBeInTheDocument();
     }
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(async () =>
+      expect((await lastSync()).textContent).toBe("just now")
+    );
   });
 
   it("turns a row that failed on its sync to Working once Sync now succeeds, with no reload", async () => {
@@ -397,7 +459,7 @@ describe("the connector list", () => {
       expect(within(await rowOf(row)).getByText("Working")).toBeInTheDocument()
     );
     expect(within(await rowOf(row)).getAllByRole("cell")[4]).toHaveTextContent(
-      /^Succeeded/
+      /^just now$/
     );
   });
 
@@ -584,7 +646,7 @@ describe("adding and changing a connector", () => {
     const main = rows.indexOf(await rowOf(/^Zoom\s*Example Meet/));
     expect(rows[main + 1]).toBe(await rowOf(bundled));
     for (const row of [rows[main], rows[main + 1]])
-      expect(row).not.toHaveAttribute("data-state-name");
+      expect(within(row).getAllByRole("cell")[4].textContent).toBe("—");
   });
 
   it("shows the reason of a refused token and lets the admin fix it", async () => {

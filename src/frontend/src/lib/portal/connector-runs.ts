@@ -1,4 +1,5 @@
 import type {
+  ConnectorHealth,
   ConnectorRun,
   ConnectorRunStage,
 } from "@/api/connector-health-client";
@@ -6,6 +7,7 @@ import i18n from "@/i18n";
 import {
   elapsedMs,
   formatDuration,
+  isActiveSync,
   parseStamp,
   UNMEASURED,
   type ConnectorTone,
@@ -217,6 +219,14 @@ export function queueSeverity(tone: ConnectorTone) {
 
 export function isActiveRun(run: ConnectorRun): boolean {
   return run.finished_at == null && !isTerminalRunStatus(run.status);
+}
+
+export function isSyncing({
+  latest_run,
+  last_sync,
+}: Pick<ConnectorHealth, "latest_run" | "last_sync">): boolean {
+  if (latest_run) return isActiveRun(projectRun(latest_run));
+  return last_sync != null && isActiveSync(last_sync);
 }
 
 export function runDuration(run: ConnectorRun, asOf: string): string {

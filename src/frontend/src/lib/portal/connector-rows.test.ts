@@ -161,6 +161,74 @@ it.each([
     ],
   },
   {
+    rule: "an operator connector called main has no name, and neither has its bundled one",
+    instances: [
+      instance("zoom", "main", {
+        display_name: "main",
+        managed_by: "operator",
+        read_only: true,
+        bundled: ["zoom-joined"],
+      }),
+    ],
+    rows: [health("zoom-joined", "main")],
+    expected: [
+      {
+        key: "zoom/main",
+        title: "Zoom",
+        name: "",
+        state: "working",
+        actions: ["sync_now", "pause"],
+        sync: null,
+        editable: true,
+        included: null,
+      },
+      {
+        key: "zoom-joined/main",
+        title: "Zoom Joined Meetings",
+        name: "",
+        state: "working",
+        actions: ["sync_now", "pause"],
+        sync: "job-zoom-joined",
+        editable: false,
+        included: "Zoom",
+      },
+    ],
+  },
+  {
+    rule: "another operator source id and an admin's connector called main keep their names",
+    instances: [
+      instance("github", "second", {
+        display_name: "second",
+        managed_by: "operator",
+        read_only: true,
+      }),
+      instance("zoom", "zoom-main", { display_name: "main" }),
+    ],
+    rows: [],
+    expected: [
+      {
+        key: "github/second",
+        title: "GitHub",
+        name: "second",
+        state: "working",
+        actions: ["sync_now", "pause"],
+        sync: null,
+        editable: true,
+        included: null,
+      },
+      {
+        key: "zoom/zoom-main",
+        title: "Zoom",
+        name: "main",
+        state: "working",
+        actions: ["sync_now", "pause"],
+        sync: null,
+        editable: true,
+        included: null,
+      },
+    ],
+  },
+  {
     rule: "a bundled connector waits for its health row",
     instances: [instance("zoom", "a", { bundled: ["zoom-joined"] })],
     rows: [],
@@ -293,14 +361,19 @@ it.each([
     "Also adds Example Calls and Example Rooms, each with its own status and syncs.",
     "Example Calls and Example Rooms are removed too.",
   ],
-])("names the bundled connectors %j in one sentence", (titles, adds, removes) => {
-  const entry = {
-    ...CATALOG[0],
-    bundled_connectors: titles.map((title) => ({ name: title, title })),
-  };
+])(
+  "names the bundled connectors %j in one sentence",
+  (titles, adds, removes) => {
+    const entry = {
+      ...CATALOG[0],
+      bundled_connectors: titles.map((title) => ({ name: title, title })),
+    };
 
-  expect(i18n.t("connectors.manage.includes", bundledTitles(entry))).toBe(adds);
-  expect(i18n.t("connectors.manage.removes_too", bundledTitles(entry))).toBe(
-    removes
-  );
-});
+    expect(i18n.t("connectors.manage.includes", bundledTitles(entry))).toBe(
+      adds
+    );
+    expect(i18n.t("connectors.manage.removes_too", bundledTitles(entry))).toBe(
+      removes
+    );
+  }
+);

@@ -283,6 +283,10 @@ const IN_FLIGHT: ReadonlySet<ConnectorStateName> = new Set([
   "syncing",
 ]);
 
+export function isActiveSync({ status }: Pick<SyncFact, "status">): boolean {
+  return IN_FLIGHT.has(stateOf(status).state);
+}
+
 export interface DurationView {
   text: string;
   inFlight: boolean;
@@ -294,7 +298,7 @@ export function describeDuration(
   asOf: string
 ): DurationView {
   if (sync == null) return { text: UNMEASURED, inFlight: false };
-  if (!IN_FLIGHT.has(stateOf(sync.status).state)) {
+  if (!isActiveSync(sync)) {
     return { text: formatDuration(sync.duration_ms), inFlight: false };
   }
 
@@ -329,29 +333,4 @@ export function connectorTimestamp(value: string | null | undefined) {
 export function formatStarted(startedAt: string | null | undefined): string {
   const stamp = connectorTimestamp(startedAt);
   return stamp ? `${stamp.date} · ${stamp.time}` : UNMEASURED;
-}
-
-const utcDayMonth = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-const utcDayMonthYear = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-export function formatShortStarted(
-  startedAt: string | null | undefined,
-  asOf: string
-): string | null {
-  const parsed = parseStamp(startedAt);
-  if (parsed === null) return null;
-
-  const sameYear =
-    new Date(parsed).getUTCFullYear() === new Date(asOf).getUTCFullYear();
-  const day = (sameYear ? utcDayMonth : utcDayMonthYear).format(parsed);
-  return `${day}, ${new Date(parsed).toISOString().slice(11, 16)}`;
 }
