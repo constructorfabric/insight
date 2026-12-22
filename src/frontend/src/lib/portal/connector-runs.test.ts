@@ -3,6 +3,7 @@ import type { ConnectorRun } from "@/api/connector-health-client";
 import { describeRunState } from "./connector-run-view";
 import {
   describeRun,
+  historyPriority,
   isActiveRun,
   projectRun,
   runDuration,
@@ -16,8 +17,151 @@ const run: ConnectorRun = {
   stages: [],
 };
 const now = "2026-11-20T01:03:00Z";
+const at = (minute: number) =>
+  new Date(Date.parse(run.started_at) + minute * 60_000).toISOString();
 
 describe("connector run state", () => {
+  it("excludes a superseded Bronze attempt from an observed retry", () => {
+    const stages: ConnectorRun["stages"] = [
+      {
+        stage: "bronze",
+        attempt: 1,
+        status: "cancelled",
+        finished_at: at(100),
+        waits: [],
+      },
+      {
+        stage: "bronze",
+        attempt: 2,
+        status: "succeeded",
+        started_at: at(100),
+        finished_at: at(160),
+      },
+      {
+        stage: "transform-legacy",
+        attempt: 1,
+        status: "succeeded",
+        started_at: at(160),
+        finished_at: at(165),
+      },
+    ];
+    for (const attempts of [stages, stages.toReversed()]) {
+      const retry = {
+        ...run,
+        status: "succeeded",
+        execution_started_at: at(100),
+        finished_at: at(165),
+        stages: attempts,
+      };
+      expect(runDuration(retry, at(180))).toBe("1h 5m");
+      expect(projectRun(retry).duration_ms).toBe(3_900_000);
+    }
+  });
+
+  it.each([
+    [0, "1h 5m", 3_900_000],
+    [10, "55m 0s", 3_300_000],
+  ] as const)(
+    "includes an unobserved Bronze start before a transformation after %i minutes queued",
+    (minutes, text, duration) => {
+      const finished: ConnectorRun = {
+        ...run,
+        status: "succeeded",
+        finished_at: at(65),
+        duration_ms: 300_000,
+        stages: [
+          {
+            stage: "bronze",
+            attempt: 1,
+            status: "succeeded",
+            finished_at: at(60),
+            waits: minutes
+              ? [
+                  {
+                    kind: "connection",
+                    started_at: run.started_at,
+                    ended_at: at(minutes),
+                  },
+                ]
+              : [],
+          },
+          {
+            stage: "transform-staging",
+            attempt: 1,
+            status: "succeeded",
+            started_at: at(60),
+            finished_at: at(65),
+          },
+        ],
+      };
+      expect(runDuration(finished, at(90))).toBe(text);
+      expect(projectRun(finished).duration_ms).toBe(duration);
+    }
+  );
+
+  it("omits duration when cancelled during the initial wait", () => {
+    const queued = new Date(Date.parse(run.started_at) + 2_000).toISOString();
+    const cancelled: ConnectorRun = {
+      ...run,
+      status: "cancelled",
+      finished_at: now,
+      duration_ms: 2_000,
+      stages: [
+        {
+          stage: "bronze",
+          attempt: 1,
+          status: "cancelled",
+          queued_at: queued,
+          finished_at: now,
+          waits: [{ kind: "connection", started_at: queued, ended_at: now }],
+        },
+      ],
+    };
+    expect(runDuration(cancelled, now)).toBe("—");
+    expect(projectRun(cancelled).duration_ms).toBeNull();
+  });
+
+  it.each([
+    [0, "3m 0s", 180_000],
+    [60_000, "2m 0s", 120_000],
+  ] as const)(
+    "keeps elapsed time without stage starts and excludes %i ms of initial wait",
+    (wait, text, duration) => {
+      const waits = wait
+        ? [
+            {
+              kind: "lock" as const,
+              started_at: run.started_at,
+              ended_at: new Date(
+                Date.parse(run.started_at) + wait
+              ).toISOString(),
+            },
+          ]
+        : [];
+      const finished = {
+        ...run,
+        status: "succeeded",
+        finished_at: now,
+        duration_ms: 180_000,
+        stages: [
+          {
+            stage: "transform-legacy",
+            attempt: 1,
+            status: "succeeded",
+            finished_at: now,
+            waits,
+          },
+        ],
+      };
+      expect(runDuration(finished, now)).toBe(text);
+      expect(projectRun(finished).duration_ms).toBe(duration);
+      expect(runDuration(projectRun(finished), now)).toBe(text);
+      expect(runDuration({ ...finished, finished_at: null }, now)).toBe(
+        "3m 0s"
+      );
+    }
+  );
+
   it.each([
     ["airbyte_launch_rejected", "Airbyte refused the sync request"],
     ["airbyte_launch_unconfirmed", "Airbyte did not confirm the sync launch"],
@@ -91,25 +235,61 @@ describe("connector run state", () => {
     expect(describeRun(status).label).toBe(label)
   );
 
+  it("uses the wait kind for priority and warning on the same stage", () => {
+    const asOf = "2026-11-20T08:00:00Z";
+    const queued = (kind: "connection" | "lock"): ConnectorRun => ({
+      ...run,
+      status: "queued",
+      stages: [
+        {
+          stage: "transform-staging",
+          attempt: 1,
+          status: "queued",
+          queued_at: run.started_at,
+          waits: [{ kind, started_at: run.started_at }],
+        },
+      ],
+    });
+    const connection = queued("connection");
+    const writer = queued("lock");
+    expect(historyPriority(connection)).toBeGreaterThan(
+      historyPriority(writer)
+    );
+    expect(describeRunState(connection, asOf).tone).toBe("idle");
+    expect(describeRunState(writer, asOf).tone).toBe("failing");
+  });
+
   it("keeps one queued label and explains the current Argo or placement wait", () => {
     const queued_at = "2026-11-20T01:00:00Z";
     const reasons = [
-      ["lock", "another-sync", "Waiting for a lock held by another-sync"],
-      ["lock", null, "Waiting for a lock"],
-      ["placement", null, "Waiting for cluster capacity"],
+      [
+        "transform-staging",
+        "lock",
+        { holder: "another-sync" },
+        "Waiting for a lock held by another-sync",
+      ],
+      [
+        "bronze",
+        "connection",
+        { holder_started_at: "2026-11-20T01:30:00+02:00" },
+        "Waiting for the sync that started at 19 Nov 2026 · 23:30:00 UTC",
+      ],
+      ["bronze", "connection", {}, "Waiting for a lock"],
+      ["transform-staging", "lock", {}, "Waiting for a lock"],
+      ["bronze", "placement", {}, "Waiting for cluster capacity"],
     ] as const;
-    for (const [kind, holder, reason] of reasons) {
+    for (const [stage, kind, detail, reason] of reasons) {
       const view = describeRunState(
         {
           ...run,
           status: "queued",
           stages: [
             {
-              stage: "bronze",
+              stage,
               attempt: 1,
               status: "queued",
               queued_at,
-              waits: [{ kind, started_at: queued_at, holder }],
+              waits: [{ kind, started_at: queued_at, ...detail }],
             },
           ],
         },
