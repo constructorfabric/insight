@@ -850,7 +850,7 @@ def test_a_rebuild_that_failed_is_a_failure_of_the_tick_and_not_of_a_run_for_one
     install: Install, arguments: tuple[str, ...], status: int, level: str
 ) -> None:
     result = install.reconcile(
-        *arguments, stubs="removals_rebuild() { printf 'rebuild %s\n' \"$2\" >> \"$CALLS\"; return 1; }"
+        *arguments, stubs='removals_rebuild() { printf \'rebuild %s\n\' "$2" >> "$CALLS"; return 1; }'
     )
 
     assert result.returncode == status, result.stderr

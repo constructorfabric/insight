@@ -44,7 +44,9 @@ def test_the_table_stands_before_the_upgrade_with_the_engine_of_the_topology(
     log = tmp_path / "log"
     bash = shutil.which("bash")
     assert bash
-    script = f'set -euo pipefail\nsource "{SCRIPTS}/lib/ch-topology.sh"\n{STUBS}\nsource "{SCRIPTS}/create-databases.sh"'
+    script = (
+        f'set -euo pipefail\nsource "{SCRIPTS}/lib/ch-topology.sh"\n{STUBS}\nsource "{SCRIPTS}/create-databases.sh"'
+    )
 
     result = subprocess.run(
         [bash, "-c", script],

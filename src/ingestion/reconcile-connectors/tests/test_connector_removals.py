@@ -100,10 +100,7 @@ def test_each_failed_run_doubles_the_wait_up_to_a_day(
     planned = plan([JIRA], runs, SHIPPED, NOW)
 
     if next_run_in_hours:
-        assert (planned.step, planned.retry_at) == (
-            Step.WAIT_AFTER_FAILURE,
-            NOW + timedelta(hours=next_run_in_hours),
-        )
+        assert (planned.step, planned.retry_at) == (Step.WAIT_AFTER_FAILURE, NOW + timedelta(hours=next_run_in_hours))
     else:
         assert (planned.step, planned.retry_at) == (Step.SUBMIT, None)
 
