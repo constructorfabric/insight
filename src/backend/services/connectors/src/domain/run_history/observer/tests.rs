@@ -115,6 +115,41 @@ fn identity_query_attribution_survives_pod_deletion() {
 }
 
 #[test]
+fn pending_pipeline_records_the_connection_lock_and_holder_before_bronze() -> Result<()> {
+    let lock = "example/Mutex/example-conn";
+    let mut wf = workflow(&json!({
+        "startedAt": at(1),
+        "synchronization": {"mutex": {"waiting": [
+            {"mutex": lock, "holder": "example/earlier-sync/node"}
+        ]}},
+        "nodes": {"root": {
+            "type": "DAG", "templateName": "pipeline", "phase": "Pending",
+            "startedAt": at(2), "synchronizationStatus": {"waiting": lock}
+        }}
+    }))?;
+    let pods = HashMap::new();
+    let (stage, lookup) =
+        bronze::current_observation(&wf, at(1), &pods, None).context("missing bronze attempt")?;
+    assert_eq!(stage.status, "queued");
+    assert!(!lookup);
+    assert_eq!(stage.started_at, None);
+    assert_eq!(stage.job, None);
+    let wait = stage.wait.context("missing connection lock")?;
+    assert_eq!(wait.kind, WaitKind::Lock);
+    assert_eq!(wait.started_at, at(2));
+    assert_eq!(wait.holder.as_deref(), Some("earlier-sync"));
+
+    assert!(
+        bronze::snapshot(&wf, at(1), &pods, Some(at(3)))
+            .wait
+            .is_none()
+    );
+    wf.data["status"]["nodes"]["root"]["phase"] = json!("Running");
+    assert!(bronze::snapshot(&wf, at(1), &pods, None).wait.is_none());
+    Ok(())
+}
+
+#[test]
 fn argo_lock_holder_is_distinct_from_placement() -> Result<()> {
     let mut workflow = workflow(&json!({
         "phase":"Running",
