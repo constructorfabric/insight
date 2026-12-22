@@ -289,6 +289,18 @@ fn stops_no_workflow_after_gold_is_ready() -> Result<()> {
 }
 
 #[test]
+fn post_sync_checks_never_expire_even_with_a_writer_lock() -> Result<()> {
+    let workflow = workflow(&json!({"phase":"Running"}))?;
+    let (mut run, _) = identity(&workflow, at(8), false).context("expected ingestion pipeline")?;
+    let mut checks = StageSnapshot::new("connector-checks", 1, at(1));
+    checks.status = "queued";
+    checks.wait = Some(nodes::wait(WaitKind::Lock, at(1), None));
+    run.stages.push(checks);
+    assert!(timeout::expired(&run, at(8)).is_none());
+    Ok(())
+}
+
+#[test]
 fn stops_strictly_after_six_hours_and_only_for_writer_locks() -> Result<()> {
     let workflow = workflow(&json!({"phase":"Running"}))?;
     let (mut run, _) = identity(&workflow, at(8), false).context("expected ingestion pipeline")?;

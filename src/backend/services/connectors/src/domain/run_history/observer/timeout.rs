@@ -59,6 +59,7 @@ pub(super) fn expired(run: &RunSnapshot, now: DateTime<Utc>) -> Option<&StageSna
     run.stages.iter().find(|stage| {
         stage.status == "queued"
             && stage.started_at.is_none()
+            && stage.stage != "connector-checks"
             && stage.wait.as_ref().is_some_and(|wait| {
                 wait.kind == WaitKind::Lock && now - wait.started_at > WAIT_LIMIT
             })
