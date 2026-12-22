@@ -11,7 +11,7 @@
         'max_bytes_before_external_group_by': 500000000,
         'max_bytes_before_external_sort': 500000000,
     }),
-    tags=['sonarqube', 'silver:class_quality_analyses']
+    tags=['sonarqube', 'silver_batch_feeder:class_quality_analyses']
 ) }}
 
 WITH analyses AS (

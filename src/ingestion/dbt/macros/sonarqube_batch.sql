@@ -277,10 +277,16 @@
 
 {% macro sonarqube_feeder(relation) %}
     {% if execute %}
-        {% set tag = 'silver:' ~ model.name %}
+        {% set tag = 'silver_batch_feeder:' ~ model.name %}
+        {% set union_tag = 'silver:' ~ model.name %}
         {% set producers = [] %}
-        {% for node in graph.nodes.values() if node.resource_type == 'model' and tag in node.tags %}
-            {% do producers.append(node.unique_id) %}
+        {% for node in graph.nodes.values() if node.resource_type == 'model' %}
+            {% if union_tag in node.tags %}
+                {{ exceptions.raise_compiler_error(node.name ~ ' has tag ' ~ union_tag ~ '. ' ~ model.name ~ ' copies batches from one feeder and cannot accept union contributors.') }}
+            {% endif %}
+            {% if tag in node.tags %}
+                {% do producers.append(node.unique_id) %}
+            {% endif %}
         {% endfor %}
         {% if producers != ['model.ingestion.' ~ relation.identifier] %}
             {{ exceptions.raise_compiler_error(tag ~ ' requires exactly one feeder, ' ~ relation.identifier ~ '. Found ' ~ producers | join(', ')) }}

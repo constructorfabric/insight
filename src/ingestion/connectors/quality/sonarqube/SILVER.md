@@ -22,7 +22,10 @@ Also match the tenant and source columns exactly.
 ## Incremental builds
 
 The first build and a full refresh read all retained data with `FINAL`.
-Each class requires exactly one tagged SonarQube staging model. The metrics read the corresponding classes.
+Each class copies batches from one SonarQube staging model with the tag `silver_batch_feeder:<class>`.
+The class uses `ref()` to select columns by name. It omits extraction times and adds `_copied_at`.
+Compilation rejects a missing feeder, a second feeder or a `silver:<class>` union contributor.
+The metrics read the corresponding classes.
 The models keep rows without a time limit. A tenant delete removes all Silver rows for that tenant.
 
 Each incremental run copies up to 8192 rows for analyses and project coverage.
