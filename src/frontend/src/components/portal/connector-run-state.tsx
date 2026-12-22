@@ -9,10 +9,13 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import type { ConnectorRun } from "@/api/connector-health-client";
+import { holderStartTime } from "@/lib/portal/connector-health";
 import type { RunTiming } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   queueDetails,
+  queueReason,
+  type ConnectionWait,
   stageFailureDetails,
   stageFailureReason,
 } from "@/lib/portal/connector-runs";
@@ -22,9 +25,11 @@ import { TONE_BADGE } from "./connector-health-tone";
 export function RunTooltip({
   children,
   lines,
+  propagateClick = false,
 }: {
   children: ReactNode;
   lines: string[];
+  propagateClick?: boolean;
 }) {
   const id = useId();
   if (!lines.length) return children;
@@ -34,7 +39,12 @@ export function RunTooltip({
       <TooltipTrigger
         aria-describedby={id}
         render={
-          <span tabIndex={0} onClick={(event) => event.stopPropagation()} />
+          <span
+            tabIndex={0}
+            onClick={
+              propagateClick ? undefined : (event) => event.stopPropagation()
+            }
+          />
         }
         className="cursor-help"
       >
@@ -48,6 +58,26 @@ export function RunTooltip({
         </div>
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+export function ConnectionHint({
+  wait,
+  runStartedAt,
+}: {
+  wait: ConnectionWait;
+  runStartedAt: string | null | undefined;
+}) {
+  const { t } = useTranslation();
+  const time = holderStartTime(wait.holder_started_at, runStartedAt);
+  return (
+    <RunTooltip lines={[queueReason(wait)]} propagateClick>
+      <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+        {time
+          ? t("connectors.runs.after_sync", { time })
+          : t("connectors.runs.connection_lock")}
+      </span>
+    </RunTooltip>
   );
 }
 
@@ -90,7 +120,7 @@ export function ConnectorRunState({
         inlineReason && "sm:flex-nowrap"
       )}
     >
-      <RunTooltip lines={detail}>
+      <RunTooltip lines={inlineReason && view.connectionWait ? [] : detail}>
         <Badge
           variant={TONE_BADGE[view.tone]}
           data-tone={view.tone}
@@ -102,6 +132,12 @@ export function ConnectorRunState({
           {label}
         </Badge>
       </RunTooltip>
+      {inlineReason && view.connectionWait && (
+        <ConnectionHint
+          wait={view.connectionWait}
+          runStartedAt={run.started_at}
+        />
+      )}
       {view.kind === "failed" && reason && (
         <span
           className={cn(

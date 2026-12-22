@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::NaiveDate;
 use serde_json::json;
@@ -117,6 +117,7 @@ fn person(id: &str, values: &[(&str, f64)]) -> InputPerson {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), *value))
             .collect(),
+        no_source_rows: BTreeSet::new(),
     }
 }
 
@@ -362,7 +363,7 @@ fn a_formula_with_uuid_ids_parses_and_the_default_ids_stay_stable() {
     assert_eq!(parsed, formula);
     assert_eq!(parsed.id, IC_FORMULA_ID.to_string());
     assert_eq!(manager_formula().id, MANAGER_FORMULA_ID.to_string());
-    assert_eq!(parsed.version, "2.1");
+    assert_eq!(parsed.version, "2.2");
     assert_eq!(parsed.pillars[0].id, DELIVERY_PILLAR_ID.to_string());
     assert_eq!(parsed.pillars[1].id, QUALITY_PILLAR_ID.to_string());
     assert_eq!(parsed.pillars[2].id, ENGAGEMENT_PILLAR_ID.to_string());
@@ -1580,7 +1581,7 @@ fn run_of(
         .iter()
         .filter_map(|role| role.formula.as_ref().map(|formula| (role.id, formula)))
         .collect();
-    let by_role = assemble_by_role(&formulas, roster, values);
+    let by_role = assemble_by_role(&formulas, roster, values, &[]);
     let resolved = stated_by_role(roles);
 
     let Ok(planned) = prepare_run(&RunBuild {
@@ -1720,3 +1721,6 @@ fn additional_row(person: &str, role: Uuid) -> PersonRole {
 
 #[path = "no_value_tests.rs"]
 mod no_value_tests;
+
+#[path = "source_presence_tests.rs"]
+mod source_presence_tests;

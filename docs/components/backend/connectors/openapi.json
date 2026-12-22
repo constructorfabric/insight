@@ -243,6 +243,43 @@
         ],
         "type": "object"
       },
+      "ConnectionWait": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "holder_started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectionWaitKind"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "ConnectionWaitKind": {
+        "enum": [
+          "connection"
+        ],
+        "type": "string"
+      },
       "ConnectorAction": {
         "enum": [
           "sync_now",
@@ -1164,12 +1201,16 @@
       "RunStageWait": {
         "discriminator": {
           "mapping": {
+            "connection": "#/components/schemas/ConnectionWait",
             "lock": "#/components/schemas/LockWait",
             "placement": "#/components/schemas/PlacementWait"
           },
           "propertyName": "kind"
         },
         "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConnectionWait"
+          },
           {
             "$ref": "#/components/schemas/LockWait"
           },
