@@ -368,6 +368,14 @@ pub(crate) async fn run_calculation_on(
     by: &str,
     today: chrono::NaiveDate,
 ) -> Result<Value, CanonicalError> {
+    // SAFETY: the service credential reads the people of the install tenant
+    // only. A run for another tenant would store those people under it.
+    if state.install_tenant() != Some(caller.tenant) {
+        tracing::warn!("a scoring run for a tenant other than the install tenant was refused");
+        return Err(ScoringApiError::forbidden(
+            "scoring runs only for the install tenant",
+        ));
+    }
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent scoring runs at MAX_CONCURRENT_RUNS.
     let _permit = Arc::clone(state.scoring_slots())
@@ -2675,6 +2683,24 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{preview}");
         let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+
+    #[tokio::test]
+    async fn a_run_for_a_tenant_other_than_the_install_tenant_is_refused_and_stores_nothing() {
+        use crate::domain::access::TenantId;
+
+        let state = state();
+        let person = PersonId::new(Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()));
+        let other = TenantId::new(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00b2))
+            .unwrap_or_else(|| panic!("the tenant is not nil"));
+
+        let refused = super::run_calculation(&state, Caller::administrator(person, other)).await;
+        let installed = super::run_calculation(&state, Caller::admin(person)).await;
+
+        assert!(refused.is_err(), "{refused:?}");
+        assert!(super::published_run(&state, other).await.is_err());
+        assert!(installed.is_ok(), "{installed:?}");
+        assert!(super::published_run(&state, TenantId::TEST).await.is_ok());
     }
 
     #[tokio::test]
