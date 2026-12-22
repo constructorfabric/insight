@@ -1,8 +1,11 @@
 # Quality and dev-portal two-tenant transformation tests
 
-These tests run dbt against a disposable ClickHouse. They empty the Compass and Allure bronze tables and drop the `staging`, `silver`, `identity`, `config` and `insight` databases. Never point them at a shared database.
+These tests run dbt against a disposable ClickHouse. They empty the Compass, Allure and SonarQube Bronze tables and drop the `staging`, `silver`, `identity`, `config` and `insight` databases. Never point them at a shared database.
 
 Each case writes the same source, project, launch, test case, defect and component ids for two tenants with different values. Then it builds the models and checks that each tenant reads only its own values. The shared harness is `src/ingestion/dbt/tests/two_tenants.py`.
+
+The SonarQube cases check all five Silver models. They use the same source, project, branch and analysis IDs for both tenants.
+They also check late completion markers, partial inserts and batches with equal versions.
 
 Compass and Allure stop at staging. No silver, gold or identity model reads `compass__*` or `allure__*`, and no model has a `silver:` tag. The cases check:
 
@@ -12,7 +15,7 @@ Compass and Allure stop at staging. No silver, gold or identity model reads `com
 - the watermark of each incremental Allure model, which is per tenant and source;
 - a bronze row with a NULL, empty or non-UUID tenant, which fails the build.
 
-The real destination creates the bronze tables of Compass and Allure (`tests/bronze.py`). Put `docker`, mikefarah `yq` v4 and `jq` on `PATH`. CI runs the suite in `.github/workflows/two-tenant-transform.yml`.
+The real destination creates the Bronze tables of all three connectors (`tests/bronze.py`). Put `docker`, mikefarah `yq` v4 and `jq` on `PATH`. CI runs the suite in `.github/workflows/two-tenant-transform.yml`.
 
 ## Run the suite
 
