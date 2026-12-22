@@ -99,7 +99,7 @@ A connector that uses the Secret of another connector (`secret.from_connector`) 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
-- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too.
+- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2).
 
 For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
 
@@ -324,13 +324,29 @@ The run for one instance:
 ### 7.2 Change and delete
 
 - **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Syncs stop. The data already loaded stays." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
-- **The data stays.** A delete keeps the bronze rows and everything built from them (section 7.3). A new instance with the same connector and `source_id` continues that data.
+- **Delete:** the portal asks for confirmation: "Syncs stop. The data of this connector no longer counts in analytics. Insight keeps the data." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
+- **Hidden data.** The data of a removed instance does not count in silver and gold. Its rows stay in bronze and staging. The rule covers each instance that reconcile removes, also a bundled instance and an instance of an operator. There is no restore in the product. An operator can restore the data by hand, because the rows stay.
+- **No double count.** A connector that an admin adds again gets a new `source_id`. So its data never meets the data of the removed instance.
+- **Removal record.** `ingestion_history.connector_removals` holds one row for each (tenant, connector, `source_id`) that reconcile removed. It has no TTL. Reconcile writes the row under the instance lock, before its first delete:
+  - A second write for the same instance inserts no row.
+  - When the write fails, reconcile deletes nothing and logs an ERROR. The next tick tries again. So a removal never leaves data that still counts without a record.
+  - When a run stops after the write, the next tick finds the instance again and completes the removal.
+- **Filter.** Every silver model reads its staging models through `union_by_tag`. The macro leaves out the rows of each recorded instance, by tenant, connector and `source_id`. The connector comes from the tag of the staging model. An identity model stores a hash of the `source_id`, so the filter compares that hash too.
+- **Rebuild.** An incremental model keeps the rows that it built before the removal. So reconcile starts one Workflow of the template `connector-removal-rebuild` after the removals of all tenants. The Workflow rebuilds the models downstream of the removed connectors with a dbt `--full-refresh`, under the dbt mutexes of the syncs. It does not run a sync, and it does not rebuild the staging models of the connectors.
+  - At most one rebuild runs at a time. It takes every removal that waits. A later removal waits for the next rebuild.
+  - The removal row gets `rebuilt_at` when the rebuild succeeds. After a failed rebuild, reconcile logs an ERROR at each tick and starts a new one after 1 hour.
+  - Until the rebuild ends, analytics still counts the data.
+  - A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does.
+- **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back. Without this rule, the new data of a running connector stays hidden. The next sync brings the old data of the instance back too.
+- **Limits.**
+  - `class_git_ci_runs`, `class_git_deployments` and `class_git_deployment_events` have `full_refresh=false`, because they hold history that their source no longer has. So the rebuild does not take the rows of a removed instance out of them, and the CI and deployment metrics still count these rows.
+  - A custom metric that reads a bronze or staging table directly still counts the rows.
+  - When Insight no longer ships a connector, reconcile removes its sources without a record.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
 
 ### 7.3 Delete the data of an instance (after version 1)
 
-Version 1 keeps the data of a removed instance. A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
+Version 1 hides the data of a removed instance and keeps it (section 7.2). A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
 
 `source_id` alone does not identify an instance in a tenant. Legacy instances of different connectors share the `source_id` `main` (`extract_secret_loop.py:33`). A bundled instance has the `source_id` of its main instance (section 4). So the purge always filters on the connector too.
 
@@ -340,7 +356,7 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 - **Rebuild.** A relation in scope without `insight_source_id`, or a shared relation without a declared connector column, is not filtered. It aggregates rows of several sources, for example `gold/git_commit_file_line_totals`. After the deletes, the purge rebuilds these relations with a dbt `--full-refresh`. A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does (#4385).
 - **Identity.** The purge deletes the identity evidence of the instance, by tenant, connector and `source_id`.
 - **Shared source ids.** The API makes `source_id` unique among the instances that admins add. A bundled instance still shares the `source_id` of its main instance. So the connector filter is needed for bundled instances and for legacy instances.
-- Gold shows the rows until the purge ends. After the purge and the rebuild, no metric uses them.
+- Silver and gold already leave the rows out, with the limits of section 7.2. The purge keeps the removal record until no row of the instance is left.
 - The purge runs after reconcile removes the connection, under the same dbt mutexes as the transforms. It writes a report: each relation, filtered or rebuilt, with the deleted row count.
 - The rows of other tenants, other connectors and other instances do not change. A two-tenant test with two connectors that both have `source_id` `main` proves it.
 - Tenant delete (#4390) uses the same purge with no `insight_source_id` filter.

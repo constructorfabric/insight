@@ -606,6 +606,11 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Source id.** The service generates the source id of a new instance:
   `<connector>-<12 random hex characters>`. A caller cannot choose it, so a create cannot take over
   another instance, an operator instance or the data of a deleted instance.
+- **Removed data.** After a delete, reconcile records the removal in
+  `ingestion_history.connector_removals` before it deletes an Airbyte or Argo object. The silver
+  models leave the rows of a recorded instance out, and one dbt rebuild takes them out of silver and
+  gold. The rows stay in bronze and staging. The service neither reads nor writes this table.
+  Section 7.2 of the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
   more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that
