@@ -347,6 +347,7 @@ class LockWait(BaseModel):
     )
     ended_at: AwareDatetime | None = None
     holder: str | None = None
+    holder_started_at: AwareDatetime | None = None
     kind: Literal['lock']
     started_at: AwareDatetime
 
