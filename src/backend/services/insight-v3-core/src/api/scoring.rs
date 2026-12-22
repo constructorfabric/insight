@@ -21,7 +21,9 @@ use crate::domain::definition::DefinitionId;
 use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
-use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
+use crate::domain::scoring::assemble::{
+    NoSourceRows, RawValue, RosterPerson, assemble_by_role, roster_of,
+};
 use crate::domain::scoring::calculate::{
     PersonReport, Report, no_value_from_builtin, personal_no_value, view_for,
 };
@@ -31,7 +33,7 @@ use crate::domain::scoring::publish::{
 use crate::domain::scoring::roles::{MainRoleRule, PersonRole};
 use crate::domain::scoring::{
     ConfigError, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, MetricSource, NoValue,
-    default_formula, referenced_metrics,
+    default_formula, less_is_better_builtins, referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
@@ -41,6 +43,7 @@ use crate::store::scoring_catalog::RoleRecord;
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
 const PEOPLE_BATCH: usize = 1000;
 const METRICS_BATCH: usize = 50;
+const SOURCE_PRESENCE: &str = "source_presence";
 pub(crate) const MAX_CONCURRENT_RUNS: usize = 1;
 
 pub(crate) struct ScoringService {
@@ -157,7 +160,7 @@ pub(crate) fn register_routes(
         )
         .json_response(
             StatusCode::OK,
-            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null",
+            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null. `engine_version` is the version of the scoring logic that made the run. A run that does not store it answers null",
         )
         .error_400(openapi)
         .error_401(openapi)
@@ -573,6 +576,7 @@ struct Cohort {
 struct FactorRead {
     values: Vec<RawValue>,
     rules: HashMap<String, NoValue>,
+    absent: Vec<NoSourceRows>,
 }
 
 impl FactorRead {
@@ -580,6 +584,7 @@ impl FactorRead {
         Self {
             values: Vec::new(),
             rules: HashMap::new(),
+            absent: Vec::new(),
         }
     }
 }
@@ -694,18 +699,23 @@ async fn read_cohort(
 ) -> Result<Cohort, CanonicalError> {
     let mut builtin = HashSet::new();
     let mut personal = HashSet::new();
+    let mut presence = HashSet::new();
     for (_, formula) in formulas {
         let (keys, ids) = referenced_metrics(formula);
         builtin.extend(keys);
         personal.extend(ids);
+        presence.extend(less_is_better_builtins(formula));
     }
     let builtin_keys: Vec<String> = builtin.into_iter().collect();
     let personal_ids: Vec<String> = personal.into_iter().collect();
     let builtin = read_builtin(
         state,
         bearer,
-        &builtin_keys,
-        &builtin_keys.iter().cloned().collect(),
+        &FactorKeys {
+            keys: &builtin_keys,
+            scored: &builtin_keys.iter().cloned().collect(),
+            presence: &presence,
+        },
         ids,
         from,
         to,
@@ -716,7 +726,7 @@ async fn read_cohort(
     values.extend(personal.values);
     Ok(Cohort {
         roster: roster.to_vec(),
-        now: assemble_by_role(formulas, roster, &values),
+        now: assemble_by_role(formulas, roster, &values, &builtin.absent),
         prior: HashMap::new(),
         rules: combine_rules(formulas, &builtin.rules, &personal.rules)?,
     })
@@ -930,16 +940,21 @@ async fn caller_reports(
         .map_err(|error| identity_error(&error))
 }
 
+struct FactorKeys<'a> {
+    keys: &'a [String],
+    scored: &'a HashSet<String>,
+    presence: &'a HashSet<String>,
+}
+
 async fn read_builtin(
     state: &AppState,
     bearer: &Bearer,
-    keys: &[String],
-    scored: &HashSet<String>,
+    asked: &FactorKeys<'_>,
     people: &[PersonId],
     from: &str,
     to: &str,
 ) -> Result<FactorRead, CanonicalError> {
-    if keys.is_empty() || people.is_empty() {
+    if asked.keys.is_empty() || people.is_empty() {
         return Ok(FactorRead::empty());
     }
     let base = state.analytics_url();
@@ -965,12 +980,14 @@ async fn read_builtin(
     };
     let mut values = Vec::new();
     let mut rules = HashMap::new();
+    let mut absent = Vec::new();
     let inclusive_to = inclusive_end(to)?;
-    for body in factor_requests(keys, people, from, &inclusive_to) {
+    for request in factor_requests(asked.keys, asked.presence, people, from, &inclusive_to) {
+        let body = &request.body;
         let response = http
             .post(format!("{base}/v1/metric-results"))
             .header(axum::http::header::AUTHORIZATION, bearer.header_value())
-            .json(&body)
+            .json(body)
             .send()
             .await
             .map_err(|error| {
@@ -992,21 +1009,13 @@ async fn read_builtin(
             tracing::error!(%error, "the analytics factor read was not json");
             ScoringApiError::internal()
         })?;
-        let rows = builtin_rows(&answer, scored).map_err(|failure| {
-            tracing::error!(
-                metric_key = failure.metric_key,
-                code = failure.code,
-                message = failure.message,
-                "analytics could not compute a built-in factor"
-            );
-            CanonicalError::internal(format!(
-                "analytics could not compute the built-in factor `{}`, so the run was not stored",
-                failure.metric_key
-            ))
-            .create()
-        })?;
+        let rows = builtin_rows(&answer, asked.scored).map_err(|failure| uncomputed(&failure))?;
         values.extend(rows);
-        let asked = requested_keys(&body);
+        absent.extend(
+            no_source_rows(&answer, body, request.people)
+                .map_err(|failure| uncomputed(&failure))?,
+        );
+        let asked = requested_keys(body);
         rules.extend(computations_of(&answer, &asked).map_err(|failure| {
             tracing::error!(
                 metric_key = failure.metric_key,
@@ -1015,7 +1024,25 @@ async fn read_builtin(
             unread_calculation(&failure.metric_key)
         })?);
     }
-    Ok(FactorRead { values, rules })
+    Ok(FactorRead {
+        values,
+        rules,
+        absent,
+    })
+}
+
+fn uncomputed(failure: &ViewFailure) -> CanonicalError {
+    tracing::error!(
+        metric_key = failure.metric_key,
+        code = failure.code,
+        message = failure.message,
+        "analytics could not compute a built-in factor"
+    );
+    CanonicalError::internal(format!(
+        "analytics could not compute the built-in factor `{}`, so the run was not stored",
+        failure.metric_key
+    ))
+    .create()
 }
 
 fn requested_keys(body: &Value) -> Vec<String> {
@@ -1144,22 +1171,154 @@ fn preset_tables(
     (builtin, personal)
 }
 
-fn factor_requests(keys: &[String], people: &[PersonId], from: &str, to: &str) -> Vec<Value> {
-    let mut bodies = Vec::new();
+#[derive(Debug)]
+struct FactorRequest<'a> {
+    people: &'a [PersonId],
+    body: Value,
+}
+
+fn factor_requests<'a>(
+    keys: &[String],
+    presence: &HashSet<String>,
+    people: &'a [PersonId],
+    from: &str,
+    to: &str,
+) -> Vec<FactorRequest<'a>> {
+    let mut requests = Vec::new();
     for batch in people.chunks(PEOPLE_BATCH) {
         let ids: Vec<String> = batch.iter().map(ToString::to_string).collect();
         for metrics in keys.chunks(METRICS_BATCH) {
-            bodies.push(json!({
+            let body = json!({
                 "entity": { "type": "person", "ids": ids },
                 "period": { "from": from, "to": to },
                 "metrics": metrics.iter().map(|key| json!({
                     "metric_key": key,
-                    "views": [{ "view": "period" }],
+                    "views": factor_views(presence.contains(key)),
                 })).collect::<Vec<_>>(),
-            }));
+            });
+
+            requests.push(FactorRequest {
+                people: batch,
+                body,
+            });
         }
     }
-    bodies
+    requests
+}
+
+fn factor_views(presence: bool) -> Value {
+    if presence {
+        json!([{ "view": "period" }, { "view": SOURCE_PRESENCE }])
+    } else {
+        json!([{ "view": "period" }])
+    }
+}
+
+fn no_source_rows(
+    answer: &Value,
+    body: &Value,
+    people: &[PersonId],
+) -> Result<Vec<NoSourceRows>, ViewFailure> {
+    let metrics = answer
+        .get("metrics")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut absent = Vec::new();
+    for key in presence_keys(body) {
+        let views: Vec<&Value> = metrics
+            .iter()
+            .filter(|metric| metric["metric_key"].as_str() == Some(key))
+            .filter_map(|metric| metric["views"].as_array())
+            .flatten()
+            .collect();
+        let without_rows = people_without_rows(&views, people, key)?;
+
+        absent.extend(without_rows.into_iter().map(|person| NoSourceRows {
+            person: person.to_string(),
+            key: format!("builtin:{key}"),
+        }));
+    }
+    Ok(absent)
+}
+
+#[derive(Debug, Deserialize)]
+struct PresenceRow {
+    entity_id: Uuid,
+    present: bool,
+}
+
+fn people_without_rows(
+    views: &[&Value],
+    people: &[PersonId],
+    key: &str,
+) -> Result<Vec<PersonId>, ViewFailure> {
+    let Some(presence) = views.iter().find(|view| view["view"] == SOURCE_PRESENCE) else {
+        if views.iter().any(|view| view["view"] == "not_ready") {
+            return Ok(people.to_vec());
+        }
+        return Err(missing_presence(key));
+    };
+    let rows = Vec::<PresenceRow>::deserialize(&presence["values"])
+        .map_err(|error| malformed_presence(key, &error))?;
+
+    let listed: HashSet<PersonId> = rows
+        .iter()
+        .map(|row| PersonId::new(row.entity_id))
+        .collect();
+    if people.iter().any(|person| !listed.contains(person)) {
+        return Err(incomplete_presence(key));
+    }
+
+    let with_rows: HashSet<PersonId> = rows
+        .iter()
+        .filter(|row| row.present)
+        .map(|row| PersonId::new(row.entity_id))
+        .collect();
+    Ok(people
+        .iter()
+        .copied()
+        .filter(|person| !with_rows.contains(person))
+        .collect())
+}
+
+fn presence_keys(body: &Value) -> Vec<&str> {
+    body["metrics"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|metric| {
+            metric["views"]
+                .as_array()
+                .is_some_and(|views| views.iter().any(|view| view["view"] == SOURCE_PRESENCE))
+        })
+        .filter_map(|metric| metric["metric_key"].as_str())
+        .collect()
+}
+
+fn missing_presence(key: &str) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "missing_source_presence".to_owned(),
+        message: "the source presence view is missing".to_owned(),
+    }
+}
+
+fn malformed_presence(key: &str, error: &serde_json::Error) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "malformed_source_presence".to_owned(),
+        message: format!("the rows of the source presence view do not parse: {error}"),
+    }
+}
+
+fn incomplete_presence(key: &str) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "incomplete_source_presence".to_owned(),
+        message: "the source presence view does not list each asked person".to_owned(),
+    }
 }
 
 #[derive(Debug)]
@@ -1294,7 +1453,11 @@ async fn read_personal(
             });
         }
     }
-    Ok(FactorRead { values, rules })
+    Ok(FactorRead {
+        values,
+        rules,
+        absent: Vec::new(),
+    })
 }
 
 fn score_window(from: &str, to: &str) -> Result<Window, CanonicalError> {
@@ -1502,6 +1665,7 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": prepared.engine_version,
         "formula_version": report.formula_version,
         "show_ranks": ranks,
         "has_reports": has_reports,
@@ -1541,6 +1705,7 @@ fn no_report_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": view.prepared.engine_version,
         "formula_version": null,
         "show_ranks": false,
         "has_reports": view.has_reports,
@@ -1599,6 +1764,7 @@ fn detail_json(
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": prepared.engine_version,
         "formula_version": header.map(|report| &report.formula_version),
         "show_ranks": show_ranks,
         "has_reports": view.has_reports,
@@ -2025,7 +2191,7 @@ impl Internal for ScoringApiError {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
     use std::sync::Arc;
 
     use axum::body::{Body, to_bytes};
@@ -2058,6 +2224,7 @@ mod tests {
             id: id.to_owned(),
             name: id.to_owned(),
             values: factors,
+            no_source_rows: BTreeSet::new(),
         }
     }
 
@@ -2296,7 +2463,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             current_config(app.clone()).await["config"]["version"],
-            "2.1"
+            "2.2"
         );
 
         let (status, _) = send(
@@ -2318,7 +2485,7 @@ mod tests {
 
         let read = current_config(app).await;
         assert_eq!(read["version"], 3, "{read}");
-        assert_eq!(read["config"]["version"], "2.1", "{read}");
+        assert_eq!(read["config"]["version"], "2.2", "{read}");
     }
 
     #[tokio::test]
@@ -2349,7 +2516,7 @@ mod tests {
         assert!(run["run_id"].is_string(), "{run}");
         let read = current_config(app.clone()).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.1", "{read}");
+        assert_eq!(read["config"]["version"], "2.2", "{read}");
         assert_eq!(
             read["config"]["pillars"][0]["id"], "00000000-0000-4000-8000-0000000000d1",
             "{read}"
@@ -2357,11 +2524,11 @@ mod tests {
 
         let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["formula_version"], "2.1", "{list}");
+        assert_eq!(list["formula_version"], "2.2", "{list}");
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        assert_eq!(detail["formula_version"], "2.1", "{detail}");
+        assert_eq!(detail["formula_version"], "2.2", "{detail}");
         assert_eq!(detail["winsor_low"], 5, "{detail}");
         assert_eq!(detail["winsor_high"], 95, "{detail}");
         let metric = &detail["person"]["pillars"][0]["metrics"][0];
@@ -2462,7 +2629,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{preview}");
         let read = current_config(app).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.1", "{read}");
+        assert_eq!(read["config"]["version"], "2.2", "{read}");
     }
 
     #[tokio::test]
@@ -3172,6 +3339,7 @@ mod tests {
             id: id.to_owned(),
             name: id.to_owned(),
             values,
+            no_source_rows: BTreeSet::new(),
         }
     }
 
@@ -3195,6 +3363,7 @@ mod tests {
             id: id.to_owned(),
             name: id.to_owned(),
             values: factors,
+            no_source_rows: BTreeSet::new(),
         }
     }
 
@@ -3879,15 +4048,17 @@ mod tests {
             .map(|index| super::PersonId::new(Uuid::from_u128(index + 1)))
             .collect();
 
-        let bodies = super::factor_requests(&keys, &people, "2026-06-06", "2026-07-05");
+        let requests =
+            super::factor_requests(&keys, &HashSet::new(), &people, "2026-06-06", "2026-07-05");
 
-        assert_eq!(bodies.len(), 4);
+        assert_eq!(requests.len(), 4);
         let mut asked = Vec::new();
-        for body in &bodies {
-            let metrics = body["metrics"].as_array().map_or(0, Vec::len);
-            let ids = body["entity"]["ids"].as_array().map_or(0, Vec::len);
+        for request in &requests {
+            let metrics = request.body["metrics"].as_array().map_or(0, Vec::len);
+            let ids = request.body["entity"]["ids"].as_array().map_or(0, Vec::len);
             assert!((1..=50).contains(&metrics), "{metrics} metrics");
             assert!((1..=1000).contains(&ids), "{ids} people");
+            assert_eq!(request.people.len(), ids, "the typed people match the body");
             asked.push((metrics, ids));
         }
         assert_eq!(
@@ -3897,6 +4068,197 @@ mod tests {
                 .sum::<usize>(),
             96 * 1001
         );
+    }
+
+    #[test]
+    fn a_factor_read_asks_source_presence_only_for_a_less_is_better_metric() {
+        let formula = crate::domain::scoring::default_formula();
+        let (keys, _) = crate::domain::scoring::referenced_metrics(&formula);
+        let presence: HashSet<String> = crate::domain::scoring::less_is_better_builtins(&formula)
+            .into_iter()
+            .collect();
+        let people = [super::PersonId::new(Uuid::from_u128(1))];
+
+        let requests =
+            super::factor_requests(&keys, &presence, &people, "2026-06-06", "2026-07-05");
+
+        let asked: HashSet<&str> = requests
+            .iter()
+            .flat_map(|request| super::presence_keys(&request.body))
+            .collect();
+        assert_eq!(
+            asked,
+            HashSet::from(["tasks.stale_in_progress", "tasks.reopen_rate"])
+        );
+    }
+
+    fn presence_body(key: &str, people: &[&str]) -> Value {
+        serde_json::json!({
+            "entity": {"type": "person", "ids": people},
+            "metrics": [{
+                "metric_key": key,
+                "views": [{"view": "period"}, {"view": "source_presence"}]
+            }]
+        })
+    }
+
+    fn asked_people(people: &[&str]) -> Vec<PersonId> {
+        people
+            .iter()
+            .map(|id| PersonId::parse(id).unwrap_or_else(|| panic!("a person id: {id}")))
+            .collect()
+    }
+
+    fn presence_answer(key: &str, rows: &Value) -> Value {
+        serde_json::json!({
+            "metrics": [{
+                "metric_key": key,
+                "views": [
+                    {"view": "period", "values": []},
+                    {"view": "source_presence", "values": rows}
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn a_person_whose_source_has_no_row_reads_no_source_rows() {
+        let body = presence_body("tasks.stale_in_progress", &[MANAGER, REPORT]);
+        let answer = serde_json::json!({
+            "metrics": [{
+                "metric_key": "tasks.stale_in_progress",
+                "views": [
+                    {"view": "period", "values": []},
+                    {"view": "source_presence", "values": [
+                        {"entity_id": MANAGER, "present": true},
+                        {"entity_id": REPORT, "present": false}
+                    ]}
+                ]
+            }]
+        });
+
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_default();
+
+        assert_eq!(
+            absent,
+            vec![super::NoSourceRows {
+                person: REPORT.to_owned(),
+                key: "builtin:tasks.stale_in_progress".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_source_with_no_relation_yet_reads_no_source_rows_for_every_asked_person() {
+        let body = presence_body("tasks.stale_in_progress", &[MANAGER, REPORT]);
+        let answer = serde_json::json!({
+            "metrics": [{
+                "metric_key": "tasks.stale_in_progress",
+                "views": [
+                    {"view": "not_ready", "reason": "SOURCE_RELATION_MISSING"},
+                    {"view": "not_ready", "reason": "SOURCE_RELATION_MISSING"}
+                ]
+            }]
+        });
+
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_default();
+
+        let people: Vec<&str> = absent.iter().map(|row| row.person.as_str()).collect();
+        assert_eq!(people, vec![MANAGER, REPORT]);
+    }
+
+    #[test]
+    fn an_answer_without_the_presence_view_refuses_the_factor_read() {
+        let body = presence_body("tasks.stale_in_progress", &[MANAGER]);
+        let answer = serde_json::json!({
+            "metrics": [{
+                "metric_key": "tasks.stale_in_progress",
+                "views": [{"view": "period", "values": []}]
+            }]
+        });
+
+        let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER])) else {
+            panic!("an answer without the presence view should refuse the read");
+        };
+
+        assert_eq!(failure.metric_key, "tasks.stale_in_progress");
+        assert_eq!(failure.code, "missing_source_presence");
+    }
+
+    #[test]
+    fn a_presence_view_that_misses_an_asked_person_refuses_the_factor_read() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER, REPORT]);
+        let answer = presence_answer(
+            key,
+            &serde_json::json!([{"entity_id": MANAGER, "present": true}]),
+        );
+
+        let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+        else {
+            panic!("a view that misses an asked person should refuse the read");
+        };
+
+        assert_eq!(failure.metric_key, key);
+        assert_eq!(failure.code, "incomplete_source_presence");
+    }
+
+    #[test]
+    fn a_presence_row_that_does_not_parse_refuses_the_factor_read() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER]);
+        let cases = [
+            (
+                "present is not a boolean",
+                serde_json::json!([{"entity_id": MANAGER, "present": "false"}]),
+            ),
+            (
+                "present is missing",
+                serde_json::json!([{"entity_id": MANAGER}]),
+            ),
+            (
+                "entity_id is not a person id",
+                serde_json::json!([{"entity_id": "manager", "present": false}]),
+            ),
+            (
+                "values is not a list",
+                serde_json::json!({"entity_id": MANAGER, "present": false}),
+            ),
+        ];
+
+        for (case, rows) in cases {
+            let answer = presence_answer(key, &rows);
+
+            let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER]))
+            else {
+                panic!("should refuse: {case}");
+            };
+
+            assert_eq!(failure.metric_key, key, "{case}");
+            assert_eq!(failure.code, "malformed_source_presence", "{case}");
+        }
+    }
+
+    #[test]
+    fn only_an_asked_person_with_no_present_row_reads_no_source_rows() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER, REPORT]);
+        let answer = presence_answer(
+            key,
+            &serde_json::json!([
+                {"entity_id": MANAGER, "present": true},
+                {"entity_id": REPORT, "present": false},
+                {"entity_id": STRANGER, "present": false}
+            ]),
+        );
+
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_else(|failure| panic!("the view lists each asked person: {failure:?}"));
+
+        let people: Vec<&str> = absent.iter().map(|row| row.person.as_str()).collect();
+        assert_eq!(people, vec![REPORT]);
     }
 
     #[test]
@@ -3996,6 +4358,7 @@ mod tests {
     fn strip_score_fields(value: &mut Value) {
         match value {
             Value::Object(map) => {
+                map.remove("engine_version");
                 map.remove("no_data");
                 map.remove("applicable");
                 map.remove("share");
@@ -4135,6 +4498,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_stores_and_answers_the_engine_version_that_made_it() {
+        let engine_version = crate::domain::scoring::calculate::ENGINE_VERSION;
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let stored = latest_run(&state).await.document;
+        assert_eq!(stored["engine_version"], engine_version, "{stored}");
+        let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["engine_version"], engine_version, "{list}");
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["engine_version"], engine_version, "{detail}");
+    }
+
+    #[tokio::test]
     async fn a_stored_run_without_the_new_fields_still_reads() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
@@ -4166,6 +4549,7 @@ mod tests {
         .await;
 
         assert_eq!(status, StatusCode::OK, "{detail}");
+        assert!(detail["engine_version"].is_null(), "{detail}");
         assert_eq!(detail["person"]["no_data"], false, "{detail}");
         assert!(detail["person"]["score"].is_number(), "{detail}");
         let metric = &detail["person"]["pillars"][0]["metrics"][0];
@@ -4177,6 +4561,7 @@ mod tests {
         let role = crate::domain::scoring::IC_ROLE_ID;
         let (status, list) = send(app, "GET", &format!("/v1/scoring?role={role}"), None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
+        assert!(list["engine_version"].is_null(), "{list}");
         let Some(people) = list["people"].as_array() else {
             panic!("the list has people: {list}");
         };
@@ -4282,7 +4667,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_night_run_reads_the_calculation_from_analytics() {
-        let url = serve_analytics(true).await;
+        let url = serve_analytics(true, true).await;
         let state = Arc::new(live_scores(url));
         let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
         assert!(ran.is_ok(), "{ran:?}");
@@ -4301,8 +4686,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_night_run_gives_n_a_to_stale_work_when_the_task_source_has_no_row() {
+        let url = serve_analytics(true, false).await;
+        let state = Arc::new(live_scores(url));
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let stale_work = metric_named(&detail["person"], "Stale in progress");
+        assert_eq!(stale_work["no_value"], "zero", "{stale_work}");
+        assert_eq!(stale_work["applicable"], false, "{stale_work}");
+        assert!(stale_work["raw"].is_null(), "{stale_work}");
+        assert!(stale_work["share"].is_null(), "{stale_work}");
+        let closed = metric_named(&detail["person"], "Tasks closed");
+        assert_eq!(closed["raw"], 0.0, "{closed}");
+        assert_eq!(closed["applicable"], true, "{closed}");
+    }
+
+    #[tokio::test]
     async fn a_night_run_stops_when_analytics_omits_the_calculation() {
-        let url = serve_analytics(false).await;
+        let url = serve_analytics(false, true).await;
         let state = live_scores(url);
         let Err(error) = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await
         else {
@@ -4316,13 +4723,14 @@ mod tests {
         );
     }
 
-    async fn serve_analytics(include_computation: bool) -> String {
+    async fn serve_analytics(include_computation: bool, source_rows: bool) -> String {
         use axum::routing::post;
         use tokio::net::TcpListener;
 
         let app = axum::Router::new().route(
             "/v1/metric-results",
             post(move |axum::Json(body): axum::Json<Value>| async move {
+                let people = body["entity"]["ids"].clone();
                 let metrics = body
                     .get("metrics")
                     .and_then(Value::as_array)
@@ -4338,9 +4746,14 @@ mod tests {
                                 } else {
                                     "sum"
                                 };
+                                let views: Vec<Value> = metric["views"]
+                                    .as_array()?
+                                    .iter()
+                                    .map(|view| answered_view(view, &people, source_rows))
+                                    .collect();
                                 let mut row = serde_json::json!({
                                     "metric_key": key,
-                                    "views": [{ "view": "period", "values": [] }],
+                                    "views": views,
                                 });
                                 if include_computation {
                                     row["computation"] = serde_json::json!(kind);
@@ -4364,6 +4777,20 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         format!("http://127.0.0.1:{port}")
+    }
+
+    fn answered_view(view: &Value, people: &Value, source_rows: bool) -> Value {
+        if view["view"] != "source_presence" {
+            return serde_json::json!({ "view": "period", "values": [] });
+        }
+        let values: Vec<Value> = people
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|id| serde_json::json!({ "entity_id": id, "present": source_rows }))
+            .collect();
+        serde_json::json!({ "view": "source_presence", "values": values })
     }
 
     fn live_scores(analytics: String) -> AppState {

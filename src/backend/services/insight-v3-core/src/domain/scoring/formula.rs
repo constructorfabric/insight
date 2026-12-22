@@ -2,7 +2,7 @@ use uuid::Uuid;
 
 use super::{Band, Better, Formula, MetricEntry, MetricSource, Pillar};
 
-pub(crate) const FORMULA_VERSION: &str = "2.1";
+pub(crate) const FORMULA_VERSION: &str = "2.2";
 
 pub(crate) const IC_ROLE_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00a1);
 pub(crate) const MANAGER_ROLE_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00a2);
