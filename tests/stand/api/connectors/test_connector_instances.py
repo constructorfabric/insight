@@ -83,7 +83,7 @@ def test_a_caller_without_the_admin_grant_reaches_no_instance(
 def test_an_admin_lists_the_instances_where_the_install_stores_them(
     admin_operator_session: PersonaSession, stand_manifest: Manifest
 ) -> None:
-    """An install without ingestion runs no cluster, so it has no Secret store.
+    """An install without a Kubernetes cluster has no Secret store.
 
     There the list answers 503 and says why, instead of an empty list that
     would tell the admin that the tenant has no connector. Where the store
@@ -93,7 +93,7 @@ def test_an_admin_lists_the_instances_where_the_install_stores_them(
     secret value.
     """
     response = admin_operator_session.client.get(INSTANCES)
-    if not stand_manifest.capabilities.ingestion:
+    if not stand_manifest.capabilities.connector_secrets:
         assert response.status_code == 503, f"status={response.status_code} {response.text[:300]}"
         assert "not available" in response.parse(ProblemDocument).detail
         return

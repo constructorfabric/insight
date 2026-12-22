@@ -76,6 +76,7 @@ BOOLEAN_CAPABILITIES: Final[frozenset[str]] = frozenset(
         "ingestion",
         "service_principals",
         "connector_schedules",
+        "connector_secrets",
         "sql_api",
         "v3_core",
         "custom_catalogue",
@@ -197,6 +198,7 @@ class Capabilities:
     service_principals: bool
     idp: str
     connector_schedules: bool = False
+    connector_secrets: bool = False
     portal_dashboards: bool = False
     portal_metrics: bool = False
     portal_widgets: bool = False
@@ -216,6 +218,7 @@ class Capabilities:
             service_principals=bool(doc.get("service_principals", False)),
             idp=_require(doc, "idp", str, where),
             connector_schedules=_capability(doc, "connector_schedules"),
+            connector_secrets=_capability(doc, "connector_secrets"),
             portal_dashboards=_capability(doc, "portal_dashboards"),
             portal_metrics=_capability(doc, "portal_metrics"),
             portal_widgets=_capability(doc, "portal_widgets"),
