@@ -132,7 +132,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
   });
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({
-    gridTemplateColumns: "repeat(50, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(50, 1fr)",
   });
   expect(strip.parentElement).toHaveClass("flex-wrap", "max-w-full", "min-w-0");
   expect(history.querySelector("thead")).toHaveClass(

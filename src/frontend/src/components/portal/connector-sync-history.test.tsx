@@ -86,7 +86,11 @@ it("labels every status cell and summarizes only finished outcomes", () => {
       new RegExp(`^Run ${index + 1}: ${labels[index]}, started `)
     );
     expect(cell).toHaveAttribute("tabindex", "-1");
-    expect(cell).toBeEmptyDOMElement();
+    if (index === 0)
+      expect(
+        cell.querySelector('[data-slot="running-sync-indicator"]')
+      ).toBeVisible();
+    else expect(cell).toBeEmptyDOMElement();
   }
   expect(cells[2]).toHaveClass("bg-success");
   expect(cells[3]).toHaveClass("bg-destructive");
@@ -239,7 +243,7 @@ it("keeps the status strip on one line and lets the heading and totals wrap", ()
   expect(header).toHaveClass("flex", "flex-wrap", "min-w-0", "items-center");
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({
-    gridTemplateColumns: "repeat(50, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(50, 1fr)",
   });
   expect(within(strip).getAllByRole("listitem")).toHaveLength(11);
   for (const bar of within(strip).getAllByRole("listitem")) {

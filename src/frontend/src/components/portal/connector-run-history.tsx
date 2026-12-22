@@ -36,6 +36,7 @@ import {
   describeRun,
   historyPriority,
   isActiveRun,
+  isRunningSync,
   queueDetails,
   queueSeverity,
   representedJobs,
@@ -410,10 +411,11 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
               aria-label={t("connectors.history.statuses_label")}
               className="grid max-w-xs min-w-0 flex-1"
               style={{
-                gridTemplateColumns: `repeat(${Math.max(history.length, 1)}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${history.length}, 1fr)`,
               }}
             >
               {history.map(({ id, record }) => {
+                const running = isRunningSync(record);
                 const state =
                   "sync_id" in record
                     ? describeRunState(record, asOf)
@@ -430,7 +432,10 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                   .filter(Boolean)
                   .join(" · ");
                 return (
-                  <li key={id} className="group min-w-0">
+                  <li
+                    key={id}
+                    className={cn("group", running ? "min-w-5" : "min-w-0")}
+                  >
                     <Tooltip>
                       <TooltipTrigger
                         render={<button type="button" />}
@@ -443,10 +448,13 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                         <span
                           aria-hidden="true"
                           className={cn(
-                            "absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 border-background/50 group-not-last:border-r group-first:rounded-l-full group-last:rounded-r-full",
+                            "absolute inset-x-0 top-1/2 grid h-3 -translate-y-1/2 place-items-center border-background/50 group-not-last:border-r group-first:rounded-l-full group-last:rounded-r-full",
+                            running && "h-4 text-primary-foreground",
                             historySegmentStyle(record.status, state.tone)
                           )}
-                        />
+                        >
+                          {running && <RunningSyncIndicator />}
+                        </span>
                         {id === selected?.id && (
                           <span
                             aria-hidden="true"
@@ -482,6 +490,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                       started: record.started_at,
                       duration: runDuration(record, asOf),
                       inFlight: isActiveRun(record),
+                      running: isRunningSync(record),
                       records: record.records_reported,
                     };
 
@@ -493,6 +502,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                     started: record.started_at,
                     duration: duration.text,
                     inFlight: duration.inFlight,
+                    running: isRunningSync(record),
                     records: record.records_reported,
                   };
                 })}

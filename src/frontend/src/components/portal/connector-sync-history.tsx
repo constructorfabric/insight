@@ -18,6 +18,7 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { ConnectorRunHistory } from "./connector-run-history";
 import { ConnectorRunSummary } from "./connector-run-summary";
+import { RunningSyncIndicator } from "./connector-run-state";
 import { ConnectorSyncTable } from "./connector-sync-table";
 import { historySegmentStyle } from "./connector-health-tone";
 import { ConnectorScheduleTooltip } from "./connector-schedule-tooltip";
@@ -187,11 +188,12 @@ function SyncFactsHistory({
               aria-label={t("connectors.history.statuses_label")}
               className="grid w-full min-w-0"
               style={{
-                gridTemplateColumns: `repeat(${MAX_RUNS}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${MAX_RUNS}, 1fr)`,
               }}
             >
               {syncs.map((sync, index) => {
                 const state = describeSync(sync);
+                const running = isRunningSync(sync);
                 const label = t("connectors.history.run_label", {
                   index: index + 1,
                   state: state.label,
@@ -206,9 +208,13 @@ function SyncFactsHistory({
                       aria-label={label}
                       className={cn(
                         "h-3 min-w-0 border-background/50 not-last:border-r first:rounded-l-full last:rounded-r-full",
+                        running &&
+                          "grid h-4 min-w-5 place-items-center text-primary-foreground",
                         historySegmentStyle(sync.status, state.tone)
                       )}
-                    />
+                    >
+                      {running && <RunningSyncIndicator />}
+                    </TooltipTrigger>
                     <TooltipContent role="tooltip">{label}</TooltipContent>
                   </Tooltip>
                 );
@@ -243,6 +249,7 @@ function SyncFactsHistory({
               started: sync.started_at,
               duration: duration.text,
               inFlight: duration.inFlight,
+              running: isRunningSync(sync),
               records: sync.records_reported,
             };
           })}

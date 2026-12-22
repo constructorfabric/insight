@@ -44,3 +44,14 @@ it("selects running work before waits and finished runs and preserves a manual c
   expect(rows()[1]).toHaveAttribute("data-state", "selected");
   expect(segments()[1]).toHaveAttribute("aria-pressed", "true");
 });
+
+it("marks only running rows and segments with the motion-safe indicator", () => {
+  render(history());
+  const selector = '[data-slot="running-sync-indicator"]';
+  for (const [active, queued] of [rows(), segments()]) {
+    expect(active.querySelector(selector)).toHaveClass(
+      "motion-safe:animate-spin"
+    );
+    expect(queued.querySelector(selector)).toBeNull();
+  }
+});

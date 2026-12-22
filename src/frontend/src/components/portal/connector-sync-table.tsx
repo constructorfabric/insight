@@ -26,6 +26,7 @@ import {
 import { activatesRow } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 import { TONE_BADGE } from "./connector-health-tone";
+import { RunningSyncIndicator } from "./connector-run-state";
 import { ConnectorTimestamp } from "./connector-timestamp";
 
 const RUNS_PER_PAGE = 5;
@@ -36,6 +37,7 @@ interface HistoryRow {
   started: string | null | undefined;
   duration: string;
   inFlight: boolean;
+  running: boolean;
   records: number | null | undefined;
 }
 
@@ -172,6 +174,7 @@ export function ConnectorSyncTable({
                       variant={TONE_BADGE[row.status.tone]}
                       className="max-w-full whitespace-normal"
                     >
+                      {row.running && <RunningSyncIndicator />}
                       {row.status.label}
                     </Badge>
                   </TableCell>
