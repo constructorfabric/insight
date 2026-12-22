@@ -128,8 +128,8 @@ SELECT DISTINCT
     result.data_source AS data_source,
     result.commit_hash AS commit_hash,
     branch_change.file_path AS file_path
-FROM linked_commit_of_result AS result
-INNER JOIN {{ ref('class_git_file_changes') }} AS branch_change FINAL
+FROM {{ ref('class_git_file_changes') }} AS branch_change FINAL
+INNER JOIN linked_commit_of_result AS result
     ON branch_change.insight_tenant_id IS NOT DISTINCT FROM result.insight_tenant_id
     AND branch_change.data_source = result.data_source
     AND branch_change.commit_hash = result.linked_hash
