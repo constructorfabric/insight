@@ -275,3 +275,31 @@ def test_unapplied_settings_suspend_each_cronworkflow_of_the_instance_under_any_
     suspension.suspend_unapplied_settings(connection, TENANT.bytes, str(TENANT), "example", "main", "example")
 
     assert sorted(patched) == ["example-earlier-name", "example-main"], "a schedule under an earlier name syncs too"
+
+
+def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live = {
+        "metadata": {
+            "name": "example-connector-example-sync",
+            "namespace": "insight",
+            "uid": "1",
+            "resourceVersion": "1",
+        },
+        "spec": {"workflowSpec": {"serviceAccountName": "example-reconcile", "workflowTemplateRef": {"name": "example-template"}}},
+    }
+    manifest = yaml.safe_load(_render("0 2 * * *").stdout)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        suspension.subprocess,
+        "run",
+        lambda args, **_: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""),
+    )
+
+    suspension.patch(live, False, "none", manifest)
+
+    (args,) = calls
+    payload = json.loads(args[args.index("-p") + 1])
+    assert args[args.index("--type") + 1] == "merge"
+    assert payload["spec"]["workflowSpec"] == manifest["spec"]["workflowSpec"] | {"serviceAccountName": None}

@@ -93,18 +93,13 @@ async fn both_route_tables_fit_one_router_with_v3_under_its_prefix() {
         .build_openapi(&toolkit::api::OpenApiInfo::default())
         .unwrap_or_else(|error| panic!("the merged document builds: {error}"));
     let paths: Vec<&String> = document.paths.paths.keys().collect();
-    assert!(paths.iter().any(|path| *path == "/v1/metrics"));
+    assert!(paths.iter().any(|path| *path == "/v1/metric-definitions"));
     assert!(paths.iter().any(|path| *path == "/v3/v1/metrics"));
     assert!(paths.iter().any(|path| *path == "/v3/v1/raw-data"));
 
-    assert_ne!(status(&router, "/v1/metrics").await, UNROUTED);
+    assert_ne!(status(&router, "/v1/metric-definitions").await, UNROUTED);
+    assert_eq!(status(&router, "/v1/metrics").await, UNROUTED);
     assert_ne!(status(&router, "/v3/v1/metrics").await, UNROUTED);
     assert_ne!(status(&router, "/v3/v1/datasets").await, UNROUTED);
     assert_eq!(status(&router, "/v1/datasets").await, UNROUTED);
-}
-
-#[test]
-fn without_the_prefix_the_v3_routes_collide_with_analytics() {
-    let collided = std::panic::catch_unwind(|| both_gears(""));
-    assert!(collided.is_err());
 }

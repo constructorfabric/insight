@@ -11,6 +11,7 @@ use futures::stream;
 use serde::Deserialize;
 use serde_json::json;
 use toolkit::api::{OpenApiInfo, OpenApiRegistryImpl};
+use toolkit_security::SecurityContext;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -113,19 +114,15 @@ async fn app_as(mock: &Mock, is_admin: bool) -> Router {
 }
 
 fn with_bearer(request: Request<Body>) -> Request<Body> {
-    with_named_bearer(
-        request,
-        &crate::api::data_write::synthetic_bearer("user", None),
-    )
+    with_context(request, crate::api::verified("user", &[]))
 }
 
-fn with_named_bearer(mut request: Request<Body>, bearer: &str) -> Request<Body> {
-    let Ok(value) = HeaderValue::from_str(bearer) else {
-        panic!("the synthetic bearer is a valid header: {bearer}");
-    };
-    request
-        .headers_mut()
-        .insert(axum::http::header::AUTHORIZATION, value);
+fn with_context(mut request: Request<Body>, ctx: SecurityContext) -> Request<Body> {
+    request.headers_mut().insert(
+        axum::http::header::AUTHORIZATION,
+        HeaderValue::from_static(crate::api::TEST_BEARER),
+    );
+    request.extensions_mut().insert(ctx);
     request
 }
 
@@ -216,11 +213,12 @@ async fn a_personal_token_stores_a_record_only_with_the_data_write_scope() {
         if status == StatusCode::NO_CONTENT {
             let _recording = mock.add(handlers::record::<CapturedRawDataRow>());
         }
-        let bearer = crate::api::data_write::synthetic_bearer("api_token", Some(scope));
+        let scopes: Vec<&str> = scope.split_whitespace().collect();
+        let ctx = crate::api::verified("api_token", &scopes);
 
         let response = app_as(&mock, true)
             .await
-            .oneshot(with_named_bearer(post(record_body()), &bearer))
+            .oneshot(with_context(post(record_body()), ctx))
             .await
             .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -375,10 +373,7 @@ async fn missing_json_content_type_remains_unsupported_media_type() {
     let request = Request::builder()
         .method("POST")
         .uri("/v1/raw-data")
-        .header(
-            axum::http::header::AUTHORIZATION,
-            crate::api::data_write::synthetic_bearer("user", None),
-        )
+        .header(axum::http::header::AUTHORIZATION, "Bearer synthetic-token")
         .body(Body::from(r#"{"dataset":"synthetic_events","raw_data":1}"#))
         .unwrap_or_else(|error| panic!("test request must be valid: {error}"));
 

@@ -6,7 +6,7 @@ use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Extension, Query};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,7 +15,6 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::access::{Caller, PersonId};
 use crate::domain::definition::DefinitionId;
@@ -145,7 +144,8 @@ pub(crate) fn register_routes(
     let read = OperationBuilder::get("/v1/scoring")
         .operation_id("insight_v3_core.scoring.read")
         .summary("Read the latest scoring run for the people the caller can see")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(
             ParamSpec::query("person")
@@ -171,7 +171,8 @@ pub(crate) fn register_routes(
     let config = OperationBuilder::get("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config")
         .summary("Read the latest scoring config, or the built-in default when none is saved")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(
             ParamSpec::query("role")
@@ -189,7 +190,8 @@ pub(crate) fn register_routes(
     let save = OperationBuilder::put("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config.put")
         .summary("Save a new scoring config version. Older versions stay as they were")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(
             ParamSpec::query("role")
@@ -216,7 +218,8 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/scoring/runs")
         .operation_id("insight_v3_core.scoring.runs")
         .summary("Calculate a new scoring run for a window. Earlier runs stay as they were")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<RecalculateRequest>(openapi, "The window and an optional config version")
         .json_response(
@@ -238,10 +241,10 @@ pub(crate) fn register_routes(
 
 async fn read_config(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Query(query): Query<SaveQuery>,
 ) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &headers).await?;
+    let _caller = caller(&state, &auth).await?;
     let role_id = asked_role(query.role.as_deref())?;
     let stored = state
         .scoring()
@@ -266,11 +269,11 @@ async fn read_config(
 
 async fn save_config(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Query(query): Query<SaveQuery>,
     Json(config): Json<Formula>,
 ) -> Result<Response, CanonicalError> {
-    let caller = admin(&state, &headers).await?;
+    let caller = admin(&state, &auth).await?;
     let role_id = asked_role(query.role.as_deref())?;
     let version = store_config(&state, &caller, role_id, config, query.expected_version).await?;
     Ok(Json(json!({ "version": version })).into_response())
@@ -334,10 +337,10 @@ async fn require_shared_factors(
 
 async fn recalculate(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Json(body): Json<Value>,
 ) -> Result<Response, CanonicalError> {
-    let caller = admin(&state, &headers).await?;
+    let caller = admin(&state, &auth).await?;
     if body.as_object().is_some_and(|object| !object.is_empty()) {
         return Err(ScoringApiError::invalid_field(
             "from",
@@ -758,16 +761,16 @@ struct ScoreView {
 
 async fn read_scores(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Query(query): Query<PersonQuery>,
 ) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &headers).await?;
+    let _caller = caller(&state, &auth).await?;
     let (document, prepared) = published_run(&state).await?;
     let selected = optional_role(query.role.as_deref())?;
 
     let asked = query.person.as_deref().map(asked_person).transpose()?;
 
-    let view = score_view(&state, &headers, document, prepared, asked.as_ref()).await?;
+    let view = score_view(&state, &auth, document, prepared, asked.as_ref()).await?;
     let person = shown_person(asked.as_ref(), &view)?;
     let choice = select_report(
         &view.viewed,
@@ -807,12 +810,12 @@ async fn published_run(state: &AppState) -> Result<(Value, PreparedRun), Canonic
 
 async fn score_view(
     state: &AppState,
-    headers: &HeaderMap,
+    auth: &crate::api::Authenticated,
     document: Value,
     prepared: PreparedRun,
     person: Option<&PersonId>,
 ) -> Result<ScoreView, CanonicalError> {
-    let has_reports = caller_reports(state, headers, &prepared).await?;
+    let has_reports = caller_reports(state, auth, &prepared).await?;
     let (assignments, catalog) = roles_now(state, person).await?;
     let live = live_role_ids(&catalog, &prepared);
 
@@ -821,7 +824,7 @@ async fn score_view(
         .iter()
         .map(|person| person.id.clone())
         .collect();
-    let visible = visible_people(state, headers, &roster_ids).await?;
+    let visible = visible_people(state, auth, &roster_ids).await?;
     let shown: HashSet<String> = visible.iter().map(ToString::to_string).collect();
     let viewed = prepared
         .reports
@@ -910,11 +913,11 @@ fn role_has_no_score() -> CanonicalError {
 
 async fn caller_reports(
     state: &AppState,
-    headers: &HeaderMap,
+    auth: &crate::api::Authenticated,
     prepared: &crate::domain::scoring::publish::PreparedRun,
 ) -> Result<bool, CanonicalError> {
-    let caller = caller(state, headers).await?;
-    let bearer = Bearer::forwarded(headers)?;
+    let caller = caller(state, auth).await?;
+    let bearer = auth.bearer()?;
     let ids: Vec<PersonId> = prepared
         .roster
         .iter()
@@ -1328,7 +1331,7 @@ fn inclusive_end(exclusive: &str) -> Result<String, CanonicalError> {
 
 async fn visible_people(
     state: &AppState,
-    headers: &HeaderMap,
+    auth: &crate::api::Authenticated,
     ids: &[String],
 ) -> Result<HashSet<PersonId>, CanonicalError> {
     let mut parsed = Vec::new();
@@ -1339,7 +1342,7 @@ async fn visible_people(
     }
     parsed.sort_unstable();
     parsed.dedup();
-    let bearer = Bearer::forwarded(headers)?;
+    let bearer = auth.bearer()?;
     state
         .identity()
         .visible(&bearer, &parsed)
@@ -1924,15 +1927,21 @@ async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
     })
 }
 
-async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, CanonicalError> {
-    super::caller(state, headers, || {
+async fn caller(
+    state: &AppState,
+    auth: &crate::api::Authenticated,
+) -> Result<Caller, CanonicalError> {
+    super::caller(state, auth, || {
         ScoringApiError::forbidden("the caller could not be identified")
     })
     .await
 }
 
-async fn admin(state: &AppState, headers: &HeaderMap) -> Result<Caller, CanonicalError> {
-    super::require_admin(state, headers, || {
+async fn admin(
+    state: &AppState,
+    auth: &crate::api::Authenticated,
+) -> Result<Caller, CanonicalError> {
+    super::require_admin(state, auth, || {
         ScoringApiError::forbidden("admin role required for this operation")
     })
     .await

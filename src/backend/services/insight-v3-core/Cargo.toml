@@ -52,6 +52,7 @@ clickhouse = { workspace = true }
 futures = { workspace = true }
 reqwest = { workspace = true }
 insight-http-client = { workspace = true }
+insight-identity = { workspace = true }
 sea-orm = { workspace = true }
 sea-orm-migration = { workspace = true }
 secrecy = { workspace = true }

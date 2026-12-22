@@ -18,12 +18,10 @@ use uuid::Uuid;
 
 use super::{
     ADMIN_ROLE_ID, IdentityClient, SOME_OTHER_ROLE, TestResult, body_json, build_state_with_ch,
-    connect_or_skip, relabelling_custom_metric, spawn_identity_me,
+    connect_or_skip, spawn_identity_me,
 };
-use crate::domain::metric_crud::{CustomMetric, WriteOutcome, create_custom_metric};
 
 const IMPERSONATOR: &str = "admin-x";
-const OBSERVATION_SQL: &str = "SELECT * FROM gold.example_observations";
 
 #[derive(Clone)]
 struct Caller {
@@ -212,187 +210,6 @@ fn assert_one_event_per_tenant(
         "nothing of tenant B reaches tenant A's event"
     );
     Ok(())
-}
-
-fn metric(caller: &Caller) -> Value {
-    let suffix = caller.tenant.simple();
-    relabelling_custom_metric(
-        &format!("custom.a{suffix}"),
-        &format!("custom_a{suffix}"),
-        OBSERVATION_SQL,
-    )
-}
-
-fn metric_key(caller: &Caller) -> String {
-    format!("custom.a{}", caller.tenant.simple())
-}
-
-async fn seed_metric(harness: &Harness, caller: &Caller) -> TestResult {
-    let graph: CustomMetric = serde_json::from_value(metric(caller))?;
-    let outcome = create_custom_metric(&harness.db, caller.tenant, &graph).await?;
-    assert!(matches!(outcome, WriteOutcome::Created), "seed the metric");
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
-async fn a_created_metric_is_audited_in_its_own_tenant() -> TestResult {
-    let Some(mut h) = Harness::admin().await? else {
-        return Ok(());
-    };
-    let (a, b) = (Caller::viewing_as(), Caller::own_session());
-
-    for caller in [&a, &b] {
-        let resp = h
-            .send(caller, "POST", "/v1/metrics", &metric(caller))
-            .await?;
-        assert_eq!(resp.status(), StatusCode::CREATED);
-    }
-
-    let events = h.drain()?;
-    let (key_a, key_b) = (metric_key(&a), metric_key(&b));
-    assert_one_event_per_tenant(
-        &events,
-        &a,
-        &b,
-        &Expected {
-            action: Action::MetricCreated,
-            target_type: "metric",
-            target_a: &key_a,
-            target_b: &key_b,
-        },
-    )
-}
-
-#[tokio::test]
-#[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
-async fn a_replaced_metric_is_audited_in_its_own_tenant() -> TestResult {
-    let Some(mut h) = Harness::admin().await? else {
-        return Ok(());
-    };
-    let (a, b) = (Caller::viewing_as(), Caller::own_session());
-
-    for caller in [&a, &b] {
-        seed_metric(&h, caller).await?;
-        let mut changed = metric(caller);
-        changed["label"] = json!("Relabelled");
-        let uri = format!("/v1/metrics/{}", metric_key(caller));
-        let resp = h.send(caller, "PUT", &uri, &changed).await?;
-        assert_eq!(resp.status(), StatusCode::OK);
-    }
-
-    let events = h.drain()?;
-    let (key_a, key_b) = (metric_key(&a), metric_key(&b));
-    assert_one_event_per_tenant(
-        &events,
-        &a,
-        &b,
-        &Expected {
-            action: Action::MetricReplaced,
-            target_type: "metric",
-            target_a: &key_a,
-            target_b: &key_b,
-        },
-    )
-}
-
-#[tokio::test]
-#[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
-async fn a_metric_import_is_audited_once_in_its_own_tenant() -> TestResult {
-    let Some(mut h) = Harness::admin().await? else {
-        return Ok(());
-    };
-    let (a, b) = (Caller::viewing_as(), Caller::own_session());
-
-    seed_metric(&h, &a).await?;
-    let suffix = a.tenant.simple();
-    let fresh = relabelling_custom_metric(
-        &format!("custom.n{suffix}"),
-        &format!("custom_n{suffix}"),
-        OBSERVATION_SQL,
-    );
-    let resp = h
-        .send(
-            &a,
-            "POST",
-            "/v1/metrics/import",
-            &json!({ "metrics": [metric(&a), fresh] }),
-        )
-        .await?;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let resp = h
-        .send(
-            &b,
-            "POST",
-            "/v1/metrics/import",
-            &json!({ "metrics": [metric(&b)] }),
-        )
-        .await?;
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let events = h.drain()?;
-    assert_one_event_per_tenant(
-        &events,
-        &a,
-        &b,
-        &Expected {
-            action: Action::MetricsImported,
-            target_type: "metric",
-            target_a: "",
-            target_b: "",
-        },
-    )?;
-    let details = |caller: &Caller| {
-        events
-            .iter()
-            .find(|(key, _)| *key == caller.tenant.to_string())
-            .map(|(_, event)| event.details.clone())
-    };
-    assert_eq!(
-        details(&a),
-        Some(json!({
-            "imported": 1,
-            "skipped": 1,
-            "metric_keys": [format!("custom.n{suffix}")],
-            "metric_keys_truncated": false,
-        })),
-        "the event lists only the keys this import wrote"
-    );
-    assert_eq!(
-        details(&b).map(|d| d["metric_keys"].clone()),
-        Some(json!([metric_key(&b)]))
-    );
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
-async fn a_deleted_metric_is_audited_in_its_own_tenant() -> TestResult {
-    let Some(mut h) = Harness::admin().await? else {
-        return Ok(());
-    };
-    let (a, b) = (Caller::viewing_as(), Caller::own_session());
-
-    for caller in [&a, &b] {
-        seed_metric(&h, caller).await?;
-        let uri = format!("/v1/metrics/{}", metric_key(caller));
-        let resp = h.send(caller, "DELETE", &uri, &json!({})).await?;
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-    }
-
-    let events = h.drain()?;
-    let (key_a, key_b) = (metric_key(&a), metric_key(&b));
-    assert_one_event_per_tenant(
-        &events,
-        &a,
-        &b,
-        &Expected {
-            action: Action::MetricDeleted,
-            target_type: "metric",
-            target_a: &key_a,
-            target_b: &key_b,
-        },
-    )
 }
 
 #[tokio::test]
@@ -629,7 +446,6 @@ async fn a_refused_or_failed_write_is_not_audited() -> TestResult {
     };
     let caller = Caller::own_session();
     for (method, uri, body) in [
-        ("POST", "/v1/metrics", metric(&caller)),
         ("PUT", "/v1/ai/settings", json!({ "system_prompt": "ours" })),
         ("DELETE", "/v1/ai/settings", json!({})),
     ] {
@@ -645,9 +461,6 @@ async fn a_refused_or_failed_write_is_not_audited() -> TestResult {
         return Ok(());
     };
     let other = Caller::own_session();
-    let missing = format!("/v1/metrics/{}", metric_key(&other));
-    let resp = admin.send(&other, "DELETE", &missing, &json!({})).await?;
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let resp = admin
         .send(
             &other,

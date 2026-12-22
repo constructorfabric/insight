@@ -23,3 +23,5 @@ secret:
     - jira_api_token
 egress_fields:
   jira_instance_url: url
+credential_route_fields:
+  - jira_email

@@ -11,7 +11,6 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::custom_error;
 use super::errors::ApiErrors;
 use super::{metric_drilldown, metric_run};
@@ -153,7 +152,8 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/dashboards/{id}/widgets")
         .operation_id("insight_v3_core.dashboards.widgets.list")
         .summary("Read the widgets a dashboard the caller sees draws, in its order")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(dashboard())
         .json_response(
@@ -172,7 +172,8 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/dashboards/{id}/widgets/{widget_id}/run")
         .operation_id("insight_v3_core.dashboards.widgets.run")
         .summary("Run the metric a widget of a dashboard the caller sees draws")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(dashboard())
         .param(widget())
@@ -191,7 +192,8 @@ pub(crate) fn register_routes(
     let drilldown = OperationBuilder::post("/v1/dashboards/{id}/widgets/{widget_id}/drilldown")
         .operation_id("insight_v3_core.dashboards.widgets.drilldown")
         .summary("Read the rows behind a widget of a dashboard, one ordered page at a time: the rows of all its detail metrics in one list, else the rows of the metric it draws")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(dashboard())
         .param(widget())
@@ -220,9 +222,9 @@ pub(crate) fn register_routes(
 async fn list_widgets(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let dashboard = DefinitionId::parse(&id)
         .map_err(|_| DashboardWidgetApiError::malformed_id(DefinitionKind::Dashboard, &id))?;
@@ -238,10 +240,10 @@ async fn list_widgets(
 async fn run_widget(
     Extension(state): Extension<Arc<AppState>>,
     Path((id, widget)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Option<Json<Value>>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
     let requested = metric_run::window(body)?;
@@ -276,10 +278,10 @@ async fn run_widget(
 async fn drill_widget(
     Extension(state): Extension<Arc<AppState>>,
     Path((id, widget)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Option<Json<Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
     let surfaces = state.surfaces(caller);

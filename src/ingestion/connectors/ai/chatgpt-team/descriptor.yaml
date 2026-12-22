@@ -38,3 +38,6 @@ secret:
     - start_date
 egress_fields:
   proxy_url: url
+credential_route_fields:
+  - chatgpt_account_id
+  - chatgpt_org_id

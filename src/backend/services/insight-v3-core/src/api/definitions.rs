@@ -15,7 +15,6 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use super::folders::{folder_error, holding_json};
 use super::tags::{names_json, tag_error, tags_in};
@@ -116,7 +115,8 @@ fn register_list(
     let builder = OperationBuilder::get(format!("/v1/{segment}"))
         .operation_id(format!("insight_v3_core.{segment}.list"))
         .summary("List definitions by id and name, or the ones matching ?q=")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(query_param(
             "q",
@@ -189,7 +189,8 @@ fn register_kind(
     let create = OperationBuilder::post(format!("/v1/{segment}"))
         .operation_id(format!("insight_v3_core.{segment}.create"))
         .summary("Create a definition under a fresh id")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
         .json_response(StatusCode::CREATED, "The new definition's id")
@@ -206,7 +207,8 @@ fn register_kind(
     let replace = OperationBuilder::put(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.put"))
         .summary("Replace an existing definition's name and body")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param.clone())
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
@@ -225,7 +227,8 @@ fn register_kind(
     let get = OperationBuilder::get(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.get"))
         .summary("Read a definition")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param.clone())
         .json_response(
@@ -247,7 +250,8 @@ fn register_kind(
     let remove = OperationBuilder::delete(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.delete"))
         .summary("Remove a definition")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param)
         .no_content_response(StatusCode::NO_CONTENT, "Definition removed")
@@ -447,9 +451,9 @@ async fn delete_definition(
     Extension(state): Extension<Arc<AppState>>,
     Extension(kind): Extension<DefinitionKind>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
 
     let Ok(id) = DefinitionId::parse(&id) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -476,13 +480,13 @@ fn unidentified() -> CanonicalError {
 
 async fn reader(
     state: &AppState,
-    headers: &axum::http::HeaderMap,
+    auth: &crate::api::Authenticated,
     kind: DefinitionKind,
 ) -> Result<Caller, CanonicalError> {
     match kind {
-        DefinitionKind::Dashboard => crate::api::caller(state, headers, unidentified).await,
+        DefinitionKind::Dashboard => crate::api::caller(state, auth, unidentified).await,
         DefinitionKind::Metric | DefinitionKind::Widget => {
-            crate::api::require_admin(state, headers, denied).await
+            crate::api::require_admin(state, auth, denied).await
         }
     }
 }
@@ -497,7 +501,8 @@ fn register_dependents(
     OperationBuilder::get(format!("/v1/{segment}/{{id}}/dependents"))
         .operation_id(format!("insight_v3_core.{segment}.dependents"))
         .summary("Every definition that names this one")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param)
         .json_response(StatusCode::OK, "What would break if this were removed")
@@ -515,10 +520,10 @@ fn register_dependents(
 async fn create_definition(
     Extension(state): Extension<Arc<AppState>>,
     Extension(kind): Extension<DefinitionKind>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<DefinitionRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
     let Json(request) = body.map_err(|error| DefinitionApiError::unreadable_body(&error))?;
 
     let name =
@@ -539,10 +544,10 @@ async fn replace_definition(
     Extension(state): Extension<Arc<AppState>>,
     Extension(kind): Extension<DefinitionKind>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<DefinitionRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
     let Json(request) = body.map_err(|error| DefinitionApiError::unreadable_body(&error))?;
 
     let id = DefinitionId::parse(&id).map_err(|_| DefinitionApiError::malformed_id(kind, &id))?;
@@ -580,9 +585,9 @@ async fn definition_dependents(
     Extension(state): Extension<Arc<AppState>>,
     Extension(kind): Extension<DefinitionKind>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
 
     let Ok(id) = DefinitionId::parse(&id) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -618,9 +623,9 @@ async fn get_definition(
     Extension(state): Extension<Arc<AppState>>,
     Extension(kind): Extension<DefinitionKind>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = reader(&state, &headers, kind).await?;
+    let caller = reader(&state, &auth, kind).await?;
 
     let Ok(id) = DefinitionId::parse(&id) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -635,7 +640,7 @@ async fn get_definition(
 
     let clock = surfaces.clock_of(kind, &stored.body).await;
     let meta = if kind == DefinitionKind::Dashboard {
-        let bearer = Bearer::forwarded(&headers)?;
+        let bearer = auth.bearer()?;
         Some(dashboard_meta(&state, &surfaces, &bearer, &id, &stored).await?)
     } else {
         None
@@ -691,11 +696,11 @@ async fn listed_page(
 async fn list_definitions(
     Extension(state): Extension<Arc<AppState>>,
     Extension(kind): Extension<DefinitionKind>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     Query(search): Query<Search>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, CanonicalError> {
-    let caller = reader(&state, &headers, kind).await?;
+    let caller = reader(&state, &auth, kind).await?;
 
     let page = Page::parse(search.limit, search.offset).map_err(page_error)?;
     let tags = tags_in(query.as_deref());
@@ -708,7 +713,7 @@ async fn list_definitions(
         search.sort.as_deref(),
     )
     .map_err(|error| query_error(&error))?;
-    let bearer = Bearer::forwarded(&headers)?;
+    let bearer = auth.bearer()?;
     let (items, total) = listed_page(&state, &state.surfaces(caller), &bearer, kind, &query, page)
         .await
         .map_err(custom_error)?;

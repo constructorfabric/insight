@@ -20,3 +20,6 @@ secret:
   optional_fields:
     - zendesk_start_date
     - zendesk_jira_external_id
+credential_route_fields:
+  - zendesk_subdomain
+  - zendesk_client_id

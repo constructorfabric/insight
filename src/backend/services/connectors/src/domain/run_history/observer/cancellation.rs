@@ -293,7 +293,9 @@ mod tests {
     #[tokio::test]
     async fn cancellation_waits_for_exact_airbyte_job_confirmation_within_the_limit() -> Result<()>
     {
-        use crate::infra::{cluster::Cluster, identity::IdentityClient};
+        use insight_identity::IdentityClient;
+
+        use crate::infra::cluster::Cluster;
         use axum::{
             Json, Router,
             routing::{get, patch, post},
@@ -355,8 +357,8 @@ mod tests {
             identity: IdentityClient::new("")?,
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(1),
+            status_slots: tokio::sync::Semaphore::new(4),
             schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
-            ingestion_read_slots: tokio::sync::Semaphore::new(1),
             audit: insight_audit::Emitter::disabled("connectors"),
         };
         let api = super::super::workflow_api(&state.cluster).context("missing workflow API")?;

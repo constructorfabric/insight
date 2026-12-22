@@ -5,6 +5,7 @@ mod m20261030_000001_baseline;
 mod m20261124_000001_drop_saved_queries;
 mod m20261216_000001_insight_tenant_id;
 mod m20261217_000001_ratio_missing_numerator;
+mod m20261221_000001_drop_custom_metrics;
 
 use insight_migration::squash;
 use sea_orm_migration::prelude::*;
@@ -25,8 +26,19 @@ impl MigratorTrait for Migrator {
         migrations.push(Box::new(
             m20261217_000001_ratio_missing_numerator::Migration,
         ));
+        migrations.push(Box::new(m20261221_000001_drop_custom_metrics::Migration));
         migrations
     }
+}
+
+#[cfg(test)]
+pub(crate) fn steps_before(name: &str) -> u32 {
+    let position = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name() == name)
+        .unwrap_or_else(|| panic!("no migration named {name}"));
+    <u32 as std::convert::TryFrom<usize>>::try_from(position)
+        .unwrap_or_else(|_| panic!("migration index overflows u32"))
 }
 
 pub const REQUIRED_CHECKS_BY_TABLE: &[(&str, &[&str])] = &[
@@ -84,7 +96,11 @@ mod tests {
             names.get(squashed.len() + 4),
             Some(&"m20261217_000001_ratio_missing_numerator")
         );
-        assert_eq!(names.len(), squashed.len() + 5);
+        assert_eq!(
+            names.get(squashed.len() + 5),
+            Some(&"m20261221_000001_drop_custom_metrics")
+        );
+        assert_eq!(names.len(), squashed.len() + 6);
     }
 
     #[test]

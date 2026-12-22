@@ -122,10 +122,9 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
 
     use crate::api::AppState;
     use crate::domain::connector_schedules::{Change, Instance, Revision, save, validation::Crons};
-    use crate::infra::{
-        cluster_stub::{Scenario, Stub},
-        identity::IdentityClient,
-    };
+    use insight_identity::IdentityClient;
+
+    use crate::infra::cluster_stub::{Scenario, Stub};
 
     #[derive(Debug, serde::Serialize, clickhouse::Row)]
     struct Member {
@@ -154,8 +153,8 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
             identity: IdentityClient::new("")?,
             cluster: stub.cluster.clone(),
             schedule_slots: tokio::sync::Semaphore::new(4),
+            status_slots: tokio::sync::Semaphore::new(4),
             schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
-            ingestion_read_slots: tokio::sync::Semaphore::new(4),
             audit: insight_audit::Emitter::disabled("connectors"),
         });
         let instance = Instance::parse(&connector, "main")?;

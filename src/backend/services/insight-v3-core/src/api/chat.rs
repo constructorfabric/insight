@@ -11,7 +11,6 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::chat::{Ask, ChatError, Proposal, Turn};
 use crate::domain::assistant::DatasetSchemas;
@@ -95,7 +94,8 @@ pub(crate) fn register_routes(
     let chat = OperationBuilder::post("/v1/chat")
         .operation_id("insight_v3_core.chat")
         .summary("Answer a question from the data, or write metric/widget/dashboard definitions")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<ChatRequest>(openapi, "The chat message")
         .json_response(StatusCode::OK, "The model's reply")
@@ -113,10 +113,10 @@ pub(crate) fn register_routes(
 
 async fn handle_chat(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     request: Result<Json<ChatRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, || {
+    let caller = crate::api::require_admin(&state, &auth, || {
         ChatApiError::permission_denied()
             .with_reason(crate::api::ADMIN_ONLY)
             .create()

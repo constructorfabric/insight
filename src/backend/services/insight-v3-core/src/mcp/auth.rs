@@ -50,7 +50,7 @@ pub(crate) struct McpDataWrite;
 
 impl McpAccessClaims {
     pub(crate) fn may_write_data(&self) -> bool {
-        crate::domain::data_write::may_write_data(&self.sub_type, &self.scope)
+        crate::domain::data_write::may_write_data(&self.sub_type, self.scope.split_whitespace())
     }
 }
 

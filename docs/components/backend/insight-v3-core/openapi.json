@@ -1239,6 +1239,11 @@
             "description": "Internal Server Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "The destinations an alert may send to",
         "x-toolkit-visibility": "exposed"
       }
@@ -1337,6 +1342,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List alerts, or the ones matching ?q=",
         "x-toolkit-visibility": "exposed"
       },
@@ -1425,6 +1435,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Create an alert",
         "x-toolkit-visibility": "exposed"
       }
@@ -1515,6 +1530,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "What a check of a metric, window and condition would find now",
         "x-toolkit-visibility": "exposed"
       }
@@ -1598,6 +1618,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Remove an alert, its schedule and its notifications",
         "x-toolkit-visibility": "exposed"
       },
@@ -1686,6 +1711,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read an alert and what its latest check found",
         "x-toolkit-visibility": "exposed"
       },
@@ -1795,6 +1825,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Replace an alert at its expected revision",
         "x-toolkit-visibility": "exposed"
       }
@@ -1906,6 +1941,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Turn an alert's checks off and withdraw what it has not sent",
         "x-toolkit-visibility": "exposed"
       }
@@ -2017,6 +2057,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Turn an alert's checks on",
         "x-toolkit-visibility": "exposed"
       }
@@ -2125,6 +2170,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "The notifications an alert's checks have owed, newest first",
         "x-toolkit-visibility": "exposed"
       }
@@ -2205,6 +2255,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Answer a question from the data, or write metric/widget/dashboard definitions",
         "x-toolkit-visibility": "exposed"
       }
@@ -2344,6 +2399,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List definitions by id and name, or the ones matching ?q=",
         "x-toolkit-visibility": "exposed"
       },
@@ -2422,6 +2482,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Create a definition under a fresh id",
         "x-toolkit-visibility": "exposed"
       }
@@ -2505,6 +2570,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Remove a definition",
         "x-toolkit-visibility": "exposed"
       },
@@ -2583,6 +2653,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read a definition",
         "x-toolkit-visibility": "exposed"
       },
@@ -2675,6 +2750,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Replace an existing definition's name and body",
         "x-toolkit-visibility": "exposed"
       }
@@ -2755,6 +2835,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Every definition that names this one",
         "x-toolkit-visibility": "exposed"
       }
@@ -2866,6 +2951,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Copy a dashboard under a fresh id as the caller's own, with the caller's folder for it and its tags",
         "x-toolkit-visibility": "exposed"
       }
@@ -2956,6 +3046,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the grants of a dashboard the caller owns or edits",
         "x-toolkit-visibility": "exposed"
       }
@@ -3058,6 +3153,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Withdraw a grant of a dashboard; pins and folder entries stay and show again if access returns",
         "x-toolkit-visibility": "exposed"
       },
@@ -3169,6 +3269,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Grant a dashboard to a person or to everyone; granting again sets the level",
         "x-toolkit-visibility": "exposed"
       }
@@ -3273,6 +3378,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Replace the tags a dashboard carries, as tags of its owner",
         "x-toolkit-visibility": "exposed"
       }
@@ -3377,6 +3487,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Hand an orphaned dashboard to a current administrator",
         "x-toolkit-visibility": "exposed"
       }
@@ -3457,6 +3572,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read the widgets a dashboard the caller sees draws, in its order",
         "x-toolkit-visibility": "exposed"
       }
@@ -3577,6 +3697,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read the rows behind a widget of a dashboard, one ordered page at a time: the rows of all its detail metrics in one list, else the rows of the metric it draws",
         "x-toolkit-visibility": "exposed"
       }
@@ -3686,6 +3811,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Run the metric a widget of a dashboard the caller sees draws",
         "x-toolkit-visibility": "exposed"
       }
@@ -3784,6 +3914,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the datasets a reader may open, or the ones matching ?q=",
         "x-toolkit-visibility": "exposed"
       }
@@ -3877,6 +4012,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Take a dataset away, with the records it holds",
         "x-toolkit-visibility": "exposed"
       },
@@ -3965,6 +4105,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read a dataset's declaration",
         "x-toolkit-visibility": "exposed"
       },
@@ -4074,6 +4219,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Declare a dataset, or replace its declaration",
         "x-toolkit-visibility": "exposed"
       }
@@ -4154,6 +4304,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Every metric that reads this dataset",
         "x-toolkit-visibility": "exposed"
       }
@@ -4280,6 +4435,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "One page of the records a dataset holds",
         "x-toolkit-visibility": "exposed"
       }
@@ -4339,6 +4499,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the folders the caller sees, each with their access and how many dashboards they see in it",
         "x-toolkit-visibility": "exposed"
       },
@@ -4427,6 +4592,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Make a folder of the caller's own",
         "x-toolkit-visibility": "exposed"
       }
@@ -4500,6 +4670,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Remove a folder the caller owns, or an ownerless one; its dashboards stay",
         "x-toolkit-visibility": "exposed"
       },
@@ -4599,6 +4774,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Rename a folder the caller owns or edits, or an ownerless one",
         "x-toolkit-visibility": "exposed"
       }
@@ -4691,6 +4871,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Take a dashboard out of a folder the caller owns or edits; the dashboard stays",
         "x-toolkit-visibility": "exposed"
       },
@@ -4798,6 +4983,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Put a dashboard the caller sees in a folder they own or edit; it carries the folder's audience only where they own the dashboard or hold an editor grant on it",
         "x-toolkit-visibility": "exposed"
       }
@@ -4888,6 +5078,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the grants of a folder the caller owns or edits",
         "x-toolkit-visibility": "exposed"
       }
@@ -4990,6 +5185,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Withdraw a grant of a folder; pins and folder entries stay and show again if access returns",
         "x-toolkit-visibility": "exposed"
       },
@@ -5101,6 +5301,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Grant a folder to a person or to everyone; granting again sets the level",
         "x-toolkit-visibility": "exposed"
       }
@@ -5205,6 +5410,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Hand an orphaned folder to a current administrator",
         "x-toolkit-visibility": "exposed"
       }
@@ -5303,6 +5513,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List definitions by id and name, or the ones matching ?q=",
         "x-toolkit-visibility": "exposed"
       },
@@ -5381,6 +5596,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Create a definition under a fresh id",
         "x-toolkit-visibility": "exposed"
       }
@@ -5464,6 +5684,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Remove a definition",
         "x-toolkit-visibility": "exposed"
       },
@@ -5542,6 +5767,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read a definition",
         "x-toolkit-visibility": "exposed"
       },
@@ -5634,6 +5864,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Replace an existing definition's name and body",
         "x-toolkit-visibility": "exposed"
       }
@@ -5714,6 +5949,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Every definition that names this one",
         "x-toolkit-visibility": "exposed"
       }
@@ -5825,6 +6065,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read a metric's rows one ordered page at a time",
         "x-toolkit-visibility": "exposed"
       }
@@ -5915,6 +6160,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the grants of a metric; administrators only",
         "x-toolkit-visibility": "exposed"
       }
@@ -6017,6 +6267,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Withdraw a grant of a metric; pins and folder entries stay and show again if access returns",
         "x-toolkit-visibility": "exposed"
       },
@@ -6128,6 +6383,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Grant a metric to a person or to everyone; granting again sets the level",
         "x-toolkit-visibility": "exposed"
       }
@@ -6218,6 +6478,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Compile and run a metric",
         "x-toolkit-visibility": "exposed"
       }
@@ -6307,6 +6572,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the dashboards whose owner is no longer an administrator",
         "x-toolkit-visibility": "exposed"
       }
@@ -6396,6 +6666,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the folders shared with someone whose owner is no longer an administrator",
         "x-toolkit-visibility": "exposed"
       }
@@ -6455,6 +6730,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the personal metrics the caller sees, with who shared each and when",
         "x-toolkit-visibility": "exposed"
       }
@@ -6555,6 +6835,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read personal metrics the caller sees for each person and team asked for, over a period",
         "x-toolkit-visibility": "exposed"
       }
@@ -6666,6 +6951,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read the rows behind one person's value of a personal metric the caller sees, newest first, one page at a time",
         "x-toolkit-visibility": "exposed"
       }
@@ -6725,6 +7015,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the dashboards the caller pinned and still sees",
         "x-toolkit-visibility": "exposed"
       }
@@ -6808,6 +7103,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Unpin a dashboard for the caller, whether or not it was pinned",
         "x-toolkit-visibility": "exposed"
       },
@@ -6899,6 +7199,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Pin a dashboard for the caller; a pinned one keeps its place",
         "x-toolkit-visibility": "exposed"
       }
@@ -7012,6 +7317,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Store raw JSON data",
         "x-toolkit-visibility": "exposed"
       }
@@ -7101,6 +7411,11 @@
             "description": "Internal Server Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read the latest scoring run for the people the caller can see",
         "x-toolkit-visibility": "exposed"
       }
@@ -7171,6 +7486,11 @@
             "description": "Internal Server Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read the latest scoring config, or the built-in default when none is saved",
         "x-toolkit-visibility": "exposed"
       },
@@ -7269,6 +7589,11 @@
             "description": "Internal Server Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Save a new scoring config version. Older versions stay as they were",
         "x-toolkit-visibility": "exposed"
       }
@@ -7359,6 +7684,11 @@
             "description": "Internal Server Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Calculate a new scoring run for a window. Earlier runs stay as they were",
         "x-toolkit-visibility": "exposed"
       }
@@ -7429,6 +7759,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the warehouse tables a metric may read",
         "x-toolkit-visibility": "exposed"
       }
@@ -7518,6 +7853,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read one warehouse table's columns and engine",
         "x-toolkit-visibility": "exposed"
       }
@@ -7577,6 +7917,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List the tags on dashboards the caller sees, each with how many of those carry it",
         "x-toolkit-visibility": "exposed"
       }
@@ -7675,6 +8020,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List definitions by id and name, or the ones matching ?q=",
         "x-toolkit-visibility": "exposed"
       },
@@ -7753,6 +8103,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Create a definition under a fresh id",
         "x-toolkit-visibility": "exposed"
       }
@@ -7836,6 +8191,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Remove a definition",
         "x-toolkit-visibility": "exposed"
       },
@@ -7914,6 +8274,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Read a definition",
         "x-toolkit-visibility": "exposed"
       },
@@ -8006,6 +8371,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Replace an existing definition's name and body",
         "x-toolkit-visibility": "exposed"
       }
@@ -8086,6 +8456,11 @@
             "description": "Gateway Timeout"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Every definition that names this one",
         "x-toolkit-visibility": "exposed"
       }

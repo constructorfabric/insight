@@ -36,7 +36,7 @@ widgets and dashboards that the portal draws at `/dashboards/<id>`. The
 `MARIADB_V3_DB` variable turns it on, and the compose stack sets it. The stack
 also sets `SEED_V3_CORE`, and the manifest reports it as the `v3_core`
 capability. `seed-stand.sh` sets that flag when the release holds an
-insight-v3-core Deployment. Each board
+insight-v3-core Deployment, or when the analytics ConfigMap has the v3 gear. Each board
 tests one thing a dashboard renderer must draw. Sign in as the admin operator to
 see every board; [PROFILE.md](PROFILE.md) lists them with their paths.
 

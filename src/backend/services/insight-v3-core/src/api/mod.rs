@@ -2,9 +2,13 @@ use std::sync::Arc;
 
 use authenticator_sdk::Bearer;
 use axum::Router;
-use toolkit::api::operation_builder::{HandlerSlot, LicenseState};
-use toolkit::api::state::{AuthNotSet, AuthSet, LicenseSet};
-use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
+use axum::extract::FromRequestParts;
+use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap};
+use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl};
+use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 
 pub(crate) mod admission;
 pub(crate) mod alerts;
@@ -44,70 +48,163 @@ use crate::store::catalog::Catalog;
 use crate::store::dataset_tables::DatasetTables;
 use crate::store::identity::IdentityClient;
 
-pub(crate) trait AuthenticatedOutsideToolkit {
-    type Authenticated;
-
-    fn authenticated_by_handler(self) -> Self::Authenticated;
-
-    fn authenticated_by_admission(self) -> Self::Authenticated;
-}
-
-impl<H, R, S, L> AuthenticatedOutsideToolkit for OperationBuilder<H, R, S, AuthNotSet, L>
-where
-    H: HandlerSlot<S>,
-    L: LicenseState,
-{
-    type Authenticated = OperationBuilder<H, R, S, AuthSet, LicenseSet>;
-
-    // SAFETY: toolkit auth is off, so the handler must identify its caller with `caller()` first.
-    fn authenticated_by_handler(self) -> Self::Authenticated {
-        self.anonymous()
-    }
-
-    // SAFETY: toolkit auth is off, so `admission::protect` must wrap the route; it refuses a
-    // request without the bearer of an administrator that holds the data-write scope.
-    fn authenticated_by_admission(self) -> Self::Authenticated {
-        self.anonymous()
-    }
-}
-
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 
 pub(crate) const UNIDENTIFIED: &str = "the caller could not be identified";
 
-pub(crate) async fn caller(
-    state: &AppState,
-    headers: &axum::http::HeaderMap,
-    denied: fn() -> toolkit_canonical_errors::CanonicalError,
-) -> Result<Caller, toolkit_canonical_errors::CanonicalError> {
-    if !state.identity.is_configured() {
-        tracing::error!("identity service is not configured; the caller cannot be verified");
-        return Err(toolkit_canonical_errors::CanonicalError::internal(
-            "failed to verify caller permissions",
-        )
-        .create());
+#[derive(Debug, Clone)]
+pub(crate) struct Authenticated {
+    ctx: SecurityContext,
+    authorization: HeaderMap,
+}
+
+impl Authenticated {
+    pub(crate) fn from_parts(
+        extensions: &Extensions,
+        headers: &HeaderMap,
+    ) -> Result<Self, CanonicalError> {
+        let Some(ctx) = extensions.get::<SecurityContext>().cloned() else {
+            return Self::without_context(headers);
+        };
+        // SAFETY: the host inserts an anonymous context on routes it serves without auth.
+        if ctx.is_anonymous() {
+            return Err(unauthenticated());
+        }
+        Ok(Self {
+            ctx,
+            authorization: authorization_of(headers),
+        })
     }
 
-    let bearer = Bearer::forwarded(headers)?;
+    pub(crate) fn context(&self) -> &SecurityContext {
+        &self.ctx
+    }
+
+    pub(crate) fn bearer(&self) -> Result<Bearer, CanonicalError> {
+        Bearer::forwarded(&self.authorization)
+    }
+
+    #[cfg(test)]
+    pub(crate) const TEST_TENANT: uuid::Uuid =
+        uuid::Uuid::from_u128(0x7e57_0000_0000_4000_8000_0000_0000_0001);
+
+    #[cfg(not(test))]
+    fn without_context(_headers: &HeaderMap) -> Result<Self, CanonicalError> {
+        Err(unauthenticated())
+    }
+
+    // INVARIANT: stands in for the host's authn layer in router tests; production has no fallback.
+    #[cfg(test)]
+    #[expect(clippy::unnecessary_wraps, reason = "mirrors the production signature")]
+    fn without_context(headers: &HeaderMap) -> Result<Self, CanonicalError> {
+        let token = headers
+            .get(AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .unwrap_or_default();
+        let subject = uuid::Uuid::parse_str(token.trim()).unwrap_or_default();
+
+        Ok(Self {
+            ctx: verified_as(subject, "user", &[]),
+            authorization: authorization_of(headers),
+        })
+    }
+}
+
+fn authorization_of(headers: &HeaderMap) -> HeaderMap {
+    let mut authorization = HeaderMap::new();
+    if let Some(value) = headers.get(AUTHORIZATION) {
+        authorization.insert(AUTHORIZATION, value.clone());
+    }
+
+    authorization
+}
+
+#[cfg(test)]
+pub(crate) fn verified_as(
+    subject: uuid::Uuid,
+    subject_type: &str,
+    scopes: &[&str],
+) -> SecurityContext {
+    SecurityContext::builder()
+        .subject_id(subject)
+        .subject_type(subject_type)
+        .subject_tenant_id(Authenticated::TEST_TENANT)
+        .token_scopes(scopes.iter().map(|scope| (*scope).to_owned()).collect())
+        .build()
+        .unwrap_or_else(|error| panic!("the test context builds: {error}"))
+}
+
+#[cfg(test)]
+pub(crate) const TEST_SUBJECT: uuid::Uuid =
+    uuid::Uuid::from_u128(0x7e57_0000_0000_4000_8000_0000_0000_0002);
+
+#[cfg(test)]
+pub(crate) const TEST_BEARER: &str = "Bearer 7e570000-0000-4000-8000-000000000002";
+
+#[cfg(test)]
+pub(crate) fn verified(subject_type: &str, scopes: &[&str]) -> SecurityContext {
+    verified_as(TEST_SUBJECT, subject_type, scopes)
+}
+
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "axum's extractor trait is async; the context is already in the request"
+)]
+impl<S: Send + Sync> FromRequestParts<S> for Authenticated {
+    type Rejection = CanonicalError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Self::from_parts(&parts.extensions, &parts.headers)
+    }
+}
+
+fn unauthenticated() -> CanonicalError {
+    CanonicalError::unauthenticated()
+        .with_reason("BEARER_REQUIRED")
+        .create()
+}
+
+pub(crate) async fn caller(
+    state: &AppState,
+    auth: &Authenticated,
+    denied: fn() -> CanonicalError,
+) -> Result<Caller, CanonicalError> {
+    if !state.identity.is_configured() {
+        tracing::error!("identity service is not configured; the caller cannot be verified");
+        return Err(CanonicalError::internal("failed to verify caller permissions").create());
+    }
+    // SAFETY: tenant data is keyed by the token's tenant; a context without one is refused.
+    if auth.context().subject_tenant_id().is_nil() {
+        tracing::warn!("the caller's token names no tenant");
+        return Err(denied());
+    }
+
+    let bearer = auth.bearer()?;
     let caller = state.identity.caller(&bearer).await.map_err(|error| {
         if error.is_about_the_caller() {
             tracing::warn!(error = %error, "the caller could not be identified");
             return denied();
         }
         tracing::error!(error = %error, "the caller's role could not be read");
-        toolkit_canonical_errors::CanonicalError::internal("failed to verify caller permissions")
-            .create()
+        CanonicalError::internal("failed to verify caller permissions").create()
     })?;
+    let caller = caller.ok_or_else(denied)?;
 
-    caller.ok_or_else(denied)
+    if caller.person.uuid() != auth.context().subject_id() {
+        tracing::warn!("identity named another person than the verified token");
+        return Err(denied());
+    }
+
+    Ok(caller)
 }
 
 pub(crate) async fn require_admin(
     state: &AppState,
-    headers: &axum::http::HeaderMap,
-    denied: fn() -> toolkit_canonical_errors::CanonicalError,
-) -> Result<Caller, toolkit_canonical_errors::CanonicalError> {
-    let caller = caller(state, headers, denied).await?;
+    auth: &Authenticated,
+    denied: fn() -> CanonicalError,
+) -> Result<Caller, CanonicalError> {
+    let caller = caller(state, auth, denied).await?;
     if caller.is_administrator() {
         return Ok(caller);
     }
@@ -664,6 +761,8 @@ pub(crate) fn register_routes(
     router.merge(api)
 }
 
+#[cfg(test)]
+mod authenticated_tests;
 #[cfg(test)]
 mod log_context_tests;
 #[cfg(test)]

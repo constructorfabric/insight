@@ -16,3 +16,6 @@ secret:
     - atlassian_email
     - atlassian_api_token
     - atlassian_cloud_id
+credential_route_fields:
+  - atlassian_cloud_id
+  - atlassian_email

@@ -8,7 +8,7 @@
     "properties": {
       "insight_tenant_id": {"type": "string", "format": "uuid", "minLength": 1, "title": "Tenant ID"},
       "insight_source_id": {"type": "string", "minLength": 1, "title": "Source ID"},
-      "sonarqube_url": {"type": "string", "pattern": "^(https://|http://127[.]0[.]0[.]1(:[0-9]+)?(/|$))", "title": "Server URL", "examples": ["https://sonar.example.test"]},
+      "sonarqube_url": {"type": "string", "pattern": "^(https://.+|http://127[.]0[.]0[.]1(:[0-9]+)?(/.*)?)$", "title": "Server URL", "examples": ["https://sonar.example.test"]},
       "sonarqube_token": {"type": "string", "minLength": 1, "airbyte_secret": true, "title": "Read token"},
       "max_requests_per_second": {
         "type": "string",

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import shutil
@@ -84,6 +83,7 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         "format": None,
         "pattern": None,
         "network": None,
+        "credential_route": False,
         "minimum": None,
         "maximum": None,
         "min_length": None,
@@ -212,6 +212,13 @@ def test_the_form_leaves_out_the_fields_that_reconcile_injects(
             {"egress_fields": {"example_domain": "host"}},
             field("example_domain", network="host"),
             id="host field",
+        ),
+        pytest.param(
+            {"example_port": Property(type="integer")},
+            (),
+            {"credential_route_fields": ("example_port",)},
+            field("example_port", type="integer", credential_route=True),
+            id="credential route field",
         ),
     ],
 )
@@ -407,6 +414,54 @@ def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pat
         catalog.build_catalog(tmp_path)
 
 
+def test_the_form_requires_every_field_that_reconcile_requires_in_the_secret() -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+    descriptors = sorted((REPO_ROOT / catalog.CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
+    missing = []
+    for path in descriptors:
+        desc = catalog.load_connector(REPO_ROOT, path).descriptor
+        entry = entries[desc.secret.from_connector or desc.name]
+        if not entry.ui_supported:
+            continue
+        required = {form_field.key for form_field in entry.fields if form_field.required}
+        missing += [f"{desc.name}.{key}" for key in desc.secret.required_fields if key not in required]
+
+    assert missing == [], "the API must refuse a create that reconcile would refuse"
+
+
+def test_the_catalog_marks_each_field_that_picks_where_or_as_whom_a_saved_credential_is_used() -> None:
+    marked = sorted(
+        f"{entry.name}.{form_field.key}"
+        for entry in catalog.build_catalog(REPO_ROOT)
+        for form_field in entry.fields
+        if form_field.credential_route
+    )
+
+    assert marked == [
+        "active-directory.ad_bind_dn",
+        "active-directory.ad_port",
+        "active-directory.ad_use_ssl",
+        "bamboohr.bamboohr_domain",
+        "bitbucket-cloud.bitbucket_username",
+        "chatgpt-team.chatgpt_account_id",
+        "chatgpt-team.chatgpt_org_id",
+        "claude-team-invoices.claude_org_id",
+        "claude-team.claude_org_id",
+        "compass.atlassian_cloud_id",
+        "compass.atlassian_email",
+        "confluence.confluence_email",
+        "jira.jira_email",
+        "m365.azure_client_id",
+        "m365.azure_tenant_id",
+        "ms-entra.azure_client_id",
+        "ms-entra.azure_tenant_id",
+        "zendesk.zendesk_client_id",
+        "zendesk.zendesk_subdomain",
+        "zoom.zoom_account_id",
+        "zoom.zoom_client_id",
+    ]
+
+
 def test_the_claude_enterprise_stub_override_stays_out_of_the_form() -> None:
     entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
 
@@ -431,18 +486,22 @@ def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
         for form_field in entry.fields
         if form_field.network
         for address in re.findall(r"\w+://[^\s/:)]+", form_field.description or "")
-        if not address.startswith("https://") or _is_ip_literal(address.removeprefix("https://"))
+        if not address.startswith("https://")
     ]
 
-    assert refused == [], "the portal refuses http and IP literals in a network field"
+    assert refused == [], "the portal refuses an address that is not https in a network field"
 
 
-def _is_ip_literal(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True
+def test_the_pattern_of_a_url_field_accepts_a_whole_https_url() -> None:
+    refused = [
+        f"{entry.name}.{form_field.key}: {form_field.pattern}"
+        for entry in catalog.build_catalog(REPO_ROOT)
+        for form_field in entry.fields
+        if form_field.network == "url" and form_field.pattern
+        if not re.fullmatch(form_field.pattern, "https://host.example.test/path")
+    ]
+
+    assert refused == [], "the API and the browser match a pattern against the whole value"
 
 
 @pytest.mark.parametrize(
@@ -463,6 +522,16 @@ def test_egress_fields_must_name_a_field_of_the_form(
     write_connector(tmp_path, descriptor(egress_fields=egress, **overrides), spec(properties))
 
     with pytest.raises(CatalogError, match=f"egress_fields names {missing}"):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize("missing", ["example_missing", "insight_tenant_id"])
+def test_credential_route_fields_must_name_a_field_of_the_form(tmp_path: Path, missing: str) -> None:
+    properties = {"example_port": Property(type="integer")}
+    route = ("example_port", missing)
+    write_connector(tmp_path, descriptor(credential_route_fields=route), spec(properties))
+
+    with pytest.raises(CatalogError, match=f"credential_route_fields names {missing}"):
         catalog.build_catalog(tmp_path)
 
 
@@ -511,7 +580,9 @@ def test_a_bundled_connector_is_listed_by_its_main_connector_and_has_no_entry(tm
 
     entries = catalog.build_catalog(tmp_path)
 
-    assert [(entry.name, entry.bundled_connectors) for entry in entries] == [("example", ("example-extra",))]
+    assert [(entry.name, entry.bundled_connectors) for entry in entries] == [
+        ("example", (catalog.BundledConnector(name="example-extra", title="Example"),))
+    ]
 
 
 @pytest.mark.parametrize(

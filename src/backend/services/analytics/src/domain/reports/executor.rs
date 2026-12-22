@@ -3,8 +3,9 @@ use futures::StreamExt;
 use futures::stream;
 use toolkit_security::SecurityContext;
 
+use insight_identity::Profile;
+
 use crate::domain::not_ready::NotReadyReason;
-use crate::infra::identity::IdentityProfile;
 
 use super::planner::{PlannedReportSubject, ReportPlan};
 use super::query::{
@@ -62,7 +63,7 @@ pub(crate) struct ReportExecution<T> {
 pub(crate) async fn execute_report<R, S>(
     recipe: &ValidatedReportRecipe,
     plan: &ReportPlan,
-    profiles: &[IdentityProfile],
+    profiles: &[Profile],
     context: ReportExecutionContext,
     runner: &R,
     mut sink: S,

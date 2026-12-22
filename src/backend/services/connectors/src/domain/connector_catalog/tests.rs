@@ -29,7 +29,13 @@ fn zoom_brings_zoom_joined_which_has_no_entry_of_its_own() -> R {
         .iter()
         .find(|entry| entry.name == "zoom")
         .ok_or("zoom has no entry")?;
-    assert_eq!(zoom.bundled_connectors, ["zoom-joined"]);
+    assert_eq!(
+        zoom.bundled_connectors
+            .iter()
+            .map(|bundled| (bundled.name.as_str(), bundled.title.as_str()))
+            .collect::<Vec<_>>(),
+        [("zoom-joined", "Zoom Joined Meetings")]
+    );
     assert!(!names(&catalog).contains(&"zoom-joined"));
     Ok(())
 }

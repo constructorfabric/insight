@@ -66,7 +66,6 @@ export function matchesFor(pathname: string): MockMatch[] {
       return at("reports", { view: second });
     case "manage":
       if (second === "identities") return at("manage", { mode: third }, "identities");
-      if (second === "ingestion") return at("manage", { connector: third }, "ingestion");
       return at("manage", { surface: second });
     case "dashboards":
       return at("custom", {});

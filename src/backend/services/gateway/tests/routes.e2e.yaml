@@ -17,7 +17,7 @@ routes:
     strip_prefix: true
   - prefix: /api/v3
     upstream: http://echo:9090
-    strip_prefix: true
+    rewrite_prefix: /v3
     api_tokens: true
   - prefix: /mcp/v3
     upstream: http://echo:9090

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use anyhow::Context as _;
 use url::Url;
 
-use crate::schema::{Authentication, ResolvedRoute, RouteConfig};
+use crate::schema::{Authentication, ResolvedRoute, RouteConfig, UpstreamPath};
 
 const STUB_STATUS_LISTEN: &str = "127.0.0.1:8090";
 const API_TOKEN_AUTHZ_PATH: &str = "/internal/api-token/authz";
@@ -496,7 +496,7 @@ fn emit_api_location(
         Authentication::Session => {
             emit_api_location_block(c, &ctx, "", "")?;
         }
-        Authentication::ApiToken if route.strip_prefix => {
+        Authentication::ApiToken if route.upstream_path != UpstreamPath::Keep => {
             emit_api_location_block(c, &ctx, "= ", "")?;
             emit_api_location_block(c, &ctx, "^~ ", "/")?;
         }
@@ -557,12 +557,22 @@ fn emit_api_location_block(
             c.push_str("            access_by_lua_block { require(\"gateway\").api_token() }\n");
         }
     }
-    if route.strip_prefix {
-        writeln!(
-            c,
-            "            rewrite ^{}/?(.*)$ /$1 break;",
-            regex_escape(&route.prefix)
-        )?;
+    match &route.upstream_path {
+        UpstreamPath::Keep => {}
+        UpstreamPath::Strip => {
+            writeln!(
+                c,
+                "            rewrite ^{}/?(.*)$ /$1 break;",
+                regex_escape(&route.prefix)
+            )?;
+        }
+        UpstreamPath::Replace(prefix) => {
+            writeln!(
+                c,
+                "            rewrite ^{}(/.*)?$ {prefix}$1 break;",
+                regex_escape(&route.prefix)
+            )?;
+        }
     }
     writeln!(c, "            proxy_pass {scheme}://{ident};")?;
     match route.auth {

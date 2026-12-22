@@ -331,11 +331,6 @@ ingestion:
     # this namespace, so the templates are useful here — unlike the local
     # sandbox, where they are off because the controller only watches its own
     # namespace.
-    #
-    # Note what this implies for a namespace rebuild: the templates pin
-    # `serviceAccountName: argo-workflow`, a ServiceAccount the chart
-    # references but does not create. It exists on the stand today, applied
-    # outside the release. See README.md, "What this env does not own".
     enabled: true
   reconcile:
     destinationName: clickhouse-bronze

@@ -48,6 +48,21 @@ serviceKey:
 #   APP__gears__insight_v3_core__config__clickhouse_query_password
 existingSecret: ""
 
+# Gateway-JWT verification (cf-gears-oidc-authn-plugin). The plugin resolves
+# the JWKS through OIDC discovery on `issuer`, over https only.
+gateway:
+  # The `iss` of the gateway JWT: the gateway_issuer of the authenticator.
+  # Empty renders a placeholder issuer: the pod starts and refuses every token.
+  issuer: ""
+  # Optional discovery URL when `issuer` is not reachable in the cluster.
+  discoveryUrl: ""
+  audience: "internal-services"
+  # Extra TLS trust roots (PEM paths in the pod) for the discovery fetch.
+  caCertPaths: []
+  # Secret with the CA of the issuer under key `ca.crt`, mounted at
+  # /etc/insight/authn-ca.
+  caCertSecret: ""
+
 # Metric alerts. Off unless enabled; the routes then answer that the
 # installation has none.
 alerts:

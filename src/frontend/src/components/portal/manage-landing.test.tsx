@@ -70,11 +70,11 @@ describe("ManageLanding", () => {
   it("sends a non-admin to the first surface their pane lists", () => {
     render(<ManageLanding />);
 
-    expect(screen.getByTestId("navigate")).toHaveAttribute("data-surface", "assistant");
+    expect(screen.getByTestId("navigate")).toHaveAttribute("data-surface", "news");
   });
 
   it("returns home with the current search when the pane lists nothing to open", () => {
-    nav.planned = ["zone:manage/item:ai-assistant", "zone:manage/item:whats-new"];
+    nav.planned = ["zone:manage/item:whats-new"];
     render(<ManageLanding />);
 
     const target = screen.getByTestId("navigate");

@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use sea_orm::{DbBackend, QueryTrait};
 use toolkit_canonical_errors::Problem;
 
+use insight_identity::Person;
+
 use super::*;
-use crate::infra::identity::RosterPerson;
 
 fn request(message: &str) -> FeedbackRequest {
     FeedbackRequest {
@@ -313,7 +314,7 @@ fn a_sender_the_roster_lists_is_named_as_people_names_them() {
     let mut roster = Roster::new();
     roster.insert(
         person,
-        RosterPerson {
+        Person {
             person_id: person,
             display_name: Some("Alice Example".to_owned()),
             username: None,

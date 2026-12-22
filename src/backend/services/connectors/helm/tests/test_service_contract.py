@@ -241,7 +241,7 @@ def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access
         {
             "apiGroups": ["argoproj.io"],
             "resources": ["workflows"],
-            "verbs": ["get", "list", "watch", "create", "patch"],
+            "verbs": ["get", "list", "watch", "create", "patch", "delete"],
         },
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
     ]
@@ -254,6 +254,29 @@ def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access
     assert binding["subjects"] == [
         {"kind": "ServiceAccount", "name": "contract-test-connectors", "namespace": "default"}
     ]
+
+
+@pytest.mark.parametrize("umbrella", [False, True], ids=["standalone", "umbrella"])
+def test_a_workflow_the_service_creates_takes_its_account_from_its_template(
+    connectors_umbrella: Path, umbrella: bool
+) -> None:
+    chart = connectors_umbrella if umbrella else CONNECTORS_CHART
+    extra = ["-f", str(connectors_umbrella / "tests/values.yaml")] if umbrella else []
+    (policy,) = (
+        doc
+        for doc in connectors_documents(chart, *extra)
+        if doc["kind"] == "ValidatingAdmissionPolicy"
+        and doc["metadata"]["name"] == "contract-test-connectors-workflows.default"
+    )
+    shapes = [
+        " ".join(rule["expression"].split())
+        for rule in policy["spec"]["validations"]
+        if "object.spec.all(field, field in ['workflowTemplateRef'" in rule["expression"]
+    ]
+
+    assert len(shapes) == 2, "an ingestion run and a reconcile run"
+    for shape in shapes:
+        assert "object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments'])" in shape
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -281,6 +304,16 @@ def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, 
     for kind in ["Role", "RoleBinding"]:
         roles = [doc for doc in documents if doc["kind"] == kind]
         assert bool(roles) is enabled, kind
+
+
+def test_the_service_writes_connector_secrets_in_the_namespace_its_roles_grant() -> None:
+    documents = connectors_documents(CONNECTORS_CHART)
+    configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
+    config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
+    granted = {doc["metadata"]["namespace"] for doc in documents if doc["kind"] == "Role" and "namespace" in doc["metadata"]}
+
+    assert config["connector_secrets_namespace"] in granted
+    assert config["connector_secrets_namespace"].endswith("-connector-secrets")
 
 
 @pytest.mark.parametrize(("flags", "shown"), [((), False), (("--set", "showMockConnector=true"), True)])
@@ -406,7 +439,7 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
 
     for path in source.rglob("*.rs"):
         relative = path.relative_to(source)
-        test_only = path == source / "infra/cluster_stub.rs"
+        test_only = path in (source / "infra/cluster_stub.rs", source / "test_support.rs")
         if (
             path.is_relative_to(schedules)
             or test_only

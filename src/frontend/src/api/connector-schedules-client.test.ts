@@ -119,20 +119,12 @@ it("refuses an unreadable revision instead of inventing an If-Match value", asyn
   );
 });
 
-it("uses the configured connectors base for health, syncs, intensity and schedules", async () => {
+it("uses the configured connectors base for health, syncs and schedules", async () => {
   vi.stubEnv("VITE_CONNECTORS_BASE", "/custom/connectors/v1");
   vi.resetModules();
   for (const response of [
     { as_of: "2026-01-15T12:00:00Z", history_available: true, connectors: [] },
     { connector: instance.connector, syncs: [], window: 50 },
-    {
-      grain: "15m",
-      series: "connector",
-      from: "2026-01-14T12:00:00Z",
-      to: "2026-01-15T12:00:00Z",
-      truncated: false,
-      points: [],
-    },
     body,
   ]) {
     fetchMock.mockResolvedValueOnce(
@@ -141,15 +133,12 @@ it("uses the configured connectors base for health, syncs, intensity and schedul
   }
   try {
     const client = await import("./connector-health-client");
-    const ingestion = await import("./ingestion-client");
     await client.getConnectorHealth();
     await client.getConnectorSyncs(instance);
-    await ingestion.getIngestionIntensity({ grain: "15m" });
     await client.getConnectorSchedule(instance);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/custom/connectors/v1/connector-health",
       "/custom/connectors/v1/connector-health/example%2Ftracker/syncs?source_id=main%3F",
-      "/custom/connectors/v1/ingestion/intensity?grain=15m",
       "/custom/connectors/v1/connectors/example%2Ftracker/main%3F/schedule",
     ]);
     expect(fetchMock).toHaveBeenCalledWith(
