@@ -62,6 +62,8 @@ pub(crate) enum Error {
 pub(crate) enum Conflict {
     #[error("Another connector instance of this tenant uses this source id.")]
     SourceIdInUse,
+    #[error("Another connector instance of this type uses this name.")]
+    DisplayNameInUse,
     #[error("The tenant has the largest number of connector instances it can have.")]
     Limit,
     #[error(
@@ -74,6 +76,7 @@ impl Conflict {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::SourceIdInUse => "SOURCE_ID_IN_USE",
+            Self::DisplayNameInUse => "DISPLAY_NAME_IN_USE",
             Self::Limit => "INSTANCE_LIMIT",
             Self::ReadOnly => "READ_ONLY",
         }
@@ -320,10 +323,15 @@ pub(crate) async fn create(
     let form = NewInstance::parse(caller.catalog, &request).map_err(Error::Invalid)?;
     let store = caller.store.ok_or(Error::Unavailable)?;
 
-    if store.list(caller.tenant).await?.len() >= INSTANCE_LIMIT {
+    // INVARIANT: held from the read of the names and of the count to the write.
+    let names = store.hold_names().await?;
+    let stored = store.list(caller.tenant).await?;
+    if is_name_in_use(&stored, &form.instance, &form.display_name) {
+        return Err(Conflict::DisplayNameInUse.into());
+    }
+    if stored.len() >= INSTANCE_LIMIT {
         return Err(Conflict::Limit.into());
     }
-
     let created = store
         .create(&Write {
             tenant: caller.tenant,
@@ -335,6 +343,8 @@ pub(crate) async fn create(
             at: Utc::now(),
         })
         .await?;
+    drop(names);
+
     submit_run(caller, &form.instance).await;
     Ok(rows::written(caller.catalog, created, Utc::now()))
 }
@@ -376,6 +386,16 @@ pub(crate) async fn update(
         return Ok(Update::Unchanged(current));
     }
 
+    // INVARIANT: held from the read of the names to the write.
+    let names = if display_name.is_same_name(&stored.display_name) {
+        None
+    } else {
+        let names = store.hold_names().await?;
+        if is_name_in_use(&store.list(caller.tenant).await?, instance, display_name) {
+            return Err(Conflict::DisplayNameInUse.into());
+        }
+        Some(names)
+    };
     let changed = store
         .update(
             &stored.name,
@@ -391,12 +411,24 @@ pub(crate) async fn update(
             revision,
         )
         .await?;
+    drop(names);
+
     submit_run(caller, instance).await;
     Ok(Update::Written(rows::written(
         caller.catalog,
         changed,
         Utc::now(),
     )))
+}
+
+// INVARIANT: the display name of an operator instance is its source id, so it takes no name.
+fn is_name_in_use(stored: &[Stored], instance: &Instance, name: &DisplayName) -> bool {
+    stored.iter().any(|other| {
+        other.managed_by == ManagedBy::ConnectorsApi
+            && other.instance.connector() == instance.connector()
+            && other.instance.source_id() != instance.source_id()
+            && name.is_same_name(&other.display_name)
+    })
 }
 
 pub(crate) async fn delete(

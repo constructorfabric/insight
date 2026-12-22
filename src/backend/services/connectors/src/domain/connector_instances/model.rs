@@ -25,6 +25,10 @@ impl DisplayName {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub(crate) fn is_same_name(&self, other: &str) -> bool {
+        self.0.to_lowercase() == other.trim().to_lowercase()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

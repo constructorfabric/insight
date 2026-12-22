@@ -300,6 +300,12 @@ fn github() -> Value {
     })
 }
 
+fn named(display_name: &str) -> Value {
+    let mut body = github();
+    body["display_name"] = json!(display_name);
+    body
+}
+
 fn github_secret(source_id: &str) -> Value {
     json!({
         "apiVersion": "v1", "kind": "Secret",
@@ -513,6 +519,122 @@ async fn a_connector_can_be_added_again_at_once_after_the_delete_of_its_last_ins
     let listed = after_create["instances"].as_array().ok_or("instances")?;
     assert_eq!(listed.len(), 1, "{after_create}");
     assert_eq!(listed[0]["source_id"], second["source_id"]);
+    Ok(())
+}
+
+fn conflict_code(body: &Value) -> &Value {
+    &body["context"]["violations"][0]["type"]
+}
+
+#[tokio::test]
+async fn a_create_sent_again_after_a_lost_response_makes_no_second_instance() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (first, _, created) = harness.create(TENANT_A, github()).await?;
+
+    let (again, _, refused) = harness.create(TENANT_A, github()).await?;
+
+    assert_eq!(first, StatusCode::CREATED, "{created}");
+    assert_eq!(again, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(conflict_code(&refused), "DISPLAY_NAME_IN_USE");
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    assert_eq!(harness.stub.submitted().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_creates_with_one_name_at_the_same_moment_make_one_instance() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+
+    let answers =
+        futures_util::future::try_join_all((0..8).map(|_| harness.create(TENANT_A, github())))
+            .await?;
+
+    let created = answers
+        .iter()
+        .filter(|(status, _, _)| *status == StatusCode::CREATED)
+        .count();
+    assert_eq!(created, 1, "{answers:?}");
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_is_taken_only_by_an_api_instance_of_the_same_connector_and_tenant() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let mut operator = github_secret("operated");
+    operator["metadata"]["labels"]
+        .as_object_mut()
+        .ok_or("labels")?
+        .remove("insight.cyberfabric.com/managed-by");
+    harness.stub.put_secret(operator).await;
+    harness.create(TENANT_A, github()).await?;
+    let mut directory = active_directory(json!({}));
+    directory["display_name"] = json!("Example Org");
+
+    for (case, tenant, body, expected) in [
+        (
+            "same name",
+            TENANT_A,
+            named("Example Org"),
+            StatusCode::CONFLICT,
+        ),
+        (
+            "other case and spaces",
+            TENANT_A,
+            named("  EXAMPLE org "),
+            StatusCode::CONFLICT,
+        ),
+        (
+            "source id of an operator instance",
+            TENANT_A,
+            named("operated"),
+            StatusCode::CREATED,
+        ),
+        ("other connector", TENANT_A, directory, StatusCode::CREATED),
+        (
+            "other tenant",
+            TENANT_B,
+            named("Example Org"),
+            StatusCode::CREATED,
+        ),
+    ] {
+        let (status, _, answer) = harness.create(tenant, body).await?;
+        assert_eq!(status, expected, "{case}: {answer}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rename_takes_no_name_of_another_instance_and_can_change_its_own() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.create(TENANT_A, named("First")).await?;
+    let (_, headers, second) = harness.create(TENANT_A, named("Second")).await?;
+    let url = path_of(&second);
+    let mut revision = etag(&headers)?;
+
+    for (name, expected) in [
+        ("first", StatusCode::CONFLICT),
+        ("Second", StatusCode::OK),
+        ("SECOND", StatusCode::OK),
+        ("Third", StatusCode::OK),
+    ] {
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                &url,
+                &[("If-Match", &revision)],
+                Some(json!({"display_name": name})),
+            )
+            .await?;
+        assert_eq!(status, expected, "{name}: {body}");
+        if status == StatusCode::OK {
+            assert_eq!(body["display_name"], name);
+            revision = etag(&headers)?;
+        } else {
+            assert_eq!(conflict_code(&body), "DISPLAY_NAME_IN_USE");
+        }
+    }
     Ok(())
 }
 
@@ -1065,7 +1187,9 @@ async fn a_number_or_a_boolean_is_sent_and_served_as_its_json_type_and_stored_as
 async fn a_tenant_with_20_instances_cannot_add_another() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     for index in 0..20 {
-        let (status, _, body) = harness.create(TENANT_A, github()).await?;
+        let (status, _, body) = harness
+            .create(TENANT_A, named(&format!("Example {index}")))
+            .await?;
         assert_eq!(status, StatusCode::CREATED, "{index}: {body}");
     }
 
@@ -1138,8 +1262,8 @@ async fn an_instance_whose_sync_cron_workflow_carries_its_revision_works_without
     let harness = Harness::start(ADMIN_ROLE).await?;
     let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
     let mut source_ids = Vec::new();
-    for applied in [None, Some("0")] {
-        let (status, _, created) = harness.create(TENANT_A, github()).await?;
+    for (name, applied) in [("Applied", None), ("Not applied", Some("0"))] {
+        let (status, _, created) = harness.create(TENANT_A, named(name)).await?;
         assert_eq!(status, StatusCode::CREATED, "{created}");
         let revision = created["revision"].as_str().ok_or("revision")?;
         let source_id = created["source_id"].as_str().ok_or("source_id")?;
