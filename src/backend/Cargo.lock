@@ -2041,6 +2041,7 @@ dependencies = [
  "cf-gears-api-gateway",
  "cf-gears-authn-resolver",
  "cf-gears-authz-resolver",
+ "cf-gears-authz-resolver-sdk",
  "cf-gears-grpc-hub",
  "cf-gears-oidc-authn-plugin",
  "cf-gears-service-discovery",

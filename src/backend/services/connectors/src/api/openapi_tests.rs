@@ -65,6 +65,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("component schemas missing"))?;
     for expected in [
         "AppliedSchedule",
+        "ConnectorAction",
         "ConnectorHealth",
         "ConnectorHealthResponse",
         "ScheduleOrigin",
@@ -185,6 +186,51 @@ fn openapi_registers_the_connector_catalog() -> anyhow::Result<()> {
     assert_eq!(
         json["components"]["schemas"]["FieldType"]["enum"],
         serde_json::json!(["string", "integer", "boolean", "array"])
+    );
+    Ok(())
+}
+
+struct SchemaOnlyResolver;
+
+#[async_trait::async_trait]
+impl authz_resolver_sdk::AuthZResolverApi for SchemaOnlyResolver {
+    async fn evaluate(
+        &self,
+        _ctx: toolkit_security::PlatformSecurityContext,
+        _req: authz_resolver_sdk::EvaluationRequest,
+    ) -> Result<authz_resolver_sdk::EvaluationResponse, toolkit_canonical_errors::CanonicalError>
+    {
+        Err(toolkit_canonical_errors::CanonicalError::internal("schema registration only").create())
+    }
+}
+
+#[test]
+fn connectors_openapi_schemas_register_beside_authz_resolver() -> anyhow::Result<()> {
+    let registry = toolkit::api::OpenApiRegistryImpl::new();
+    let _ = super::build_operations(axum::Router::new(), &registry);
+    let _ = authz_resolver_sdk::rest::register_auth_z_resolver_api_rest_routes(
+        axum::Router::new(),
+        &registry,
+        std::sync::Arc::new(SchemaOnlyResolver),
+    );
+    let document = registry.build_openapi(&toolkit::api::OpenApiInfo {
+        title: "Connectors API".to_owned(),
+        version: "1.0.0".to_owned(),
+        description: None,
+        servers: Vec::new(),
+    })?;
+    let json = serde_json::to_value(document)?;
+    let schemas = json["components"]["schemas"]
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("component schemas missing"))?;
+
+    assert_eq!(
+        schemas["ConnectorAction"]["enum"],
+        serde_json::json!(["sync_now", "pause", "resume"])
+    );
+    assert_eq!(
+        schemas["Action"]["properties"]["name"]["type"],
+        serde_json::json!("string")
     );
     Ok(())
 }

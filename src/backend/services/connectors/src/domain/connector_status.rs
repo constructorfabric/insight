@@ -28,6 +28,7 @@ pub(crate) enum Status {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = ConnectorAction)]
 pub(crate) enum Action {
     SyncNow,
     Pause,
