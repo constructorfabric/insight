@@ -5,11 +5,12 @@ CLI:
       Records the removal of the instance. A second record of it changes nothing.
   connector_removals.py forget --connector C --source-id S --tenant T
       Takes the record back, because the instance is configured again.
-  connector_removals.py rebuild
+  connector_removals.py rebuild --shipped C [C ...]
+      --shipped: the connectors that Insight ships
       stdin:  the rebuild Workflows, as `kubectl get workflows -o json` prints them
-      stdout: nothing when no removal waits for a rebuild. Else line 1
-              `<level><TAB><message>`, and line 2, when a rebuild must start, the
-              manifest of its Workflow
+      stdout: one `<level><TAB><message>` line for each thing to log. When a rebuild
+              must start, the manifest of its Workflow is one more line, before the
+              message that says so
 
 Spec: docs/components/backend/connectors/specs/management/SPEC.md section 7.2.
 """
@@ -37,7 +38,11 @@ REMOVALS_ANNOTATION = "insight.cyberfabric.com/removals"
 #: INVARIANT: one run names its removals in an annotation, and Kubernetes refuses
 #: an object with more than 256 KiB of them.
 MAX_REMOVALS_PER_RUN = 500
+
+#: The wait doubles with each failed run, up to the maximum.
 RETRY_AFTER_FAILURE = timedelta(hours=1)
+#: INVARIANT: much shorter than the TTL of the WorkflowTemplate, which removes the failed runs that this counts.
+MAX_RETRY_AFTER_FAILURE = timedelta(hours=24)
 
 
 class Removal(NamedTuple):
@@ -68,8 +73,10 @@ class Step(Enum):
 
 class Plan(NamedTuple):
     rebuilt: frozenset[Removal]
+    not_shipped: frozenset[Removal]
     pending: frozenset[Removal]
     step: Step
+    retry_at: datetime | None = None
 
 
 class _Metadata(BaseModel):
@@ -102,23 +109,35 @@ _REMOVALS = TypeAdapter(tuple[Removal, ...])
 _PHASES = {"Succeeded": Phase.SUCCEEDED, "Failed": Phase.FAILED, "Error": Phase.FAILED}
 
 
-def plan(pending: Collection[Removal], runs: Collection[Run], now: datetime) -> Plan:
+def plan(pending: Collection[Removal], runs: Collection[Run], shipped: Collection[str], now: datetime) -> Plan:
     covered = frozenset(removal for run in runs if run.phase is Phase.SUCCEEDED for removal in run.removals)
     rebuilt = covered.intersection(pending)
-    left = frozenset(pending) - rebuilt
+    not_shipped = frozenset(removal for removal in pending if removal.connector not in shipped) - rebuilt
+    left = frozenset(pending) - rebuilt - not_shipped
+    retry_at = _retry_at(runs)
 
     if not left:
         step = Step.NOTHING
     elif any(run.phase is Phase.UNFINISHED for run in runs):
         step = Step.WAIT_FOR_RUN
-    elif any(
-        run.phase is Phase.FAILED and run.finished_at is not None and now - run.finished_at < RETRY_AFTER_FAILURE
-        for run in runs
-    ):
-        step = Step.WAIT_AFTER_FAILURE
+    elif retry_at is not None and now < retry_at:
+        return Plan(rebuilt, not_shipped, left, Step.WAIT_AFTER_FAILURE, retry_at)
     else:
         step = Step.SUBMIT
-    return Plan(rebuilt, left, step)
+    return Plan(rebuilt, not_shipped, left, step)
+
+
+def _retry_at(runs: Collection[Run]) -> datetime | None:
+    """When the next run can start, by the runs that failed after the last one that succeeded."""
+    succeeded = [run.finished_at for run in runs if run.phase is Phase.SUCCEEDED and run.finished_at]
+    failed = [
+        run.finished_at
+        for run in runs
+        if run.phase is Phase.FAILED and run.finished_at and all(run.finished_at > end for end in succeeded)
+    ]
+    if not failed:
+        return None
+    return max(failed) + min(RETRY_AFTER_FAILURE * 2 ** (len(failed) - 1), MAX_RETRY_AFTER_FAILURE)
 
 
 def runs_of(listing: str) -> list[Run]:
@@ -212,23 +231,39 @@ def _is(instance: Instance) -> str:
     )
 
 
-def rebuild(ledger: RemovalLedger, listing: str, now: datetime) -> list[str]:
-    planned = plan(ledger.not_rebuilt(), runs_of(listing), now)
-    ledger.mark_rebuilt(planned.rebuilt)
+def rebuild(ledger: RemovalLedger, listing: str, shipped: Collection[str], now: datetime) -> list[str]:
+    planned = plan(ledger.not_rebuilt(), runs_of(listing), shipped, now)
+    ledger.mark_rebuilt(planned.rebuilt | planned.not_shipped)
 
-    connectors = ", ".join(sorted({removal.connector for removal in planned.pending}))
+    lines = []
+    if planned.not_shipped:
+        lines.append(
+            f"WARN\tInsight no longer ships {_connectors(planned.not_shipped)}, so no rebuild takes its data out of "
+            "analytics. The data can count until another rebuild covers the same silver tables."
+        )
+
+    connectors = _connectors(planned.pending)
     match planned.step:
         case Step.NOTHING:
-            return []
+            pass
         case Step.WAIT_FOR_RUN:
-            return [f"INFO\tA rebuild runs. The next one takes the data of {connectors} out of analytics."]
+            lines.append(f"INFO\tA rebuild runs. The next one takes the data of {connectors} out of analytics.")
         case Step.WAIT_AFTER_FAILURE:
-            return [f"ERROR\tThe last rebuild failed, and analytics still counts the data of {connectors}."]
+            lines.append(
+                f"ERROR\tThe last rebuild failed, and analytics still counts the data of {connectors}. The next one "
+                f"starts after {planned.retry_at:%Y-%m-%dT%H:%MZ}. Delete the failed {COMPONENT} Workflows to start it "
+                "at the next tick."
+            )
         case Step.SUBMIT:
             workflow = manifest(
                 planned.pending, os.environ["INSIGHT_NAMESPACE"], os.environ.get("ARGO_INSTANCE_ID", "")
             )
-            return [f"CHANGE\tA rebuild takes the data of {connectors} out of analytics.", json.dumps(workflow)]
+            lines += [json.dumps(workflow), f"CHANGE\tA rebuild takes the data of {connectors} out of analytics."]
+    return lines
+
+
+def _connectors(removals: Collection[Removal]) -> str:
+    return ", ".join(sorted({removal.connector for removal in removals}))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -238,7 +273,8 @@ def main(argv: list[str] | None = None) -> int:
         write = commands.add_parser(command)
         for name in ("--connector", "--source-id", "--tenant"):
             write.add_argument(name, required=True)
-    commands.add_parser("rebuild")
+    # INVARIANT: at least one. With none, each removal would count as one of a connector that Insight does not ship.
+    commands.add_parser("rebuild").add_argument("--shipped", nargs="+", required=True)
     args = parser.parse_args(argv)
 
     try:
@@ -249,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
             case "forget":
                 ledger.forget(Instance(args.connector, args.tenant, args.source_id))
             case "rebuild":
-                print("\n".join(rebuild(ledger, sys.stdin.read(), datetime.now(UTC))))
+                print("\n".join(rebuild(ledger, sys.stdin.read(), args.shipped, datetime.now(UTC))))
     except LedgerError as error:
         print(error, file=sys.stderr)
         return 1

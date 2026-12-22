@@ -58,7 +58,7 @@ def test_a_finished_rebuild_outlives_the_ticks_that_read_it_and_a_stuck_one_ends
     spec = chart[REBUILD]["spec"]
     (step,) = chart["WorkflowTemplate", "dbt-run"]["spec"]["templates"]
 
-    assert spec["ttlStrategy"] == {"secondsAfterCompletion": 86400}
+    assert spec["ttlStrategy"] == {"secondsAfterCompletion": 604800}
     assert spec["activeDeadlineSeconds"] > 2 * step["activeDeadlineSeconds"]
 
 

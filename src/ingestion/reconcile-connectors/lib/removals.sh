@@ -36,39 +36,48 @@ removals_forget() {
   fi
 }
 
-# removals_rebuild <opt_no_sync_trigger>
-# Returns non-zero when a removal waits because a step failed.
+# removals_rebuild <opt_no_sync_trigger> <failure_level> <shipped_connector>...
+# Returns non-zero when a removal waits because a step failed. It logs that step
+# at <failure_level>.
 removals_rebuild() {
   local opt_no_sync_trigger="$1" rc=0
+  shift
   [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]] || return 0  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
   if [[ "${opt_no_sync_trigger}" -eq 1 ]]; then
     log_line INFO "The rebuild for removed connectors is skipped (--no-sync-trigger is set)."
     return 0
   fi
-  reconcile_with_object_lock "removal-rebuild" _removals_rebuild_locked || rc=$?
+  reconcile_with_object_lock "removal-rebuild" _removals_rebuild_locked "$@" || rc=$?
   [[ "${rc}" -ne 3 ]] || return 0
   return "${rc}"
 }
 
 _removals_rebuild_locked() {
-  local listed answer line level message created
+  local failure_level="$1" listed answer line level created rc=0
+  shift
   if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get workflows.argoproj.io \
       -l "app.kubernetes.io/component=${_REMOVALS_REBUILD_COMPONENT}" -o json 2>&1)"; then
-    log_line ERROR "The listing of the rebuild Workflows failed: ${listed//$'\n'/ }. The next tick starts the rebuild."
+    log_line "${failure_level}" "The listing of the rebuild Workflows failed: ${listed//$'\n'/ }. The next tick starts the rebuild."
     return 1
   fi
-  if ! answer="$(printf '%s' "${listed}" | python3 "${_REMOVALS_PY}" rebuild 2>&1)"; then
-    log_line ERROR "The read of the removal records failed: ${answer//$'\n'/ }. The next tick starts the rebuild."
+  if ! answer="$(printf '%s' "${listed}" | python3 "${_REMOVALS_PY}" rebuild --shipped "$@" 2>&1)"; then
+    log_line "${failure_level}" "The read of the removal records failed: ${answer//$'\n'/ }. The next tick starts the rebuild."
     return 1
   fi
 
-  line="${answer%%$'\n'*}"
-  level="${line%%$'\t'*}"
-  message="${line#*$'\t'}"
-  if [[ "${answer}" == *$'\n'* ]] && ! created="$(printf '%s' "${answer#*$'\n'}" | kubectl create -f - 2>&1)"; then
-    log_line ERROR "The create of the rebuild Workflow failed: ${created//$'\n'/ }. The next tick starts the rebuild."
-    return 1
-  fi
-  log_line "${level}" "${message}"
-  [[ "${level}" != ERROR ]]
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] || continue
+    if [[ "${line}" == '{'* ]]; then
+      created="$(printf '%s' "${line}" | kubectl create -f - 2>&1)" && continue
+      log_line "${failure_level}" "The create of the rebuild Workflow failed: ${created//$'\n'/ }. The next tick starts the rebuild."
+      return 1
+    fi
+    level="${line%%$'\t'*}"
+    if [[ "${level}" == ERROR ]]; then
+      level="${failure_level}"
+      rc=1
+    fi
+    log_line "${level}" "${line#*$'\t'}"
+  done <<<"${answer}"
+  return "${rc}"
 }

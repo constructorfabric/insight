@@ -17,10 +17,10 @@ spec:
   entrypoint: rebuild
   # INVARIANT: longer than the two dbt steps (2 h each) and their wait for the dbt mutexes.
   activeDeadlineSeconds: 21600
-  # INVARIANT: longer than many reconcile ticks. A tick reads the finished run, and marks
-  # its removals as rebuilt.
+  # INVARIANT: many times the longest wait after a failure (connector_removals.py, 24 h).
+  # A tick marks the removals of a run that succeeded, and counts the runs that failed.
   ttlStrategy:
-    secondsAfterCompletion: 86400
+    secondsAfterCompletion: 604800
   arguments:
     parameters:
       - name: dbt_select

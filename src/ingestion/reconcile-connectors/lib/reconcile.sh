@@ -2528,7 +2528,14 @@ reconcile_run() {
   fi
   argo_warn_foreign_tenant_cronworkflows "${tenants[@]}"
 
-  removals_rebuild "${opt_no_sync_trigger}" || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  local -a shipped
+  mapfile -t shipped < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$1 != "" && !seen[$1]++ { print $1 }')
+  # INVARIANT: a rebuild covers the removals of every tenant, so its failure is not one of a run for one instance.
+  if [[ -n "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
+    removals_rebuild "${opt_no_sync_trigger}" WARN "${shipped[@]}" || true
+  else
+    removals_rebuild "${opt_no_sync_trigger}" ERROR "${shipped[@]}" || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  fi
 
   # Layer 5 — record what the mover says about every sync. Deliberately last
   # and deliberately unable to fail the tick: `sweep_run` always returns 0, so

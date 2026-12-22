@@ -830,7 +830,7 @@ def test_the_removals_of_all_tenants_in_one_tick_share_one_rebuild(install: Inst
     for tenant in (TENANT, NEIGHBOUR):
         install.seed(tenant, "gone")
     rebuild = """
-    removals_rebuild() { printf 'rebuild %s\n' "$1" >> "$CALLS"; }
+    removals_rebuild() { printf 'rebuild %s\n' "$*" >> "$CALLS"; }
     """
 
     result = install.reconcile(stubs=rebuild)
@@ -838,4 +838,20 @@ def test_the_removals_of_all_tenants_in_one_tick_share_one_rebuild(install: Inst
     assert result.returncode == 0, result.stderr
     steps = [call for call in install.recorded() if call.startswith(("record", "rebuild"))]
     assert sorted(steps[:-1]) == sorted(f"record {tenant} jira gone" for tenant in (TENANT, NEIGHBOUR))
-    assert steps[-1] == "rebuild 1", "should start after the last removal, with the --no-sync-trigger of the run"
+    assert steps[-1] == "rebuild 1 ERROR jira", "should start after the last removal, with the shipped connectors"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "status", "level"),
+    [((), 2, "ERROR"), (("jira", "main", TENANT), 0, "WARN")],
+    ids=["tick", "one-instance"],
+)
+def test_a_rebuild_that_failed_is_a_failure_of_the_tick_and_not_of_a_run_for_one_instance(
+    install: Install, arguments: tuple[str, ...], status: int, level: str
+) -> None:
+    result = install.reconcile(
+        *arguments, stubs="removals_rebuild() { printf 'rebuild %s\n' \"$2\" >> \"$CALLS\"; return 1; }"
+    )
+
+    assert result.returncode == status, result.stderr
+    assert f"rebuild {level}" in install.recorded()

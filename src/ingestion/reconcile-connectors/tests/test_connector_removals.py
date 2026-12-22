@@ -40,6 +40,8 @@ TENANT = "11111111-1111-4111-8111-111111111111"
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
 JIRA = Removal(TENANT, "jira", "jira-0123456789ab", 1)
 ZOOM = Removal(TENANT, "zoom", "zoom-0123456789ab", 1)
+GONE = Removal(TENANT, "gone", "gone-0123456789ab", 1)
+SHIPPED = ("jira", "zoom")
 
 
 def run(phase: Phase, *removals: Removal, ago: timedelta = timedelta(minutes=5)) -> Run:
@@ -56,8 +58,6 @@ def run(phase: Phase, *removals: Removal, ago: timedelta = timedelta(minutes=5))
         ([JIRA], [run(Phase.SUCCEEDED, JIRA)], [JIRA], Step.NOTHING),
         ([JIRA, ZOOM], [run(Phase.SUCCEEDED, JIRA)], [JIRA], Step.SUBMIT),
         ([JIRA._replace(version=3)], [run(Phase.SUCCEEDED, JIRA)], [], Step.SUBMIT),
-        ([JIRA], [run(Phase.FAILED, JIRA)], [], Step.WAIT_AFTER_FAILURE),
-        ([JIRA], [run(Phase.FAILED, JIRA, ago=timedelta(hours=2))], [], Step.SUBMIT),
     ],
     ids=[
         "no-removal",
@@ -67,14 +67,54 @@ def run(phase: Phase, *removals: Removal, ago: timedelta = timedelta(minutes=5))
         "its-run-succeeded",
         "a-later-removal-waits-for-its-own-run",
         "removed-again-after-its-run",
-        "its-run-failed-now",
-        "its-run-failed-long-ago",
     ],
 )
 def test_at_most_one_rebuild_runs_and_it_takes_every_removal_that_waits(
     pending: list[Removal], runs: list[Run], rebuilt: list[Removal], step: Step
 ) -> None:
-    assert plan(pending, runs, NOW) == Plan(frozenset(rebuilt), frozenset(pending) - frozenset(rebuilt), step)
+    assert plan(pending, runs, SHIPPED, NOW) == Plan(
+        frozenset(rebuilt), frozenset(), frozenset(pending) - frozenset(rebuilt), step
+    )
+
+
+@pytest.mark.parametrize(
+    ("failed_hours_ago", "succeeded_hours_ago", "next_run_in_hours"),
+    [
+        ([0.5], None, 0.5),
+        ([1], None, 0),
+        ([1, 3], None, 1),
+        ([2, 4, 8], None, 2),
+        ([23, *range(30, 160, 10)], None, 1),
+        ([24, *range(30, 160, 10)], None, 0),
+        ([1, 3, 6], 2, 0),
+    ],
+    ids=["one", "one-long-ago", "two", "three", "many", "many-long-ago", "a-success-ends-the-count"],
+)
+def test_each_failed_run_doubles_the_wait_up_to_a_day(
+    failed_hours_ago: list[float], succeeded_hours_ago: float | None, next_run_in_hours: float
+) -> None:
+    runs = [run(Phase.FAILED, JIRA, ago=timedelta(hours=hours)) for hours in failed_hours_ago]
+    if succeeded_hours_ago is not None:
+        runs.append(run(Phase.SUCCEEDED, ZOOM, ago=timedelta(hours=succeeded_hours_ago)))
+
+    planned = plan([JIRA], runs, SHIPPED, NOW)
+
+    if next_run_in_hours:
+        assert (planned.step, planned.retry_at) == (
+            Step.WAIT_AFTER_FAILURE,
+            NOW + timedelta(hours=next_run_in_hours),
+        )
+    else:
+        assert (planned.step, planned.retry_at) == (Step.SUBMIT, None)
+
+
+@pytest.mark.parametrize(
+    ("pending", "left", "step"), [([GONE, JIRA], [JIRA], Step.SUBMIT), ([GONE], [], Step.NOTHING)], ids=["both", "only"]
+)
+def test_a_removal_of_a_connector_that_insight_no_longer_ships_waits_for_no_rebuild(
+    pending: list[Removal], left: list[Removal], step: Step
+) -> None:
+    assert plan(pending, [], SHIPPED, NOW) == Plan(frozenset(), frozenset({GONE}), frozenset(left), step)
 
 
 def test_a_run_reads_back_the_removals_it_was_submitted_with() -> None:
@@ -107,26 +147,51 @@ def test_a_run_rebuilds_what_is_downstream_of_its_connectors_and_not_their_stagi
 KUBECTL = """#!/usr/bin/env bash
 case "$*" in
   *' get workflows.argoproj.io -l app.kubernetes.io/component=connector-removal-rebuild -o json') cat "$WORKFLOWS" ;;
-  'create -f -') cat > "$CREATED"; exit "$CREATE_RC" ;;
+  'create -f -') cat > "$CREATED"; [[ "$CREATE_RC" == 0 ]] || echo refused; exit "$CREATE_RC" ;;
   *) printf 'unexpected kubectl %s\\n' "$*" >&2; exit 1 ;;
 esac
 """
 
 
 @pytest.mark.parametrize(
-    ("answer", "arguments", "create_rc", "status", "created", "message"),
+    ("answer", "arguments", "create_rc", "status", "created", "logged"),
     [
-        ("CHANGE\\tstarts\\n{}", "0", "0", 0, True, "CHANGE starts"),
-        ("CHANGE\\tstarts\\n{}", "0", "1", 1, True, "ERROR The create of the rebuild Workflow failed"),
-        ("CHANGE\\tstarts\\n{}", "1", "0", 0, False, "INFO The rebuild for removed connectors is skipped"),
-        ("INFO\\ta rebuild runs", "0", "0", 0, False, "INFO a rebuild runs"),
-        ("ERROR\\tthe last one failed", "0", "0", 1, False, "ERROR the last one failed"),
-        ("", "0", "0", 0, False, ""),
+        ("{}\\nCHANGE\\tstarts", "0 ERROR", "0", 0, True, "CHANGE starts\n"),
+        ("WARN\\tgone\\n{}\\nCHANGE\\tstarts", "0 ERROR", "0", 0, True, "WARN gone\nCHANGE starts\n"),
+        (
+            "{}\\nCHANGE\\tstarts",
+            "0 WARN",
+            "1",
+            1,
+            True,
+            "WARN The create of the rebuild Workflow failed: refused. The next tick starts the rebuild.\n",
+        ),
+        (
+            "{}\\nCHANGE\\tstarts",
+            "1 ERROR",
+            "0",
+            0,
+            False,
+            "INFO The rebuild for removed connectors is skipped (--no-sync-trigger is set).\n",
+        ),
+        ("INFO\\ta rebuild runs", "0 ERROR", "0", 0, False, "INFO a rebuild runs\n"),
+        ("ERROR\\tthe last one failed", "0 ERROR", "0", 1, False, "ERROR the last one failed\n"),
+        ("ERROR\\tthe last one failed", "0 WARN", "0", 1, False, "WARN the last one failed\n"),
+        ("", "0 ERROR", "0", 0, False, ""),
     ],
-    ids=["submit", "refused-create", "no-sync-trigger", "wait", "failed-run", "nothing"],
+    ids=[
+        "submit",
+        "submit-after-a-warning",
+        "refused-create",
+        "no-sync-trigger",
+        "wait",
+        "failed-run",
+        "failed-run-in-a-run-for-one-instance",
+        "nothing",
+    ],
 )
 def test_the_rebuild_step_submits_only_what_the_plan_says(
-    tmp_path: Path, answer: str, arguments: str, create_rc: str, status: int, created: bool, message: str
+    tmp_path: Path, answer: str, arguments: str, create_rc: str, status: int, created: bool, logged: str
 ) -> None:
     kubectl = tmp_path / "kubectl"
     kubectl.write_text(KUBECTL, encoding="utf-8")
@@ -138,7 +203,7 @@ def test_the_rebuild_step_submits_only_what_the_plan_says(
     log_line() {{ printf '%s\\n' "$*"; }}
     reconcile_with_object_lock() {{ shift; "$@"; }}
     python3() {{ cat >/dev/null; printf '{answer}'; }}
-    removals_rebuild {arguments}
+    removals_rebuild {arguments} jira zoom
     """
     env = {
         **os.environ,
@@ -153,7 +218,7 @@ def test_the_rebuild_step_submits_only_what_the_plan_says(
 
     assert result.returncode == status, result.stderr
     assert (tmp_path / "created").exists() == created
-    assert message in result.stdout
+    assert result.stdout == logged
 
 
 CH_URL = os.environ.get("SWEEP_TEST_CH_URL")
@@ -222,15 +287,16 @@ def test_a_removal_waits_for_a_rebuild_until_a_run_took_that_removal(ledger: Rem
 
 
 @needs_clickhouse
-def test_the_rebuild_command_marks_a_finished_run_and_plans_the_next(ledger: RemovalLedger) -> None:
+def test_the_rebuild_command_marks_what_waits_for_no_run_and_plans_the_next(ledger: RemovalLedger) -> None:
     ledger.record(Instance("jira", TENANT, "main"))
     done = manifest(ledger.not_rebuilt(), "example", "")
     ledger.record(Instance("zoom", TENANT, "main"))
+    ledger.record(Instance("gone", TENANT, "main"))
     listing = {"items": [{**done, "status": {"phase": "Succeeded", "finishedAt": "2026-01-01T00:00:00Z"}}]}
     server = urlsplit(str(CH_URL))
 
     result = subprocess.run(
-        [sys.executable, str(ROOT / "python/connector_removals.py"), "rebuild"],
+        [sys.executable, str(ROOT / "python/connector_removals.py"), "rebuild", "--shipped", *SHIPPED],
         input=json.dumps(listing),
         env={
             **os.environ,
@@ -246,7 +312,8 @@ def test_the_rebuild_command_marks_a_finished_run_and_plans_the_next(ledger: Rem
     )
 
     assert result.returncode == 0, result.stderr
-    message, workflow = result.stdout.splitlines()
+    warning, workflow, message = result.stdout.splitlines()
+    assert warning.startswith("WARN\tInsight no longer ships gone, ")
     assert message == "CHANGE\tA rebuild takes the data of zoom out of analytics."
     assert [
         name for _, name, _, _ in json.loads(json.loads(workflow)["metadata"]["annotations"][REMOVALS_ANNOTATION])
