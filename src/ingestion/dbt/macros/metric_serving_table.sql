@@ -7,7 +7,6 @@
         'min_insert_block_size_rows': 32768,
         'min_insert_block_size_bytes': 16777216,
         'max_partitions_per_insert_block': 512,
-        'max_bytes_before_external_group_by': 268435456,
         'max_bytes_before_external_sort': 268435456,
         'max_bytes_in_join': 268435456,
         'join_algorithm': 'auto'
@@ -21,6 +20,11 @@
     {% if query_settings_overrides %}
         {% do settings.update(query_settings_overrides) %}
     {% endif %}
+    {# INVARIANT: ClickHouse compares this limit with the memory of the whole
+       query, not of the aggregation. Keep it well above max_bytes_in_join: with
+       less room, the aggregation spills one part for each block, and the merge
+       of many parts needs more memory than the spill frees. #}
+    {% do settings.setdefault('max_bytes_before_external_group_by', settings['max_memory_usage'] // 4) %}
     {{ return(instance_query_settings(settings)) }}
 {% endmacro %}
 
