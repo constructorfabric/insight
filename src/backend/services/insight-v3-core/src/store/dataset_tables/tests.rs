@@ -247,7 +247,7 @@ fn the_sort_key_the_create_writes_is_the_one_a_reader_recognises() -> R {
     let sql = provision_sql(&tables, "ds_commits_1")?;
 
     assert!(
-        sql.ends_with(&format!("ORDER BY ({INGEST_SORTING_KEY})")),
+        sql.contains(&format!("ORDER BY ({INGEST_SORTING_KEY}) ")),
         "a key no reader matches would make every table of ours look foreign: {sql}"
     );
 
@@ -366,4 +366,17 @@ async fn a_statement_waits_for_the_active_replicas_within_the_bound() -> R {
     );
 
     Ok(())
+}
+
+#[test]
+fn a_replica_that_holds_the_table_read_only_is_a_passing_state_not_a_failure() {
+    let reported = clickhouse::error::Error::BadResponse(
+        "Code: 242. DB::Exception: Table is in readonly mode (replica path: /clickhouse/tables/t/01/replicas/ch2). (TABLE_IS_READ_ONLY)"
+            .to_owned(),
+    );
+
+    assert!(matches!(
+        DatasetTableError::from(reported),
+        DatasetTableError::ReadOnly
+    ));
 }

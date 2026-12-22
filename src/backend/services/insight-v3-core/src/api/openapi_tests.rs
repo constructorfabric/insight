@@ -7,6 +7,7 @@ fn the_document_covers_every_route_this_service_serves() {
     let paths: Vec<&str> = document.paths.paths.keys().map(String::as_str).collect();
     for expected in [
         "/v1/raw-data",
+        "/v1/raw-data/batch",
         "/v1/datasets",
         "/v1/datasets/{name}",
         "/v1/datasets/{name}/records",

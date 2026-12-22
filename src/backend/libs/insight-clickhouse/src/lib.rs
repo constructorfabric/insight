@@ -6,6 +6,7 @@ pub mod error;
 pub mod missing_relation;
 mod probe;
 pub mod quota;
+mod read_only;
 pub mod scope;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -18,6 +19,7 @@ pub use ddl::{Ddl, TableSpec};
 pub use error::Error;
 pub use missing_relation::MissingRelation;
 pub use quota::QuotaExceeded;
+pub use read_only::ReadOnlyReplica;
 pub use scope::{Scoped, ScopedQuery, check_scoped_read};
 pub use topology::Topology;
 

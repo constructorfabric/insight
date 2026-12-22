@@ -19,6 +19,7 @@ toolkit = { workspace = true, features = ["bootstrap"] }
 toolkit-security = { workspace = true }
 toolkit-canonical-errors = { workspace = true }
 insight-clickhouse = { workspace = true }
+insight-http-retry-after = { workspace = true }
 insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
 insight-log-context = { workspace = true }
@@ -66,7 +67,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 utoipa = { workspace = true, features = ["uuid"] }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
 authenticator-sdk = { workspace = true, features = ["test-util"] }

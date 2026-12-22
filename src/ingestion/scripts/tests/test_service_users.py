@@ -66,6 +66,10 @@ ALLOWED = [
     ("insight_v3", "CREATE TABLE insight_datasets.declared_probe (x UInt8) ENGINE=MergeTree ORDER BY x"),
     ("insight_v3", "INSERT INTO insight_datasets.declared_probe VALUES (1)"),
     ("insight_v3", "SELECT count() FROM insight_datasets.declared_probe"),
+    (
+        "insight_v3",
+        "ALTER TABLE insight_datasets.declared_probe MODIFY SETTING non_replicated_deduplication_window = 1000",
+    ),
     ("insight_v3", "DROP TABLE insight_datasets.declared_probe"),
     ("insight_identity", "SELECT count() FROM identity.identity_inputs"),
     (
@@ -99,6 +103,7 @@ DENIED = [
     ("insight_v3", "CREATE DATABASE IF NOT EXISTS insight_datasets"),
     ("insight_v3", "ALTER TABLE insight_datasets.owned DELETE WHERE 1"),
     ("insight_v3", "SYSTEM SYNC REPLICA identity.identity_inputs"),
+    ("insight_v3", "ALTER TABLE identity.identity_inputs MODIFY SETTING non_replicated_deduplication_window = 1000"),
     ("insight_identity", "DROP TABLE identity.account_assignment"),
     ("insight_identity", "INSERT INTO identity.identity_inputs VALUES ('t', 'x')"),
     ("insight_identity", "CREATE TABLE identity.made_up (x UInt8) ENGINE=MergeTree ORDER BY x"),

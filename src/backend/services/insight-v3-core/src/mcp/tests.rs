@@ -306,6 +306,7 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
             "put_dashboard",
             "put_dataset",
             "put_metric",
+            "put_records",
             "put_widget",
             "recalculate_scores",
             "remove_from_folder",

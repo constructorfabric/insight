@@ -213,7 +213,8 @@ impl CustomSurfaces {
             tool_router: Self::tool_router()
                 + Self::alert_tool_router()
                 + Self::personal_tool_router()
-                + Self::scoring_tool_router(),
+                + Self::scoring_tool_router()
+                + Self::records_tool_router(),
         }
     }
 
@@ -705,7 +706,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_dataset",
-        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric. Records do not go through MCP: send each one over HTTP as `POST /api/v3/v1/raw-data` with the body {\"dataset\": \"<name>\", \"raw_data\": {...}} and a personal API token that holds the v3:data-write scope."
+        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric. Store records with put_records, up to 100 per call; for more, send them over HTTP as `POST /api/v3/v1/raw-data/batch?dataset=<name>` with a personal API token that holds the v3:data-write scope."
     )]
     async fn put_dataset(
         &self,

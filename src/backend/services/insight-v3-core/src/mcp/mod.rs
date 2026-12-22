@@ -12,6 +12,7 @@ use crate::config::McpConfig;
 
 pub(crate) mod alerts;
 pub(crate) mod auth;
+pub(crate) mod records;
 pub(crate) mod tools;
 
 #[cfg(test)]
