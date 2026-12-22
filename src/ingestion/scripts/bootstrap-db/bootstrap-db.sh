@@ -6,8 +6,7 @@
 # Order matters:
 #   1. Databases + access (create-databases.sh, the one creation site).
 #   2. Connectors -> bronze (ReplacingMergeTree via append_dedup).
-#   3. The table of connector removals, which every silver union reads; then
-#      dbt run (all): staging + silver + dbt-owned gold.
+#   3. dbt run (all): staging + silver + dbt-owned gold.
 #   4. Migrations (apply-ch-migrations.sh): the schema migrations and the
 #      warm-cluster heals, on top of what dbt just built.
 set -euo pipefail
@@ -49,8 +48,6 @@ echo "=== 2. Creating connector tables (bronze) ==="
 "${SCRIPT_DIR}/seed-connectors.sh" "${CONFIG_FILE}"
 
 echo "=== 3. Running all dbt models ==="
-source "${SCRIPT_DIR}/../lib/ch-topology.sh"
-ch_render_topology < "${SCRIPT_DIR}/../migrations/20261222000000_connector-removals.sql" | run_ch
 # Fail loud: a partial dbt run means missing staging/silver/gold relations, and
 # this is their only build — step 4 runs no dbt. A swallowed failure would leave
 # an incomplete warehouse behind while bootstrap still "succeeds", so let its

@@ -24,10 +24,6 @@ from pathlib import Path
 import clickhouse_connect
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from removals import create_removals  # noqa: E402
-
 # tests/cold_start -> tests -> dbt -> ingestion
 DBT_DIR = Path(__file__).resolve().parents[2]
 INGESTION_DIR = DBT_DIR.parent
@@ -243,6 +239,5 @@ def fresh_install(warehouse: Warehouse) -> Iterator[Warehouse]:
     )
     if created.returncode != 0:
         pytest.fail(f"create-databases.sh failed:\n{created.stdout[-4000:]}\n{created.stderr[-4000:]}", pytrace=False)
-    create_removals(warehouse.execute)
 
     yield warehouse
