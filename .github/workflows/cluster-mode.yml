@@ -12,13 +12,12 @@ name: Cluster mode
 # replicated warehouse.
 # src/ingestion/tests/cluster-rig/README.md.
 #
-# The legs run in the merge queue, not on the pull request, the way the
-# data-path shards do (e2e-bronze-to-api.yml): the `pull_request` trigger
-# stays, with no `paths:` filter, so the required "Cluster rig" check exists
-# on every PR with every job skipped — a skipped required check counts as
-# passed, a check that never reported holds the queue. `changes` decides from
-# the merge base whether the diff can reach a warehouse creator; the umbrella
-# fails closed when it cannot tell.
+# The legs run in the merge queue, not on the pull request. The
+# `pull_request` trigger has no `paths:` filter, so the "Cluster rig" check
+# reports as skipped on every PR. The `main` ruleset does not require "Cluster
+# rig": a red result does not stop a merge. `changes` decides from the merge
+# base whether the diff can reach a warehouse creator; the umbrella fails
+# closed when it cannot tell.
 
 on:
   merge_group:
@@ -242,8 +241,7 @@ jobs:
         working-directory: src/backend
         run: cargo build -p identity-resolution -p insight-v3-core
 
-  # The required check the `main` ruleset names — the name is branch-protection
-  # config, so keep it even as `needs:` changes.
+  # The umbrella check of the legs. Keep the name stable: a ruleset can name it.
   cluster-rig:
     name: Cluster rig
     needs: [changes, rig]
