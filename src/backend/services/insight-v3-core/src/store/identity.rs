@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use authenticator_sdk::Bearer;
 use uuid::Uuid;
 
-use crate::domain::access::{Caller, PersonId, Role};
+use crate::domain::access::{Caller, PersonId, Role, TenantId};
 
 pub(crate) use insight_identity::IdentityError;
 
@@ -46,7 +46,7 @@ enum Roster {
 
 #[cfg(test)]
 impl Fixed {
-    fn caller(&self, bearer: &Bearer) -> Option<Caller> {
+    fn caller(&self, bearer: &Bearer, tenant: TenantId) -> Option<Caller> {
         let fallback = self.caller?;
         let asking = bearer
             .header_value()
@@ -63,6 +63,7 @@ impl Fixed {
         Some(Caller {
             person: PersonId::new(asking),
             role,
+            tenant,
         })
     }
 }
@@ -223,11 +224,15 @@ impl IdentityClient {
         }
     }
 
-    pub(crate) async fn caller(&self, bearer: &Bearer) -> Result<Option<Caller>, IdentityError> {
+    pub(crate) async fn caller(
+        &self,
+        bearer: &Bearer,
+        tenant: TenantId,
+    ) -> Result<Option<Caller>, IdentityError> {
         let client = match &self.mode {
             Mode::Live(client) => client,
             #[cfg(test)]
-            Mode::Fixed(fixed) => return Ok(fixed.caller(bearer)),
+            Mode::Fixed(fixed) => return Ok(fixed.caller(bearer, tenant)),
         };
 
         let me = client.me(bearer).await?;
@@ -240,6 +245,7 @@ impl IdentityClient {
         Ok(Some(Caller {
             person: PersonId::new(me.person_id),
             role,
+            tenant,
         }))
     }
 

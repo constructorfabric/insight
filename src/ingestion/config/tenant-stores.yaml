@@ -113,29 +113,6 @@ mariadb:
     - {database: connectors, table: ingestion_stage_attempts, class: child, parent: connectors.ingestion_runs}
     - {database: connectors, table: connector_cutover_pause, class: install, note: A singleton row.}
 
-    - {database: insight_v3, table: metrics, class: blocker, issue: 4379}
-    - {database: insight_v3, table: widgets, class: blocker, issue: 4379}
-    - {database: insight_v3, table: dashboards, class: blocker, issue: 4379}
-    - {database: insight_v3, table: datasets, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folders, class: blocker, issue: 4379}
-    - {database: insight_v3, table: tags, class: blocker, issue: 4379}
-    - {database: insight_v3, table: dashboard_tags, class: blocker, issue: 4379}
-    - {database: insight_v3, table: tags_lock, class: install, note: A singleton lock row.}
-    - {database: insight_v3, table: dashboard_pins, class: blocker, issue: 4379}
-    - {database: insight_v3, table: pins_lock, class: install, note: A singleton lock row.}
-    - {database: insight_v3, table: alert_rules, class: blocker, issue: 4379}
-    - {database: insight_v3, table: alert_notifications, class: blocker, issue: 4379}
-    - {database: insight_v3, table: dashboard_grants, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folder_grants, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folder_entries, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folders_lock, class: install, note: A singleton lock row.}
-    - {database: insight_v3, table: metric_grants, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_role, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_formula_version, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_person_role, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_main_role_rule, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_role_run, class: blocker, issue: 4379}
-
     - database: keycloak
       table: "*"
       class: external

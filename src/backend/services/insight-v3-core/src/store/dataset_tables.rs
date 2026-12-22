@@ -291,6 +291,12 @@ impl Tenant {
     }
 }
 
+impl From<crate::domain::access::TenantId> for Tenant {
+    fn from(tenant: crate::domain::access::TenantId) -> Self {
+        Self(tenant.uuid())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, clickhouse::Row)]
 struct CountRow {
     total: u64,

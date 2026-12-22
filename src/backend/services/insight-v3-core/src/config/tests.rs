@@ -3,6 +3,8 @@ use serde_json::json;
 
 use super::*;
 
+const INSTALL_TENANT: &str = "00000000-0000-4000-8000-000000000001";
+
 fn valid_config() -> GearConfig {
     GearConfig {
         enabled: true,
@@ -31,7 +33,7 @@ fn valid_config() -> GearConfig {
         service_name: "insight-v3".to_owned(),
         service_token_endpoint: String::new(),
         service_private_key_path: String::new(),
-        tenant_id: String::new(),
+        tenant_id: INSTALL_TENANT.to_owned(),
         alerts: AlertsConfig::default(),
         scoring_nightly: ScoringNightlyConfig::default(),
         scoring: ScoringConfig::default(),
@@ -606,6 +608,10 @@ fn the_configured_query_bounds_reach_every_clickhouse_client() -> Result<(), ser
     }
     Ok(())
 }
+fn mcp_on() -> McpConfig {
+    mcp(true, "0.0.0.0:8087", "https://insight.example.test")
+}
+
 fn mcp(enabled: bool, bind_addr: &str, public_url: &str) -> McpConfig {
     McpConfig {
         enabled,
@@ -870,6 +876,7 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
 #[test]
 fn a_service_credential_without_the_install_tenant_is_refused() {
     let mut keyed = valid_config();
+    keyed.tenant_id = String::new();
     keyed.service_token_endpoint =
         "http://authenticator.example.test:8093/internal/token".to_owned();
     keyed.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
@@ -902,8 +909,27 @@ fn the_install_tenant_is_kept_without_a_service_credential() {
 }
 
 #[test]
+fn mcp_or_alerts_without_the_install_tenant_are_refused() {
+    let mut mcp = valid_config();
+    mcp.tenant_id = String::new();
+    mcp.mcp = mcp_on();
+    let mut alerts = valid_config();
+    alerts.tenant_id = String::new();
+    alerts.alerts = alerts_on();
+
+    for (case, config) in [("mcp", mcp), ("alerts", alerts)] {
+        assert!(
+            matches!(config.validate(), Err(ConfigError::NoTenantForWork)),
+            "should refuse: {case}"
+        );
+    }
+}
+
+#[test]
 fn an_empty_tenant_id_means_no_install_tenant() {
-    let Ok(store) = valid_config().validate_stores() else {
+    let mut config = valid_config();
+    config.tenant_id = String::new();
+    let Ok(store) = config.validate_stores() else {
         panic!("the stores validate without an install tenant");
     };
     assert!(store.install_tenant().is_none());

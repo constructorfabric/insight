@@ -60,16 +60,16 @@ pub(crate) fn register_routes(
 
 async fn ingest_raw_data(
     Extension(state): Extension<Arc<AppState>>,
-    auth: crate::api::Authenticated,
+    Extension(caller): Extension<crate::domain::access::Caller>,
     body: Result<Json<RawDataRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     let Json(request) = body.map_err(|error| request_rejection(&error))?;
     let dataset = DefinitionId::parse(&request.dataset).map_err(|_| not_ready(&request.dataset))?;
-    let tenant = Tenant::new(auth.context().subject_tenant_id()).ok_or_else(no_tenant)?;
 
     state
+        .of(caller.tenant)
         .dataset_ingest()
-        .receive(tenant, &dataset, &request.raw_data)
+        .receive(Tenant::from(caller.tenant), &dataset, &request.raw_data)
         .await
         .map_err(|error| ingest_error(&dataset, error))?;
 
@@ -126,13 +126,6 @@ fn ingest_error(dataset: &DefinitionId, error: IngestError) -> CanonicalError {
             internal_error()
         }
     }
-}
-
-fn no_tenant() -> CanonicalError {
-    tracing::warn!("a record arrived with a token that names no tenant");
-    RawDataApiError::permission_denied()
-        .with_reason("the token names no tenant")
-        .create()
 }
 
 fn internal_error() -> CanonicalError {

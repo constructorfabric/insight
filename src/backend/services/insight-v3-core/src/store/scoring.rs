@@ -6,12 +6,16 @@ mod memory;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
+mod tenant_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod write_tests;
 
 pub(crate) use maria::MariaScoring;
+#[cfg(test)]
 pub(crate) use memory::MemoryScoring;
+pub(crate) use memory::MemoryScoringTenants;
 
 use async_trait::async_trait;
 use chrono::NaiveDateTime;

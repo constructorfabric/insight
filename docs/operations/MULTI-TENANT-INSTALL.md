@@ -85,7 +85,7 @@ not refuse the last two: check them yourself before each deploy.
 |---|---|---|
 | `global.sqlApi.enabled: false` | Yes | The SQL explorer and the SQL API run raw SQL with no tenant filter. One tenant can read the rows of all tenants (#4378). |
 | `global.mcp.enabled: false` | Yes | The MCP tools run raw SQL with no tenant filter (#4378). This value also starts the MCP server of insight-v3-core. |
-| `global.insightV3Core.deploy: false` | Yes | insight-v3-core keeps no tenant on its rows (#4379). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
+| `global.insightV3Core.deploy: false` | Yes | The background jobs and the MCP server of insight-v3-core run for the install tenant only (#4598, #4593). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
 | `authenticator.overrideEnabled: false` | No | View-as (`/auth/login?__override=`) is for dev and demo stands only. |
 | `authenticator.tokenLoginEnabled: false` | No | Token sign-in is for stand smoke tests only. |
 
@@ -299,8 +299,9 @@ for the details and for resume.
 ## Delete a tenant
 
 Do not plan to delete a tenant in an install with more than one tenant. The
-tenant delete refuses to run there, and changes nothing, until
-insight-v3-core has a tenant model (#4379).
+tenant delete refuses to run there, and changes nothing. The relations in
+`insight_datasets` and `presentation` hold tenant data without a tenant
+column (#4379, #4390), so the delete cannot separate the tenants.
 
 To stop the service for a tenant now, keep the tenant suspended. See
 [Suspend a tenant](#suspend-a-tenant).

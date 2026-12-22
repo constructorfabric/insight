@@ -11,6 +11,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::domain::access::TenantId;
 use crate::domain::alerts::condition::{Condition, Witness};
 use crate::domain::alerts::delivery::Attempted;
 use crate::domain::alerts::rule::{
@@ -19,7 +20,7 @@ use crate::domain::alerts::rule::{
 };
 use crate::domain::alerts::{Outcome, UnknownReason, last_valid_breached, transition};
 use crate::domain::definition::{DefinitionId, Page};
-use crate::store::like_escaped;
+use crate::store::{bound, like_escaped};
 
 const LAST_ERROR_CHARS: usize = 1000;
 const PROVIDER_RECEIPT_CHARS: usize = 256;
@@ -31,39 +32,40 @@ const DEADLOCK_SQLSTATE: &str = "40001";
 
 const RULE_COLUMNS: &str = "id, name, metric, rule_condition, context_columns, range_code, interval_secs, destination, enabled, revision, last_evaluated_at, last_outcome, last_reason, last_witness, last_valid_breached, breached_since, created_by, created_at, updated_at";
 
-const SELECT_BY_ID: &str = "SELECT {columns} FROM alert_rules WHERE id = ?";
-const SELECT_BY_ID_HELD: &str = "SELECT {columns} FROM alert_rules WHERE id = ? FOR UPDATE";
-const SELECT_ENABLED: &str =
-    "SELECT {columns} FROM alert_rules WHERE enabled = 1 ORDER BY name, id";
-const PAGE_RULES: &str = "SELECT id, name, metric, enabled FROM alert_rules WHERE name LIKE ? OR metric LIKE ? ORDER BY name, id LIMIT ? OFFSET ?";
-const COUNT_MATCHES: &str =
-    "SELECT COUNT(*) AS total FROM alert_rules WHERE name LIKE ? OR metric LIKE ?";
-/// The count a create checks, as a locking read: `InnoDB` locks every row it
-/// scans and the gap after the last one, so a second create waits here until
-/// the first has committed or rolled back, and then counts its rule.
-const COUNT_ALL_HELD: &str = "SELECT COUNT(*) AS total FROM alert_rules FOR UPDATE";
+const SELECT_BY_ID: &str =
+    "SELECT {columns} FROM alert_rules WHERE insight_tenant_id = {tenant} AND id = ?";
+const SELECT_BY_ID_HELD: &str =
+    "SELECT {columns} FROM alert_rules WHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE";
+const SELECT_ENABLED: &str = "SELECT {columns} FROM alert_rules WHERE insight_tenant_id = {tenant} AND enabled = 1 ORDER BY name, id";
+const PAGE_RULES: &str = "SELECT id, name, metric, enabled FROM alert_rules WHERE insight_tenant_id = {tenant} AND (name LIKE ? OR metric LIKE ?) ORDER BY name, id LIMIT ? OFFSET ?";
+const COUNT_MATCHES: &str = "SELECT COUNT(*) AS total FROM alert_rules WHERE insight_tenant_id = {tenant} AND (name LIKE ? OR metric LIKE ?)";
+/// The count a create checks, as a locking read: `InnoDB` locks every row of
+/// the tenant it scans and the gap after the last one, so a second create of
+/// the same tenant waits here until the first has committed or rolled back,
+/// and then counts its rule.
+const COUNT_ALL_HELD: &str =
+    "SELECT COUNT(*) AS total FROM alert_rules WHERE insight_tenant_id = {tenant} FOR UPDATE";
 const NOW: &str = "SELECT UTC_TIMESTAMP(6) AS now";
 
-const INSERT_RULE: &str = "INSERT INTO alert_rules (id, name, metric, rule_condition, context_columns, range_code, interval_secs, destination, enabled, revision, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)";
-const REPLACE_RULE: &str = "UPDATE alert_rules SET name = ?, metric = ?, rule_condition = ?, context_columns = ?, range_code = ?, interval_secs = ?, destination = ?, enabled = ?, revision = revision + 1, last_evaluated_at = NULL, last_outcome = NULL, last_reason = NULL, last_witness = NULL, last_valid_breached = NULL, breached_since = NULL, updated_at = ? WHERE id = ? AND revision = ?";
-const SET_ENABLED: &str = "UPDATE alert_rules SET enabled = ?, revision = revision + 1, last_evaluated_at = NULL, last_outcome = NULL, last_reason = NULL, last_witness = NULL, last_valid_breached = NULL, breached_since = NULL, updated_at = ? WHERE id = ? AND revision = ?";
-const DELETE_RULE: &str = "DELETE FROM alert_rules WHERE id = ?";
-const DELETE_NOTIFICATIONS: &str = "DELETE FROM alert_notifications WHERE rule_id = ?";
-const CANCEL_PENDING: &str =
-    "UPDATE alert_notifications SET status = ?, updated_at = ? WHERE rule_id = ? AND status = ?";
+const INSERT_RULE: &str = "INSERT INTO alert_rules (insight_tenant_id, id, name, metric, rule_condition, context_columns, range_code, interval_secs, destination, enabled, revision, created_by, created_at, updated_at) VALUES ({tenant}, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)";
+const REPLACE_RULE: &str = "UPDATE alert_rules SET name = ?, metric = ?, rule_condition = ?, context_columns = ?, range_code = ?, interval_secs = ?, destination = ?, enabled = ?, revision = revision + 1, last_evaluated_at = NULL, last_outcome = NULL, last_reason = NULL, last_witness = NULL, last_valid_breached = NULL, breached_since = NULL, updated_at = ? WHERE insight_tenant_id = {tenant} AND id = ? AND revision = ?";
+const SET_ENABLED: &str = "UPDATE alert_rules SET enabled = ?, revision = revision + 1, last_evaluated_at = NULL, last_outcome = NULL, last_reason = NULL, last_witness = NULL, last_valid_breached = NULL, breached_since = NULL, updated_at = ? WHERE insight_tenant_id = {tenant} AND id = ? AND revision = ?";
+const DELETE_RULE: &str = "DELETE FROM alert_rules WHERE insight_tenant_id = {tenant} AND id = ?";
+const DELETE_NOTIFICATIONS: &str =
+    "DELETE FROM alert_notifications WHERE insight_tenant_id = {tenant} AND rule_id = ?";
+const CANCEL_PENDING: &str = "UPDATE alert_notifications SET status = ?, updated_at = ? WHERE insight_tenant_id = {tenant} AND rule_id = ? AND status = ?";
 
-const RECORD_CHECK: &str = "UPDATE alert_rules SET last_evaluated_at = ?, last_outcome = ?, last_reason = ?, last_witness = ?, last_valid_breached = ?, breached_since = ? WHERE id = ? AND revision = ? AND enabled = 1";
-const INSERT_NOTIFICATION: &str = "INSERT INTO alert_notifications (id, rule_id, rule_revision, rule_name, metric, metric_name, rule_condition, context_columns, witness, evaluated_at, destination, status, attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)";
-const TRIM_NOTIFICATIONS: &str = "DELETE FROM alert_notifications WHERE rule_id = ? AND status <> ? AND id NOT IN (SELECT id FROM (SELECT id FROM alert_notifications WHERE rule_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) AS kept)";
+const RECORD_CHECK: &str = "UPDATE alert_rules SET last_evaluated_at = ?, last_outcome = ?, last_reason = ?, last_witness = ?, last_valid_breached = ?, breached_since = ? WHERE insight_tenant_id = {tenant} AND id = ? AND revision = ? AND enabled = 1";
+const INSERT_NOTIFICATION: &str = "INSERT INTO alert_notifications (insight_tenant_id, id, rule_id, rule_revision, rule_name, metric, metric_name, rule_condition, context_columns, witness, evaluated_at, destination, status, attempts, created_at, updated_at) VALUES ({tenant}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)";
+const TRIM_NOTIFICATIONS: &str = "DELETE FROM alert_notifications WHERE insight_tenant_id = {tenant} AND rule_id = ? AND status <> ? AND id NOT IN (SELECT id FROM (SELECT newest.id FROM alert_notifications newest WHERE newest.insight_tenant_id = {tenant} AND newest.rule_id = ? ORDER BY newest.created_at DESC, newest.id DESC LIMIT ?) AS kept)";
 
 const NOTIFICATION_COLUMNS: &str = "id, rule_id, rule_revision, rule_name, metric, metric_name, rule_condition, context_columns, witness, evaluated_at, destination, status, attempts, last_error, provider_receipt, created_at";
-const SELECT_NOTIFICATION: &str = "SELECT {columns} FROM alert_notifications WHERE id = ?";
-const SELECT_NOTIFICATION_HELD: &str =
-    "SELECT {columns} FROM alert_notifications WHERE id = ? FOR UPDATE";
-const SELECT_PENDING: &str =
-    "SELECT {columns} FROM alert_notifications WHERE status = ? ORDER BY created_at ASC, id ASC";
-const RECORD_ATTEMPT: &str = "UPDATE alert_notifications SET status = ?, attempts = attempts + 1, last_error = ?, provider_receipt = ?, updated_at = ? WHERE id = ? AND status = ?";
-const SELECT_NOTIFICATIONS: &str = "SELECT {columns} FROM alert_notifications WHERE rule_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?";
+const SELECT_NOTIFICATION: &str =
+    "SELECT {columns} FROM alert_notifications WHERE insight_tenant_id = {tenant} AND id = ?";
+const SELECT_NOTIFICATION_HELD: &str = "SELECT {columns} FROM alert_notifications WHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE";
+const SELECT_PENDING: &str = "SELECT {columns} FROM alert_notifications WHERE insight_tenant_id = {tenant} AND status = ? ORDER BY created_at ASC, id ASC";
+const RECORD_ATTEMPT: &str = "UPDATE alert_notifications SET status = ?, attempts = attempts + 1, last_error = ?, provider_receipt = ?, updated_at = ? WHERE insight_tenant_id = {tenant} AND id = ? AND status = ?";
+const SELECT_NOTIFICATIONS: &str = "SELECT {columns} FROM alert_notifications WHERE insight_tenant_id = {tenant} AND rule_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?";
 
 fn rules_sql(template: &str) -> String {
     template.replace("{columns}", RULE_COLUMNS)
@@ -136,14 +138,34 @@ fn is_deadlock(error: &AlertStoreError) -> bool {
 pub(crate) struct MariaAlerts {
     db: DatabaseConnection,
     notifications_kept_per_rule: u64,
+    tenant: TenantId,
+}
+
+impl crate::store::Tenants<dyn AlertStore> for MariaAlerts {
+    fn of(&self, tenant: TenantId) -> std::sync::Arc<dyn AlertStore> {
+        std::sync::Arc::new(Self::new(
+            self.db.clone(),
+            self.notifications_kept_per_rule,
+            tenant,
+        ))
+    }
 }
 
 impl MariaAlerts {
-    pub(crate) fn new(db: DatabaseConnection, notifications_kept_per_rule: u64) -> Self {
+    pub(crate) fn new(
+        db: DatabaseConnection,
+        notifications_kept_per_rule: u64,
+        tenant: TenantId,
+    ) -> Self {
         Self {
             db,
             notifications_kept_per_rule,
+            tenant,
         }
+    }
+
+    fn bound(&self, statement: Statement) -> Statement {
+        bound(self.tenant, statement)
     }
 
     async fn now<C: sea_orm::ConnectionTrait>(
@@ -158,11 +180,12 @@ impl MariaAlerts {
     }
 
     async fn one<C: sea_orm::ConnectionTrait>(
+        &self,
         connection: &C,
         template: &str,
         value: sea_orm::Value,
     ) -> Result<Option<AlertRule>, AlertStoreError> {
-        RuleRow::find_by_statement(statement(rules_sql(template), [value]))
+        RuleRow::find_by_statement(self.bound(statement(rules_sql(template), [value])))
             .one(connection)
             .await?
             .map(RuleRow::into_rule)
@@ -177,31 +200,36 @@ impl MariaAlerts {
         let transaction = self.db.begin().await?;
         let now = Self::now(&transaction).await?;
 
-        let rule = Self::insert_within(&transaction, write, max_rules, now).await?;
+        let rule = self
+            .insert_within(&transaction, write, max_rules, now)
+            .await?;
         transaction.commit().await?;
 
         Ok(rule)
     }
 
     async fn insert_within(
+        &self,
         transaction: &sea_orm::DatabaseTransaction,
         write: &Write,
         max_rules: u64,
         now: DateTime<Utc>,
     ) -> Result<AlertRule, AlertStoreError> {
-        let counted =
-            TotalRow::find_by_statement(Statement::from_string(DbBackend::MySql, COUNT_ALL_HELD))
-                .one(transaction)
-                .await?;
+        let counted = TotalRow::find_by_statement(
+            self.bound(Statement::from_string(DbBackend::MySql, COUNT_ALL_HELD)),
+        )
+        .one(transaction)
+        .await?;
         let held = counted.map_or(0, |row| u64::try_from(row.total).unwrap_or(0));
         if held >= max_rules {
             return Err(AlertStoreError::TooMany(max_rules));
         }
 
-        Self::insert(transaction, write, now).await
+        self.insert(transaction, write, now).await
     }
 
     async fn insert(
+        &self,
         transaction: &sea_orm::DatabaseTransaction,
         write: &Write,
         now: DateTime<Utc>,
@@ -209,7 +237,7 @@ impl MariaAlerts {
         let id = Uuid::now_v7();
         let spec = &write.spec;
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 INSERT_RULE.to_owned(),
                 [
                     id_column(id),
@@ -225,15 +253,16 @@ impl MariaAlerts {
                     stamp(now),
                     stamp(now),
                 ],
-            ))
+            )))
             .await?;
 
-        Self::one(transaction, SELECT_BY_ID, id_column(id))
+        self.one(transaction, SELECT_BY_ID, id_column(id))
             .await?
             .ok_or(AlertStoreError::NotFound(id))
     }
 
     async fn rewrite(
+        &self,
         transaction: &sea_orm::DatabaseTransaction,
         current: &AlertRule,
         write: &Write,
@@ -250,7 +279,7 @@ impl MariaAlerts {
 
         let spec = &write.spec;
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 REPLACE_RULE.to_owned(),
                 [
                     spec.name.as_str().into(),
@@ -265,13 +294,13 @@ impl MariaAlerts {
                     id_column(current.id),
                     expected.into(),
                 ],
-            ))
+            )))
             .await?;
         if !write.enabled {
-            Self::cancel_pending(transaction, current.id, now).await?;
+            self.cancel_pending(transaction, current.id, now).await?;
         }
 
-        Self::one(transaction, SELECT_BY_ID, id_column(current.id))
+        self.one(transaction, SELECT_BY_ID, id_column(current.id))
             .await?
             .ok_or(AlertStoreError::NotFound(current.id))
     }
@@ -303,7 +332,7 @@ impl MariaAlerts {
             created_at: now,
         };
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 INSERT_NOTIFICATION.to_owned(),
                 [
                     id_column(notification.id),
@@ -321,10 +350,10 @@ impl MariaAlerts {
                     stamp(now),
                     stamp(now),
                 ],
-            ))
+            )))
             .await?;
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 TRIM_NOTIFICATIONS.to_owned(),
                 [
                     id_column(current.id),
@@ -332,19 +361,20 @@ impl MariaAlerts {
                     id_column(current.id),
                     self.notifications_kept_per_rule.into(),
                 ],
-            ))
+            )))
             .await?;
 
         Ok(notification)
     }
 
     async fn cancel_pending(
+        &self,
         transaction: &sea_orm::DatabaseTransaction,
         rule_id: Uuid,
         now: DateTime<Utc>,
     ) -> Result<(), AlertStoreError> {
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 CANCEL_PENDING.to_owned(),
                 [
                     NotificationStatus::Cancelled.as_str().into(),
@@ -352,7 +382,7 @@ impl MariaAlerts {
                     id_column(rule_id),
                     NotificationStatus::Pending.as_str().into(),
                 ],
-            ))
+            )))
             .await?;
 
         Ok(())
@@ -380,22 +410,25 @@ impl AlertStore for MariaAlerts {
         let transaction = self.db.begin().await?;
         let now = Self::now(&transaction).await?;
 
-        let current = Self::one(&transaction, SELECT_BY_ID_HELD, id_column(id))
+        let current = self
+            .one(&transaction, SELECT_BY_ID_HELD, id_column(id))
             .await?
             .ok_or(AlertStoreError::NotFound(id))?;
-        let rule = Self::rewrite(&transaction, &current, &write, expected_revision, now).await?;
+        let rule = self
+            .rewrite(&transaction, &current, &write, expected_revision, now)
+            .await?;
         transaction.commit().await?;
 
         Ok(rule)
     }
 
     async fn get(&self, id: Uuid) -> Result<Option<AlertRule>, AlertStoreError> {
-        Self::one(&self.db, SELECT_BY_ID, id_column(id)).await
+        self.one(&self.db, SELECT_BY_ID, id_column(id)).await
     }
 
     async fn page(&self, needle: &str, page: Page) -> Result<AlertPage, AlertStoreError> {
         let pattern = format!("%{}%", like_escaped(needle));
-        let rows = SummaryRow::find_by_statement(statement(
+        let rows = SummaryRow::find_by_statement(self.bound(statement(
             PAGE_RULES.to_owned(),
             [
                 pattern.clone().into(),
@@ -403,14 +436,14 @@ impl AlertStore for MariaAlerts {
                 page.limit().into(),
                 page.offset().into(),
             ],
-        ))
+        )))
         .all(&self.db)
         .await?;
 
-        let counted = TotalRow::find_by_statement(statement(
+        let counted = TotalRow::find_by_statement(self.bound(statement(
             COUNT_MATCHES.to_owned(),
             [pattern.clone().into(), pattern.into()],
-        ))
+        )))
         .one(&self.db)
         .await?;
 
@@ -424,10 +457,10 @@ impl AlertStore for MariaAlerts {
     }
 
     async fn enabled(&self) -> Result<Vec<AlertRule>, AlertStoreError> {
-        RuleRow::find_by_statement(Statement::from_string(
+        RuleRow::find_by_statement(self.bound(Statement::from_string(
             DbBackend::MySql,
             rules_sql(SELECT_ENABLED),
-        ))
+        )))
         .all(&self.db)
         .await?
         .into_iter()
@@ -444,7 +477,8 @@ impl AlertStore for MariaAlerts {
         let transaction = self.db.begin().await?;
         let now = Self::now(&transaction).await?;
 
-        let current = Self::one(&transaction, SELECT_BY_ID_HELD, id_column(id))
+        let current = self
+            .one(&transaction, SELECT_BY_ID_HELD, id_column(id))
             .await?
             .ok_or(AlertStoreError::NotFound(id))?;
         if current.revision != expected_revision {
@@ -456,7 +490,7 @@ impl AlertStore for MariaAlerts {
         }
 
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 SET_ENABLED.to_owned(),
                 [
                     enabled.into(),
@@ -464,13 +498,14 @@ impl AlertStore for MariaAlerts {
                     id_column(current.id),
                     expected_revision.into(),
                 ],
-            ))
+            )))
             .await?;
         if !enabled {
-            Self::cancel_pending(&transaction, current.id, now).await?;
+            self.cancel_pending(&transaction, current.id, now).await?;
         }
 
-        let rule = Self::one(&transaction, SELECT_BY_ID, id_column(current.id))
+        let rule = self
+            .one(&transaction, SELECT_BY_ID, id_column(current.id))
             .await?
             .ok_or(AlertStoreError::NotFound(id))?;
         transaction.commit().await?;
@@ -481,19 +516,22 @@ impl AlertStore for MariaAlerts {
     async fn delete(&self, id: Uuid) -> Result<Option<AlertRule>, AlertStoreError> {
         let transaction = self.db.begin().await?;
 
-        let Some(current) = Self::one(&transaction, SELECT_BY_ID_HELD, id_column(id)).await? else {
+        let Some(current) = self
+            .one(&transaction, SELECT_BY_ID_HELD, id_column(id))
+            .await?
+        else {
             transaction.rollback().await?;
             return Ok(None);
         };
 
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 DELETE_NOTIFICATIONS.to_owned(),
                 [id_column(current.id)],
-            ))
+            )))
             .await?;
         transaction
-            .execute_raw(statement(DELETE_RULE.to_owned(), [id_column(current.id)]))
+            .execute_raw(self.bound(statement(DELETE_RULE.to_owned(), [id_column(current.id)])))
             .await?;
         transaction.commit().await?;
 
@@ -504,12 +542,13 @@ impl AlertStore for MariaAlerts {
         let transaction = self.db.begin().await?;
         let now = Self::now(&transaction).await?;
 
-        let Some(current) = Self::one(
-            &transaction,
-            SELECT_BY_ID_HELD,
-            id_column(recording.rule_id),
-        )
-        .await?
+        let Some(current) = self
+            .one(
+                &transaction,
+                SELECT_BY_ID_HELD,
+                id_column(recording.rule_id),
+            )
+            .await?
         else {
             transaction.rollback().await?;
             return Ok(Recorded::Stale);
@@ -532,22 +571,24 @@ impl AlertStore for MariaAlerts {
 
         let outcome = &recording.outcome;
         transaction
-            .execute_raw(statement(
-                RECORD_CHECK.to_owned(),
-                [
-                    stamp(recording.evaluated_at),
-                    outcome.as_str().into(),
-                    outcome.reason().map(UnknownReason::as_str).into(),
-                    outcome
-                        .witness()
-                        .map(|witness| witness.to_json().to_string())
-                        .into(),
-                    next.into(),
-                    breached_since.map(|since| since.naive_utc()).into(),
-                    id_column(current.id),
-                    recording.revision.into(),
-                ],
-            ))
+            .execute_raw(
+                self.bound(statement(
+                    RECORD_CHECK.to_owned(),
+                    [
+                        stamp(recording.evaluated_at),
+                        outcome.as_str().into(),
+                        outcome.reason().map(UnknownReason::as_str).into(),
+                        outcome
+                            .witness()
+                            .map(|witness| witness.to_json().to_string())
+                            .into(),
+                        next.into(),
+                        breached_since.map(|since| since.naive_utc()).into(),
+                        id_column(current.id),
+                        recording.revision.into(),
+                    ],
+                )),
+            )
             .await?;
 
         let notification = match (owed, outcome.witness()) {
@@ -558,7 +599,8 @@ impl AlertStore for MariaAlerts {
             _ => None,
         };
 
-        let rule = Self::one(&transaction, SELECT_BY_ID, id_column(current.id))
+        let rule = self
+            .one(&transaction, SELECT_BY_ID, id_column(current.id))
             .await?
             .ok_or(AlertStoreError::NotFound(current.id))?;
         transaction.commit().await?;
@@ -574,14 +616,14 @@ impl AlertStore for MariaAlerts {
         rule_id: Uuid,
         page: Page,
     ) -> Result<Vec<Notification>, AlertStoreError> {
-        NotificationRow::find_by_statement(statement(
+        NotificationRow::find_by_statement(self.bound(statement(
             notifications_sql(SELECT_NOTIFICATIONS),
             [
                 id_column(rule_id),
                 page.limit().into(),
                 page.offset().into(),
             ],
-        ))
+        )))
         .all(&self.db)
         .await?
         .into_iter()
@@ -590,10 +632,10 @@ impl AlertStore for MariaAlerts {
     }
 
     async fn notification(&self, id: Uuid) -> Result<Option<Notification>, AlertStoreError> {
-        NotificationRow::find_by_statement(statement(
+        NotificationRow::find_by_statement(self.bound(statement(
             notifications_sql(SELECT_NOTIFICATION),
             [id_column(id)],
-        ))
+        )))
         .one(&self.db)
         .await?
         .map(NotificationRow::into_notification)
@@ -601,10 +643,10 @@ impl AlertStore for MariaAlerts {
     }
 
     async fn pending_notifications(&self) -> Result<Vec<Notification>, AlertStoreError> {
-        NotificationRow::find_by_statement(statement(
+        NotificationRow::find_by_statement(self.bound(statement(
             notifications_sql(SELECT_PENDING),
             [NotificationStatus::Pending.as_str().into()],
-        ))
+        )))
         .all(&self.db)
         .await?
         .into_iter()
@@ -620,10 +662,10 @@ impl AlertStore for MariaAlerts {
         let transaction = self.db.begin().await?;
         let now = Self::now(&transaction).await?;
 
-        let held = NotificationRow::find_by_statement(statement(
+        let held = NotificationRow::find_by_statement(self.bound(statement(
             notifications_sql(SELECT_NOTIFICATION_HELD),
             [id_column(id)],
-        ))
+        )))
         .one(&transaction)
         .await?
         .map(NotificationRow::into_notification)
@@ -635,7 +677,7 @@ impl AlertStore for MariaAlerts {
 
         let columns = attempt_columns(attempted);
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 RECORD_ATTEMPT.to_owned(),
                 [
                     columns.status.as_str().into(),
@@ -645,13 +687,13 @@ impl AlertStore for MariaAlerts {
                     id_column(current.id),
                     NotificationStatus::Pending.as_str().into(),
                 ],
-            ))
+            )))
             .await?;
 
-        let updated = NotificationRow::find_by_statement(statement(
+        let updated = NotificationRow::find_by_statement(self.bound(statement(
             notifications_sql(SELECT_NOTIFICATION),
             [id_column(id)],
-        ))
+        )))
         .one(&transaction)
         .await?
         .map(NotificationRow::into_notification)
@@ -670,6 +712,7 @@ impl fmt::Debug for MariaAlerts {
                 "notifications_kept_per_rule",
                 &self.notifications_kept_per_rule,
             )
+            .field("tenant", &self.tenant)
             .finish_non_exhaustive()
     }
 }

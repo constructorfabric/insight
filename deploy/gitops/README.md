@@ -530,14 +530,14 @@ The delete refuses to run, and changes nothing, when:
 
 - the tenant is not in `tenants`, or it is not `suspended: true`;
 - the install has more than one tenant (the install tenant and each
-  `tenants[].tenantId`). insight-v3-core keeps no tenant on its rows
-  (#4379), so the delete cannot separate the tenants.
+  `tenants[].tenantId`). The relations in `insight_datasets` and
+  `presentation` hold tenant data without a tenant column (#4379, #4390),
+  so the delete cannot separate the tenants.
 
-The delete does not change a relation with no tenant column: the
-`insight_v3` tables, `insight_datasets` and `presentation` (`class:
-blocker` in `src/ingestion/config/tenant-stores.yaml`). The report lists
-each one that holds rows under "Kept". insight-v3-core adds built-in
-scoring rows on each install, so these tables are seldom empty.
+The delete does not change a relation with no tenant column:
+`insight_datasets` and `presentation` (`class: blocker` in
+`src/ingestion/config/tenant-stores.yaml`). The report lists each one that
+holds rows under "Kept".
 
 Do these steps:
 

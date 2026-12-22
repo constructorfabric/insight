@@ -76,6 +76,7 @@ async fn duplicate_dashboard(
     let name =
         DefinitionLabel::parse(&request.name).map_err(DefinitionApiError::definition_error)?;
     let to = state
+        .of(caller.tenant)
         .surfaces(caller)
         .duplicate(&from, &name)
         .await

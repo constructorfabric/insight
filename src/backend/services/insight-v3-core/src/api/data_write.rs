@@ -1,14 +1,14 @@
 use toolkit_canonical_errors::CanonicalError;
 
 use super::{AppState, Authenticated};
-use crate::domain::access::PersonId;
+use crate::domain::access::Caller;
 use crate::domain::data_write::may_write_data;
 
 pub(crate) const DATA_WRITE_REQUIRED: &str = "a personal API token needs the v3:data-write scope";
 
 #[derive(Debug)]
 pub(crate) struct AdmittedAdministrator<'a> {
-    person: PersonId,
+    caller: Caller,
     auth: &'a Authenticated,
 }
 
@@ -19,16 +19,13 @@ pub(crate) async fn admit_administrator<'a>(
 ) -> Result<AdmittedAdministrator<'a>, CanonicalError> {
     let caller = super::require_admin(state, auth, denied).await?;
 
-    Ok(AdmittedAdministrator {
-        person: caller.person,
-        auth,
-    })
+    Ok(AdmittedAdministrator { caller, auth })
 }
 
 pub(crate) fn require_data_write(
     admitted: &AdmittedAdministrator<'_>,
     refused: fn(&'static str) -> CanonicalError,
-) -> Result<PersonId, CanonicalError> {
+) -> Result<Caller, CanonicalError> {
     let ctx = admitted.auth.context();
     // SAFETY: the plugin does not require `sub_type`; a token without it is not trusted to write.
     let Some(subject_type) = ctx.subject_type() else {
@@ -37,7 +34,7 @@ pub(crate) fn require_data_write(
     };
 
     if may_write_data(subject_type, ctx.token_scopes()) {
-        return Ok(admitted.person);
+        return Ok(admitted.caller);
     }
 
     tracing::warn!(

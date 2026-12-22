@@ -77,7 +77,8 @@ def refusal(tenant: uuid.UUID, known: Sequence[uuid.UUID], suspended: Sequence[u
     if len(set(known)) > 1:
         return (
             f"The install has {len(set(known))} tenants. A tenant delete is refused in a multi-tenant install: "
-            "insight-v3-core keeps no tenant on its rows (#4379), so the delete cannot separate them."
+            "insight_datasets and presentation hold tenant data without a tenant column (#4379, #4390), "
+            "so the delete cannot separate the tenants."
         )
     if tenant not in suspended:
         return (

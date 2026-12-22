@@ -56,7 +56,7 @@ async fn copied(store: &MariaDefinitions, from: &DefinitionId, to: &DefinitionId
             Change::CarryEntries {
                 from: from.clone(),
                 to: to.clone(),
-                placer: Caller::administrator(owner),
+                placer: Caller::admin(owner),
             },
         ])
         .await
@@ -71,7 +71,7 @@ async fn filed_in(store: &MariaDefinitions, person: PersonId, folder: FolderId) 
     };
 
     store
-        .page_dashboards(Caller::administrator(person), &query, page)
+        .page_dashboards(Caller::admin(person), &query, page)
         .await
         .unwrap_or_else(|error| panic!("{error}"))
         .items
@@ -86,7 +86,7 @@ async fn holding(
     person: PersonId,
 ) -> Vec<FolderId> {
     store
-        .folders_holding(board, Caller::administrator(person))
+        .folders_holding(board, Caller::admin(person))
         .await
         .unwrap_or_else(|error| panic!("{error}"))
         .into_iter()
@@ -114,7 +114,7 @@ async fn a_folder_keeps_its_dashboards_through_writes_copies_and_its_own_deletio
         .await;
     assert!(alike.is_ok(), "two folders may share a name: {alike:?}");
 
-    let as_me = Caller::administrator(me);
+    let as_me = Caller::admin(me);
     store
         .add_entry(platform.id, &board, as_me, Entry::Carrying)
         .await
@@ -161,7 +161,7 @@ async fn a_folder_keeps_its_dashboards_through_writes_copies_and_its_own_deletio
         .map(|summary| summary.dashboards);
     assert_eq!(counted, Some(1));
     let elsewhere = store
-        .list_folders(Caller::administrator(a_person()))
+        .list_folders(Caller::admin(a_person()))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(
@@ -213,7 +213,7 @@ async fn an_entry_of_a_dashboard_nobody_holds_is_refused() {
         .add_entry(
             folder.id,
             &dashboard(&unique("nowhere")),
-            Caller::administrator(me),
+            Caller::admin(me),
             Entry::Carrying,
         )
         .await;
@@ -245,7 +245,7 @@ async fn a_folder_renamed_to_its_own_name_in_another_case_keeps_its_id() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let held = store
-        .held_folder(product.id, Caller::administrator(me))
+        .held_folder(product.id, Caller::admin(me))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 

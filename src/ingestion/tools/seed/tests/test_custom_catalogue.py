@@ -10,6 +10,7 @@ suite then runs every widget through the deployed service.
 from __future__ import annotations
 
 import datetime as _dt
+import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping
 
@@ -19,6 +20,7 @@ from insight_seed import custom_catalogue as cc
 from insight_seed import custom_catalogue_store as store
 
 _ANCHOR = _dt.date(2026, 6, 30)
+_TENANT = uuid.UUID("00000000-0000-4000-8000-0000000000a1")
 _METRICS = {metric.id: metric for metric in cc.METRICS}
 _WIDGETS = {widget.id: widget for widget in cc.WIDGETS}
 _RANGE_TOKENS = {"PDC", "P7D", "P30D", "PMC", "PQC", "P1Y", "inf"}
@@ -368,11 +370,18 @@ def test_the_boards_cover_every_case_the_renderers_must_draw() -> None:
 
 
 def test_a_reseed_at_one_anchor_writes_the_same_rows_after_clearing_its_own() -> None:
-    first = store.mariadb_rows(_ANCHOR)
+    first = store.mariadb_rows(_ANCHOR, _TENANT)
 
-    assert first == store.mariadb_rows(_ANCHOR)
+    assert first == store.mariadb_rows(_ANCHOR, _TENANT)
     assert all(statement.startswith("DELETE") for statement, _ in first[: len(store._CLEAR)])
     assert not any(s.startswith("DELETE") for s, _ in first[len(store._CLEAR) :])
+
+
+def test_every_row_is_written_and_cleared_in_the_seeded_tenant_only() -> None:
+    for statement, values in store.mariadb_rows(_ANCHOR, _TENANT):
+        assert "insight_tenant_id" in statement, f"should name the tenant: {statement}"
+        assert values[0] == _TENANT.bytes, f"should bind the tenant first: {statement}"
+        assert statement.count("%s") == len(values), f"should bind every value: {statement}"
 
 
 def test_the_dataset_records_end_at_the_anchor_and_repeat_exactly() -> None:

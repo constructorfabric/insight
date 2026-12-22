@@ -425,6 +425,7 @@ pub(crate) struct ValidatedConfig {
     service_token_endpoint: String,
     service_private_key_path: String,
     tenant_id: String,
+    install_tenant: Option<crate::domain::access::TenantId>,
     mcp: McpConfig,
     alerts: AlertsConfig,
     scoring_nightly: ScoringNightlyConfig,
@@ -433,6 +434,10 @@ pub(crate) struct ValidatedConfig {
 }
 
 impl ValidatedConfig {
+    pub(crate) fn install_tenant(&self) -> Option<crate::domain::access::TenantId> {
+        self.install_tenant
+    }
+
     pub(crate) fn route_prefix(&self) -> &str {
         &self.route_prefix
     }
@@ -629,6 +634,9 @@ impl GearConfig {
             &self.service_private_key_path,
             install_tenant,
         )?;
+        if install_tenant.is_none() && (self.mcp.enabled || self.alerts.enabled) {
+            return Err(ConfigError::NoTenantForWork);
+        }
         let alerts = validate_alerts(self.alerts)?;
         let scoring_nightly = validate_scoring_nightly(self.scoring_nightly, &alerts)?;
         let scoring = validate_scoring(self.scoring)?;
@@ -656,6 +664,7 @@ impl GearConfig {
             service_token_endpoint: self.service_token_endpoint,
             service_private_key_path: self.service_private_key_path,
             tenant_id: self.tenant_id,
+            install_tenant: install_tenant.and_then(crate::domain::access::TenantId::new),
             mcp: self.mcp,
             alerts,
             scoring_nightly,
@@ -920,6 +929,10 @@ pub(crate) enum ConfigError {
     IncompleteServiceCredential,
     #[error("gears.insight-v3-core.config.tenant_id must be empty or a UUID that is not nil")]
     InstallTenant,
+    #[error(
+        "gears.insight-v3-core.config.tenant_id is required when MCP or alerts are on. They work in the install tenant"
+    )]
+    NoTenantForWork,
     #[error("gears.insight-v3-core.config.mcp.bind_addr is not a socket address")]
     McpBindAddr,
     #[error("gears.insight-v3-core.config.dataset_preview_rows must be 1 to {0}")]

@@ -78,12 +78,12 @@ mod worker {
     use crate::store::alerts::memory::MemoryAlerts;
     use crate::store::definitions::memory::MemoryDefinitions;
 
-    struct StateChecks(Arc<AppState>);
+    struct StateChecks(Arc<AppState>, crate::api::TenantStores);
 
     impl Checks for StateChecks {
         fn evaluator(&self) -> Evaluator<'_> {
             self.0
-                .alert_evaluator()
+                .alert_evaluator_with(&self.1)
                 .unwrap_or_else(|| panic!("the state has alerts"))
         }
 
@@ -216,7 +216,10 @@ mod worker {
 
         let worker = AlertWorker::start(
             &url,
-            Arc::new(StateChecks(state)),
+            Arc::new(StateChecks(
+                state.clone(),
+                state.stores(crate::domain::access::TenantId::TEST),
+            )),
             1,
             Duration::from_secs(30),
         )

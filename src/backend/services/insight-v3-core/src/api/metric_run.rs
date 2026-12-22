@@ -87,7 +87,7 @@ async fn run_metric(
     auth: crate::api::Authenticated,
     body: Option<Json<serde_json::Value>>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &auth, || {
+    let caller = crate::api::require_admin(&state, &auth, || {
         MetricRunApiError::permission_denied()
             .with_reason(crate::api::ADMIN_ONLY)
             .create()
@@ -99,6 +99,7 @@ async fn run_metric(
     let requested = window(body)?;
 
     let result = state
+        .of(caller.tenant)
         .metric_runs()
         .run(&id, &requested)
         .await

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use super::errors::ApiErrors;
-use crate::domain::access::{Caller, PersonId};
+use crate::domain::access::{Caller, PersonId, TenantId};
 use crate::domain::definition::DefinitionId;
 use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
@@ -247,9 +247,10 @@ async fn read_config(
     auth: crate::api::Authenticated,
     Query(query): Query<SaveQuery>,
 ) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &auth).await?;
+    let caller = caller(&state, &auth).await?;
     let role_id = asked_role(query.role.as_deref())?;
     let stored = state
+        .of(caller.tenant)
         .scoring()
         .latest_config(role_id)
         .await
@@ -301,6 +302,7 @@ pub(crate) async fn store_config(
         ScoringApiError::internal()
     })?;
     state
+        .of(caller.tenant)
         .scoring()
         .insert_config(
             role_id,
@@ -331,6 +333,7 @@ async fn require_shared_factors(
         })
         .collect::<Result<Vec<_>, _>>()?;
     state
+        .of(caller.tenant)
         .personal_metrics(*caller)
         .scoring_metrics(&ids)
         .await
@@ -368,6 +371,14 @@ pub(crate) async fn run_calculation_on(
     by: &str,
     today: chrono::NaiveDate,
 ) -> Result<Value, CanonicalError> {
+    // SAFETY: the service credential reads the people of the install tenant
+    // only. A run for another tenant would store those people under it.
+    if state.install_tenant() != Some(caller.tenant) {
+        tracing::warn!("a scoring run for a tenant other than the install tenant was refused");
+        return Err(ScoringApiError::forbidden(
+            "scoring runs only for the install tenant",
+        ));
+    }
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent scoring runs at MAX_CONCURRENT_RUNS.
     let _permit = Arc::clone(state.scoring_slots())
@@ -381,7 +392,7 @@ pub(crate) async fn run_calculation_on(
         })?;
 
     let inputs = read_run(state, &caller, today).await?;
-    publish_run(state, inputs, by, today).await
+    publish_run(state, caller.tenant, inputs, by, today).await
 }
 
 #[derive(Debug)]
@@ -401,19 +412,22 @@ async fn read_run(
     today: chrono::NaiveDate,
 ) -> Result<RunInputs, CanonicalError> {
     let window = crate::api::scoring_nightly::scoring_window(today, state.scoring_window_days());
-    let roles = run_roles(state).await?;
+    let roles = run_roles(state, caller.tenant).await?;
     let readings = cohort(state, caller, &roles, &window).await?;
     let rule = state
+        .of(caller.tenant)
         .scoring()
         .rule()
         .await
         .map_err(|error| store_error(&error))?;
     let existing = state
+        .of(caller.tenant)
         .scoring()
         .open_assignments()
         .await
         .map_err(|error| store_error(&error))?;
     let run_published = state
+        .of(caller.tenant)
         .scoring()
         .has_run()
         .await
@@ -433,8 +447,10 @@ async fn read_run(
 
 async fn run_roles(
     state: &AppState,
+    tenant: TenantId,
 ) -> Result<Vec<crate::domain::scoring::publish::RoleInput>, CanonicalError> {
     let mut roles = state
+        .of(tenant)
         .scoring()
         .list_roles()
         .await
@@ -443,11 +459,12 @@ async fn run_roles(
         roles = crate::store::scoring_catalog::builtin_roles();
     }
 
-    formulas_for(state, &roles).await
+    formulas_for(state, tenant, &roles).await
 }
 
 async fn publish_run(
     state: &AppState,
+    tenant: TenantId,
     inputs: RunInputs,
     by: &str,
     today: chrono::NaiveDate,
@@ -471,6 +488,7 @@ async fn publish_run(
         by,
     };
     state
+        .of(tenant)
         .scoring()
         .publish_run(&planned.resolutions, today, run)
         .await
@@ -534,6 +552,7 @@ fn run_summary(prepared: &PreparedRun, id: &str) -> Value {
 
 async fn formulas_for(
     state: &AppState,
+    tenant: TenantId,
     roles: &[crate::store::scoring_catalog::RoleRecord],
 ) -> Result<Vec<crate::domain::scoring::publish::RoleInput>, CanonicalError> {
     let mut loaded = Vec::with_capacity(roles.len());
@@ -541,6 +560,7 @@ async fn formulas_for(
         let formula = match role.formula_id {
             None => None,
             Some(formula_id) => match state
+                .of(tenant)
                 .scoring()
                 .linked_config(role.id, formula_id)
                 .await
@@ -774,13 +794,21 @@ async fn read_scores(
     auth: crate::api::Authenticated,
     Query(query): Query<PersonQuery>,
 ) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &auth).await?;
-    let (document, prepared) = published_run(&state).await?;
+    let caller = caller(&state, &auth).await?;
+    let (document, prepared) = published_run(&state, caller.tenant).await?;
     let selected = optional_role(query.role.as_deref())?;
 
     let asked = query.person.as_deref().map(asked_person).transpose()?;
 
-    let view = score_view(&state, &auth, document, prepared, asked.as_ref()).await?;
+    let view = score_view(
+        &state,
+        caller.tenant,
+        &auth,
+        document,
+        prepared,
+        asked.as_ref(),
+    )
+    .await?;
     let person = shown_person(asked.as_ref(), &view)?;
     let choice = select_report(
         &view.viewed,
@@ -801,8 +829,12 @@ async fn read_scores(
     Ok(Json(body).into_response())
 }
 
-async fn published_run(state: &AppState) -> Result<(Value, PreparedRun), CanonicalError> {
+async fn published_run(
+    state: &AppState,
+    tenant: TenantId,
+) -> Result<(Value, PreparedRun), CanonicalError> {
     let stored = state
+        .of(tenant)
         .scoring()
         .latest_run()
         .await
@@ -820,13 +852,14 @@ async fn published_run(state: &AppState) -> Result<(Value, PreparedRun), Canonic
 
 async fn score_view(
     state: &AppState,
+    tenant: TenantId,
     auth: &crate::api::Authenticated,
     document: Value,
     prepared: PreparedRun,
     person: Option<&PersonId>,
 ) -> Result<ScoreView, CanonicalError> {
     let has_reports = caller_reports(state, auth, &prepared).await?;
-    let (assignments, catalog) = roles_now(state, person).await?;
+    let (assignments, catalog) = roles_now(state, tenant, person).await?;
     let live = live_role_ids(&catalog, &prepared);
 
     let roster_ids: Vec<String> = prepared
@@ -856,15 +889,18 @@ async fn score_view(
 
 async fn roles_now(
     state: &AppState,
+    tenant: TenantId,
     person: Option<&PersonId>,
 ) -> Result<(Vec<PersonRole>, Vec<RoleRecord>), CanonicalError> {
-    let scoring = state.scoring();
+    let view = state.of(tenant);
+    let scoring = view.scoring();
     let assignments = match person {
         Some(person) => scoring.open_assignments_of(&person.to_string()).await,
         None => scoring.open_assignments().await,
     }
     .map_err(|error| store_error(&error))?;
     let catalog = state
+        .of(tenant)
         .scoring()
         .list_roles()
         .await
@@ -1416,7 +1452,8 @@ async fn read_personal(
         })
         .collect::<Result<_, _>>()?;
     let window = score_window(from, to)?;
-    let personal = state.personal_metrics(*caller);
+    let view = state.of(caller.tenant);
+    let personal = view.personal_metrics(*caller);
     let metrics = personal
         .scoring_metrics(&parsed)
         .await
@@ -2816,9 +2853,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_for_a_tenant_other_than_the_install_tenant_is_refused_and_stores_nothing() {
+        use crate::domain::access::TenantId;
+
+        let state = state();
+        let person = PersonId::new(Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()));
+        let other = TenantId::new(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00b2))
+            .unwrap_or_else(|| panic!("the tenant is not nil"));
+
+        let refused = super::run_calculation(&state, Caller::administrator(person, other)).await;
+        let installed = super::run_calculation(&state, Caller::admin(person)).await;
+
+        assert!(refused.is_err(), "{refused:?}");
+        assert!(super::published_run(&state, other).await.is_err());
+        assert!(installed.is_ok(), "{installed:?}");
+        assert!(super::published_run(&state, TenantId::TEST).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn saving_a_formula_for_a_role_without_one_makes_the_run_score_it() {
         let state = state();
         let role = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Designer")
             .await
@@ -2829,7 +2885,7 @@ mod tests {
         document["id"] = Value::from(formula_id.to_string());
         let formula: Formula = serde_json::from_value(document)
             .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
 
@@ -2838,11 +2894,12 @@ mod tests {
             .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
         let roles = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .list_roles()
             .await
             .unwrap_or_else(|error| panic!("the roles list: {error}"));
-        let loaded = super::formulas_for(&state, &roles)
+        let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
             .await
             .unwrap_or_else(|error| panic!("the formulas load: {error}"));
         let designer = loaded
@@ -2872,11 +2929,12 @@ mod tests {
 
         let state = state();
         let role = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Designer")
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
         let earlier = Uuid::now_v7();
@@ -2888,17 +2946,19 @@ mod tests {
         }
 
         let relinked = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .update_role(role.id, None, FormulaLink::Set(Some(earlier)))
             .await;
 
         assert!(relinked.is_ok(), "{relinked:?}");
         let roles = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .list_roles()
             .await
             .unwrap_or_else(|error| panic!("the roles list: {error}"));
-        let loaded = super::formulas_for(&state, &roles)
+        let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
             .await
             .unwrap_or_else(|error| panic!("the formulas load: {error}"));
         let used = loaded
@@ -2910,7 +2970,7 @@ mod tests {
     }
 
     async fn a_formula_id_in_another_spelling_links_the_saved_formula(state: AppState) {
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
 
@@ -2919,6 +2979,7 @@ mod tests {
             |id: Uuid| id.simple().to_string(),
         ] {
             let role = state
+                .of(crate::domain::access::TenantId::TEST)
                 .scoring()
                 .create_role(&crate::live_mariadb::unique("Role"))
                 .await
@@ -2936,11 +2997,12 @@ mod tests {
                 .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
             let roles = state
+                .of(crate::domain::access::TenantId::TEST)
                 .scoring()
                 .list_roles()
                 .await
                 .unwrap_or_else(|error| panic!("the roles list: {error}"));
-            let loaded = super::formulas_for(&state, &roles)
+            let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
                 .await
                 .unwrap_or_else(|error| panic!("the formulas load: {error}"));
             let used = loaded
@@ -2968,7 +3030,7 @@ mod tests {
         document["id"] = Value::from(formula_id.to_string());
         let formula: Formula = serde_json::from_value(document)
             .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
 
@@ -2977,11 +3039,12 @@ mod tests {
             .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
         let roles = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .list_roles()
             .await
             .unwrap_or_else(|error| panic!("the roles list: {error}"));
-        let loaded = super::formulas_for(&state, &roles)
+        let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
             .await
             .unwrap_or_else(|error| panic!("the formulas load: {error}"));
         let used = loaded
@@ -3004,11 +3067,13 @@ mod tests {
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), state);
         let formula_id = Uuid::now_v7();
         let analyst = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Analyst")
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         let designer = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Designer")
             .await
@@ -3041,7 +3106,11 @@ mod tests {
             valid_to: None,
         })
         .collect();
-        let placed = state.scoring().save_assignments(rows).await;
+        let placed = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .save_assignments(rows)
+            .await;
         assert!(placed.is_ok(), "{placed:?}");
 
         let (status, run) = send(
@@ -3087,6 +3156,7 @@ mod tests {
 
     async fn also_assigned(state: &AppState, rows: &[(&str, Uuid, RoleKind)]) {
         let mut assignments = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .open_assignments()
             .await
@@ -3100,7 +3170,11 @@ mod tests {
             valid_from: None,
             valid_to: None,
         }));
-        let placed = state.scoring().save_assignments(assignments).await;
+        let placed = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .save_assignments(assignments)
+            .await;
         assert!(placed.is_ok(), "{placed:?}");
     }
 
@@ -3164,6 +3238,7 @@ mod tests {
         let state = Arc::new(state());
         let (app, _, _) = a_designer_who_is_also_an_analyst_on(&state).await;
         let reviewer = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Reviewer")
             .await
@@ -3232,6 +3307,7 @@ mod tests {
         let state = Arc::new(state());
         let (app, analyst, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
         let deleted = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .delete_role(designer, day("2026-12-03"))
             .await;
@@ -3297,10 +3373,15 @@ mod tests {
     async fn a_run_with_no_reports_lists_nobody() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let created = state.scoring().create_role("Designer").await;
+        let created = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .create_role("Designer")
+            .await;
         assert!(created.is_ok(), "{created:?}");
         for built_in in crate::store::scoring_catalog::builtin_roles() {
             let deleted = state
+                .of(crate::domain::access::TenantId::TEST)
                 .scoring()
                 .delete_role(built_in.id, day("2026-12-01"))
                 .await;
@@ -3369,6 +3450,7 @@ mod tests {
 
     async fn latest_run(state: &AppState) -> crate::store::scoring::StoredRun {
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .latest_run()
             .await
@@ -3397,7 +3479,11 @@ mod tests {
         assert!(!label.is_empty());
         let old = crate::store::scoring::EncodedRun::encode(&old)
             .unwrap_or_else(|error| panic!("{error}"));
-        let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
+        let inserted = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .insert_run("old-run", &old, MANAGER)
+            .await;
         assert!(inserted.is_ok(), "{inserted:?}");
 
         let (status, detail) =
@@ -3587,7 +3673,14 @@ mod tests {
         let status = axum::response::IntoResponse::into_response(error).status();
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
         assert!(
-            state.scoring().latest_run().await.ok().flatten().is_none(),
+            state
+                .of(crate::domain::access::TenantId::TEST)
+                .scoring()
+                .latest_run()
+                .await
+                .ok()
+                .flatten()
+                .is_none(),
             "no run is stored"
         );
     }
@@ -3613,26 +3706,36 @@ mod tests {
         let today = day("2026-12-03");
         let person = Uuid::now_v7().to_string();
         let state = state.with_preset_scores(readings_of(&[&person]));
-        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let system = Caller::admin(PersonId::new(Uuid::nil()));
         let inputs = super::read_run(&state, &system, today)
             .await
             .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
 
         let chosen = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role(&crate::live_mariadb::unique("Role"))
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .set_main(&person, Some(chosen.id), today)
             .await
             .unwrap_or_else(|error| panic!("the admin choice is saved: {error}"));
 
-        let published = super::publish_run(&state, inputs, "system", today).await;
+        let published = super::publish_run(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            inputs,
+            "system",
+            today,
+        )
+        .await;
 
         assert!(published.is_ok(), "{published:?}");
         let rows = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .assignments()
             .await
@@ -3647,7 +3750,8 @@ mod tests {
         let today = day("2026-12-03");
         let person = Uuid::now_v7().to_string();
         let state = state.with_preset_scores(readings_of(&[&person]));
-        let scoring = state.scoring();
+        let view = state.of(crate::domain::access::TenantId::TEST);
+        let scoring = view.scoring();
         let mut roles = Vec::new();
         for _ in 0..2 {
             let role = scoring
@@ -3662,12 +3766,19 @@ mod tests {
                 .await
                 .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
         }
-        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let system = Caller::admin(PersonId::new(Uuid::nil()));
         let inputs = super::read_run(&state, &system, today)
             .await
             .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
 
-        let published = super::publish_run(&state, inputs, "system", today).await;
+        let published = super::publish_run(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            inputs,
+            "system",
+            today,
+        )
+        .await;
 
         assert!(published.is_ok(), "{published:?}");
         let run = latest_run(&state).await;
@@ -3693,46 +3804,60 @@ mod tests {
         let newcomer = Uuid::now_v7().to_string();
         let state = state.with_preset_scores(readings_of(&[&holder, &newcomer]));
         let gone = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role(&crate::live_mariadb::unique("Role"))
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .set_main(&holder, Some(gone.id), day("2026-01-05"))
             .await
             .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .add_additional(&newcomer, gone.id, day("2026-01-05"))
             .await
             .unwrap_or_else(|error| panic!("the additional role is saved: {error}"));
         let mut rule = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .rule()
             .await
             .unwrap_or_else(|error| panic!("the rule loads: {error}"));
         rule.default_role_id = Some(gone.id);
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .save_rule(&rule)
             .await
             .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
-        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let system = Caller::admin(PersonId::new(Uuid::nil()));
         let inputs = super::read_run(&state, &system, today)
             .await
             .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
 
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .delete_role(gone.id, today)
             .await
             .unwrap_or_else(|error| panic!("the role is deleted: {error}"));
 
-        let published = super::publish_run(&state, inputs, "system", today).await;
+        let published = super::publish_run(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            inputs,
+            "system",
+            today,
+        )
+        .await;
 
         assert!(published.is_ok(), "{published:?}");
         let rows = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .assignments()
             .await
@@ -3760,7 +3885,8 @@ mod tests {
         let person = Uuid::now_v7().to_string();
         let state = Arc::new(state.with_preset_scores(readings_of(&[&person])));
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let scoring = state.scoring();
+        let view = state.of(crate::domain::access::TenantId::TEST);
+        let scoring = view.scoring();
         let chosen = scoring
             .create_role(&crate::live_mariadb::unique("Role"))
             .await
@@ -3857,7 +3983,11 @@ mod tests {
         async fn on_mariadb() -> Option<AppState> {
             let db = crate::live_mariadb::database_or_skip().await?;
 
-            Some(state().with_scoring(Arc::new(MariaScoring::new(db, 90))))
+            Some(state().with_scoring(Arc::new(MariaScoring::new(
+                db,
+                90,
+                crate::domain::access::TenantId::TEST,
+            ))))
         }
 
         #[tokio::test]
@@ -3909,7 +4039,8 @@ mod tests {
             let today = day("2026-12-03");
             let person = Uuid::now_v7().to_string();
             let state = state.with_preset_scores(readings_of(&[&person]));
-            let scoring = state.scoring();
+            let view = state.of(crate::domain::access::TenantId::TEST);
+            let scoring = view.scoring();
             let given = scoring
                 .create_role(&crate::live_mariadb::unique("Role"))
                 .await
@@ -3923,14 +4054,20 @@ mod tests {
                 .save_rule(&rule)
                 .await
                 .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
-            let system = Caller::administrator(PersonId::new(Uuid::nil()));
+            let system = Caller::admin(PersonId::new(Uuid::nil()));
             let inputs = super::super::read_run(&state, &system, today)
                 .await
                 .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
             let longer_than_the_column = "a".repeat(37);
 
-            let published =
-                super::super::publish_run(&state, inputs, &longer_than_the_column, today).await;
+            let published = super::super::publish_run(
+                &state,
+                crate::domain::access::TenantId::TEST,
+                inputs,
+                &longer_than_the_column,
+                today,
+            )
+            .await;
 
             assert!(published.is_err(), "{published:?}");
             let rows = scoring
@@ -4535,6 +4672,7 @@ mod tests {
         let encoded = crate::store::scoring::EncodedRun::encode(&old)
             .unwrap_or_else(|error| panic!("{error}"));
         let inserted = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .insert_run("legacy-run", &encoded, MANAGER)
             .await;
@@ -4876,7 +5014,7 @@ mod tests {
         let person = PersonId::parse(REPORT).unwrap_or_else(|| panic!("the report id parses"));
         let Err(error) = super::read_personal(
             &state,
-            &Caller::administrator(by),
+            &Caller::admin(by),
             &[metric_id.to_owned()],
             &[person],
             "2026-09-01",

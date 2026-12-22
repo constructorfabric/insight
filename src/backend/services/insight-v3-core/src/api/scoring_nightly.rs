@@ -32,7 +32,12 @@ pub(crate) async fn run_nightly(
     state: &AppState,
     today: NaiveDate,
 ) -> Result<Value, CanonicalError> {
-    let system = Caller::administrator(PersonId::new(Uuid::nil()));
+    let Some(tenant) = state.install_tenant() else {
+        tracing::error!("nightly scoring needs the install tenant; the installation names none");
+        return Err(CanonicalError::internal("the installation names no tenant").create());
+    };
+    // Nightly scoring runs for the install tenant until it runs per tenant (#4598).
+    let system = Caller::administrator(PersonId::new(Uuid::nil()), tenant);
     run_calculation_on(state, system, SYSTEM, today).await
 }
 

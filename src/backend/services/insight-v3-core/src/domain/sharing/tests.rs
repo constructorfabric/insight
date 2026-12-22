@@ -65,13 +65,13 @@ async fn a_transfer_that_loses_the_race_is_refused_and_leaves_the_winner_owning_
         raced: Mutex::new(false),
     };
 
-    let lost = Sharing::new(&store, &administrators, Caller::administrator(CALLER))
+    let lost = Sharing::new(&store, &administrators, Caller::admin(CALLER))
         .transfer(&dashboard, CALLER)
         .await;
 
     assert!(matches!(lost, Err(SharingError::Moved(_))), "{lost:?}");
     let standing = store
-        .standing(&dashboard, Caller::administrator(CALLER))
+        .standing(&dashboard, Caller::admin(CALLER))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(standing.map(|held| held.owner), Some(Owner::Person(RACER)));
@@ -114,7 +114,7 @@ async fn a_transferred_dashboard_takes_its_tags_from_the_new_owners_scope() {
             .unwrap_or_else(|error| panic!("{error}"));
     }
 
-    Sharing::new(&store, &Listed(vec![CALLER]), Caller::administrator(CALLER))
+    Sharing::new(&store, &Listed(vec![CALLER]), Caller::admin(CALLER))
         .transfer(&handed, CALLER)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
@@ -177,7 +177,7 @@ async fn an_identity_failure_is_answered_as_missing_only_where_the_caller_cannot
         )
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    let shares = Sharing::new(&store, &Unreachable, Caller::administrator(CALLER));
+    let shares = Sharing::new(&store, &Unreachable, Caller::admin(CALLER));
 
     let hidden = shares.transfer(&unseen, CALLER).await;
     let failed = shares.transfer(&seen, CALLER).await;
@@ -200,7 +200,7 @@ async fn an_identity_failure_refuses_a_share_and_the_orphaned_listing() {
         .seed_owned(&mine, &json!({ "title": "Mine", "widgets": [] }), CALLER)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    let shares = Sharing::new(&store, &Unreachable, Caller::administrator(CALLER));
+    let shares = Sharing::new(&store, &Unreachable, Caller::admin(CALLER));
 
     let granted = shares
         .grant(
@@ -256,7 +256,7 @@ async fn a_transfer_overfilling_the_new_owners_tags_is_refused_and_leaves_the_ow
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
-    let refused = Sharing::new(&store, &Listed(vec![CALLER]), Caller::administrator(CALLER))
+    let refused = Sharing::new(&store, &Listed(vec![CALLER]), Caller::admin(CALLER))
         .transfer(&handed, CALLER)
         .await;
 
@@ -265,7 +265,7 @@ async fn a_transfer_overfilling_the_new_owners_tags_is_refused_and_leaves_the_ow
         "{refused:?}"
     );
     let standing = store
-        .standing(&handed, Caller::administrator(CALLER))
+        .standing(&handed, Caller::admin(CALLER))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(standing.map(|held| held.owner), Some(Owner::Person(FORMER)));

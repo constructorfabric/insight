@@ -19,6 +19,7 @@ use super::*;
 use crate::api::AppState;
 use crate::api::admission::{IngestAdmission, MAX_CONCURRENT_WRITES, MAX_REQUEST_BODY_BYTES};
 use crate::chat::ChatClient;
+use crate::domain::access::TenantId;
 use crate::domain::datasets::Datasets as _;
 use crate::domain::query::metric_query::MetricRunner;
 use crate::store::definitions::memory::MemoryDefinitions;
@@ -46,28 +47,35 @@ struct CapturedRawDataRow {
 }
 
 async fn a_ready_dataset(url: &str, table: &str) -> crate::api::Datasets {
-    let rows = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    a_ready_dataset_in(url, table, &[TenantId::TEST]).await
+}
+
+async fn a_ready_dataset_in(url: &str, table: &str, tenants: &[TenantId]) -> crate::api::Datasets {
+    let all = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
     let name = crate::domain::definition::DefinitionId::parse("synthetic_events")
         .unwrap_or_else(|error| panic!("the name parses: {error}"));
-    let attempt = rows
-        .take_create(
-            &name,
-            &serde_json::json!({ "title": "Events", "fields": [] }),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("the dataset is claimed: {error}"))
-        .attempt();
-    for written in [
-        crate::domain::datasets::Finish::Provisioned(table.to_owned()),
-        crate::domain::datasets::Finish::Ready,
-    ] {
-        rows.finish(&name, &attempt.token, written)
+    for tenant in tenants {
+        let rows = all.scoped(*tenant);
+        let attempt = rows
+            .take_create(
+                &name,
+                &serde_json::json!({ "title": "Events", "fields": [] }),
+            )
             .await
-            .unwrap_or_else(|error| panic!("the dataset is published: {error}"));
+            .unwrap_or_else(|error| panic!("the dataset is claimed: {error}"))
+            .attempt();
+        for written in [
+            crate::domain::datasets::Finish::Provisioned(table.to_owned()),
+            crate::domain::datasets::Finish::Ready,
+        ] {
+            rows.finish(&name, &attempt.token, written)
+                .await
+                .unwrap_or_else(|error| panic!("the dataset is published: {error}"));
+        }
     }
 
     crate::api::Datasets::new(
-        Arc::new(rows),
+        Arc::new(all),
         crate::store::dataset_tables::DatasetTables::new(insight_clickhouse::Client::new(
             insight_clickhouse::Config::new(url, "insight_datasets"),
         )),
@@ -226,8 +234,9 @@ async fn a_record_carries_the_tenant_of_the_token_and_never_one_from_the_body() 
         let mock = Mock::new();
         let recording = mock.add(handlers::record::<CapturedRawDataRow>());
 
-        let response = app(&mock)
-            .await
+        let held = TenantId::new(tenant).unwrap_or_else(|| panic!("{tenant} is not nil"));
+        let datasets = a_ready_dataset_in(mock.url(), "ds_synthetic_events_1", &[held]).await;
+        let response = with_datasets(&mock, datasets)
             .oneshot(with_context(
                 post(Body::from(body.clone())),
                 of_tenant(tenant),

@@ -21,6 +21,7 @@ fn caller(role: Role) -> Caller {
     Caller {
         person: person(CALLER),
         role,
+        tenant: super::TenantId::TEST,
     }
 }
 

@@ -44,6 +44,12 @@ mod definition_ids_live_tests;
 mod ownership_live_tests;
 
 #[cfg(test)]
+mod withdrawal_race_live_tests;
+
+#[cfg(test)]
+mod tenant_live_tests;
+
+#[cfg(test)]
 mod personal_metrics_live_tests;
 
 #[cfg(test)]
