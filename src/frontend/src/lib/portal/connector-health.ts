@@ -330,7 +330,12 @@ export function describeDuration(
   if (running === null) return { text: UNMEASURED, inFlight: false };
 
   return {
-    text: i18n.t("connectors.so_far", { duration: formatDuration(running) }),
+    text: i18n.t(
+      sync.status === "pending"
+        ? "connectors.runs.waiting"
+        : "connectors.so_far",
+      { duration: formatDuration(running) }
+    ),
     inFlight: true,
   };
 }

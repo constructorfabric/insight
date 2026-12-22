@@ -110,6 +110,7 @@ pub(crate) struct Run {
 
 #[derive(Clone, FromQueryResult)]
 struct Record {
+    workflow_name: String,
     waits: Option<String>,
     airbyte_job_id: Option<String>,
     sync_id: String,
@@ -133,7 +134,7 @@ struct Record {
     peak_query_memory_bytes: Option<u64>,
 }
 
-const RUN_COLUMNS: &str = "r.sync_id,r.insight_tenant_id,r.connector,r.source_id,IF(r.ready_at IS NOT NULL,'succeeded',r.status) AS run_status,r.started_at AS run_start,r.execution AS execution_started_at,COALESCE(r.ready_at,r.finished_at) AS run_end,r.finished_at AS workflow_end,CAST(s.waits AS CHAR) AS waits,s.airbyte_job_id,COALESCE(s.stage,'') AS stage,CAST(COALESCE(s.attempt,0) AS UNSIGNED) AS attempt,COALESCE(s.status,'') AS status,COALESCE(s.queued_at,r.started_at) AS queued_at,s.started_at,s.finished_at,s.reason,s.records_reported,CAST(s.resources AS CHAR) AS resources,s.peak_query_memory_bytes";
+const RUN_COLUMNS: &str = "r.sync_id,r.workflow_name,r.insight_tenant_id,r.connector,r.source_id,IF(r.ready_at IS NOT NULL,'succeeded',r.status) AS run_status,r.started_at AS run_start,r.execution AS execution_started_at,COALESCE(r.ready_at,r.finished_at) AS run_end,r.finished_at AS workflow_end,CAST(s.waits AS CHAR) AS waits,s.airbyte_job_id,COALESCE(s.stage,'') AS stage,CAST(COALESCE(s.attempt,0) AS UNSIGNED) AS attempt,COALESCE(s.status,'') AS status,COALESCE(s.queued_at,r.started_at) AS queued_at,s.started_at,s.finished_at,s.reason,s.records_reported,CAST(s.resources AS CHAR) AS resources,s.peak_query_memory_bytes";
 fn ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
     u64::try_from((to - from).num_milliseconds()).unwrap_or_default()
 }
@@ -260,7 +261,12 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
         status,
         started_at: first.run_start,
         finished_at: first.run_end,
-        duration_ms: Some(ms(first.run_start, end)),
+        duration_ms: stages
+            .iter()
+            .filter(|stage| stage.stage != "connector-checks")
+            .filter_map(|stage| stage.started_at)
+            .min()
+            .map(|start| ms(start, end)),
         wait_ms: wait_known.then(|| total(&mut wait_intervals)),
         load_ms: load_known.then(|| total(&mut loads)),
         transform_ms: transform_known.then(|| total(&mut transforms)),
@@ -270,14 +276,48 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
 }
 
 type Instance = (Uuid, String, String);
+
+fn resolve_connection_locks(run: &mut Run, record: &Record, workflows: &HashMap<&str, &Record>) {
+    for stage in run
+        .stages
+        .iter_mut()
+        .filter(|stage| stage.stage == "bronze")
+    {
+        for wait in &mut stage.waits {
+            let RunStageWait::Lock(lock) = wait else {
+                continue;
+            };
+            lock.holder = lock
+                .holder
+                .as_deref()
+                .and_then(|name| workflows.get(name))
+                .filter(|holder| {
+                    holder.insight_tenant_id == record.insight_tenant_id
+                        && holder.connector == record.connector
+                        && holder.source_id == record.source_id
+                        && holder.sync_id != record.sync_id
+                        && holder.run_start <= lock.started_at
+                        && holder.workflow_end.is_none_or(|end| end >= lock.started_at)
+                })
+                .map(|holder| holder.run_start.to_rfc3339());
+        }
+    }
+}
+
 fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>> {
     let mut jobs: HashMap<String, Vec<Record>> = HashMap::new();
     for row in rows {
         jobs.entry(row.sync_id.clone()).or_default().push(row);
     }
     let mut instances: BTreeMap<Instance, Vec<Run>> = BTreeMap::new();
-    for rs in jobs.into_values() {
+    let workflows = jobs
+        .values()
+        .map(|records| (records[0].workflow_name.as_str(), &records[0]))
+        .collect();
+    for rs in jobs.values() {
         let r = &rs[0];
+        let mut run = build(rs, now);
+        resolve_connection_locks(&mut run, r, &workflows);
         instances
             .entry((
                 r.insight_tenant_id,
@@ -285,7 +325,7 @@ fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>
                 r.source_id.clone(),
             ))
             .or_default()
-            .push(build(&rs, now));
+            .push(run);
     }
     for runs in instances.values_mut() {
         runs.sort_by(|a, b| {
@@ -408,10 +448,9 @@ pub(crate) async fn runs(
 mod tests {
     use super::*;
 
-    #[test]
-    fn queue_warning_starts_after_three_hours() {
-        let start = DateTime::UNIX_EPOCH;
-        let record = Record {
+    fn queued_record(start: DateTime<Utc>) -> Record {
+        Record {
+            workflow_name: "example-sync".into(),
             waits: Some(serde_json::json!([{"kind": "lock", "started_at": start}]).to_string()),
             airbyte_job_id: None,
             sync_id: "example".into(),
@@ -433,7 +472,54 @@ mod tests {
             records_reported: None,
             resources: None,
             peak_query_memory_bytes: None,
+        }
+    }
+
+    #[test]
+    fn connection_wait_names_only_a_matching_holder_and_excludes_the_queue_from_duration() {
+        let at = |minute| DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute);
+        let holder = Record {
+            sync_id: "active".into(),
+            workflow_name: "earlier".into(),
+            status: "loading".into(),
+            started_at: Some(at(2)),
+            waits: None,
+            ..queued_record(at(1))
         };
+        let waiting = Record {
+            waits: Some(
+                serde_json::json!([{
+                    "kind": "lock", "started_at": at(3), "holder": "earlier"
+                }])
+                .to_string(),
+            ),
+            ..queued_record(at(3))
+        };
+        let key = (
+            waiting.insight_tenant_id,
+            waiting.connector.clone(),
+            waiting.source_id.clone(),
+        );
+        let runs = grouped(vec![holder.clone(), waiting.clone()], at(4));
+        let runs = &runs[&key];
+        let name = |run: &Run| serde_json::json!(&run.stages[0].waits[0])["holder"].clone();
+        assert_eq!(name(&runs[0]), at(1).to_rfc3339());
+        assert_eq!(runs[0].duration_ms, None);
+        assert_eq!(runs[0].wait_ms, Some(60_000));
+        assert_eq!(runs[1].duration_ms, Some(120_000));
+
+        let other = Record {
+            source_id: "other".into(),
+            ..holder
+        };
+        let runs = grouped(vec![other, waiting], at(4));
+        assert!(name(&runs[&key][0]).is_null());
+    }
+
+    #[test]
+    fn queue_warning_starts_after_three_hours() {
+        let start = DateTime::UNIX_EPOCH;
+        let record = queued_record(start);
         for (minutes, expected) in [(179, "queued"), (180, "queued"), (181, "wait_warning")] {
             let now = start + chrono::Duration::minutes(minutes);
             assert_eq!(
@@ -480,6 +566,7 @@ mod tests {
     fn unobserved_worker_start_keeps_stage_and_wait_durations_unknown() {
         let now = Utc::now();
         let record = Record {
+            workflow_name: "example-sync".into(),
             waits: None,
             airbyte_job_id: Some("12".into()),
             sync_id: "uid".into(),
@@ -561,6 +648,7 @@ mod tests {
     fn wait_time_ends_when_gold_is_ready() {
         let at = |second| DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::seconds(second);
         let record = |name: &str, kind, from, until| Record {
+            workflow_name: "example-sync".into(),
             waits: Some(
                 serde_json::json!([{"kind": kind, "started_at": at(from), "ended_at": at(until)}])
                     .to_string(),

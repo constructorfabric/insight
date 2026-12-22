@@ -33,7 +33,7 @@ const RUNS_PER_PAGE = 5;
 
 interface HistoryRow {
   id: string;
-  status: { label: string; tone: ConnectorTone };
+  status: { label: string; tone: ConnectorTone; connectionWait?: string };
   started: string | null | undefined;
   duration: string;
   inFlight: boolean;
@@ -191,6 +191,9 @@ export function ConnectorSyncTable({
                       </button>
                     ) : (
                       <ConnectorTimestamp value={row.started} />
+                    )}
+                    {row.status.connectionWait && (
+                      <p className="text-xs">{row.status.connectionWait}</p>
                     )}
                   </TableCell>
                   <TableCell

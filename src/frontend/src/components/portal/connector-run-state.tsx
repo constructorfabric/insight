@@ -102,6 +102,11 @@ export function ConnectorRunState({
           {label}
         </Badge>
       </RunTooltip>
+      {inlineReason && view.connectionWait && (
+        <span className="text-xs whitespace-normal text-muted-foreground">
+          {view.connectionWait}
+        </span>
+      )}
       {view.kind === "failed" && reason && (
         <span
           className={cn(

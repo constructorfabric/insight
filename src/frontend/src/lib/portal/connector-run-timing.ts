@@ -224,7 +224,7 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
           state.kind === "queued" || state.state === "wait_timeout"
             ? state.tone
             : "idle",
-        reasons: [queueReason(wait)],
+        reasons: [queueReason(wait, stage.stage)],
         episodeStarted:
           !wait.ended_at &&
           state.kind === "queued" &&

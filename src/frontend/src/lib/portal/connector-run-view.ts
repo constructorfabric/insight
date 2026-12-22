@@ -27,8 +27,17 @@ export function describeRunState(
     view.kind === "queued"
       ? (timing ?? summarizeRun(run, asOf)).currentQueue
       : undefined;
-  const fallbackReasons =
-    current?.waits?.filter((wait) => !wait.ended_at).map(queueReason) ?? [];
+  const fallbackReasons: string[] = [];
+  let connectionWait: string | undefined;
+  if (current && view.kind === "queued") {
+    for (const wait of current.waits ?? []) {
+      if (wait.ended_at) continue;
+      const reason = queueReason(wait, current.stage);
+      fallbackReasons.push(reason);
+      if (current.stage === "bronze" && wait.kind === "lock")
+        connectionWait = reason;
+    }
+  }
 
   let label = view.label;
   if (failedStep)
@@ -42,6 +51,7 @@ export function describeRunState(
     label,
     tone: queue?.tone ?? view.tone,
     failure,
+    connectionWait,
     queueReasons:
       fallbackReasons.length > 0 ? fallbackReasons : (queue?.reasons ?? []),
   };

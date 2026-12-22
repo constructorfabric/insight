@@ -1125,6 +1125,7 @@
       "running": "Running",
       "running_step": "{{step}} · Running",
       "queued": "Queued",
+      "waiting": "Waiting {{duration}}",
       "succeeded": "Ready",
       "failed": "Failed",
       "cancelled": "Cancelled",
@@ -1146,6 +1147,7 @@
       "queue_reason": {
         "lock": "Waiting for a lock",
         "lock_holder": "Waiting for a lock held by {{holder}}",
+        "connection_holder": "Waiting for the sync that started at {{started}} UTC",
         "placement": "Waiting for cluster capacity",
         "placement_blocked_reason": "Waiting for cluster capacity — another sync is active ({{reason}})",
         "placement_blocked": "Waiting for cluster capacity — another sync is active",

@@ -94,18 +94,24 @@ describe("connector run state", () => {
   it("keeps one queued label and explains the current Argo or placement wait", () => {
     const queued_at = "2026-11-20T01:00:00Z";
     const reasons = [
-      ["lock", "another-sync", "Waiting for a lock held by another-sync"],
-      ["lock", null, "Waiting for a lock"],
-      ["placement", null, "Waiting for cluster capacity"],
+      [
+        "transform-staging",
+        "lock",
+        "another-sync",
+        "Waiting for a lock held by another-sync",
+      ],
+      ["bronze", "lock", "another-sync", "Waiting for a lock"],
+      ["bronze", "lock", null, "Waiting for a lock"],
+      ["bronze", "placement", null, "Waiting for cluster capacity"],
     ] as const;
-    for (const [kind, holder, reason] of reasons) {
+    for (const [stage, kind, holder, reason] of reasons) {
       const view = describeRunState(
         {
           ...run,
           status: "queued",
           stages: [
             {
-              stage: "bronze",
+              stage,
               attempt: 1,
               status: "queued",
               queued_at,

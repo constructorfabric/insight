@@ -55,3 +55,22 @@ it("marks only running rows and segments with the motion-safe indicator", () => 
     expect(queued.querySelector(selector)).toBeNull();
   }
 });
+
+it("separates the initial wait from duration and names the holder in UTC", async () => {
+  render(history([{ ...waiting, duration_ms: 1_200_000 }, running]));
+  const [active, queued] = rows();
+  expect(queued).toHaveTextContent("Waiting 20m 0s");
+  expect(active).toHaveTextContent("45m 0s so far");
+  const reason =
+    "Waiting for the sync that started at 15 Jan 2026 · 11:10:00 UTC";
+  expect(queued).toHaveTextContent(reason);
+
+  await userEvent.click(segments()[1]);
+  const selected = screen.getByRole("region", { name: "Selected run" });
+  expect(selected).toHaveTextContent("Waiting 20m 0s");
+  expect(selected).not.toHaveTextContent("so far");
+  expect(selected).toHaveTextContent(reason);
+  const steps = within(selected).getByRole("list", { name: "Run steps (UTC)" });
+  expect(within(steps).getByRole("listitem")).toHaveTextContent("Queued20m 0s");
+  expect(steps).not.toHaveTextContent("Bronze");
+});

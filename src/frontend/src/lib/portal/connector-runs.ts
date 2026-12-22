@@ -7,6 +7,7 @@ import i18n from "@/i18n";
 import {
   elapsedMs,
   formatDuration,
+  formatStarted,
   parseStamp,
   UNMEASURED,
   type ConnectorTone,
@@ -115,6 +116,15 @@ export function stepFailure(stages: ConnectorRunStage[]) {
   );
 }
 
+function firstStageStart(stages: ConnectorRunStage[]) {
+  let first: number | null = null;
+  for (const stage of stages) {
+    const start = parseStamp(stage.started_at);
+    if (start != null && (first == null || start < first)) first = start;
+  }
+  return first == null ? null : new Date(first).toISOString();
+}
+
 export function projectRun(run: ConnectorRun): ConnectorRun {
   const stages = run.stages.filter(
     (stage) => stage.stage !== "connector-checks"
@@ -134,8 +144,7 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
 
   if (failure?.status === "not_started" || failure?.status === "wait_timeout") {
     const finished_at = failure.finished_at ?? run.finished_at;
-    const duration_ms =
-      elapsedMs(finished_at ?? "", run.started_at) ?? run.duration_ms;
+    const duration_ms = elapsedMs(finished_at ?? "", firstStageStart(stages));
     return { ...run, stages, status: failure.status, finished_at, duration_ms };
   }
 
@@ -151,7 +160,7 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
   );
   if (Number.isFinite(ready)) {
     const finished_at = new Date(ready).toISOString();
-    const duration_ms = elapsedMs(finished_at, run.started_at);
+    const duration_ms = elapsedMs(finished_at, firstStageStart(stages));
     return { ...run, stages, status: "succeeded", finished_at, duration_ms };
   }
 
@@ -176,8 +185,15 @@ export function queueTone(
 }
 
 export function queueReason(
-  wait: NonNullable<ConnectorRunStage["waits"]>[number]
+  wait: NonNullable<ConnectorRunStage["waits"]>[number],
+  stage: string
 ): string {
+  if (wait.kind === "lock" && stage === "bronze") {
+    const started = formatStarted(wait.holder);
+    return started === UNMEASURED
+      ? i18n.t("connectors.runs.queue_reason.lock")
+      : i18n.t("connectors.runs.queue_reason.connection_holder", { started });
+  }
   if (wait.kind === "lock" && wait.holder)
     return i18n.t("connectors.runs.queue_reason.lock_holder", {
       holder: wait.holder,
@@ -238,12 +254,27 @@ export function historyPriority(record: ConnectorRun | SyncFact) {
 }
 
 export function runDuration(run: ConnectorRun, asOf: string): string {
-  const duration =
-    run.duration_ms ??
-    (isActiveRun(run) && describeRun(run.status).state !== "unknown"
-      ? elapsedMs(asOf, run.started_at)
-      : null);
+  const active = isActiveRun(run);
+  const start = firstStageStart(run.stages);
+  const state = describeRun(run.status);
+  if (active && state.kind === "queued" && !start) {
+    const duration = formatDuration(elapsedMs(asOf, run.started_at));
+    return duration === UNMEASURED
+      ? duration
+      : i18n.t("connectors.runs.waiting", { duration });
+  }
+
+  const end =
+    run.finished_at ?? (active && state.kind !== "unknown" ? asOf : null);
+  let duration = run.duration_ms;
+  if (run.stages.length > 0) {
+    if (!start) return UNMEASURED;
+    if (end) duration = elapsedMs(end, start);
+  } else if (active && end && duration == null) {
+    duration = elapsedMs(end, run.started_at);
+  }
+
   const text = formatDuration(duration);
-  if (!isActiveRun(run) || text === UNMEASURED) return text;
+  if (!active || text === UNMEASURED) return text;
   return i18n.t("connectors.so_far", { duration: text });
 }

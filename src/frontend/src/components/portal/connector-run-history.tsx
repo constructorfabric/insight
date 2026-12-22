@@ -199,6 +199,7 @@ function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
 function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
   const { t } = useTranslation();
   const timing = summarizeRun(run, asOf);
+  const { connectionWait } = describeRunState(run, asOf, timing);
   const heading = t("connectors.runs.timeline");
   return (
     <section className="min-w-0 space-y-1.5">
@@ -228,6 +229,13 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
           <ol aria-label={heading} className="flex flex-wrap gap-1.5 pt-1.5">
             {timing.steps.map(({ step, queued, failure, ...event }) => {
               const state = describeRun(event.status);
+              if (
+                step === "bronze" &&
+                connectionWait &&
+                queued?.current &&
+                event.at == null
+              )
+                return <QueuedEvent key={step} queue={queued} />;
               return (
                 <Fragment key={step}>
                   {queued &&
