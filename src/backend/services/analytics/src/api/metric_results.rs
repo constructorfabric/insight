@@ -19,12 +19,12 @@ use crate::domain::metric_results::{
     BatchItem, BreakdownQueryRow, CompiledQuery, HistogramQueryRow, MetricResultDto,
     MetricResultViewDto, MetricResultsRequest, MetricResultsResponse, PeerPopulation, PeerWideRow,
     PeriodWideRow, PlannedQuery, PooledHistogramQueryRow, RankingQueryRow, RankingResults,
-    RollupQueryRow, TimeseriesQueryRow, UnattributedQueryRow, UnbatchedView,
-    ValidatedMetricResultsRequest, ViewAbsence, ViewFailure, build_breakdown_view,
+    RollupQueryRow, SourcePresenceQueryRow, TimeseriesQueryRow, UnattributedQueryRow,
+    UnbatchedView, ValidatedMetricResultsRequest, ViewAbsence, ViewFailure, build_breakdown_view,
     build_histogram_view, build_metric_result, build_peer_view, build_period_view,
-    build_pooled_histogram_view, build_ranked_groups, build_rollup_view, build_timeseries_view,
-    build_unattributed_view, demux_peer_rows, demux_period_rows, enforce_view_row_limit,
-    plan_queries, plan_rankings, validate_request,
+    build_pooled_histogram_view, build_ranked_groups, build_rollup_view,
+    build_source_presence_view, build_timeseries_view, build_unattributed_view, demux_peer_rows,
+    demux_period_rows, enforce_view_row_limit, plan_queries, plan_rankings, validate_request,
 };
 use crate::domain::person_visibility::authorize_person_ids;
 use crate::infra::metrics::QueryKind;
@@ -321,6 +321,24 @@ async fn execute_planned(
                     .iter()
                     .zip(rows_by_item)
                     .map(|(item, rows)| view_result(item, Ok(build_peer_view(rows))))
+                    .collect(),
+                Err(absence) => settle_batch(&items, &absence),
+            }
+        }
+        PlannedQuery::SourcePresenceBatch { items, query } => {
+            let comment = batch_log_comment("source-presence", &items);
+            match fetch_rows::<SourcePresenceQueryRow>(
+                state,
+                &req.ctx,
+                query,
+                QueryKind::SourcePresence,
+                &comment,
+            )
+            .await
+            {
+                Ok(rows) => items
+                    .iter()
+                    .map(|item| view_result(item, Ok(build_source_presence_view(req, &rows))))
                     .collect(),
                 Err(absence) => settle_batch(&items, &absence),
             }

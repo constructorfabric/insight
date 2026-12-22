@@ -67,33 +67,35 @@ it("labels every status cell and summarizes only finished outcomes", () => {
   );
 
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, newest on the right",
+    name: "Recorded sync statuses in table order",
   });
   const cells = within(strip).getAllByRole("listitem");
   const labels = [
+    "syncing",
+    "queued",
     "Succeeded",
     "sync failed",
     "sync incomplete",
     "sync cancelled",
-    "queued",
-    "syncing",
     "state unknown",
     "state unknown",
   ];
   expect(cells).toHaveLength(statuses.length);
   for (const [index, cell] of cells.entries()) {
     expect(cell).toHaveAccessibleName(
-      new RegExp(
-        `^Run ${statuses.length - index}: ${labels[statuses.length - index - 1]}, started `
-      )
+      new RegExp(`^Run ${index + 1}: ${labels[index]}, started `)
     );
     expect(cell).toHaveAttribute("tabindex", "-1");
-    expect(cell).toBeEmptyDOMElement();
+    if (index === 0)
+      expect(
+        cell.querySelector('[data-slot="running-sync-indicator"]')
+      ).toBeVisible();
+    else expect(cell).toBeEmptyDOMElement();
   }
-  expect(cells[7]).toHaveClass("bg-success");
-  expect(cells[6]).toHaveClass("bg-destructive");
-  expect(cells[3]).toHaveClass("bg-primary");
-  expect(cells[1]).toHaveClass("bg-warning");
+  expect(cells[2]).toHaveClass("bg-success");
+  expect(cells[3]).toHaveClass("bg-destructive");
+  expect(cells[0]).toHaveClass("bg-primary");
+  expect(cells[6]).toHaveClass("bg-warning");
   expect(screen.getByText("25% succeeded")).toBeInTheDocument();
 });
 
@@ -157,7 +159,7 @@ it("selects a run from the status strip and shows its page", async () => {
   );
 
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, newest on the right",
+    name: "Recorded sync statuses in table order",
   });
   const older = within(strip).getByRole("button", { name: /11:49:00/ });
   await userEvent.click(older);
@@ -241,7 +243,7 @@ it("keeps the status strip on one line and lets the heading and totals wrap", ()
   expect(header).toHaveClass("flex", "flex-wrap", "min-w-0", "items-center");
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({
-    gridTemplateColumns: "repeat(50, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(50, 1fr)",
   });
   expect(within(strip).getAllByRole("listitem")).toHaveLength(11);
   for (const bar of within(strip).getAllByRole("listitem")) {
@@ -263,15 +265,15 @@ it("keeps the status strip on one line and lets the heading and totals wrap", ()
   ]);
 });
 
-it("places the newest run on the right with status and UTC start in each label and tooltip", async () => {
+it("places the newest finished run first with status and UTC start in each label and tooltip", async () => {
   const syncs = runs(3);
   syncs[0].status = "failed";
   history(syncs);
   const bars = within(screen.getByRole("list")).getAllByRole("listitem");
   const labels = [
-    "Run 3: Succeeded, started 15 Jan 2026 · 11:58:00",
-    "Run 2: Succeeded, started 15 Jan 2026 · 11:59:00",
     "Run 1: sync failed, started 15 Jan 2026 · 12:00:00",
+    "Run 2: Succeeded, started 15 Jan 2026 · 11:59:00",
+    "Run 3: Succeeded, started 15 Jan 2026 · 11:58:00",
   ];
   for (const [index, bar] of bars.entries()) {
     expect(bar).toHaveAccessibleName(labels[index]);
@@ -336,11 +338,11 @@ it("keeps UTC dates and clocks in the history cells and bar tooltips across midn
     "2026-01-15T11:30:00.000Z"
   );
   const bars = within(screen.getByRole("list")).getAllByRole("listitem");
-  expect(bars[0]).toHaveAttribute(
+  expect(bars[1]).toHaveAttribute(
     "aria-label",
     "Run 2: Succeeded, started 15 Jan 2026 · 11:30:00"
   );
-  expect(bars[1]).toHaveAccessibleName(
+  expect(bars[0]).toHaveAccessibleName(
     "Run 1: Succeeded, started 15 Jan 2026 · 23:30:00"
   );
   expect(container.textContent).not.toMatch(/your time|01:30|13:30/);

@@ -302,7 +302,12 @@ export function describeDuration(
   if (running === null) return { text: UNMEASURED, inFlight: false };
 
   return {
-    text: i18n.t("connectors.so_far", { duration: formatDuration(running) }),
+    text: i18n.t(
+      sync.status === "pending"
+        ? "connectors.runs.queued_duration"
+        : "connectors.so_far",
+      { duration: formatDuration(running) }
+    ),
     inFlight: true,
   };
 }
@@ -319,6 +324,22 @@ const utcDate = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
+const utcDayMonth = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+export function holderStartTime(
+  holder: string | null | undefined,
+  run: string | null | undefined
+) {
+  const stamp = connectorTimestamp(holder);
+  if (!stamp) return null;
+  if (stamp.date === connectorTimestamp(run)?.date) return stamp.time;
+  return `${utcDayMonth.format(new Date(stamp.iso))} · ${stamp.time}`;
+}
+
 export function connectorTimestamp(value: string | null | undefined) {
   const parsed = parseStamp(value);
   if (parsed === null) return null;
@@ -331,11 +352,6 @@ export function formatStarted(startedAt: string | null | undefined): string {
   return stamp ? `${stamp.date} · ${stamp.time}` : UNMEASURED;
 }
 
-const utcDayMonth = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
 const utcDayMonthYear = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",

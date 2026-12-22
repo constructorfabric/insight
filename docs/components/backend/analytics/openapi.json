@@ -1468,6 +1468,27 @@
               "view"
             ],
             "type": "object"
+          },
+          {
+            "properties": {
+              "values": {
+                "items": {
+                  "$ref": "#/components/schemas/SourcePresenceValueDto"
+                },
+                "type": "array"
+              },
+              "view": {
+                "enum": [
+                  "source_presence"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "values",
+              "view"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -1885,6 +1906,20 @@
               "view": {
                 "enum": [
                   "unattributed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "view"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "view": {
+                "enum": [
+                  "source_presence"
                 ],
                 "type": "string"
               }
@@ -2397,6 +2432,21 @@
         "required": [
           "label",
           "points"
+        ],
+        "type": "object"
+      },
+      "SourcePresenceValueDto": {
+        "properties": {
+          "entity_id": {
+            "type": "string"
+          },
+          "present": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entity_id",
+          "present"
         ],
         "type": "object"
       },

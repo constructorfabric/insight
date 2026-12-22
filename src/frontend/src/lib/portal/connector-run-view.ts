@@ -1,6 +1,7 @@
 import type { ConnectorRun } from "@/api/connector-health-client";
 import { summarizeRun, type RunTiming } from "./connector-run-timing";
 import {
+  connectionWait,
   describeRun,
   isTerminalRunStatus,
   queueReason,
@@ -28,6 +29,7 @@ export function describeRunState(
     ...view,
     tone: queue?.tone ?? view.tone,
     failure,
+    connectionWait: view.kind === "queued" ? connectionWait(run) : undefined,
     queueReasons:
       fallbackReasons.length > 0 ? fallbackReasons : (queue?.reasons ?? []),
   };

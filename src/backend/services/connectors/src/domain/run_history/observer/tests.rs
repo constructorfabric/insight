@@ -115,6 +115,102 @@ fn identity_query_attribution_survives_pod_deletion() {
 }
 
 #[test]
+fn pending_pipeline_records_the_connection_lock_and_holder_before_bronze() -> Result<()> {
+    let lock = "example/Mutex/example-conn";
+    let mut wf = workflow(&json!({
+        "startedAt": at(1),
+        "synchronization": {"mutex": {"waiting": [
+            {"mutex": lock, "holder": "example/earlier-sync/node"}
+        ]}},
+        "nodes": {"root": {
+            "type": "DAG", "templateName": "pipeline", "phase": "Pending",
+            "startedAt": at(2), "synchronizationStatus": {"waiting": lock}
+        }}
+    }))?;
+    let pods = HashMap::new();
+    let (stage, lookup) =
+        bronze::current_observation(&wf, at(1), &pods, None).context("missing bronze attempt")?;
+    assert_eq!(stage.status, "queued");
+    assert!(!lookup);
+    assert_eq!(stage.started_at, None);
+    assert_eq!(stage.job, None);
+    let wait = stage.wait.context("missing connection lock")?;
+    assert_eq!(wait.kind, WaitKind::Connection);
+    assert_eq!(wait.started_at, at(2));
+    assert_eq!(wait.holder.as_deref(), Some("earlier-sync"));
+
+    assert!(
+        bronze::snapshot(&wf, at(1), &pods, Some(at(3)))
+            .wait
+            .is_none()
+    );
+    wf.data["status"]["nodes"]["root"]["phase"] = json!("Running");
+    assert!(bronze::snapshot(&wf, at(1), &pods, None).wait.is_none());
+    Ok(())
+}
+
+fn waiting_pipeline() -> serde_json::Result<DynamicObject> {
+    workflow(&json!({"startedAt":at(1), "nodes": {"root": {
+        "type":"DAG", "templateName":"pipeline", "phase":"Pending",
+        "startedAt":at(1), "synchronizationStatus":{"waiting":"example/Mutex/example-conn"}
+    }}}))
+}
+
+#[test]
+fn seven_hours_on_the_connection_lock_never_expire() -> Result<()> {
+    let mut wf = waiting_pipeline()?;
+    let (mut run, _) = identity(&wf, at(8), false).context("missing workflow")?;
+    run.stages
+        .push(bronze::snapshot(&wf, at(1), &HashMap::new(), None));
+    assert_eq!(run.stages[0].status, "queued");
+    assert!(timeout::expired(&run, at(8)).is_none());
+    wf.metadata.annotations.get_or_insert_default().insert(
+        timeout::ANNOTATION.into(),
+        json!({"uid":run.uid,"execution":run.execution,"stage":"bronze","attempt":1}).to_string(),
+    );
+    timeout::apply(&wf, &mut run);
+    assert_eq!(run.stages[0].status, "queued");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn coalescing_closes_the_open_bronze_attempt_and_lock_at_workflow_end() -> Result<()> {
+    use sea_orm::Database;
+    use sea_orm_migration::MigratorTrait;
+
+    use crate::domain::run_history::history;
+    use crate::migration::Migrator;
+
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    Migrator::up(&db, None).await?;
+    let stand = uuid::Uuid::new_v4().to_string();
+    let mut wf = waiting_pipeline()?;
+    wf.metadata.uid = Some(uuid::Uuid::new_v4().to_string());
+    let (mut run, _) = identity(&wf, at(2), false).context("missing workflow")?;
+    run.stages
+        .push(bronze::snapshot(&wf, at(1), &HashMap::new(), None));
+    store::save(&db, &stand, &run, at(2)).await?;
+
+    wf.metadata.annotations.get_or_insert_default().insert(
+        "insight.cyberfabric.com/sync-admission".into(),
+        "coalesced".into(),
+    );
+    wf.data["status"] = json!({"startedAt":at(1),"phase":"Succeeded","finishedAt":at(8)});
+    let (run, has_bronze) = identity(&wf, at(9), false).context("missing workflow")?;
+    assert!(!has_bronze);
+    store::save(&db, &stand, &run, at(9)).await?;
+    store::save(&db, &stand, &run, at(10)).await?;
+    let runs = history::runs(&db, &stand, "jira", TEST_TENANT, Some("example")).await?;
+    let stage = &runs[0].stages[0];
+    assert_eq!(stage.finished_at, Some(at(8)));
+    assert_eq!(stage.status, "coalesced");
+    assert_eq!(stage.reason, None);
+    assert_eq!(json!(stage.waits[0])["ended_at"], json!(at(8)));
+    Ok(())
+}
+
+#[test]
 fn argo_lock_holder_is_distinct_from_placement() -> Result<()> {
     let mut workflow = workflow(&json!({
         "phase":"Running",
@@ -193,11 +289,27 @@ fn stops_no_workflow_after_gold_is_ready() -> Result<()> {
 }
 
 #[test]
-fn stops_strictly_after_six_hours_and_only_for_argo_synchronization() -> Result<()> {
+fn post_sync_checks_never_expire_even_with_a_writer_lock() -> Result<()> {
     let workflow = workflow(&json!({"phase":"Running"}))?;
     let (mut run, _) = identity(&workflow, at(8), false).context("expected ingestion pipeline")?;
-    for (kind, stop) in [(WaitKind::Placement, false), (WaitKind::Lock, true)] {
-        let mut attempt = StageSnapshot::new("bronze", 1, at(1));
+    let mut checks = StageSnapshot::new("connector-checks", 1, at(1));
+    checks.status = "queued";
+    checks.wait = Some(nodes::wait(WaitKind::Lock, at(1), None));
+    run.stages.push(checks);
+    assert!(timeout::expired(&run, at(8)).is_none());
+    Ok(())
+}
+
+#[test]
+fn stops_strictly_after_six_hours_and_only_for_writer_locks() -> Result<()> {
+    let workflow = workflow(&json!({"phase":"Running"}))?;
+    let (mut run, _) = identity(&workflow, at(8), false).context("expected ingestion pipeline")?;
+    for (kind, stop) in [
+        (WaitKind::Connection, false),
+        (WaitKind::Placement, false),
+        (WaitKind::Lock, true),
+    ] {
+        let mut attempt = StageSnapshot::new("transform-staging", 1, at(1));
         attempt.status = "queued";
         attempt.wait = Some(nodes::wait(kind, at(1), None));
         run.stages = vec![attempt];
@@ -278,7 +390,7 @@ async fn stop_patches_uid_and_version_and_ignores_placement_or_running_stages() 
     let mut object = workflow(&json!({"startedAt":at(1),"phase":"Running"}))?;
     let (mut run, _) = identity(&object, at(8), false).context("workflow fixture")?;
 
-    let mut stage = StageSnapshot::new("bronze", 1, at(1));
+    let mut stage = StageSnapshot::new("transform-staging", 1, at(1));
     stage.wait = Some(nodes::wait(WaitKind::Placement, at(1), None));
     stage.status = "queued";
     run.stages.push(stage);
@@ -335,12 +447,13 @@ fn only_the_stopped_workflow_execution_uses_the_timeout_marker() -> Result<()> {
         wf.metadata.annotations.get_or_insert_default().insert(
             timeout::ANNOTATION.into(),
             json!({
-                "uid":uid,"execution":execution,"stage":"bronze","attempt":1,
+                "uid":uid,"execution":execution,"stage":"transform-staging","attempt":1,
             })
             .to_string(),
         );
         let (mut run, _) = identity(&wf, at(3), false).context("workflow fixture")?;
-        run.stages.push(StageSnapshot::new("bronze", 1, at(2)));
+        run.stages
+            .push(StageSnapshot::new("transform-staging", 1, at(2)));
         timeout::apply(&wf, &mut run);
         assert_eq!(run.status, Some("succeeded"), "{uid} at {execution}");
     }

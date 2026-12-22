@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import {
   Badge,
   Tooltip,
@@ -14,11 +15,14 @@ import {
   describeSync,
   formatShortStarted,
   formatStarted,
+  holderStartTime,
 } from "@/lib/portal/connector-health";
 import type { RunTiming } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   queueDetails,
+  queueReason,
+  type ConnectionWait,
   stageFailureDetails,
   stageFailureReason,
 } from "@/lib/portal/connector-runs";
@@ -28,11 +32,11 @@ import { TONE_BADGE } from "./connector-health-tone";
 export function RunTooltip({
   children,
   lines,
-  passClick = false,
+  propagateClick = false,
 }: {
   children: ReactNode;
   lines: string[];
-  passClick?: boolean;
+  propagateClick?: boolean;
 }) {
   const id = useId();
   if (!lines.length) return children;
@@ -44,7 +48,9 @@ export function RunTooltip({
         render={
           <span
             tabIndex={0}
-            onClick={passClick ? undefined : (event) => event.stopPropagation()}
+            onClick={
+              propagateClick ? undefined : (event) => event.stopPropagation()
+            }
           />
         }
         className="cursor-help"
@@ -59,6 +65,26 @@ export function RunTooltip({
         </div>
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+export function ConnectionHint({
+  wait,
+  runStartedAt,
+}: {
+  wait: ConnectionWait;
+  runStartedAt: string | null | undefined;
+}) {
+  const { t } = useTranslation();
+  const time = holderStartTime(wait.holder_started_at, runStartedAt);
+  return (
+    <RunTooltip lines={[queueReason(wait)]} propagateClick>
+      <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+        {time
+          ? t("connectors.runs.after_sync", { time })
+          : t("connectors.runs.after_another_sync")}
+      </span>
+    </RunTooltip>
   );
 }
 
@@ -81,7 +107,7 @@ export function ConnectorRunState({
         inlineReason && "sm:flex-nowrap"
       )}
     >
-      <RunTooltip lines={detail}>
+      <RunTooltip lines={inlineReason && view.connectionWait ? [] : detail}>
         <Badge
           variant={TONE_BADGE[view.tone]}
           data-tone={view.tone}
@@ -93,6 +119,12 @@ export function ConnectorRunState({
           {view.label}
         </Badge>
       </RunTooltip>
+      {inlineReason && view.connectionWait && (
+        <ConnectionHint
+          wait={view.connectionWait}
+          runStartedAt={run.started_at}
+        />
+      )}
       {reason && (
         <span
           className={cn(
@@ -151,7 +183,7 @@ export function ConnectorLastSync({
     ? notes.view.kind === "running"
     : result?.state === "syncing";
   return (
-    <RunTooltip lines={lines} passClick>
+    <RunTooltip lines={lines} propagateClick>
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
         {result && (
           <Badge variant={TONE_BADGE[result.tone]} data-tone={result.tone}>

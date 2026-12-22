@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -118,6 +118,7 @@ pub(crate) struct InputPerson {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) values: BTreeMap<String, f64>,
+    pub(crate) no_source_rows: BTreeSet<String>,
 }
 
 impl Formula {
@@ -194,6 +195,19 @@ pub(crate) fn referenced_metrics(formula: &Formula) -> (Vec<String>, Vec<String>
         }
     }
     (builtin, personal)
+}
+
+pub(crate) fn less_is_better_builtins(formula: &Formula) -> Vec<String> {
+    formula
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.metrics)
+        .filter(|metric| metric.better == Better::Less)
+        .filter_map(|metric| match &metric.source {
+            MetricSource::Builtin { metric_key } => Some(metric_key.clone()),
+            MetricSource::Personal { .. } => None,
+        })
+        .collect()
 }
 
 pub(crate) fn source_key(source: &MetricSource) -> String {
