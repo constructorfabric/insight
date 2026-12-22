@@ -243,8 +243,9 @@ async fn save_stage(
         stage.queued_at
     };
     let mut waits = match saved {
-        Some(saved) => stored_waits(stage.stage, &saved.waits)
-            .map_err(|error| DbErr::Json(error.to_string()))?,
+        Some(saved) => {
+            stored_waits(&saved.waits).map_err(|error| DbErr::Json(error.to_string()))?
+        }
         None => Vec::new(),
     };
     merge_waits(&mut waits, stage, now);
@@ -411,8 +412,7 @@ async fn finish_attempt(
     status: &str,
     reason: Option<&str>,
 ) -> Result<(), DbErr> {
-    let mut waits = stored_waits(&attempt.stage, &attempt.waits)
-        .map_err(|error| DbErr::Json(error.to_string()))?;
+    let mut waits = stored_waits(&attempt.waits).map_err(|error| DbErr::Json(error.to_string()))?;
     for wait in waits.iter_mut().filter(|wait| wait.ended_at.is_none()) {
         wait.ended_at = Some(now.max(wait.started_at));
     }

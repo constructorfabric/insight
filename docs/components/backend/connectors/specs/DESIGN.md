@@ -555,7 +555,6 @@ The wait starts at the DAG start time or, if absent, the queue time.
 If Argo coalesces the run, the observer closes open Bronze attempts and their waits at the workflow end time.
 The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
 For a `connection` wait, the API returns the UTC start time in `holder_started_at` in RFC 3339 format.
-The service reads a stored Bronze `lock` as a `connection` wait.
 A `connection` wait has no warning or timeout.
 If the result contains no matching run, `holder_started_at` is null and the page shows a generic lock message.
 

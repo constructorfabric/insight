@@ -29,7 +29,7 @@ pub(crate) struct StageWait {
     pub episode_started_at: Option<DateTime<Utc>>,
 }
 
-fn stored_waits(stage: &str, json: &str) -> serde_json::Result<Vec<StageWait>> {
+fn stored_waits(json: &str) -> serde_json::Result<Vec<StageWait>> {
     let entries: Vec<Value> = serde_json::from_str(json)?;
     entries
         .into_iter()
@@ -37,36 +37,8 @@ fn stored_waits(stage: &str, json: &str) -> serde_json::Result<Vec<StageWait>> {
             let kind = &entry["kind"];
             !kind.is_string() || WaitKind::deserialize(kind).is_ok()
         })
-        .map(|entry| {
-            let mut wait: StageWait = serde_json::from_value(entry)?;
-            if stage == "bronze" && wait.kind == WaitKind::Lock {
-                wait.kind = WaitKind::Connection;
-            }
-            Ok(wait)
-        })
+        .map(serde_json::from_value)
         .collect()
-}
-
-#[test]
-fn stored_waits_upgrade_only_legacy_bronze_locks() -> anyhow::Result<()> {
-    let time = DateTime::<Utc>::UNIX_EPOCH;
-    let entries = serde_json::json!([
-        {"kind": "lock", "started_at": time, "holder": "example"},
-        {"kind": "placement", "started_at": time},
-        {"kind": "connection", "started_at": time}
-    ])
-    .to_string();
-    for (stage, expected) in [
-        ("bronze", WaitKind::Connection),
-        ("transform-staging", WaitKind::Lock),
-    ] {
-        let waits = stored_waits(stage, &entries)?;
-        assert_eq!(waits[0].kind, expected, "{stage}");
-        assert_eq!(waits[0].holder.as_deref(), Some("example"));
-        assert_eq!(waits[1].kind, WaitKind::Placement);
-        assert_eq!(waits[2].kind, WaitKind::Connection);
-    }
-    Ok(())
 }
 
 #[test]
@@ -75,7 +47,7 @@ fn stored_waits_preserve_current_kinds_alongside_retired_kinds() -> anyhow::Resu
         {"kind": "retired", "started_at": DateTime::<Utc>::UNIX_EPOCH},
         {"kind": "placement", "started_at": DateTime::<Utc>::UNIX_EPOCH}
     ]);
-    let waits = stored_waits("bronze", &entries.to_string())?;
+    let waits = stored_waits(&entries.to_string())?;
     assert_eq!(waits.len(), 1);
     assert_eq!(waits[0].kind, WaitKind::Placement);
     assert_eq!(waits[0].reason, None);

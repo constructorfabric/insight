@@ -195,7 +195,7 @@ fn total(intervals: &mut [(DateTime<Utc>, DateTime<Utc>)]) -> u64 {
 fn waits(r: &Record) -> Vec<StageWait> {
     r.waits
         .as_deref()
-        .and_then(|json| super::stored_waits(&r.stage, json).ok())
+        .and_then(|json| super::stored_waits(json).ok())
         .unwrap_or_default()
 }
 
@@ -725,7 +725,6 @@ mod tests {
     -> anyhow::Result<()> {
         let at = |minutes| DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::minutes(minutes);
         let mut waits = super::super::stored_waits(
-            "bronze",
             &serde_json::json!([
                 {"kind": "placement", "started_at": at(1), "ended_at": at(20),
                  "episode_started_at": at(1), "withdrawn_job": "19"},
@@ -738,7 +737,6 @@ mod tests {
             if resent {
                 waits[1].ended_at = Some(at(170));
                 waits.extend(super::super::stored_waits(
-                    "bronze",
                     &serde_json::json!([
                         {"kind": "placement", "started_at": at(171)}
                     ])
