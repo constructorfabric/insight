@@ -17,6 +17,7 @@ on:
       - ".github/workflows/e2e-stand.yml"
       - ".github/workflows/gateway.yml"
       - ".github/workflows/scripts/discover-image-matrix.py"
+      - ".github/workflows/scripts/rust-image-filters.py"
       - ".github/workflows/scripts/bump-service-appversions.sh"
       - ".github/workflows/scripts/wait-for-empty-merge-queue.sh"
       - ".github/workflows/scripts/pin-chart-images.sh"
@@ -48,6 +49,7 @@ on:
       - ".github/workflows/e2e-stand.yml"
       - ".github/workflows/gateway.yml"
       - ".github/workflows/scripts/discover-image-matrix.py"
+      - ".github/workflows/scripts/rust-image-filters.py"
       - ".github/workflows/scripts/bump-service-appversions.sh"
       - ".github/workflows/scripts/wait-for-empty-merge-queue.sh"
       - ".github/workflows/scripts/pin-chart-images.sh"
@@ -68,6 +70,19 @@ on:
       - ".github/workflows/e2e-bronze-to-api.yml"
       - ".github/workflows/scripts/start-candidate-stand.sh"
   workflow_call:
+    # INVARIANT: e2e-stand.yml decides the gateway checks from these, so they
+    # name exactly the images this run built.
+    outputs:
+      analytics:
+        value: ${{ jobs.changes.outputs.analytics }}
+      authenticator:
+        value: ${{ jobs.changes.outputs.authenticator }}
+      gateway:
+        value: ${{ jobs.changes.outputs.gateway }}
+      identity_resolution:
+        value: ${{ jobs.changes.outputs.identity_resolution }}
+      insight_v3_core:
+        value: ${{ jobs.changes.outputs.insight_v3_core }}
   # A manual dispatch is a full rebuild by default: every service and
   # connector image is rebuilt regardless of changed paths, and publish-chart
   # pins them all. With `frontend_only` checked it instead builds and pushes
@@ -121,17 +136,19 @@ jobs:
       contents: read
     outputs:
       candidate_checks: ${{ steps.filter.outputs.candidate_checks }}
-      analytics: ${{ steps.filter.outputs.analytics == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_analytics == 'true') }}
-      authenticator: ${{ steps.filter.outputs.authenticator == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_authenticator == 'true') }}
-      gateway: ${{ steps.filter.outputs.gateway == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_gateway == 'true') }}
-      identity_resolution: ${{ steps.filter.outputs.identity_resolution == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_identity_resolution == 'true') }}
-      insight_v3_core: ${{ steps.filter.outputs.insight_v3_core }}
-      git_cli_proxy: ${{ github.event_name != 'merge_group' && steps.filter.outputs.git_cli_proxy == 'true' }}
-      connectors: ${{ steps.filter.outputs.connectors == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_connectors == 'true') }}
-      frontend: ${{ github.event_name != 'merge_group' && steps.filter.outputs.frontend == 'true' }}
-      toolbox: ${{ github.event_name != 'merge_group' && steps.filter.outputs.toolbox == 'true' }}
-      seed: ${{ github.event_name != 'merge_group' && steps.filter.outputs.seed == 'true' }}
-      ui_tests: ${{ github.event_name != 'merge_group' && steps.filter.outputs.ui_tests == 'true' }}
+      analytics: ${{ steps.rust_filter.outputs.analytics }}
+      authenticator: ${{ steps.rust_filter.outputs.authenticator == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_authenticator == 'true') }}
+      gateway: ${{ steps.rust_filter.outputs.gateway == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_gateway == 'true') }}
+      identity_resolution: ${{ steps.rust_filter.outputs.identity_resolution }}
+      insight_v3_core: ${{ steps.rust_filter.outputs.insight_v3_core }}
+      git_cli_proxy: ${{ steps.rust_filter.outputs.git_cli_proxy }}
+      connectors: ${{ steps.rust_filter.outputs.connectors }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      # INVARIANT: the CVE gate runs only on the images that main gates; in the
+      # queue the toolbox build carries a change to the gate itself.
+      toolbox: ${{ steps.filter.outputs.toolbox == 'true' || (github.event_name == 'merge_group' && steps.filter.outputs.mq_cve_gate == 'true') }}
+      seed: ${{ steps.filter.outputs.seed }}
+      ui_tests: ${{ steps.filter.outputs.ui_tests }}
       umbrella: ${{ github.event_name != 'merge_group' && steps.filter.outputs.umbrella == 'true' }}
       validation: ${{ steps.filter.outputs.validation }}
       release_requested: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.release == 'true' }}
@@ -215,6 +232,22 @@ jobs:
           echo "connector baseline: $CONNECTOR_BASE"
           echo "connector_base=$CONNECTOR_BASE" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Derive the Rust image filters from the Cargo manifests
+        id: rust_inputs
+        run: |
+          set -euo pipefail
+          filters="$(python3 .github/workflows/scripts/rust-image-filters.py)"
+          printf '%s\n' "$filters"
+          printf 'filters<<EOF_FILTERS\n%s\nEOF_FILTERS\n' "$filters" >> "$GITHUB_OUTPUT"
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: rust_filter
+        with:
+          base: ${{ github.event.merge_group.base_sha || steps.pinbase.outputs.pin_base || github.ref_name }}
+          filters: ${{ steps.rust_inputs.outputs.filters }}
+
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -225,82 +258,6 @@ jobs:
           base: ${{ github.event.merge_group.base_sha || steps.pinbase.outputs.pin_base || github.ref_name }}
           filters: |
             # INVARIANT: Workflow-only edits validate existing images; build-command edits require a manual full rebuild.
-            analytics:
-              - 'src/backend/services/analytics/!(helm)/**'
-              # INVARIANT: the analytics binary links the insight-v3-core gear.
-              - 'src/backend/services/insight-v3-core/!(helm)/**'
-              - 'src/backend/Dockerfile'
-              - 'src/backend/.dockerignore'
-              - 'src/backend/libs/insight-clickhouse/**'
-              - 'src/backend/libs/insight-external-sources/**'
-              - 'src/backend/libs/insight-http-retry-after/**'
-              - 'src/backend/libs/insight-identity/**'
-              - 'src/backend/libs/insight-print-config/**'
-              # The shared entrypoint is baked into the image.
-              - 'src/backend/docker-entrypoint.sh'
-              - 'src/backend/Cargo.toml'
-              - 'src/backend/Cargo.lock'
-            authenticator:
-              - 'src/backend/services/authenticator/!(helm)/**'
-              - 'src/backend/Dockerfile'
-              - 'src/backend/.dockerignore'
-              - 'src/backend/libs/authenticator-sdk/**'
-              - 'src/backend/libs/insight-audit/**'
-              - 'src/backend/libs/insight-print-config/**'
-              - 'src/backend/Cargo.toml'
-              - 'src/backend/Cargo.lock'
-            gateway:
-              - 'src/backend/services/gateway/!(helm)/**'
-              - 'src/backend/.dockerignore'
-              - 'src/backend/tools/routegen/**'
-              - 'src/backend/Cargo.toml'
-              - 'src/backend/Cargo.lock'
-            git_cli_proxy:
-              - 'src/backend/services/git-cli-proxy/!(helm)/**'
-              - 'src/backend/Dockerfile'
-              - 'src/backend/.dockerignore'
-              # The shared entrypoint is baked into the image.
-              - 'src/backend/docker-entrypoint.sh'
-              - 'src/backend/Cargo.toml'
-              - 'src/backend/Cargo.lock'
-            identity_resolution:
-              - 'src/backend/services/identity-resolution/!(helm)/**'
-              - 'src/backend/Dockerfile'
-              - 'src/backend/.dockerignore'
-              # The image compiles the path-dependency lib in — a lib change
-              # must republish this image (same for analytics above).
-              - 'src/backend/libs/insight-clickhouse/**'
-              - 'src/backend/libs/insight-http-retry-after/**'
-              # The shared entrypoint is baked into the image too.
-              - 'src/backend/docker-entrypoint.sh'
-              - 'src/backend/Cargo.toml'
-              - 'src/backend/Cargo.lock'
-            insight_v3_core:
-              - 'src/backend/services/insight-v3-core/!(helm)/**'
-              - 'src/backend/Dockerfile'
-              - 'src/backend/.dockerignore'
-              - 'src/backend/libs/insight-clickhouse/**'
-              - 'src/backend/libs/insight-external-sources/**'
-              - 'src/backend/libs/insight-identity/**'
-              # The shared entrypoint is baked into the image.
-              - 'src/backend/docker-entrypoint.sh'
-              - 'src/backend/Cargo.toml'
-              - 'src/backend/Cargo.lock'
-            connectors:
-              - 'src/backend/services/connectors/!(helm)/**'
-              - 'src/backend/libs/insight-clickhouse/**'
-              - 'src/backend/Dockerfile'
-              - 'src/backend/.dockerignore'
-              - 'src/backend/docker-entrypoint.sh'
-              - 'src/backend/Cargo.toml'
-              - 'src/backend/Cargo.lock'
-              - 'src/backend/libs/insight-migration/**'
-              - 'src/backend/libs/insight-http-metrics/**'
-              - 'src/backend/libs/insight-http-retry-after/**'
-              - 'src/backend/libs/insight-identity/**'
-              - 'src/backend/libs/insight-log-context/**'
-              - 'src/backend/libs/insight-openapi/**'
-              - 'src/backend/libs/insight-print-config/**'
             frontend:
               - 'src/frontend/!(helm)/**'
             toolbox:
@@ -315,6 +272,7 @@ jobs:
               - 'src/ingestion/**'
             ui_tests:
               - 'deploy/compose/ui-tests.Dockerfile'
+              - '.dockerignore'
               - 'tests/lib/**'
               - 'tests/stand/**'
               - 'tests/pyproject.toml'
@@ -338,11 +296,8 @@ jobs:
               - 'src/frontend/**'
               - 'src/ingestion/**'
               - 'charts/insight/**'
-            # INVARIANT: Existing merge-queue consumers require artifacts for workflow and image-pin changes.
-            mq_analytics:
-              - '.github/workflows/build-images.yml'
-              - '.github/workflows/e2e-stand.yml'
-              - 'src/backend/services/analytics/helm/Chart.yaml'
+            # INVARIANT: gateway.yml loads these two images in the queue, so a
+            # workflow or image-pin change must still produce them.
             mq_authenticator:
               - '.github/workflows/build-images.yml'
               - '.github/workflows/e2e-stand.yml'
@@ -355,14 +310,9 @@ jobs:
               - '.github/workflows/gateway.yml'
               - 'scripts/ci/prebuilt_images.py'
               - 'src/backend/services/gateway/helm/**'
-            mq_identity_resolution:
-              - '.github/workflows/build-images.yml'
-              - '.github/workflows/e2e-stand.yml'
-              - 'src/backend/services/identity-resolution/helm/Chart.yaml'
-            mq_connectors:
-              - '.github/workflows/build-images.yml'
-              - '.github/workflows/e2e-stand.yml'
-              - 'src/backend/services/connectors/helm/Chart.yaml'
+            mq_cve_gate:
+              - '.github/actions/image-cve-gate/**'
+              - '.github/actions/install-scanners/**'
             validation:
               - '.github/workflows/release-helm.yml'
               - '.github/workflows/scripts/verify-chart-candidate.sh'
@@ -373,6 +323,7 @@ jobs:
               - '.github/workflows/e2e-stand.yml'
               - '.github/workflows/gateway.yml'
               - '.github/workflows/scripts/discover-image-matrix.py'
+              - '.github/workflows/scripts/rust-image-filters.py'
               - '.github/workflows/scripts/bump-service-appversions.sh'
               - 'scripts/ci/prebuilt_images.py'
               - 'tests/stand/**'
@@ -445,13 +396,13 @@ jobs:
   # `[skip ci]`, and that push re-triggers this workflow. If the descriptor
   # itself fired image rebuilds, we'd loop forever.
   #
-  # `workflow_dispatch` (full rebuild) emits every entry; PR runs use the same
-  # path-filter logic as push runs. A frontend-only dispatch skips discovery
+  # `workflow_dispatch` (full rebuild) emits every entry; PR and merge-group
+  # runs diff their base SHA with the same logic. A frontend-only dispatch skips discovery
   # entirely — build-image, merge-image and bump-descriptors all key off
   # `outputs.any`, so they cascade-skip with it.
   discover-images:
     needs: changes
-    if: github.event_name != 'merge_group' && (github.event_name != 'workflow_dispatch' || !inputs.frontend_only)
+    if: github.event_name != 'workflow_dispatch' || !inputs.frontend_only
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     # INVARIANT: read-only, so it fits a container runner (insight-small).
     permissions:
@@ -477,11 +428,11 @@ jobs:
         env:
           EVENT_BEFORE: ${{ github.event.before }}
           CONNECTOR_BASE: ${{ needs.changes.outputs.connector_base }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+          if [ -n "$PR_BASE_SHA" ]; then
             BASE="$PR_BASE_SHA"
           elif [ -n "$CONNECTOR_BASE" ]; then
             BASE="$CONNECTOR_BASE"
@@ -557,10 +508,9 @@ jobs:
           file: src/backend/Dockerfile
           target: analytics
           platforms: linux/${{ matrix.arch }}
-          # PR and merge-group amd64 legs write a loadable tarball instead of
-          # discarding the result. Other legs keep the push-by-digest output.
-          tags: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && 'insight-analytics:e2e-prebuilt' || '' }}
-          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/e2e-prebuilt.tar', runner.temp) || format('type=image,name={0}/insight-analytics,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
+          # PR and merge-group amd64 legs push nothing: they write a tarball
+          # for the CVE gate. Other legs keep the push-by-digest output.
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/insight-analytics,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           cache-from: |
             type=registry,ref=${{ env.BUILDCACHE }}:analytics-${{ matrix.arch }}
@@ -568,16 +518,12 @@ jobs:
           cache-to: |
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:analytics-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:backend-deps-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
-      # Hand the PR-built image to e2e-stand.yml, which has no PR images to pull.
-      - name: Upload image for the e2e rig
+      - name: Fail on a fixable critical in the unpushed build
         if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/image-cve-gate
         with:
-          name: e2e-prebuilt-insight-analytics
-          path: ${{ runner.temp }}/e2e-prebuilt.tar
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
+          image: insight-analytics
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -708,6 +654,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+      - name: Fail on a fixable critical in the unpushed build
+        if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
+        uses: ./.github/actions/image-cve-gate
+        with:
+          image: insight-authenticator
+          tarball: ${{ runner.temp }}/e2e-prebuilt.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -831,6 +783,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+      - name: Fail on a fixable critical in the unpushed build
+        if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
+        uses: ./.github/actions/image-cve-gate
+        with:
+          image: insight-gateway
+          tarball: ${{ runner.temp }}/e2e-prebuilt.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -943,9 +901,8 @@ jobs:
           file: src/backend/Dockerfile
           target: git-cli-proxy
           platforms: linux/${{ matrix.arch }}
-          # PR amd64 legs feed the e2e rig — see backend-analytics.
-          tags: ${{ github.event_name == 'pull_request' && matrix.arch == 'amd64' && 'insight-git-cli-proxy:e2e-prebuilt' || '' }}
-          outputs: ${{ github.event_name == 'pull_request' && matrix.arch == 'amd64' && format('type=docker,dest={0}/e2e-prebuilt.tar', runner.temp) || format('type=image,name={0}/insight-git-cli-proxy,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
+          # PR and merge-group amd64 legs write a tarball — see backend-analytics.
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/insight-git-cli-proxy,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           cache-from: |
             type=registry,ref=${{ env.BUILDCACHE }}:git-cli-proxy-${{ matrix.arch }}
@@ -953,15 +910,12 @@ jobs:
           cache-to: |
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:git-cli-proxy-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:backend-deps-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
-      - name: Upload image for the e2e rig
-        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Fail on a fixable critical in the unpushed build
+        if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
+        uses: ./.github/actions/image-cve-gate
         with:
-          name: e2e-prebuilt-insight-git-cli-proxy
-          path: ${{ runner.temp }}/e2e-prebuilt.tar
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
+          image: insight-git-cli-proxy
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -1074,9 +1028,8 @@ jobs:
           file: src/backend/Dockerfile
           target: identity-resolution
           platforms: linux/${{ matrix.arch }}
-          # PR amd64 legs feed the e2e rig — see backend-analytics.
-          tags: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && 'insight-identity-resolution:e2e-prebuilt' || '' }}
-          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/e2e-prebuilt.tar', runner.temp) || format('type=image,name={0}/insight-identity-resolution,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
+          # PR and merge-group amd64 legs write a tarball — see backend-analytics.
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/insight-identity-resolution,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           cache-from: |
             type=registry,ref=${{ env.BUILDCACHE }}:identity-resolution-${{ matrix.arch }}
@@ -1084,15 +1037,12 @@ jobs:
           cache-to: |
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:identity-resolution-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:backend-deps-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
-      - name: Upload image for the e2e rig
+      - name: Fail on a fixable critical in the unpushed build
         if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/image-cve-gate
         with:
-          name: e2e-prebuilt-insight-identity-resolution
-          path: ${{ runner.temp }}/e2e-prebuilt.tar
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
+          image: insight-identity-resolution
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -1205,8 +1155,7 @@ jobs:
           file: src/backend/Dockerfile
           target: connectors
           platforms: linux/${{ matrix.arch }}
-          tags: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && 'insight-connectors:e2e-prebuilt' || '' }}
-          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/e2e-prebuilt.tar', runner.temp) || format('type=image,name={0}/insight-connectors,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/insight-connectors,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           cache-from: |
             type=registry,ref=${{ env.BUILDCACHE }}:connectors-${{ matrix.arch }}
@@ -1214,15 +1163,12 @@ jobs:
           cache-to: |
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:connectors-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:backend-deps-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
-      - name: Upload image for the e2e rig
+      - name: Fail on a fixable critical in the unpushed build
         if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: ./.github/actions/image-cve-gate
         with:
-          name: e2e-prebuilt-insight-connectors
-          path: ${{ runner.temp }}/e2e-prebuilt.tar
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
+          image: insight-connectors
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -1308,7 +1254,6 @@ jobs:
           IMAGE_REF: ${{ env.IMAGE_PREFIX }}/insight-connectors:${{ needs.changes.outputs.build_tag }}
         run: printf -- "- \`%s\`\n" "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
 
-  # Not in the e2e compose rig, so no e2e-prebuilt export path.
   backend-insight-v3-core:
     needs: changes
     if: |
@@ -1341,7 +1286,7 @@ jobs:
           file: src/backend/Dockerfile
           target: insight-v3-core
           platforms: linux/${{ matrix.arch }}
-          outputs: type=image,name=${{ env.IMAGE_PREFIX }}/insight-v3-core,push-by-digest=true,name-canonical=true,push=${{ needs.changes.outputs.should_push == 'true' }}
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/insight-v3-core,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           cache-from: |
             type=registry,ref=${{ env.BUILDCACHE }}:insight-v3-core-${{ matrix.arch }}
@@ -1349,6 +1294,12 @@ jobs:
           cache-to: |
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:insight-v3-core-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
             ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:backend-deps-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
+      - name: Fail on a fixable critical in the unpushed build
+        if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
+        uses: ./.github/actions/image-cve-gate
+        with:
+          image: insight-v3-core
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -1474,10 +1425,16 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           build-args: |
             VITE_APP_RELEASE=${{ needs.changes.outputs.build_tag }}
-          outputs: type=image,name=${{ env.IMAGE_PREFIX }}/insight-frontend,push-by-digest=true,name-canonical=true,push=${{ needs.changes.outputs.should_push == 'true' }}
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/insight-frontend,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           cache-from: type=registry,ref=${{ env.BUILDCACHE }}:frontend-${{ matrix.arch }}
           cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:frontend-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
+      - name: Fail on a fixable critical in the unpushed build
+        if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
+        uses: ./.github/actions/image-cve-gate
+        with:
+          image: insight-frontend
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -1652,11 +1609,17 @@ jobs:
           context: src/ingestion
           file: src/ingestion/tools/toolbox/Dockerfile
           platforms: linux/${{ matrix.arch }}
-          outputs: type=image,name=${{ env.IMAGE_PREFIX }}/insight-toolbox,push-by-digest=true,name-canonical=true,push=${{ needs.changes.outputs.should_push == 'true' }}
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/insight-toolbox,push-by-digest=true,name-canonical=true,push={1}', env.IMAGE_PREFIX, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           cache-from: type=registry,ref=${{ env.BUILDCACHE }}:toolbox-${{ matrix.arch }}
           cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:toolbox-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
 
+      - name: Fail on a fixable critical in the unpushed build
+        if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
+        uses: ./.github/actions/image-cve-gate
+        with:
+          image: insight-toolbox
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -2047,12 +2010,18 @@ jobs:
           context: ${{ matrix.entry.connector_dir }}/${{ matrix.entry.context }}
           file: ${{ matrix.entry.connector_dir }}/${{ matrix.entry.dockerfile }}
           platforms: linux/${{ matrix.arch }}
-          outputs: ${{ format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push={2}', env.IMAGE_PREFIX, matrix.entry.name, needs.changes.outputs.should_push == 'true') }}
+          outputs: ${{ needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64' && format('type=docker,dest={0}/image.tar', runner.temp) || format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push={2}', env.IMAGE_PREFIX, matrix.entry.name, needs.changes.outputs.should_push == 'true') }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
           # Scope cache per (image name, arch) so unrelated connectors and
           # cross-arch builds don't evict each other.
           cache-from: type=registry,ref=${{ env.BUILDCACHE }}:${{ matrix.entry.name }}-${{ matrix.arch }}
           cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:{1}-{2},mode=max,ignore-error=true', env.BUILDCACHE, matrix.entry.name, matrix.arch) || '' }}
+      - name: Fail on a fixable critical in the unpushed build
+        if: needs.changes.outputs.export_artifacts == 'true' && matrix.arch == 'amd64'
+        uses: ./.github/actions/image-cve-gate
+        with:
+          image: ${{ matrix.entry.name }}
+          tarball: ${{ runner.temp }}/image.tar
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
         run: |
@@ -2140,6 +2109,46 @@ jobs:
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/${{ matrix.entry.name }}:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
+
+  # INVARIANT: the merge queue gates on this job through e2e-stand.yml, so it
+  # reports on every run: a skipped build is an unchanged image.
+  image-builds:
+    name: Image builds
+    needs:
+      - changes
+      - discover-images
+      - backend-analytics
+      - backend-authenticator
+      - backend-gateway
+      - backend-git-cli-proxy
+      - backend-identity-resolution
+      - backend-connectors
+      - backend-insight-v3-core
+      - frontend
+      - toolbox
+      - seed
+      - ui-tests
+      - build-image
+    if: always()
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require every image build to succeed or skip
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          {
+            echo "| Job | Result |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<<"$NEEDS"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          failed="$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key' <<<"$NEEDS")"
+          if [ -n "$failed" ]; then
+            while read -r job; do echo "::error::$job did not succeed."; done <<<"$failed"
+            exit 1
+          fi
 
   # INVARIANT: Branch updates require an explicitly empty queue; API errors
   # and exhausted wait budgets fail the gate instead of silently deferring.

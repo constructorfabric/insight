@@ -93,10 +93,9 @@ jobs:
       relevant: ${{ steps.filter.outputs.relevant }}
       # One per buildable tree; the lanes turn each into its own --build-* flag.
       backend: ${{ steps.filter.outputs.backend }}
-      authenticator: ${{ steps.filter.outputs.authenticator }}
-      gateway: ${{ steps.filter.outputs.gateway }}
-      gateway_checks: ${{ steps.filter.outputs.gateway_checks }}
-      downstream_checks: ${{ steps.filter.outputs.downstream_checks }}
+      # The gateway checks also run for every image build-pr-images builds.
+      gateway_extra: ${{ steps.filter.outputs.gateway_extra }}
+      downstream_extra: ${{ steps.filter.outputs.downstream_extra }}
       frontend: ${{ steps.filter.outputs.frontend }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,11 +109,10 @@ jobs:
         run: |
           set -euo pipefail
           emit() {
-            printf 'relevant=%s\nbackend=%s\nfrontend=%s\nauthenticator=%s\ngateway=%s\ngateway_checks=%s\ndownstream_checks=%s\n' \
-              "$relevant" "$backend" "$frontend" \
-              "$authenticator" "$gateway" "$gateway_checks" "$downstream_checks" >> "$GITHUB_OUTPUT"
+            printf 'relevant=%s\nbackend=%s\nfrontend=%s\ngateway_extra=%s\ndownstream_extra=%s\n' \
+              "$relevant" "$backend" "$frontend" "$gateway_extra" "$downstream_extra" >> "$GITHUB_OUTPUT"
             echo "relevant=$relevant backend=$backend frontend=$frontend"
-            echo "authenticator=$authenticator gateway=$gateway"
+            echo "gateway_extra=$gateway_extra downstream_extra=$downstream_extra"
           }
           # Match pull_request path-filter semantics: compare the branch from
           # its merge base, not from the current base-branch tip. A two-dot diff
@@ -155,10 +153,8 @@ jobs:
             relevant=true
             backend=true
             frontend=true
-            authenticator=false
-            gateway=false
-            gateway_checks=false
-            downstream_checks=false
+            gateway_extra=false
+            downstream_extra=false
             emit
             exit 0
           fi
@@ -185,10 +181,8 @@ jobs:
           relevant="$forced"
           backend=false
           frontend=false
-          authenticator=false
-          gateway=false
-          gateway_checks=false
-          downstream_checks=false
+          gateway_extra=false
+          downstream_extra=false
           if echo "$changes_to_test" | grep -qE '^(tests/|deploy/compose/|src/ingestion/tools/seed/|docker-compose\.yml|dev-compose\.sh|src/backend/|src/frontend/|docs/components/backend/.*/openapi\.json|\.github/workflows/(build-images|e2e-stand)\.yml|\.github/workflows/scripts/redact-playwright-trace\.py|scripts/ci/prebuilt_images\.py)'; then
             relevant=true
           elif [ "$forced" = true ]; then
@@ -198,13 +192,14 @@ jobs:
           fi
           if echo "$changes_to_test" | grep -q '^src/backend/'; then backend=true; fi
           if echo "$changes_to_test" | grep -q '^src/frontend/'; then frontend=true; fi
-          # INVARIANT: these three cross into gateway.yml, which lints the chart
-          # and runs its own e2e suite from these trees — so they read the raw
-          # diff, not the stand's filtered list.
-          if echo "$changed" | grep -qE '^(src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(authenticator-sdk|insight-audit|insight-print-config)/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then authenticator=true; fi
-          if echo "$changed" | grep -qE '^(src/backend/services/gateway/|src/backend/tools/routegen/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then gateway=true; fi
-          if echo "$changed" | grep -qE '^(src/backend/tools/routegen/|src/backend/services/gateway/|src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(authenticator-sdk|insight-audit)/|src/backend/Cargo\.(toml|lock)$|src/ingestion/tools/seed/insight_seed/|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/(prebuilt_images|test_prebuilt_images)\.py$)'; then gateway_checks=true; fi
-          if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution|authenticator|gateway)/|src/backend/services/insight-v3-core/((src|config)/|Cargo\.toml$)|src/backend/libs/(authenticator-sdk|insight-audit)/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then downstream_checks=true; fi
+          # INVARIANT: these paths reach gateway.yml without an image build:
+          # it runs the seed, its own tests and the chart of each service.
+          if echo "$changed" | grep -qE '^(src/ingestion/tools/seed/insight_seed/|scripts/ci/test_prebuilt_images\.py$)'; then
+            gateway_extra=true
+          fi
+          if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution)/helm/|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then
+            downstream_extra=true
+          fi
           emit
 
   build-pr-images:
@@ -219,29 +214,64 @@ jobs:
       attestations: write
     uses: ./.github/workflows/build-images.yml
 
+  # INVARIANT: the image flags come from build-pr-images, so the checks run
+  # on exactly the images the queue built and has artifacts for.
+  gateway-plan:
+    name: Plan gateway checks
+    needs: [changes, build-pr-images]
+    if: github.event_name == 'merge_group' && needs.build-pr-images.result == 'success'
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && 'ubuntu-latest' || 'insight-small' }}
+    permissions: {}
+    timeout-minutes: 5
+    outputs:
+      gateway_checks: ${{ steps.plan.outputs.gateway_checks }}
+      downstream_checks: ${{ steps.plan.outputs.downstream_checks }}
+    steps:
+      - id: plan
+        env:
+          AUTHENTICATOR: ${{ needs.build-pr-images.outputs.authenticator }}
+          GATEWAY: ${{ needs.build-pr-images.outputs.gateway }}
+          ANALYTICS: ${{ needs.build-pr-images.outputs.analytics }}
+          IDENTITY_RESOLUTION: ${{ needs.build-pr-images.outputs.identity_resolution }}
+          INSIGHT_V3_CORE: ${{ needs.build-pr-images.outputs.insight_v3_core }}
+          GATEWAY_EXTRA: ${{ needs.changes.outputs.gateway_extra }}
+          DOWNSTREAM_EXTRA: ${{ needs.changes.outputs.downstream_extra }}
+        run: |
+          set -euo pipefail
+          gateway_checks=false
+          downstream_checks=false
+          for flag in "$AUTHENTICATOR" "$GATEWAY" "$GATEWAY_EXTRA"; do
+            if [ "$flag" = true ]; then gateway_checks=true; fi
+          done
+          for flag in "$AUTHENTICATOR" "$GATEWAY" "$ANALYTICS" "$IDENTITY_RESOLUTION" "$INSIGHT_V3_CORE" "$DOWNSTREAM_EXTRA"; do
+            if [ "$flag" = true ]; then downstream_checks=true; fi
+          done
+          echo "gateway_checks=$gateway_checks downstream_checks=$downstream_checks"
+          printf 'gateway_checks=%s\ndownstream_checks=%s\n' "$gateway_checks" "$downstream_checks" >> "$GITHUB_OUTPUT"
+
   gateway:
     name: Gateway checks
-    needs: [changes, build-pr-images]
+    needs: [build-pr-images, gateway-plan]
     if: |
       !cancelled()
       && github.event_name == 'merge_group'
-      && (needs.changes.outputs.gateway_checks == 'true' || needs.changes.outputs.downstream_checks == 'true')
-      && (needs.build-pr-images.result == 'success' || needs.build-pr-images.result == 'skipped')
+      && needs.gateway-plan.result == 'success'
+      && (needs.gateway-plan.outputs.gateway_checks == 'true' || needs.gateway-plan.outputs.downstream_checks == 'true')
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/gateway.yml
     with:
-      gateway_changed: ${{ needs.changes.outputs.gateway == 'true' }}
-      authenticator_changed: ${{ needs.changes.outputs.authenticator == 'true' }}
-      gateway_checks: ${{ needs.changes.outputs.gateway_checks == 'true' }}
-      downstream_checks: ${{ needs.changes.outputs.downstream_checks == 'true' }}
+      gateway_changed: ${{ needs.build-pr-images.outputs.gateway == 'true' }}
+      authenticator_changed: ${{ needs.build-pr-images.outputs.authenticator == 'true' }}
+      gateway_checks: ${{ needs.gateway-plan.outputs.gateway_checks == 'true' }}
+      downstream_checks: ${{ needs.gateway-plan.outputs.downstream_checks == 'true' }}
 
   # INVARIANT: the job name "Queue build and gateway" is a required context in
   # the `main` ruleset. It is skipped on pull requests; a skipped check passes.
   queue-gate:
     name: Queue build and gateway
-    needs: [changes, build-pr-images, gateway]
+    needs: [changes, build-pr-images, gateway-plan, gateway]
     if: ${{ always() && github.event_name == 'merge_group' }}
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 5
@@ -250,12 +280,13 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           BUILD: ${{ needs.build-pr-images.result }}
+          PLAN: ${{ needs.gateway-plan.result }}
           GATEWAY: ${{ needs.gateway.result }}
-          GATEWAY_WANTED: ${{ needs.changes.outputs.gateway_checks == 'true' || needs.changes.outputs.downstream_checks == 'true' }}
+          GATEWAY_WANTED: ${{ needs.gateway-plan.outputs.gateway_checks == 'true' || needs.gateway-plan.outputs.downstream_checks == 'true' }}
         run: |
-          echo "changes=$CHANGES build-pr-images=$BUILD gateway=$GATEWAY gateway wanted=$GATEWAY_WANTED"
+          echo "changes=$CHANGES build-pr-images=$BUILD gateway-plan=$PLAN gateway=$GATEWAY gateway wanted=$GATEWAY_WANTED"
           failed=0
-          for job in CHANGES BUILD; do
+          for job in CHANGES BUILD PLAN; do
             [ "${!job}" = success ] || { echo "::error::$job finished as ${!job}."; failed=1; }
           done
           expected=skipped; [ "$GATEWAY_WANTED" = true ] && expected=success
