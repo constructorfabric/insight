@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
 from git_rows import EMAIL, GOLD, ci_measures, commits, expected, key, measures, pull_requests
 from two_tenants import OTHER_TENANT, TENANT, TENANTS, Warehouse
 
@@ -14,6 +15,8 @@ CLONE = f"https://bitbucket.org/{REPO}.git"
 ACCOUNT = "account-1"
 PR = 7
 MERGE = "f" * 40
+TWIN_A = "abcdef012345".ljust(40, "a")
+TWIN_B = "abcdef012345".ljust(40, "b")
 EXTRACTED = "2026-01-10T00:00:00"
 PR_MEASURES = ("pr_commit_count", "pr_merged")
 COMMIT_MEASURES = ("commit_count", "lines_added")
@@ -55,8 +58,18 @@ def _commit(
         },
         extracted,
     )
-    if merge:
-        return
+    if not merge:
+        _file_change(case, tenant, sha, added, extracted, committed)
+
+
+def _file_change(
+    case: Warehouse,
+    tenant: str,
+    sha: str,
+    added: int,
+    extracted: str = EXTRACTED,
+    committed: str = "2026-01-02T09:00:00Z",
+) -> None:
     case.insert(
         f"{BRONZE}.file_changes",
         tenant,
@@ -262,6 +275,34 @@ def test_a_shortened_squash_result_is_derived_only_in_the_tenant_whose_request_p
         OTHER_TENANT: expected(commit_count=2, lines_added=10),
         TENANT: expected(commit_count=1, lines_added=4),
     }
+
+
+@pytest.mark.parametrize(
+    ("collected", "linked", "merge"),
+    [
+        pytest.param(["c0", "c1"], ["c0", "c1"], _sha("c1")[:12], id="fast-forward"),
+        pytest.param(["c0", "c1"], ["c0", "c1", "c9"], _sha("c1")[:12], id="fast-forward of a partly collected branch"),
+        pytest.param(["c0", TWIN_A, TWIN_B], ["c0"], TWIN_A[:12], id="ambiguous prefix"),
+        pytest.param(
+            ["c0", TWIN_A, TWIN_B], ["c0", "c9"], TWIN_A[:12], id="ambiguous prefix on a partly collected branch"
+        ),
+        pytest.param(["5a"], ["c9"], _sha("5a")[:12], id="no linked commit collected"),
+    ],
+)
+def test_a_merge_result_that_repeats_no_known_work_stays_counted(
+    case: Warehouse, collected: list[str], linked: list[str], merge: str
+) -> None:
+    for name in collected:
+        _commit(case, TENANT, _sha(name), 4)
+    # INVARIANT: the file rows of a commit can arrive when its commit row does not.
+    _file_change(case, TENANT, _sha("c9"), 4)
+    _pull_request(case, TENANT, [_sha(name) for name in linked], merge=merge)
+    case.build(GOLD)
+
+    marked = case.rows("SELECT commit_hash FROM insight.git_derived_commits")
+    superseded = case.rows("SELECT commit_hash, file_path FROM insight.git_superseded_file_changes")
+
+    assert (marked, superseded) == ([], []), f"should mark nothing for {merge!r}: {marked}, {superseded}"
 
 
 def _pipeline(case: Warehouse, tenant: str, run: int, sha: str) -> None:

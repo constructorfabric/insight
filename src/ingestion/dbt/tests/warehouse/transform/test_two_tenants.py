@@ -21,6 +21,7 @@ ACROSS_BUILDS_IGNORED: Ignored = {
 UNSEEDED = frozenset(
     {
         "insight.git_derived_commits",
+        "insight.git_merge_results",
         "insight.git_review_events",
         "insight.git_superseded_file_changes",
         "silver.class_ai_credit_usage",
