@@ -640,7 +640,7 @@ comes from the session. An instance of another tenant answers 404. The full cont
   with more than 1 MiB of data. So the service refuses more than 1 MiB of values in one instance. It
   refuses a text of more than 64 KiB. It refuses a list of more than `max_items` items, or of more
   than 1000 items when the catalog field has no `max_items`. It refuses
-  regular expressions of more than 16 KiB together in one field, before it compiles one.
+  regular expressions of more than 4 KiB together in one field, before it compiles one.
 - **Body.** A body must be a JSON object. `PATCH` takes only `application/merge-patch+json` and
   answers 415 to another media type. A merge patch cannot clear the display name or a required field.
 - **Revision.** The `ETag` is the quoted Secret `resourceVersion`. A change or a delete needs it in

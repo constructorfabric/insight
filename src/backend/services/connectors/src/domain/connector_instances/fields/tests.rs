@@ -536,7 +536,9 @@ fn a_list_problem_names_the_item_that_has_it() -> R {
         (
             "example_excludes",
             json!(["^a{1,3}$", "("]),
-            Some("Item 2: Enter a valid regular expression."),
+            Some(
+                r"Item 2: Enter a valid regular expression. Inside a character class, write \[ for the character [.",
+            ),
         ),
     ] {
         let found = problem_of(key, value.clone())?;
@@ -558,17 +560,12 @@ fn a_regular_expression_is_refused_only_when_it_does_not_compile() -> R {
         "a++",
         "a{foo}",
         "a{,3}",
-        "[[]",
-        "[^[]+",
-        r"[^[\]]+",
-        "[][]",
-        "[[:alpha:]]",
-        r"\[a[b]",
+        r"[^\[]+",
         r"\w{900}",
         r"(?=x)((\w{100}){100}){100}",
     ];
     let invalid = [
-        "(", ")", "*a", "[a", "[z-a]", "[[", "[]", r"a\", "(?=a)(b", r"\y",
+        "(", ")", "*a", "[a", "[z-a]", "[[]", "[^[]+", r"a\", "(?=a)(b", r"\y",
     ];
     let cases = valid
         .iter()
@@ -609,19 +606,19 @@ fn a_text_in_brackets_is_stored_as_it_is() -> R {
 
 #[test]
 fn the_regular_expressions_of_one_field_stay_inside_their_limit_together() -> R {
-    let folded_class = format!("(?i){}", r"[\p{L}]".repeat(2_340));
+    let folded_class = format!("(?i){}", r"[\p{L}]".repeat(584));
     let at_the_limit = format!(
         "{folded_class}{}",
-        "x".repeat(16 * 1024 - folded_class.len())
+        "x".repeat(4 * 1024 - folded_class.len())
     );
     let over_the_limit = format!("{at_the_limit}x");
     let halves = |last: &str| {
         json!([
-            "a".repeat(8 * 1024),
-            format!("{}{last}", "b".repeat(8 * 1024))
+            "a".repeat(2 * 1024),
+            format!("{}{last}", "b".repeat(2 * 1024))
         ])
     };
-    let problem = Some("Enter 16 KiB of regular expressions or less.");
+    let problem = Some("Enter 4 KiB of regular expressions or less.");
     for (case, key, value, expected) in [
         ("text", "example_exclude", json!(at_the_limit), None),
         (

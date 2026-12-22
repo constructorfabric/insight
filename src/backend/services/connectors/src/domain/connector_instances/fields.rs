@@ -16,7 +16,7 @@ const BYTES_PER_KIB: usize = 1024;
 const SECRET_DATA_MAX_BYTES: usize = 1024 * BYTES_PER_KIB;
 const TEXT_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
 const DEFAULT_LIST_MAX_ITEMS: u64 = 1_000;
-const REGEX_TEXT_MAX_BYTES: usize = 16 * BYTES_PER_KIB;
+const REGEX_TEXT_MAX_BYTES: usize = 4 * BYTES_PER_KIB;
 const REGEX_PROGRAM_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
 const FIELDS: &str = "fields";
 const ECMASCRIPT_SPACE: &str =
@@ -31,7 +31,8 @@ const TEXTS: &str = "Enter a list of text values.";
 const INTEGERS: &str = "Enter a list of whole numbers.";
 const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
-const REGEX: &str = "Enter a valid regular expression.";
+const REGEX: &str =
+    r"Enter a valid regular expression. Inside a character class, write \[ for the character [.";
 const EMPTY_ITEM: &str = "Remove this empty item.";
 const SEND_AGAIN: &str =
     "Enter this value again. A changed destination does not get a saved secret value.";
@@ -330,7 +331,7 @@ fn form_check(field: &CatalogField) -> impl Fn(&str) -> Result<(), &'static str>
 // INVARIANT: a part of an expression over the program limit ends the check, and the
 // expression counts as valid. A fault in a later part stays unseen.
 fn is_regex(text: &str) -> bool {
-    let compiled = fancy_regex::RegexBuilder::new(&literal_brackets_in_classes(text))
+    let compiled = fancy_regex::RegexBuilder::new(text)
         .delegate_size_limit(REGEX_PROGRAM_MAX_BYTES)
         .build();
     match compiled {
@@ -341,37 +342,6 @@ fn is_regex(text: &str) -> bool {
         },
         Err(_) => false,
     }
-}
-
-// WORKAROUND: fancy-regex reads `[` inside a character class as a nested class. Python
-// reads it as a character.
-fn literal_brackets_in_classes(expression: &str) -> String {
-    let mut rewritten = String::with_capacity(expression.len());
-    let mut chars = expression.chars().peekable();
-    let mut in_class = false;
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                rewritten.push(c);
-                rewritten.extend(chars.next());
-            }
-            '[' if in_class => rewritten.push_str(r"\["),
-            '[' => {
-                in_class = true;
-                rewritten.push(c);
-                rewritten.extend(chars.next_if_eq(&'^'));
-                if chars.next_if_eq(&']').is_some() {
-                    rewritten.push_str(r"\]");
-                }
-            }
-            ']' => {
-                in_class = false;
-                rewritten.push(c);
-            }
-            _ => rewritten.push(c),
-        }
-    }
-    rewritten
 }
 
 // INVARIANT: the browser reads a catalog pattern as an HTML `pattern`
