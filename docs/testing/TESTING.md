@@ -62,6 +62,9 @@ A build is **promoted up** (CI → Test → Beta); a proven check is **gated dow
   job judges them and writes a job-summary. The required check is `CI gate`: it fails when `coverage-gate` or any
   other job of `ci.yml` does not succeed. `ci.yml` runs on each pull request and each merge-queue group.
 - Only **changed** components are measured on a PR (`scripts/ci/changed.py`).
+- A change to a CI file that no component owns (`ci.yml`, `scripts/ci/**`, the `ci-cache` action,
+  `start-clickhouse.sh`) also runs the probe components listed in `CI_FILE_PROBES` in `scripts/ci/changed.py`,
+  and a change to an entry in `scripts/ci/components.py` runs that component; the gate requires their reports.
 - Both gates only see files present in a Cobertura report. A path excluded from a component's own coverage
   config is invisible to the new-code gate too — it is not scored zero, it is omitted. For the frontend that
   exemption covers the thin `src/routes/**` wrappers, generated files, and stories
@@ -152,9 +155,10 @@ branch's `apply-ch-migrations.sh` and whole dbt graph, proving a contract change
 Today it deploys published images and asserts the edge answers; a real smoke must also assert `/health` + a few
 golden metrics.
 
-**CI:** `e2e-stand.yml` — two **non-required** checks against the compose-stand suite: `api-smoke` (the HTTP
+**CI:** `e2e-stand.yml` — two **required** checks against the compose-stand suite: `api-smoke` (the HTTP
 contract tests, no browser) and `ui-journeys` (the browser journeys, run host-side from the checkout).
-Neither blocks merge — both stand up a full stack against a live IdP and their flake rate is still unmeasured.
+Their jobs run only on a schedule or a manual dispatch. On pull requests and in the merge queue they are
+skipped, and a skipped check passes.
 
 ---
 

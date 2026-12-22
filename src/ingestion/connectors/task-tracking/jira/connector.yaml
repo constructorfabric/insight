@@ -3508,17 +3508,18 @@ spec:
     properties:
       jira_instance_url:
         type: string
-        description: Jira Cloud instance URL (e.g., https://myorg.atlassian.net)
-        title: Jira Instance URL
+        title: Jira URL
+        description: For example, https://acme.atlassian.net.
         order: 0
       jira_email:
         type: string
-        description: Email for Jira API token authentication
-        title: Jira Email
+        title: Email
+        description: The Atlassian account that owns the API token.
         order: 1
       jira_api_token:
         type: string
-        title: Jira API Token
+        title: API token
+        description: Create it at id.atlassian.com under Security > API tokens.
         airbyte_secret: true
         order: 2
       insight_tenant_id:
@@ -3533,15 +3534,14 @@ spec:
         order: 4
       jira_start_date:
         type: string
-        description: "Earliest date to sync issues from (YYYY-MM-DD). Default: 2020-01-01"
-        title: Start Date
+        title: Start date
+        description: Insight loads data from this day on. Use the format YYYY-MM-DD.
         default: "2020-01-01"
         order: 6
       jira_story_points_field_id:
         type: string
-        description: >-
-          Optional operator override for the instance-specific Story Points custom field ID (e.g., customfield_10016). Leave unset to let dbt resolve it automatically from the /rest/api/3/field metadata.
-        title: Story Points Field ID (override)
+        title: Story points field ID
+        description: For example, customfield_10016. Leave it empty to find it automatically.
         order: 8
     additionalProperties: true
 

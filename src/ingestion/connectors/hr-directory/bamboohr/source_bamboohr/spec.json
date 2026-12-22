@@ -29,16 +29,16 @@
       },
       "bamboohr_api_key": {
         "type": "string",
-        "title": "BambooHR API Key",
-        "description": "BambooHR API key for authentication. Found in BambooHR > Account > API Keys.",
+        "title": "API key",
+        "description": "Create it in BambooHR under Account > API Keys.",
         "airbyte_secret": true,
         "minLength": 1,
         "order": 2
       },
       "bamboohr_domain": {
         "type": "string",
-        "title": "BambooHR Domain",
-        "description": "Your BambooHR subdomain (e.g., 'acme' from acme.bamboohr.com). The bare subdomain only — not a full hostname or URL.",
+        "title": "Subdomain",
+        "description": "For example, acme in acme.bamboohr.com.",
         "examples": ["acme"],
         "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?$",
         "minLength": 1,
@@ -46,8 +46,8 @@
       },
       "bamboohr_start_date": {
         "type": "string",
-        "title": "Start Date",
-        "description": "Start date for leave requests and Who's Out history (ISO format YYYY-MM-DD). Defaults to 2020-01-01 if not set.",
+        "title": "Start date",
+        "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
         "default": "2020-01-01",
         "examples": ["2024-01-01"],

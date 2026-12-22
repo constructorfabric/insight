@@ -74,7 +74,7 @@ env:
   # The compose stand shares the runner with its other services, so its
   # ClickHouse gets a share rather than the machine. Raise it here if a lane
   # starts failing with MEMORY_LIMIT_EXCEEDED.
-  CLICKHOUSE_MEM_LIMIT: 3g
+  CLICKHOUSE_MEM_LIMIT: 8g
 
 # Routing: .github/runners/README.md.
 jobs:
@@ -82,8 +82,7 @@ jobs:
   # events such as merge_group support no paths.
   #
   # `src/backend/**` is in the list: the endpoint contracts this
-  # suite asserts are implemented there, so a PR changing an analytics handler
-  # has to run the stand or the gate is decorative.
+  # suite asserts are implemented there.
   changes:
     name: Detect changes
     if: github.event_name != 'pull_request'
@@ -327,7 +326,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Restore-only warm start for the --build-backend fallback: the cache is
+      # Restore-only warm start for `--build-backend`: the cache is
       # saved by e2e-bronze-to-api.yml's push-to-main run; nothing here saves.
       - name: Read the builder toolchain for the cache key
         id: toolchain
@@ -701,8 +700,8 @@ jobs:
           fi
           echo "UI journeys passed"
 
-  # Merge groups and explicit stand runs get one aggregate result in addition
-  # to the stable lane contexts.
+  # Scheduled and manual stand runs get one aggregate result in addition to
+  # the stable lane contexts.
   #
   # A skipped lane passes only when `changes` reported the diff irrelevant.
   stand-suite:

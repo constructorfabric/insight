@@ -1137,19 +1137,16 @@ spec:
         order: 1
       analytics_api_key:
         type: string
-        title: Analytics API Key
+        title: Analytics API key
         description: >-
-          Enterprise Analytics API key with read:analytics scope. Created at
-          claude.ai/analytics/api-keys by an organization Primary Owner.
+          A Primary Owner creates it at claude.ai/analytics/api-keys with the permission
+          read:analytics.
         airbyte_secret: true
         order: 2
       start_date:
         type: string
-        title: Start Date
-        description: >-
-          Optional earliest date to collect from (YYYY-MM-DD). Defaults to 14
-          days ago. Values earlier than 2026-01-01 are silently clamped to that
-          floor (the API rejects pre-2026 dates).
+        title: Start date
+        description: Insight loads data from this day on.
         format: date
         order: 3
       base_url:

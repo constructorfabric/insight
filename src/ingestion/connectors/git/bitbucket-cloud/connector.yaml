@@ -2895,31 +2895,24 @@ spec:
         order: 1
       bitbucket_username:
         type: string
-        description: >-
-          Atlassian account email/username. Set it for personal API tokens
-          (HTTP Basic username:token, both against the API and the clone the
-          proxy performs). Leave empty for workspace, project and repository
-          access tokens, which authenticate as Bearer.
-        title: Username / Email (personal API tokens only)
+        title: Email
+        description: "Only for an API token: the Atlassian account that owns it."
         order: 2
       bitbucket_token:
         type: string
+        title: API or access token
         description: >-
-          An Atlassian API token (`read:repository:bitbucket` and
-          `read:pullrequest:bitbucket`) or a workspace / project / repository
-          access token (`repository` and `pullrequest`). Neither read implies
-          the other: granted only the repository one, the connector lists
-          repositories while every pull-request call is refused and skipped.
-          Forwarded to the proxy per request for the clone and never stored there.
-        title: API Token or Access Token
+          An API token needs the permissions read:repository:bitbucket and
+          read:pullrequest:bitbucket. A workspace, project or repository access token needs
+          repository and pullrequest.
         airbyte_secret: true
         order: 4
       bitbucket_workspaces:
         type: array
         items:
           type: string
-        description: Workspace slugs to sync.
         title: Workspaces
+        description: The name in the Bitbucket address, for example acme.
         order: 5
       git_proxy_url:
         type: string
@@ -2935,8 +2928,8 @@ spec:
         order: 7
       bitbucket_api_base_url:
         type: string
-        description: Bitbucket API base URL.
-        title: API Base URL
+        title: API URL
+        description: Keep the default for Bitbucket Cloud.
         default: "https://api.bitbucket.org/2.0"
         order: 9
       bitbucket_exclude_repositories:
@@ -2944,9 +2937,9 @@ spec:
         items:
           type: string
         default: []
+        title: Excluded repositories
         description: >-
-          Regular expressions matched against a repository's slug; a repository matching any of them is never listed, cloned or walked. A workspace can carry thousands of mirrors whose updated_on moves without anyone committing, and the vendor exposes nothing that separates them — no archived flag, and they are not forks — so their name is the only signal. Matched with `search`, so anchor with `$` to mean "ends with". Empty collects everything.
-        title: Exclude Repositories Matching
+          Repositories whose name matches one of these regular expressions, for example -archive$.
         examples:
           - ['\.rospecs$', '\.vhispecs$']
         order: 11
@@ -2956,18 +2949,14 @@ spec:
         # would reject every value an operator can actually supply.
         type: string
         pattern: "^[1-9][0-9]*$"
-        description: >-
-          Requests per hour the connector may spend against the Bitbucket API, paced so the vendor never has to refuse one. The default is the documented floor for repository data; Bitbucket grants more to some endpoints and plans, and raising this to what the token actually has shortens a sync. Calls to the git-cli-proxy are not counted.
-        title: API Calls Per Hour
+        title: API requests per hour
+        description: Raise it if your Bitbucket plan allows more.
         default: "1000"
         order: 10
       bitbucket_start_date:
         type: string
-        description: >-
-          Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds
-          the first-sync cost, so choosing it is a deployment decision. Nothing
-          older than this is fetched by any stream.
-        title: Start Date
+        title: Start date
+        description: Insight loads data from this day on.
         format: date
         order: 8
     additionalProperties: true

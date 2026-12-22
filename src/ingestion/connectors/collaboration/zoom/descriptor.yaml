@@ -1,6 +1,6 @@
 name: zoom
 title: "Zoom"
-version: "7.4.0"
+version: "7.4.1"
 schedule: 0 3 * * *
 dbt_select: tag:zoom+
 workflow: sync

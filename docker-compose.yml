@@ -86,8 +86,8 @@ services:
     container_name: ${COMPOSE_PROJECT_NAME:-insight}-clickhouse
     networks: [insight]
     # ClickHouse sizes itself from the RAM it can see, and without a limit on an
-    # unconstrained host that is the whole machine. CI lowers this; see
-    # .env.compose.example.
+    # unconstrained host that is the whole machine. CI workflows set it
+    # explicitly; see .env.compose.example.
     mem_limit: ${CLICKHOUSE_MEM_LIMIT:-8g}
     environment:
       CLICKHOUSE_DB: insight

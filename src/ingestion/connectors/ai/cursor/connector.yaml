@@ -530,8 +530,8 @@ spec:
         order: 1
       cursor_api_key:
         type: string
-        title: Cursor API Key
-        description: Cursor team API key
+        title: Team API key
+        description: Create it in Cursor under Settings > Team > API.
         airbyte_secret: true
         order: 2
     additionalProperties: true

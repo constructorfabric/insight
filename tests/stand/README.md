@@ -240,12 +240,11 @@ To collect without a stand, supply a synthetic manifest and
 
 ## CI required gate
 
-`.github/workflows/e2e-stand.yml` runs the suite in the merge queue. It
-starts on every pull request too, with every job skipped, so the required
-`api-smoke` and `ui-journeys` contexts exist there and pass as skipped. In the
-queue its `changes` job decides whether the diff can affect this suite:
-relevant changes run both lanes, irrelevant changes skip them and the lane
-checks report success.
+`.github/workflows/e2e-stand.yml` runs the suite only on a schedule or on a
+manual dispatch. The workflow also starts on every pull request and in the
+merge queue, so the required `api-smoke` and `ui-journeys` contexts exist
+there. On those events both lanes are skipped, and a skipped check passes.
+A green lane check on a pull request or in the queue does not prove this suite.
 
 ## Reading PROFILE.md before writing a test
 
@@ -305,6 +304,10 @@ They call the SQL API with a personal API token that the admin operator creates.
 These markers are registered in `tests/pyproject.toml`
 (`[tool.pytest.ini_options] markers`, with `--strict-markers`) — that is the
 one place to look if a new capability marker needs adding.
+
+`connector_secrets` states that the connectors service has a Kubernetes Secret
+store. `.github/workflows/scripts/stand-suite-in-image.sh` sets it from the
+deployed connectors config. A compose manifest does not declare it.
 
 ## UI vs API: the governing rule
 

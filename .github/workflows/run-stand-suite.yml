@@ -103,8 +103,8 @@ jobs:
           RESEED: ${{ inputs.reseed }}
         run: |
           set -euo pipefail
-          tools="kubectl jq python3"
-          if [ "$RESEED" = "true" ]; then tools="$tools helm yq envsubst"; fi
+          tools="kubectl jq yq python3"
+          if [ "$RESEED" = "true" ]; then tools="$tools helm envsubst"; fi
           missing=""
           for tool in $tools; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
