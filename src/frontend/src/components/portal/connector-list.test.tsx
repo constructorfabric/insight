@@ -113,13 +113,13 @@ async function addGitHub(user: UserEvent, name: string, token: string) {
   await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
   const form = await screen.findByRole("dialog", { name: "Add GitHub" });
   await user.type(within(form).getByLabelText(/^Name/), name);
-  await user.type(within(form).getByLabelText(/GitHub Token/), token);
+  await user.type(within(form).getByLabelText(/Access token/), token);
   await user.type(
     within(form).getByRole("combobox", { name: /Organizations/ }),
     "example-lab{Enter}"
   );
   await user.type(
-    within(form).getByRole("textbox", { name: /Start Date/ }),
+    within(form).getByRole("textbox", { name: /Start date/ }),
     "January 01, 2026"
   );
   await user.click(within(form).getByRole("button", { name: "Save" }));
@@ -142,7 +142,7 @@ async function addZoom(user: UserEvent, name: string) {
   await user.click(within(picker).getByRole("button", { name: /^Zoom$/ }));
   const form = await screen.findByRole("dialog", { name: "Add Zoom" });
   await user.type(within(form).getByLabelText(/^Name/), name);
-  for (const label of [/Account ID/, /Client ID/, /Client Secret/])
+  for (const label of [/Account ID/, /Client ID/, /Client secret/])
     await user.type(within(form).getByLabelText(label), "example-value");
   await user.click(within(form).getByRole("button", { name: "Save" }));
   return form;
@@ -673,7 +673,7 @@ describe("adding and changing a connector", () => {
     await user.type(within(form).getByLabelText(/^Name/), "Example Meet");
     await user.type(within(form).getByLabelText(/Account ID/), "example");
     await user.type(within(form).getByLabelText(/Client ID/), "example");
-    await user.type(within(form).getByLabelText(/Client Secret/), "example");
+    await user.type(within(form).getByLabelText(/Client secret/), "example");
     await user.click(within(form).getByRole("button", { name: "Save" }));
 
     const bundled = /Zoom Joined Meetings\s*Example Meet/;
@@ -716,7 +716,7 @@ describe("adding and changing a connector", () => {
     const form = await openForm(user, row, "GitHub · Example Lab");
     expect(within(form).getByText(reason)).toBeVisible();
     await user.click(within(form).getByRole("button", { name: "Replace" }));
-    await user.type(within(form).getByLabelText(/GitHub Token/), "good-token");
+    await user.type(within(form).getByLabelText(/Access token/), "good-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     await settleChecks();
 
@@ -728,7 +728,7 @@ describe("adding and changing a connector", () => {
   async function saveRefusedToken(user: UserEvent, row: RegExp) {
     const form = await openForm(user, row, "GitHub · Example Corp");
     await user.click(within(form).getByRole("button", { name: "Replace" }));
-    await user.type(within(form).getByLabelText(/GitHub Token/), "bad-token");
+    await user.type(within(form).getByLabelText(/Access token/), "bad-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     await settleChecks();
     await waitFor(async () =>
@@ -856,7 +856,7 @@ describe("adding and changing a connector", () => {
     );
     const form = await openForm(user, row, "GitHub · Example Lab");
     await user.click(within(form).getByRole("button", { name: "Replace" }));
-    await user.type(within(form).getByLabelText(/GitHub Token/), "bad-token");
+    await user.type(within(form).getByLabelText(/Access token/), "bad-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     await settleChecks();
 
@@ -881,11 +881,11 @@ describe("adding and changing a connector", () => {
     );
     expect(within(form).getByText("Set")).toBeInTheDocument();
 
-    const url = within(form).getByLabelText(/Jira Instance URL/);
+    const url = within(form).getByLabelText(/Jira URL/);
     await user.clear(url);
     await user.type(url, "https://new.example.com");
     expect(within(form).queryByText("Set")).not.toBeInTheDocument();
-    const token = within(form).getByLabelText(/API Token/);
+    const token = within(form).getByLabelText(/API token/);
     expect(token).toHaveValue("");
     expect(token).toHaveAccessibleDescription(
       expect.stringContaining("Enter it again. The address or account changed.")
@@ -908,15 +908,15 @@ describe("adding and changing a connector", () => {
       /Jira\s*Example Ops/,
       "Jira · Example Ops"
     );
-    const url = within(form).getByLabelText(/Jira Instance URL/);
+    const url = within(form).getByLabelText(/Jira URL/);
     await user.clear(url);
     await user.type(url, "https://new.example.com");
-    await user.type(within(form).getByLabelText(/API Token/), "new-token");
+    await user.type(within(form).getByLabelText(/API token/), "new-token");
 
     expect(
       within(form).queryByRole("button", { name: "Keep" })
     ).not.toBeInTheDocument();
-    expect(within(form).getByLabelText(/API Token/)).toHaveValue("new-token");
+    expect(within(form).getByLabelText(/API token/)).toHaveValue("new-token");
   });
 
   it("reads the error of a field as the description of its input", async () => {
@@ -934,7 +934,7 @@ describe("adding and changing a connector", () => {
     await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
     expect(name).toHaveAccessibleDescription(/^Enter/);
     expect(
-      within(form).getByLabelText(/GitHub Token/)
+      within(form).getByLabelText(/Access token/)
     ).toHaveAccessibleDescription(/Enter/);
   });
 
@@ -998,8 +998,8 @@ describe("adding and changing a connector", () => {
 
     for (const control of [
       within(form).getByLabelText(/^Name/),
-      within(form).getByLabelText(/GitHub Token/),
-      within(form).getByRole("group", { name: "Start Date" }),
+      within(form).getByLabelText(/Access token/),
+      within(form).getByRole("group", { name: "Start date" }),
     ])
       await waitFor(() =>
         expect(control).toHaveAccessibleDescription(
@@ -1022,7 +1022,7 @@ describe("adding and changing a connector", () => {
       await user.click(await screen.findByRole("button", { name: /^GitHub$/ }));
       const form = await screen.findByRole("dialog", { name: "Add GitHub" });
       await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
-      await user.type(within(form).getByLabelText(/GitHub Token/), "x");
+      await user.type(within(form).getByLabelText(/Access token/), "x");
       await user.type(
         within(form).getByRole("combobox", { name: /Organizations/ }),
         "example-org{Enter}"
@@ -1032,7 +1032,7 @@ describe("adding and changing a connector", () => {
 
       await waitFor(() =>
         expect(shown).toHaveBeenCalledWith(
-          expect.stringMatching(/^Start Date.*Enter a value\.$/)
+          expect.stringMatching(/^Start date.*Enter a value\.$/)
         )
       );
     } finally {
@@ -1051,7 +1051,7 @@ describe("adding and changing a connector", () => {
     const form = await screen.findByRole("dialog", { name: "Add GitHub" });
     await user.click(within(form).getByRole("button", { name: "Save" }));
     const name = within(form).getByLabelText(/^Name/);
-    const token = within(form).getByLabelText(/GitHub Token/);
+    const token = within(form).getByLabelText(/Access token/);
     await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
 
     await user.type(name, "Example Lab");
@@ -1075,9 +1075,9 @@ describe("adding and changing a connector", () => {
     await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
     const form = await screen.findByRole("dialog", { name: "Add GitHub" });
     await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
-    await user.type(within(form).getByLabelText(/GitHub Token/), "x");
+    await user.type(within(form).getByLabelText(/Access token/), "x");
     await user.type(
-      within(form).getByRole("textbox", { name: /Start Date/ }),
+      within(form).getByRole("textbox", { name: /Start date/ }),
       "January 01, 2026"
     );
     await user.type(
@@ -1128,13 +1128,13 @@ describe("adding and changing a connector", () => {
     await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
     const form = await screen.findByRole("dialog", { name: "Add GitHub" });
     await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
-    await user.type(within(form).getByLabelText(/GitHub Token/), "x");
+    await user.type(within(form).getByLabelText(/Access token/), "x");
     await user.type(
       within(form).getByRole("combobox", { name: /Organizations/ }),
       "example-lab{Enter}"
     );
     await user.type(
-      within(form).getByRole("textbox", { name: /Start Date/ }),
+      within(form).getByRole("textbox", { name: /Start date/ }),
       "January 01, 2026"
     );
     await user.clear(within(form).getByLabelText(/^Name/));
@@ -1365,17 +1365,17 @@ describe("adding and changing a connector", () => {
       name: "Advanced settings",
     });
     expect(advanced).toHaveAttribute("aria-expanded", "false");
-    expect(within(form).queryByLabelText(/LDAP Port/)).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText(/^Port/)).not.toBeInTheDocument();
 
     await user.click(advanced);
     expect(
-      within(form).getByRole("checkbox", { name: /Use LDAPS/ })
+      within(form).getByRole("checkbox", { name: /Use TLS/ })
     ).toBeChecked();
     await user.clear(
-      within(form).getByRole("spinbutton", { name: /Page Size/ })
+      within(form).getByRole("spinbutton", { name: /Page size/ })
     );
     await user.type(
-      within(form).getByRole("spinbutton", { name: /Page Size/ }),
+      within(form).getByRole("spinbutton", { name: /Page size/ }),
       "0"
     );
     await user.click(advanced);
@@ -1422,7 +1422,7 @@ describe("adding and changing a connector", () => {
     await user.click(
       within(form).getByRole("button", { name: "Advanced settings" })
     );
-    const points = within(form).getByLabelText(/Story Points Field ID/);
+    const points = within(form).getByLabelText(/Story points field ID/);
     await user.type(points, "customfield_1");
     await user.click(within(form).getByRole("button", { name: "Save" }));
 
@@ -1438,7 +1438,7 @@ describe("adding and changing a connector", () => {
       expect.stringContaining("Someone else changed this value.")
     );
     expect(
-      within(form).getByLabelText(/Jira Instance URL/)
+      within(form).getByLabelText(/Jira URL/)
     ).not.toHaveAccessibleDescription(
       expect.stringContaining("Someone else changed this value.")
     );
