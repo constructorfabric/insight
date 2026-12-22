@@ -566,6 +566,7 @@ async fn a_name_is_taken_only_by_an_api_instance_of_the_same_connector_and_tenan
         .as_object_mut()
         .ok_or("labels")?
         .remove("insight.cyberfabric.com/managed-by");
+    operator["metadata"]["annotations"]["insight.cyberfabric.com/display-name"] = json!("Operated");
     harness.stub.put_secret(operator).await;
     harness.create(TENANT_A, github()).await?;
     let mut directory = active_directory(json!({}));
@@ -585,9 +586,9 @@ async fn a_name_is_taken_only_by_an_api_instance_of_the_same_connector_and_tenan
             StatusCode::CONFLICT,
         ),
         (
-            "source id of an operator instance",
+            "name of an operator instance",
             TENANT_A,
-            named("operated"),
+            named("Operated"),
             StatusCode::CREATED,
         ),
         ("other connector", TENANT_A, directory, StatusCode::CREATED),
@@ -635,6 +636,43 @@ async fn a_rename_takes_no_name_of_another_instance_and_can_change_its_own() -> 
             assert_eq!(conflict_code(&body), "DISPLAY_NAME_IN_USE");
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_renames_to_one_name_at_the_same_moment_rename_one_instance() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, first_headers, first) = harness.create(TENANT_A, named("First")).await?;
+    let (_, second_headers, second) = harness.create(TENANT_A, named("Second")).await?;
+    let (first_url, first_revision) = (path_of(&first), etag(&first_headers)?);
+    let (second_url, second_revision) = (path_of(&second), etag(&second_headers)?);
+
+    let rename = |url, revision| {
+        harness.call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            revision,
+            Some(json!({"display_name": "Shared"})),
+        )
+    };
+    let first_match = [("If-Match", first_revision.as_str())];
+    let second_match = [("If-Match", second_revision.as_str())];
+    let (first, second) = futures_util::future::try_join(
+        rename(first_url.as_str(), first_match.as_slice()),
+        rename(second_url.as_str(), second_match.as_slice()),
+    )
+    .await?;
+
+    let mut answers = [first, second];
+    answers.sort_by_key(|(status, _, _)| *status);
+    let [(renamed, _, _), (refused, _, problem)] = &answers;
+    assert_eq!(
+        (*renamed, *refused),
+        (StatusCode::OK, StatusCode::CONFLICT),
+        "{answers:?}"
+    );
+    assert_eq!(conflict_code(problem), "DISPLAY_NAME_IN_USE");
     Ok(())
 }
 

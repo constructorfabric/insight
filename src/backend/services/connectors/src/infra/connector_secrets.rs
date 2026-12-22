@@ -259,8 +259,6 @@ impl KubernetesStore {
 impl ConnectorStore for KubernetesStore {
     // INVARIANT: a lock of this process is enough, because the chart runs exactly one replica and
     // stops it before it starts the next one.
-    // shortcut: a create that the caller or the timeout ends can still reach Kubernetes after the
-    // lock is free, take a claim object in the cluster when that must not make a second name.
     async fn hold_names(&self) -> Result<MutexGuard<'_, ()>, StoreError> {
         tokio::time::timeout(CALL_TIMEOUT, self.names.lock())
             .await

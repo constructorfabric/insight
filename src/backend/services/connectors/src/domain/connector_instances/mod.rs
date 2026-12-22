@@ -421,7 +421,6 @@ pub(crate) async fn update(
     )))
 }
 
-// INVARIANT: the display name of an operator instance is its source id, so it takes no name.
 fn is_name_in_use(stored: &[Stored], instance: &Instance, name: &DisplayName) -> bool {
     stored.iter().any(|other| {
         other.managed_by == ManagedBy::ConnectorsApi
