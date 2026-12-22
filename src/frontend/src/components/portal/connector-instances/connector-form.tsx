@@ -30,6 +30,7 @@ import {
   changedFields,
   createFields,
   fieldSections,
+  holdsUnsavedInput,
   holdsValue,
   initialDrafts,
   limitProblems,
@@ -58,11 +59,13 @@ export function ConnectorForm({
   instance,
   onSaved,
   onCancel,
+  onUnsavedChange,
 }: {
   entry: CatalogEntry;
   instance?: ConnectorInstance;
   onSaved: () => void;
   onCancel: () => void;
+  onUnsavedChange: (unsaved: boolean) => void;
 }) {
   const { t } = useTranslation();
   const formId = useId();
@@ -103,6 +106,14 @@ export function ConnectorForm({
         ? t("connectors.manage.stale")
         : null;
   const includes = bundledTitles(entry);
+  const unsaved =
+    name !== (base.instance?.display_name ?? "") ||
+    holdsUnsavedInput(base.initial, drafts);
+
+  useEffect(() => {
+    onUnsavedChange(unsaved);
+    return () => onUnsavedChange(false);
+  }, [unsaved, onUnsavedChange]);
 
   useEffect(() => {
     if (refusal?.kind !== "fields") return;
@@ -332,7 +343,8 @@ export function ConnectorForm({
           </Alert>
         )}
       </div>
-      <DialogFooter>
+      {/* INVARIANT: a press here leaves the focus in the field. A list item added on blur moves the buttons, and the click misses. */}
+      <DialogFooter onMouseDown={(event) => event.preventDefault()}>
         <Button
           type="button"
           variant="ghost"

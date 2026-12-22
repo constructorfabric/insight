@@ -11,6 +11,7 @@ import i18n from "@/i18n";
 import {
   createFields,
   fieldSections,
+  holdsUnsavedInput,
   holdsValue,
   initialDrafts,
   limitProblems,
@@ -235,6 +236,53 @@ describe("limitProblems", () => {
     "accepts %s = %j inside its limits or left empty",
     (key, draft) => {
       expect(check(key, draft)).toBeUndefined();
+    }
+  );
+});
+
+describe("holdsUnsavedInput", () => {
+  const opened = initialDrafts(ENTRY, INSTANCE);
+
+  it.each([
+    ["nothing", {}, false],
+    [
+      "a Replace with no secret typed",
+      {
+        token: {
+          kind: "secret",
+          set: true,
+          action: { kind: "replace", value: "" },
+        },
+      },
+      false,
+    ],
+    [
+      "a new secret",
+      {
+        token: {
+          kind: "secret",
+          set: true,
+          action: { kind: "replace", value: "x" },
+        },
+      },
+      true,
+    ],
+    [
+      "a cleared secret",
+      { spare_token: { kind: "secret", set: true, action: { kind: "clear" } } },
+      true,
+    ],
+    [
+      "text left in a list box",
+      { orgs: { kind: "list", value: ["example-org"], typed: "ex" } },
+      true,
+    ],
+  ] satisfies [string, Drafts, boolean][])(
+    "is right for %s",
+    (_what, changes, unsaved) => {
+      expect(holdsUnsavedInput(opened, { ...opened, ...changes })).toBe(
+        unsaved
+      );
     }
   );
 });

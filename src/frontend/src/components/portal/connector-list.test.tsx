@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
@@ -117,6 +124,14 @@ async function addGitHub(user: UserEvent, name: string, token: string) {
   );
   await user.click(within(form).getByRole("button", { name: "Save" }));
   return form;
+}
+
+async function discard(user: UserEvent) {
+  const confirm = await screen.findByRole("dialog", {
+    name: "Discard your changes?",
+  });
+  await user.click(within(confirm).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 
 async function addZoom(user: UserEvent, name: string) {
@@ -1061,6 +1076,22 @@ describe("adding and changing a connector", () => {
     ).toBeInTheDocument();
   });
 
+  it("adds no list item while Save is pressed, so the button stays under the pointer", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const form = await FORMS.add(user);
+    const orgs = within(form).getByRole("combobox", { name: /Organizations/ });
+    await user.type(orgs, "example-lab");
+
+    await user.pointer({
+      keys: "[MouseLeft>]",
+      target: within(form).getByRole("button", { name: "Save" }),
+    });
+
+    expect(orgs).toHaveFocus();
+    expect(orgs).toHaveValue("example-lab");
+  });
+
   it("moves to the first field to fix when Save is refused", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -1088,6 +1119,106 @@ describe("adding and changing a connector", () => {
       expect(within(form).getByLabelText(/^Name/)).toHaveFocus()
     );
   });
+
+  const FORMS = {
+    add: async (user: UserEvent) => {
+      await user.click(
+        await screen.findByRole("button", { name: "Add connector" })
+      );
+      const picker = await screen.findByRole("dialog", {
+        name: "Add connector",
+      });
+      await user.click(
+        within(picker).getByRole("button", { name: /^GitHub$/ })
+      );
+      return screen.findByRole("dialog", { name: "Add GitHub" });
+    },
+    edit: (user: UserEvent) =>
+      openForm(user, /GitHub\s*Example Corp/, "GitHub · Example Corp"),
+  };
+  const LEAVE = {
+    Escape: (user: UserEvent) => user.keyboard("{Escape}"),
+    "the X": (user: UserEvent, form: HTMLElement) =>
+      user.click(within(form).getByRole("button", { name: "Close" })),
+    Cancel: (user: UserEvent, form: HTMLElement) =>
+      user.click(within(form).getByRole("button", { name: "Cancel" })),
+    "a click outside": () => pressOutside(),
+  };
+  type Leave = keyof typeof LEAVE;
+
+  async function pressOutside() {
+    const backdrop = document.querySelector('[role="presentation"]')!;
+    await act(async () => {
+      fireEvent.pointerDown(backdrop);
+      fireEvent.mouseDown(backdrop);
+      fireEvent.click(backdrop);
+    });
+  }
+
+  it.each(
+    (["add", "edit"] as const).flatMap((kind) =>
+      (["Escape", "the X", "Cancel"] as const).map((leave) => ({ kind, leave }))
+    )
+  )(
+    "asks once before $leave drops input on the $kind form",
+    async ({ kind, leave }) => {
+      const user = userEvent.setup();
+      renderPage();
+      const form = await FORMS[kind](user);
+      const orgs = within(form).getByRole("combobox", {
+        name: /Organizations/,
+      });
+      await user.type(orgs, "example-two{Enter}");
+
+      await LEAVE[leave](user, form);
+      const confirm = await screen.findByRole("dialog", {
+        name: "Discard your changes?",
+      });
+      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(confirm).not.toBeInTheDocument());
+      expect(
+        within(form).getByRole("button", { name: "Remove example-two" })
+      ).toBeInTheDocument();
+
+      await LEAVE[leave](user, form);
+      await discard(user);
+    }
+  );
+
+  it.each(["add", "edit"] as const)(
+    "keeps a changed %s form open on a click outside, and asks nothing",
+    async (kind) => {
+      const user = userEvent.setup();
+      renderPage();
+      const form = await FORMS[kind](user);
+      await user.type(within(form).getByLabelText(/^Name/), "x");
+
+      await pressOutside();
+
+      expect(form).toBeInTheDocument();
+      expect(screen.getAllByRole("dialog")).toEqual([form]);
+    }
+  );
+
+  it.each(
+    (["add", "edit"] as const).flatMap((kind) =>
+      (Object.keys(LEAVE) as Leave[]).map((leave) => ({ kind, leave }))
+    )
+  )(
+    "closes an unchanged $kind form at once on $leave",
+    async ({ kind, leave }) => {
+      const user = userEvent.setup();
+      renderPage();
+      const form = await FORMS[kind](user);
+      const name = within(form).getByLabelText(/^Name/);
+      await user.type(name, "x");
+      await user.type(name, "{Backspace}");
+
+      await LEAVE[leave](user, form);
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+  );
 
   async function openPicker(user: UserEvent) {
     await user.click(
@@ -1241,6 +1372,7 @@ describe("adding and changing a connector", () => {
       )
     ).toBeInTheDocument();
     await user.click(within(taken).getByRole("button", { name: "Cancel" }));
+    await discard(user);
 
     const full = await addGitHub(user, "Over limit", "example-token");
     expect(

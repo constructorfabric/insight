@@ -1407,6 +1407,9 @@
         "too_many_one": "Enter {{count}} item or fewer.",
         "too_many_other": "Enter {{count}} items or fewer."
       },
+      "discard": "Discard",
+      "discard_title": "Discard your changes?",
+      "discard_description": "What you entered is not saved yet.",
       "remove": "Remove",
       "remove_title": "Remove {{connector}} · {{name}}?",
       "remove_description": "Syncs stop. The data already loaded stays. The connector and its sync history leave this list.",

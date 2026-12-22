@@ -195,6 +195,17 @@ export function changedFields(opened: Drafts, latest: Drafts): Set<string> {
   );
 }
 
+export function holdsUnsavedInput(opened: Drafts, drafts: Drafts): boolean {
+  return [...changedFields(opened, drafts)].some((key) => {
+    const draft = drafts[key];
+    return !(
+      draft.kind === "secret" &&
+      draft.action.kind === "replace" &&
+      draft.action.value === ""
+    );
+  });
+}
+
 export function createFields(
   entry: CatalogEntry,
   drafts: Drafts

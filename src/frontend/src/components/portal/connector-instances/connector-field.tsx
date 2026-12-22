@@ -339,10 +339,12 @@ function ListInput({
   const { t } = useTranslation();
   const add = (typed: string) => onChange(addTyped(field, { ...draft, typed }));
 
-  function addOnEnter(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
+  // WORKAROUND: Base UI removes every item of the list on Escape, so its key handler does not run.
+  function handleKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter" && event.key !== "Escape") return;
     (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+    if (event.key === "Escape") return;
+    event.preventDefault();
     add(draft.typed);
   }
 
@@ -384,7 +386,7 @@ function ListInput({
         <ComboboxChipsInput
           {...control}
           inputMode={field.items === "integer" ? "numeric" : undefined}
-          onKeyDown={addOnEnter}
+          onKeyDown={handleKey}
           onPaste={addPastedLines}
           onBlur={() => {
             if (draft.typed !== "") add(draft.typed);

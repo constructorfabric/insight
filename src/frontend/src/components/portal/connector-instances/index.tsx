@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog, DialogContent, toast } from "@gears-frontx/ui-kit";
@@ -36,6 +37,8 @@ export function ConnectorDialogs({
   const { t } = useTranslation();
   const remove = useRemoveConnectorInstance();
   const saving = useConnectorInstanceSaving();
+  const [unsaved, setUnsaved] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const bundled = new Set(
     catalog.flatMap((entry) => entry.bundled_connectors.map(({ name }) => name))
   );
@@ -51,7 +54,13 @@ export function ConnectorDialogs({
 
   function close() {
     remove.reset();
+    setDiscarding(false);
     onChange({ kind: "closed" });
+  }
+
+  function leaveForm() {
+    if (unsaved) setDiscarding(true);
+    else close();
   }
 
   function saved() {
@@ -67,8 +76,9 @@ export function ConnectorDialogs({
     <>
       <Dialog
         open={dialog.kind === "pick" || dialog.kind === "form"}
+        disablePointerDismissal={unsaved}
         onOpenChange={(next) => {
-          if (!next && !saving) close();
+          if (!next && !saving) leaveForm();
         }}
       >
         <DialogContent className="sm:max-w-lg" showCloseButton={!saving}>
@@ -83,10 +93,21 @@ export function ConnectorDialogs({
               entry={dialog.entry}
               instance={dialog.instance}
               onSaved={saved}
-              onCancel={close}
+              onCancel={leaveForm}
+              onUnsavedChange={setUnsaved}
             />
           )}
         </DialogContent>
+        <ConfirmDialog
+          open={discarding}
+          onOpenChange={setDiscarding}
+          title={t("connectors.manage.discard_title")}
+          description={t("connectors.manage.discard_description")}
+          confirmLabel={t("connectors.manage.discard")}
+          destructive
+          isPending={false}
+          onConfirm={close}
+        />
       </Dialog>
 
       {dialog.kind === "remove" && (
