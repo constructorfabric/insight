@@ -11,24 +11,23 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::auth::{McpAdministrator, McpDataWrite};
-use crate::api::AppState;
 use crate::api::definitions::{dashboards_json, listed_json, owner_json};
 use crate::api::folders::{folder_json, folders_json, holding_json};
 use crate::api::tags::{names_json, tags_json};
-use crate::domain::access::{Caller, FolderAccess, Grantee, Level, PersonId};
+use crate::api::{AppState, TenantState};
+use crate::domain::access::{Caller, FolderAccess, Grantee, Level, PersonId, TenantId};
 use crate::domain::dashboards::DashboardQuery;
 use crate::domain::dataset_lifecycle::DatasetChangeError;
 use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel, Page};
 use crate::domain::folders::{self, FolderError, FolderId, FolderName, SeenFolder};
 use crate::domain::kinds::dashboard::Item;
-use crate::domain::metric_run::MetricRuns;
 use crate::domain::personal::PersonalSettings;
 use crate::domain::query::metric_query::{MetricQuery, MetricRunner, RunResult};
 use crate::domain::query::time_window::WindowRequest;
 use crate::domain::sharing::{
     AdministratorsError, Directory, Grant, Shared, Sharing, SharingError,
 };
-use crate::domain::surfaces::{CustomError, Surfaces};
+use crate::domain::surfaces::CustomError;
 use crate::domain::tags::{self, TagError, TagSet};
 use crate::domain::violation::said;
 use crate::store::catalog::{CatalogError, TableSchema};
@@ -194,6 +193,7 @@ pub(crate) struct WriteRequest {
 #[derive(Clone)]
 pub(crate) struct CustomSurfaces {
     state: Arc<AppState>,
+    tenant: TenantId,
     tool_router: ToolRouter<Self>,
 }
 
@@ -204,9 +204,12 @@ impl std::fmt::Debug for CustomSurfaces {
 }
 
 impl CustomSurfaces {
-    pub(crate) fn new(state: Arc<AppState>) -> Self {
+    /// MCP works in `tenant`, the install tenant, until it reads the
+    /// token's tenant (#4593).
+    pub(crate) fn new(state: Arc<AppState>, tenant: TenantId) -> Self {
         Self {
             state,
+            tenant,
             tool_router: Self::tool_router()
                 + Self::alert_tool_router()
                 + Self::personal_tool_router()
@@ -218,12 +221,12 @@ impl CustomSurfaces {
         &self.state
     }
 
-    fn surfaces(&self, caller: Caller) -> Surfaces<'_> {
-        self.state.surfaces(caller)
+    pub(super) fn tenant(&self) -> TenantId {
+        self.tenant
     }
 
-    fn metric_runs(&self) -> MetricRuns<'_> {
-        self.state.metric_runs()
+    pub(super) fn view(&self) -> TenantState<'_> {
+        self.state.of(self.tenant)
     }
 
     async fn read_page(
@@ -248,7 +251,9 @@ impl CustomSurfaces {
             Err(error) => return refuse(&error.to_string()),
         };
 
-        let surfaces = self.surfaces(caller);
+        let view = self.view();
+
+        let surfaces = view.surfaces(caller);
         let found = match kind.library() {
             Some(library) => surfaces
                 .page(library, &query.needle, page)
@@ -277,7 +282,7 @@ impl CustomSurfaces {
         kind: DefinitionKind,
         request: WriteRequest,
     ) -> CallToolResult {
-        let caller = match subject(parts) {
+        let caller = match subject(parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -285,7 +290,8 @@ impl CustomSurfaces {
             Ok(name) => name,
             Err(error) => return refuse(&error.to_string()),
         };
-        let surfaces = self.surfaces(caller);
+        let view = self.view();
+        let surfaces = view.surfaces(caller);
         let Some(raw) = request.id else {
             return match surfaces.create(kind, &name, &request.body).await {
                 Ok(id) => written(&id, &name, true),
@@ -304,7 +310,8 @@ impl CustomSurfaces {
     }
 
     async fn read_dashboard(&self, caller: Caller, id: &DefinitionId) -> CallToolResult {
-        let surfaces = self.surfaces(caller);
+        let view = self.view();
+        let surfaces = view.surfaces(caller);
         let stored = match surfaces.read(DefinitionKind::Dashboard, id).await {
             Ok(stored) => stored,
             Err(error) => return tool_error(&error),
@@ -313,12 +320,12 @@ impl CustomSurfaces {
             Ok(seen) => seen,
             Err(error) => return tool_error(&error),
         };
-        let folders = match self.state.folders().folders_holding(id, caller).await {
+        let folders = match self.view().folders().folders_holding(id, caller).await {
             Ok(folders) => folders,
             Err(error) => return folder_refusal(&error),
         };
 
-        match self.state.tags().tags_of(id).await {
+        match self.view().tags().tags_of(id).await {
             Ok(tags) => CallToolResult::structured(json!({
                 "id": id.as_str(),
                 "name": stored.name,
@@ -355,7 +362,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<KindRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -381,7 +388,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<SearchRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -406,7 +413,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<ArrangeRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -415,7 +422,12 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
 
-        match self.surfaces(caller).arrange(&id, &request.items).await {
+        match self
+            .view()
+            .surfaces(caller)
+            .arrange(&id, &request.items)
+            .await
+        {
             Ok(body) => CallToolResult::structured(body),
             Err(error) => tool_error(&error),
         }
@@ -430,7 +442,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(IdRequest { kind, id }): Parameters<IdRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -442,7 +454,7 @@ impl CustomSurfaces {
             return self.read_dashboard(caller, &parsed).await;
         }
 
-        match self.surfaces(caller).read(kind, &parsed).await {
+        match self.view().surfaces(caller).read(kind, &parsed).await {
             Ok(stored) => CallToolResult::structured(json!({
                 "id": id,
                 "name": stored.name,
@@ -493,12 +505,12 @@ impl CustomSurfaces {
         description = "The folders you see - your own, those shared with you and the ownerless ones - each with its id, its owner (null when ownerless), your `access` and how many of the dashboards you see it holds, and how many you see are in none of them. Pass a folder's id to list_definitions to list its dashboards, or to add_to_folder to put one there."
     )]
     async fn list_folders(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
 
-        match self.state.folders().list_folders(caller).await {
+        match self.view().folders().list_folders(caller).await {
             Ok(listed) => CallToolResult::structured(folders_json(&listed)),
             Err(error) => folder_refusal(&error),
         }
@@ -513,7 +525,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(FolderRequest { name }): Parameters<FolderRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -523,7 +535,7 @@ impl CustomSurfaces {
         };
 
         match self
-            .state
+            .view()
             .folders()
             .create_folder(caller.person, name)
             .await
@@ -545,12 +557,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(EntryRequest { dashboard, folder }): Parameters<EntryRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, into) = match entry_of(&parts, &dashboard, &folder) {
+        let (caller, parsed, into) = match entry_of(&parts, self.tenant, &dashboard, &folder) {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
 
-        match folders::add(self.state.store(), caller, into, &parsed).await {
+        match folders::add(self.view().store(), caller, into, &parsed).await {
             Ok(entry) => CallToolResult::structured(json!({
                 "dashboard": dashboard,
                 "folder": folder,
@@ -569,12 +581,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(EntryRequest { dashboard, folder }): Parameters<EntryRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, from) = match entry_of(&parts, &dashboard, &folder) {
+        let (caller, parsed, from) = match entry_of(&parts, self.tenant, &dashboard, &folder) {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
 
-        match folders::remove(self.state.store(), caller, from, &parsed).await {
+        match folders::remove(self.view().store(), caller, from, &parsed).await {
             Ok(()) => CallToolResult::structured(json!({
                 "dashboard": dashboard,
                 "folder": folder,
@@ -588,12 +600,12 @@ impl CustomSurfaces {
         description = "Every tag name on the dashboards you see, with how many of those carry it. Pass tag names to list_definitions to list the dashboards carrying any of them, or to set_dashboard_tags to tag one."
     )]
     async fn list_tags(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
 
-        match self.state.tags().list_tags(caller).await {
+        match self.view().tags().list_tags(caller).await {
             Ok(listed) => CallToolResult::structured(tags_json(&listed)),
             Err(error) => tag_refusal(&error),
         }
@@ -608,7 +620,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(TagsRequest { id, tags }): Parameters<TagsRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -621,11 +633,11 @@ impl CustomSurfaces {
             Err(error) => return tag_refusal(&error),
         };
 
-        if let Err(error) = tags::retag(self.state.store(), caller, &parsed, &wanted).await {
+        if let Err(error) = tags::retag(self.view().store(), caller, &parsed, &wanted).await {
             return tag_refusal(&error);
         }
 
-        match self.state.tags().tags_of(&parsed).await {
+        match self.view().tags().tags_of(&parsed).await {
             Ok(carried) => CallToolResult::structured(json!({
                 "dashboard": id,
                 "tags": names_json(&carried),
@@ -643,7 +655,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(IdRequest { kind, id }): Parameters<IdRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -652,7 +664,7 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
 
-        match self.surfaces(caller).delete(kind, &parsed).await {
+        match self.view().surfaces(caller).delete(kind, &parsed).await {
             Ok(()) => CallToolResult::structured(json!({"deleted": id})),
             Err(error) => tool_error(&error),
         }
@@ -676,7 +688,7 @@ impl CustomSurfaces {
             Err(error) => return refuse(&error.to_string()),
         };
 
-        match self.metric_runs().run(&parsed, &requested).await {
+        match self.view().metric_runs().run(&parsed, &requested).await {
             Ok(result) => match serde_json::to_value(RunResult {
                 periods: None,
                 ..result
@@ -717,7 +729,7 @@ impl CustomSurfaces {
         tracing::info!(%caller, dataset = name.as_str(), "declaring a dataset over MCP");
 
         match self
-            .state
+            .view()
             .dataset_lifecycle()
             .declare(&name, &request.body)
             .await
@@ -735,7 +747,7 @@ impl CustomSurfaces {
         description = "Every dataset this server can read, with what each of its fields holds and which records count as one. Call this before writing a metric, so the metric names a dataset and fields that exist."
     )]
     async fn list_datasets(&self) -> CallToolResult {
-        let described = self.state.assistant().described_datasets().await;
+        let described = self.view().assistant().described_datasets().await;
 
         CallToolResult::structured(json!({ "datasets": described }))
     }
@@ -831,7 +843,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(PersonalRequest { metric, settings }): Parameters<PersonalRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let parsed = match parse_id(DefinitionKind::Metric, &metric) {
@@ -845,7 +857,7 @@ impl CustomSurfaces {
         };
 
         match self
-            .state
+            .view()
             .store()
             .set_personal(&parsed, Some(&settings))
             .await
@@ -860,7 +872,7 @@ impl CustomSurfaces {
             Err(error) => return refuse(&error.to_string()),
         };
 
-        match self.metric_runs().run(&parsed, &requested).await {
+        match self.view().metric_runs().run(&parsed, &requested).await {
             Ok(result) => CallToolResult::structured(json!({
                 "calculation": calculation,
                 "people_with_values": people_with_values(&result, &settings),
@@ -881,7 +893,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(MetricRequest { metric }): Parameters<MetricRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let parsed = match parse_id(DefinitionKind::Metric, &metric) {
@@ -889,7 +901,7 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
 
-        match self.state.store().set_personal(&parsed, None).await {
+        match self.view().store().set_personal(&parsed, None).await {
             Ok(true) => CallToolResult::structured(json!({"metric": metric, "personal": false})),
             Ok(false) => refuse(&format!("metric `{metric}` was not found")),
             Err(error) => tool_error(&CustomError::Store(error)),
@@ -905,14 +917,13 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(GranteeRequest { metric, grantee }): Parameters<GranteeRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, grantee) = match grant_of(&parts, &metric, &grantee) {
+        let (caller, parsed, grantee) = match grant_of(&parts, self.tenant, &metric, &grantee) {
             Ok(found) => found,
             Err(refusal) => return refusal,
         };
         let directory = directory_of(&self.state);
 
-        match self
-            .sharing(&directory, caller)
+        match Sharing::new(self.view().store(), &directory, caller)
             .grant(Shared::Metric(&parsed), grantee, Level::Viewer)
             .await
         {
@@ -934,14 +945,13 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(GranteeRequest { metric, grantee }): Parameters<GranteeRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, grantee) = match grant_of(&parts, &metric, &grantee) {
+        let (caller, parsed, grantee) = match grant_of(&parts, self.tenant, &metric, &grantee) {
             Ok(found) => found,
             Err(refusal) => return refusal,
         };
         let directory = directory_of(&self.state);
 
-        match self
-            .sharing(&directory, caller)
+        match Sharing::new(self.view().store(), &directory, caller)
             .withdraw(Shared::Metric(&parsed), grantee)
             .await
         {
@@ -963,7 +973,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(MetricRequest { metric }): Parameters<MetricRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -973,8 +983,7 @@ impl CustomSurfaces {
         };
         let directory = directory_of(&self.state);
 
-        match self
-            .sharing(&directory, caller)
+        match Sharing::new(self.view().store(), &directory, caller)
             .list(Shared::Metric(&parsed))
             .await
         {
@@ -987,16 +996,12 @@ impl CustomSurfaces {
 }
 
 impl CustomSurfaces {
-    fn sharing<'a>(&'a self, directory: &'a WarehousePersons<'a>, caller: Caller) -> Sharing<'a> {
-        Sharing::new(self.state.store(), directory, caller)
-    }
-
     async fn checked_settings(
         &self,
         id: &DefinitionId,
         settings: &PersonalSettings,
     ) -> Result<crate::domain::personal::Calculation, CallToolResult> {
-        let body = match self.state.store().get(DefinitionKind::Metric, id).await {
+        let body = match self.view().store().get(DefinitionKind::Metric, id).await {
             Ok(Some(body)) => body,
             Ok(None) => return Err(refuse(&format!("metric `{}` was not found", id.as_str()))),
             Err(error) => return Err(tool_error(&CustomError::Store(error))),
@@ -1004,6 +1009,7 @@ impl CustomSurfaces {
         let query: MetricQuery =
             serde_json::from_value(body).map_err(|error| tool_error(&CustomError::Body(error)))?;
         let declaration = self
+            .view()
             .metric_runs()
             .declaration_of(&query)
             .await
@@ -1017,10 +1023,11 @@ impl CustomSurfaces {
 
 fn grant_of(
     parts: &Parts,
+    tenant: TenantId,
     metric: &str,
     grantee: &str,
 ) -> Result<(Caller, DefinitionId, Grantee), CallToolResult> {
-    let caller = subject(parts)?;
+    let caller = subject(parts, tenant)?;
     let parsed = parse_id(DefinitionKind::Metric, metric)?;
     let grantee =
         Grantee::parse(grantee).ok_or_else(|| refuse("a grantee is a person id or `everyone`"))?;
@@ -1255,12 +1262,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<VersionRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let stored = match request.version {
-            Some(version) => self.state.scoring().config(request.role_id, version).await,
-            None => self.state.scoring().latest_config(request.role_id).await,
+            Some(version) => self.view().scoring().config(request.role_id, version).await,
+            None => self.view().scoring().latest_config(request.role_id).await,
         };
         match stored {
             Ok(Some(config)) => CallToolResult::structured(json!({
@@ -1302,7 +1309,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<SaveScoringConfig>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -1329,12 +1336,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleId>,
     ) -> CallToolResult {
-        let _caller = match subject(&parts) {
+        let _caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
         let on = chrono::Utc::now().date_naive();
-        match self.state.scoring().delete_role(role.role_id, on).await {
+        match self.view().scoring().delete_role(role.role_id, on).await {
             Ok(()) => CallToolResult::structured(json!({ "deleted": true })),
             Err(error) => {
                 tracing::error!(%error, "the role could not be deleted");
@@ -1352,10 +1359,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleId>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().list_configs(role.role_id).await {
+        match self.view().scoring().list_configs(role.role_id).await {
             Ok(configs) => CallToolResult::structured(json!({
                 "versions": configs.iter().map(|config| json!({
                     "version": config.version,
@@ -1378,7 +1385,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<NoWindow>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -1394,10 +1401,10 @@ impl CustomSurfaces {
         description = "Lists every role, with its id, its name and its formula id. A role with no formula is not scored. Only an administrator can call this."
     )]
     async fn list_roles(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().list_roles().await {
+        match self.view().scoring().list_roles().await {
             Ok(roles) => CallToolResult::structured(json!({
                 "roles": roles.iter().map(|role| json!({
                     "id": role.id,
@@ -1418,10 +1425,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleName>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().create_role(&role.name).await {
+        match self.view().scoring().create_role(&role.name).await {
             Ok(created) => CallToolResult::structured(json!({
                 "id": created.id,
                 "name": created.name,
@@ -1439,7 +1446,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleRename>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let link = if role.replace_formula {
@@ -1448,7 +1455,7 @@ impl CustomSurfaces {
             crate::store::scoring_catalog::FormulaLink::Unchanged
         };
         match self
-            .state
+            .view()
             .scoring()
             .update_role(role.role_id, role.name.as_deref(), link)
             .await
@@ -1466,10 +1473,10 @@ impl CustomSurfaces {
         description = "Reads the rule that assigns a main role. An administrator value wins. Then the first case whose regex matches the named field, ignoring case. Then the default role. A person with no match and no default has no main role. Only an administrator can call this."
     )]
     async fn get_main_role_rule(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().rule().await {
+        match self.view().scoring().rule().await {
             Ok(rule) => CallToolResult::structured(rule_json(&rule)),
             Err(error) => scoring_refusal(&error),
         }
@@ -1484,10 +1491,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<RuleBody>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        let current = match self.state.scoring().rule().await {
+        let current = match self.view().scoring().rule().await {
             Ok(rule) => rule,
             Err(error) => return scoring_refusal(&error),
         };
@@ -1508,7 +1515,7 @@ impl CustomSurfaces {
         if let Err(error) = crate::domain::scoring::roles::normalize_rule(&mut rule) {
             return refuse(&error.to_string());
         }
-        match self.state.scoring().save_rule(&rule).await {
+        match self.view().scoring().save_rule(&rule).await {
             Ok(()) => CallToolResult::structured(rule_json(&rule)),
             Err(error) => scoring_refusal(&error),
         }
@@ -1523,7 +1530,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonMain>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1532,7 +1539,7 @@ impl CustomSurfaces {
         };
         let on = chrono::Utc::now().date_naive();
         match self
-            .state
+            .view()
             .scoring()
             .set_main(&person.to_string(), body.role_id, on)
             .await
@@ -1551,7 +1558,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRef>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1559,9 +1566,10 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
         let person_id = person.to_string();
+        let view = self.view();
         let (rows, roles) = match tokio::try_join!(
-            self.state.scoring().person_assignments(&person_id),
-            self.state.scoring().list_roles()
+            view.scoring().person_assignments(&person_id),
+            view.scoring().list_roles()
         ) {
             Ok(read) => read,
             Err(error) => return scoring_refusal(&error),
@@ -1595,14 +1603,14 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRef>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
             Ok(person) => person,
             Err(refusal) => return refusal,
         };
-        match self.state.scoring().clear_main(&person.to_string()).await {
+        match self.view().scoring().clear_main(&person.to_string()).await {
             Ok(true) => CallToolResult::structured(json!({ "cleared": true })),
             Ok(false) => CallToolResult::structured(json!({
                 "cleared": false,
@@ -1621,7 +1629,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRoleLink>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1630,7 +1638,7 @@ impl CustomSurfaces {
         };
         let on = chrono::Utc::now().date_naive();
         match self
-            .state
+            .view()
             .scoring()
             .add_additional(&person.to_string(), body.role_id, on)
             .await
@@ -1649,7 +1657,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRoleLink>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1658,7 +1666,7 @@ impl CustomSurfaces {
         };
         let on = chrono::Utc::now().date_naive();
         match self
-            .state
+            .view()
             .scoring()
             .remove_additional(&person.to_string(), body.role_id, on)
             .await
@@ -1823,21 +1831,22 @@ fn scoring_refusal(error: &crate::store::scoring::StoreError) -> CallToolResult 
     }
 }
 
-fn subject(parts: &Parts) -> Result<Caller, CallToolResult> {
+fn subject(parts: &Parts, tenant: TenantId) -> Result<Caller, CallToolResult> {
     parts
         .extensions
         .get::<McpAdministrator>()
         .and_then(|McpAdministrator(subject)| PersonId::parse(subject))
-        .map(Caller::administrator)
+        .map(|person| Caller::administrator(person, tenant))
         .ok_or_else(|| refuse("only an administrator reaches the definitions"))
 }
 
 fn entry_of(
     parts: &Parts,
+    tenant: TenantId,
     dashboard: &str,
     folder: &str,
 ) -> Result<(Caller, DefinitionId, FolderId), CallToolResult> {
-    let caller = subject(parts)?;
+    let caller = subject(parts, tenant)?;
     let parsed = parse_id(DefinitionKind::Dashboard, dashboard)?;
     let folder = FolderId::parse(folder).map_err(|error| folder_refusal(&error))?;
 

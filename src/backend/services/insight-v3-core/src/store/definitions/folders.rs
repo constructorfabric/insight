@@ -9,72 +9,83 @@ use sea_orm::{
 use super::dashboards::{level_of, owner_of};
 use super::visibility::{Clause, dashboard_unfiled, dashboard_visible, folder_visible};
 use super::{MariaDefinitions, TotalRow};
-use crate::domain::access::{Caller, Entry, FolderStanding, Level, Owner, PersonId};
+use crate::domain::access::{Caller, Entry, FolderStanding, Level, Owner, PersonId, TenantId};
 use crate::domain::definition::{DefinitionId, DefinitionStoreError};
 use crate::domain::folders::{
     Folder, FolderError, FolderId, FolderList, FolderName, FolderSummary, Folders, HeldFolder,
     MAX_FOLDERS, SeenFolder,
 };
+use crate::store::{bound, seed_lock_row};
 
 const LIST_FOLDERS: &str = "SELECT folders.id, folders.name, folders.owner_person_id,
 (SELECT COUNT(*) FROM folder_entries counted
-JOIN dashboards ON dashboards.id = counted.dashboard
-WHERE counted.folder_id = folders.id AND {visible}) AS dashboards
+JOIN dashboards ON dashboards.insight_tenant_id = {tenant} AND dashboards.id = counted.dashboard
+WHERE counted.insight_tenant_id = {tenant} AND counted.folder_id = folders.id
+AND {visible}) AS dashboards
 FROM folders
-WHERE {folder_visible}
+WHERE folders.insight_tenant_id = {tenant} AND {folder_visible}
 ORDER BY folders.name, folders.id";
 
-const GRANTS_TO_CALLER: &str =
-    "SELECT folder_id, level FROM folder_grants WHERE grantee IN (?, 'everyone')";
+const GRANTS_TO_CALLER: &str = "SELECT folder_id, level FROM folder_grants
+WHERE insight_tenant_id = {tenant} AND grantee IN (?, 'everyone')";
 
-const COUNT_UNFILED: &str =
-    "SELECT COUNT(*) AS total FROM dashboards WHERE {visible} AND {unfiled}";
+const COUNT_UNFILED: &str = "SELECT COUNT(*) AS total FROM dashboards
+WHERE dashboards.insight_tenant_id = {tenant} AND {visible} AND {unfiled}";
 
-const LOCK_FOLDERS: &str = "SELECT id FROM folders_lock WHERE id = 1 FOR UPDATE";
+pub(super) const LOCK_TABLE: &str = "folders_lock";
 
-const COUNT_FOLDERS: &str = "SELECT COUNT(*) AS total FROM folders WHERE owner_person_id = ?";
+const LOCK_FOLDERS: &str =
+    "SELECT id FROM folders_lock WHERE insight_tenant_id = {tenant} AND id = 1 FOR UPDATE";
 
-const INSERT_FOLDER: &str =
-    "INSERT INTO folders (id, name, owner_person_id, created_at, updated_at)
-VALUES (?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))";
+const COUNT_FOLDERS: &str = "SELECT COUNT(*) AS total FROM folders
+WHERE insight_tenant_id = {tenant} AND owner_person_id = ?";
 
-const FOLDER: &str = "SELECT id, name, owner_person_id FROM folders WHERE id = ?";
+const INSERT_FOLDER: &str = "INSERT INTO folders
+(insight_tenant_id, id, name, owner_person_id, created_at, updated_at)
+VALUES ({tenant}, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))";
 
-const FOLDER_GRANTS_REACHING: &str =
-    "SELECT folder_id, level FROM folder_grants WHERE folder_id = ? AND grantee IN (?, 'everyone')";
+const FOLDER: &str = "SELECT id, name, owner_person_id FROM folders
+WHERE insight_tenant_id = {tenant} AND id = ?";
 
-const RENAME_FOLDER: &str =
-    "UPDATE folders SET name = ?, updated_at = UTC_TIMESTAMP(6) WHERE id = ?";
+const FOLDER_GRANTS_REACHING: &str = "SELECT folder_id, level FROM folder_grants
+WHERE insight_tenant_id = {tenant} AND folder_id = ? AND grantee IN (?, 'everyone')";
 
-const DELETE_FOLDER: &str = "DELETE FROM folders WHERE id = ?";
+const RENAME_FOLDER: &str = "UPDATE folders SET name = ?, updated_at = UTC_TIMESTAMP(6)
+WHERE insight_tenant_id = {tenant} AND id = ?";
+
+const DELETE_FOLDER: &str = "DELETE FROM folders WHERE insight_tenant_id = {tenant} AND id = ?";
 
 const FOLDERS_HOLDING: &str = "SELECT holding.id, holding.name, holding.owner_person_id
 FROM folder_entries held
-JOIN folders holding ON holding.id = held.folder_id
-WHERE held.dashboard = ? AND {folder_visible}
+JOIN folders holding ON holding.insight_tenant_id = {tenant} AND holding.id = held.folder_id
+WHERE held.insight_tenant_id = {tenant} AND held.dashboard = ? AND {folder_visible}
 ORDER BY holding.name, holding.id";
 
-pub(super) const COUNT_DASHBOARD: &str = "SELECT COUNT(*) AS total FROM dashboards WHERE id = ?";
+pub(super) const COUNT_DASHBOARD: &str =
+    "SELECT COUNT(*) AS total FROM dashboards WHERE insight_tenant_id = {tenant} AND id = ?";
 
 /// INVARIANT: the driver reports found rows, so adding an entry already
 /// there still counts one and only an unseen dashboard counts none.
-const ADD_ENTRY: &str =
-    "INSERT INTO folder_entries (folder_id, dashboard, placed_by, carries, created_at)
-SELECT ?, dashboards.id, ?, ? AND (dashboards.owner_person_id IS NULL
+const ADD_ENTRY: &str = "INSERT INTO folder_entries
+(insight_tenant_id, folder_id, dashboard, placed_by, carries, created_at)
+SELECT {tenant}, ?, dashboards.id, ?, ? AND (dashboards.owner_person_id IS NULL
 OR dashboards.owner_person_id = ?
 OR EXISTS (SELECT 1 FROM dashboard_grants qualifying
-WHERE qualifying.dashboard = dashboards.id AND qualifying.level = 'editor'
-AND qualifying.grantee IN (?, 'everyone'))), UTC_TIMESTAMP(6) FROM dashboards
-WHERE dashboards.id = ? AND {visible}
+WHERE qualifying.insight_tenant_id = {tenant} AND qualifying.dashboard = dashboards.id
+AND qualifying.level = 'editor' AND qualifying.grantee IN (?, 'everyone'))), UTC_TIMESTAMP(6)
+FROM dashboards
+WHERE dashboards.insight_tenant_id = {tenant} AND dashboards.id = ? AND {visible}
 ON DUPLICATE KEY UPDATE
 placed_by = IF(VALUES(carries), VALUES(placed_by), folder_entries.placed_by),
 carries = folder_entries.carries OR VALUES(carries)";
 
 const ENTRY_CARRIES: &str = "SELECT COUNT(*) AS total FROM folder_entries
-WHERE folder_id = ? AND dashboard = ? AND carries";
+WHERE insight_tenant_id = {tenant} AND folder_id = ? AND dashboard = ? AND carries";
 
-const REMOVE_ENTRY: &str = "DELETE FROM folder_entries WHERE folder_id = ? AND dashboard = ?
-AND EXISTS (SELECT 1 FROM dashboards WHERE dashboards.id = ? AND {visible})";
+const REMOVE_ENTRY: &str = "DELETE FROM folder_entries
+WHERE insight_tenant_id = {tenant} AND folder_id = ? AND dashboard = ?
+AND EXISTS (SELECT 1 FROM dashboards WHERE dashboards.insight_tenant_id = {tenant}
+AND dashboards.id = ? AND {visible})";
 
 #[derive(Debug, FromQueryResult)]
 struct FolderRow {
@@ -167,9 +178,12 @@ pub(super) fn add_entry_statement(
     statement(&ADD_ENTRY.replace("{visible}", &visible), values)
 }
 
-pub(super) async fn lock_folders(transaction: &DatabaseTransaction) -> Result<(), DbErr> {
+pub(super) async fn lock_folders(
+    transaction: &DatabaseTransaction,
+    tenant: TenantId,
+) -> Result<(), DbErr> {
     let locked = transaction
-        .query_one_raw(statement(LOCK_FOLDERS, vec![]))
+        .query_one_raw(bound(tenant, statement(LOCK_FOLDERS, vec![])))
         .await?;
     if locked.is_none() {
         return Err(DbErr::RecordNotFound("the folders lock row".to_owned()));
@@ -196,13 +210,16 @@ pub(super) fn remove_entry_statement(
 
 pub(super) async fn folders_held(
     transaction: &DatabaseTransaction,
+    tenant: TenantId,
     owner: PersonId,
 ) -> Result<usize, DbErr> {
-    let held =
-        TotalRow::find_by_statement(statement(COUNT_FOLDERS, vec![owner.to_string().into()]))
-            .one(transaction)
-            .await?
-            .map_or(0, |row| row.total);
+    let held = TotalRow::find_by_statement(bound(
+        tenant,
+        statement(COUNT_FOLDERS, vec![owner.to_string().into()]),
+    ))
+    .one(transaction)
+    .await?
+    .map_or(0, |row| row.total);
 
     Ok(usize::try_from(held).unwrap_or(usize::MAX))
 }
@@ -222,16 +239,16 @@ fn strongest(rows: Vec<FolderGrantRow>) -> Result<BTreeMap<String, Level>, Defin
 #[async_trait]
 impl Folders for MariaDefinitions {
     async fn list_folders(&self, caller: Caller) -> Result<FolderList, FolderError> {
-        let rows = SummaryRow::find_by_statement(list_statement(caller))
+        let rows = SummaryRow::find_by_statement(self.bound(list_statement(caller)))
             .all(&self.db)
             .await?;
-        let grants = FolderGrantRow::find_by_statement(statement(
+        let grants = FolderGrantRow::find_by_statement(self.bound(statement(
             GRANTS_TO_CALLER,
             vec![caller.person.to_string().into()],
-        ))
+        )))
         .all(&self.db)
         .await?;
-        let unfiled = TotalRow::find_by_statement(unfiled_statement(caller))
+        let unfiled = TotalRow::find_by_statement(self.bound(unfiled_statement(caller)))
             .one(&self.db)
             .await?
             .map_or(0, |row| row.total);
@@ -266,22 +283,23 @@ impl Folders for MariaDefinitions {
         owner: PersonId,
         name: FolderName,
     ) -> Result<Folder, FolderError> {
+        seed_lock_row(&self.db, self.tenant, LOCK_TABLE).await?;
         let transaction = self.db.begin().await?;
-        lock_folders(&transaction).await?;
-        if folders_held(&transaction, owner).await? >= MAX_FOLDERS {
+        lock_folders(&transaction, self.tenant).await?;
+        if folders_held(&transaction, self.tenant, owner).await? >= MAX_FOLDERS {
             return Err(FolderError::TooMany);
         }
 
         let id = FolderId::new();
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 INSERT_FOLDER,
                 vec![
                     id.to_string().into(),
                     name.as_str().into(),
                     owner.to_string().into(),
                 ],
-            ))
+            )))
             .await?;
         transaction.commit().await?;
 
@@ -297,16 +315,18 @@ impl Folders for MariaDefinitions {
         id: FolderId,
         caller: Caller,
     ) -> Result<Option<HeldFolder>, DefinitionStoreError> {
-        let row = FolderRow::find_by_statement(statement(FOLDER, vec![id.to_string().into()]))
-            .one(&self.db)
-            .await?;
+        let row = FolderRow::find_by_statement(
+            self.bound(statement(FOLDER, vec![id.to_string().into()])),
+        )
+        .one(&self.db)
+        .await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let grants = FolderGrantRow::find_by_statement(statement(
+        let grants = FolderGrantRow::find_by_statement(self.bound(statement(
             FOLDER_GRANTS_REACHING,
             vec![id.to_string().into(), caller.person.to_string().into()],
-        ))
+        )))
         .all(&self.db)
         .await?;
 
@@ -325,10 +345,10 @@ impl Folders for MariaDefinitions {
     async fn rename_folder(&self, id: FolderId, name: &FolderName) -> Result<bool, FolderError> {
         let result = self
             .db
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 RENAME_FOLDER,
                 vec![name.as_str().into(), id.to_string().into()],
-            ))
+            )))
             .await?;
 
         Ok(result.rows_affected() > 0)
@@ -337,7 +357,7 @@ impl Folders for MariaDefinitions {
     async fn delete_folder(&self, id: FolderId) -> Result<bool, FolderError> {
         let result = self
             .db
-            .execute_raw(statement(DELETE_FOLDER, vec![id.to_string().into()]))
+            .execute_raw(self.bound(statement(DELETE_FOLDER, vec![id.to_string().into()])))
             .await?;
 
         Ok(result.rows_affected() > 0)
@@ -348,7 +368,7 @@ impl Folders for MariaDefinitions {
         dashboard: &DefinitionId,
         caller: Caller,
     ) -> Result<Vec<Folder>, FolderError> {
-        let rows = FolderRow::find_by_statement(holding_statement(dashboard, caller))
+        let rows = FolderRow::find_by_statement(self.bound(holding_statement(dashboard, caller)))
             .all(&self.db)
             .await?;
 
@@ -369,7 +389,7 @@ impl Folders for MariaDefinitions {
     ) -> Result<Entry, FolderError> {
         let transaction = self.db.begin().await?;
         let added = transaction
-            .execute_raw(add_entry_statement(folder, dashboard, caller, entry))
+            .execute_raw(self.bound(add_entry_statement(folder, dashboard, caller, entry)))
             .await
             .map_err(|error| match error.sql_err() {
                 Some(sea_orm::SqlErr::ForeignKeyConstraintViolation(_)) => {
@@ -383,10 +403,10 @@ impl Folders for MariaDefinitions {
             ));
         }
 
-        let carrying = TotalRow::find_by_statement(statement(
+        let carrying = TotalRow::find_by_statement(self.bound(statement(
             ENTRY_CARRIES,
             vec![folder.to_string().into(), dashboard.as_str().into()],
-        ))
+        )))
         .one(&transaction)
         .await?
         .map_or(0, |row| row.total);
@@ -407,7 +427,7 @@ impl Folders for MariaDefinitions {
     ) -> Result<bool, FolderError> {
         let removed = self
             .db
-            .execute_raw(remove_entry_statement(folder, dashboard, caller))
+            .execute_raw(self.bound(remove_entry_statement(folder, dashboard, caller)))
             .await?;
 
         Ok(removed.rows_affected() > 0)

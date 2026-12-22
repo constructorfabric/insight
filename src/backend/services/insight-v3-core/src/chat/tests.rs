@@ -868,7 +868,7 @@ async fn the_assistant_is_told_only_the_dashboards_the_caller_sees() {
     }
 
     let briefing = crate::domain::assistant::Assistant::new(&store, &datasets)
-        .briefing(crate::domain::access::Caller::administrator(me))
+        .briefing(crate::domain::access::Caller::admin(me))
         .await;
 
     let dashboards: Vec<&str> = briefing

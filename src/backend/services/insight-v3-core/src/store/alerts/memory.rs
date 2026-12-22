@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
 use uuid::Uuid;
 
 use super::attempt_columns;
+use crate::domain::access::TenantId;
 use crate::domain::alerts::condition::Condition;
 use crate::domain::alerts::delivery::Attempted;
 use crate::domain::alerts::rule::{
@@ -16,10 +17,48 @@ use crate::domain::alerts::rule::{
 use crate::domain::alerts::{Transition, last_valid_breached, transition};
 use crate::domain::definition::Page;
 
+#[derive(Debug, Default)]
+struct Stored {
+    rules: BTreeMap<Uuid, AlertRule>,
+    notifications: Vec<Notification>,
+}
+
+impl Stored {
+    fn cancel_pending(&mut self, rule_id: Uuid) {
+        for notification in &mut self.notifications {
+            if notification.rule_id == rule_id && notification.status == NotificationStatus::Pending
+            {
+                notification.status = NotificationStatus::Cancelled;
+            }
+        }
+    }
+
+    fn trim(&mut self, rule_id: Uuid, kept_per_rule: u64) {
+        let mut newest_first: Vec<(chrono::DateTime<Utc>, Uuid)> = self
+            .notifications
+            .iter()
+            .filter(|notification| notification.rule_id == rule_id)
+            .map(|notification| (notification.created_at, notification.id))
+            .collect();
+        newest_first.sort_by(|left, right| right.cmp(left));
+
+        let kept: Vec<Uuid> = newest_first
+            .into_iter()
+            .take(usize::try_from(kept_per_rule).unwrap_or(usize::MAX))
+            .map(|(_, id)| id)
+            .collect();
+        self.notifications.retain(|notification| {
+            notification.rule_id != rule_id
+                || notification.status == NotificationStatus::Pending
+                || kept.contains(&notification.id)
+        });
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct MemoryAlerts {
-    rules: Mutex<BTreeMap<Uuid, AlertRule>>,
-    notifications: Mutex<Vec<Notification>>,
+    stored: Arc<Mutex<BTreeMap<TenantId, Stored>>>,
+    tenant: TenantId,
     notifications_kept_per_rule: u64,
     failing: bool,
 }
@@ -30,6 +69,33 @@ impl Default for MemoryAlerts {
     }
 }
 
+impl crate::store::Tenants<dyn AlertStore> for MemoryAlerts {
+    fn of(&self, tenant: TenantId) -> Arc<dyn AlertStore> {
+        Arc::new(self.scoped(tenant))
+    }
+}
+
+struct TenantRows<'a> {
+    all: std::sync::MutexGuard<'a, BTreeMap<TenantId, Stored>>,
+    tenant: TenantId,
+}
+
+impl std::ops::Deref for TenantRows<'_> {
+    type Target = Stored;
+
+    fn deref(&self) -> &Stored {
+        self.all
+            .get(&self.tenant)
+            .unwrap_or_else(|| panic!("lock() inserts the tenant's rows"))
+    }
+}
+
+impl std::ops::DerefMut for TenantRows<'_> {
+    fn deref_mut(&mut self) -> &mut Stored {
+        self.all.entry(self.tenant).or_default()
+    }
+}
+
 impl MemoryAlerts {
     pub(crate) fn new() -> Self {
         Self::default()
@@ -37,10 +103,20 @@ impl MemoryAlerts {
 
     pub(crate) fn keeping(notifications_kept_per_rule: u64) -> Self {
         Self {
-            rules: Mutex::default(),
-            notifications: Mutex::default(),
+            stored: Arc::default(),
+            tenant: TenantId::TEST,
             notifications_kept_per_rule,
             failing: false,
+        }
+    }
+
+    /// The same rows, seen as `tenant`.
+    pub(crate) fn scoped(&self, tenant: TenantId) -> Self {
+        Self {
+            stored: Arc::clone(&self.stored),
+            tenant,
+            notifications_kept_per_rule: self.notifications_kept_per_rule,
+            failing: self.failing,
         }
     }
 
@@ -51,16 +127,17 @@ impl MemoryAlerts {
         }
     }
 
-    fn rules(&self) -> std::sync::MutexGuard<'_, BTreeMap<Uuid, AlertRule>> {
-        self.rules
+    fn lock(&self) -> TenantRows<'_> {
+        let mut all = self
+            .stored
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        all.entry(self.tenant).or_default();
 
-    fn held(&self) -> std::sync::MutexGuard<'_, Vec<Notification>> {
-        self.notifications
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        TenantRows {
+            all,
+            tenant: self.tenant,
+        }
     }
 
     fn check(&self) -> Result<(), AlertStoreError> {
@@ -71,36 +148,6 @@ impl MemoryAlerts {
         }
 
         Ok(())
-    }
-
-    fn cancel_pending(&self, rule_id: Uuid) {
-        for notification in self.held().iter_mut() {
-            if notification.rule_id == rule_id && notification.status == NotificationStatus::Pending
-            {
-                notification.status = NotificationStatus::Cancelled;
-            }
-        }
-    }
-
-    fn trim(&self, rule_id: Uuid) {
-        let mut held = self.held();
-        let mut newest_first: Vec<(chrono::DateTime<Utc>, Uuid)> = held
-            .iter()
-            .filter(|notification| notification.rule_id == rule_id)
-            .map(|notification| (notification.created_at, notification.id))
-            .collect();
-        newest_first.sort_by(|left, right| right.cmp(left));
-
-        let kept: Vec<Uuid> = newest_first
-            .into_iter()
-            .take(usize::try_from(self.notifications_kept_per_rule).unwrap_or(usize::MAX))
-            .map(|(_, id)| id)
-            .collect();
-        held.retain(|notification| {
-            notification.rule_id != rule_id
-                || notification.status == NotificationStatus::Pending
-                || kept.contains(&notification.id)
-        });
     }
 }
 
@@ -128,11 +175,11 @@ impl AlertStore for MemoryAlerts {
             updated_at: now,
         };
 
-        let mut rules = self.rules();
-        if rules.len() as u64 >= max_rules {
+        let mut stored = self.lock();
+        if stored.rules.len() as u64 >= max_rules {
             return Err(AlertStoreError::TooMany(max_rules));
         }
-        rules.insert(rule.id, rule.clone());
+        stored.rules.insert(rule.id, rule.clone());
 
         Ok(rule)
     }
@@ -144,8 +191,11 @@ impl AlertStore for MemoryAlerts {
         write: Write,
     ) -> Result<AlertRule, AlertStoreError> {
         self.check()?;
-        let mut rules = self.rules();
-        let current = rules.get_mut(&id).ok_or(AlertStoreError::NotFound(id))?;
+        let mut stored = self.lock();
+        let current = stored
+            .rules
+            .get_mut(&id)
+            .ok_or(AlertStoreError::NotFound(id))?;
         if current.revision != expected_revision {
             return Err(AlertStoreError::Conflict {
                 id,
@@ -160,9 +210,8 @@ impl AlertStore for MemoryAlerts {
         current.state = EvaluationState::default();
         current.updated_at = Utc::now();
         let rule = current.clone();
-        drop(rules);
         if !rule.enabled {
-            self.cancel_pending(rule.id);
+            stored.cancel_pending(rule.id);
         }
 
         Ok(rule)
@@ -171,14 +220,15 @@ impl AlertStore for MemoryAlerts {
     async fn get(&self, id: Uuid) -> Result<Option<AlertRule>, AlertStoreError> {
         self.check()?;
 
-        Ok(self.rules().get(&id).cloned())
+        Ok(self.lock().rules.get(&id).cloned())
     }
 
     async fn page(&self, needle: &str, page: Page) -> Result<AlertPage, AlertStoreError> {
         self.check()?;
         let needle = needle.to_lowercase();
         let mut matching: Vec<AlertSummary> = self
-            .rules()
+            .lock()
+            .rules
             .values()
             .filter(|rule| {
                 rule.spec.name.as_str().to_lowercase().contains(&needle)
@@ -211,7 +261,8 @@ impl AlertStore for MemoryAlerts {
         self.check()?;
 
         Ok(self
-            .rules()
+            .lock()
+            .rules
             .values()
             .filter(|rule| rule.enabled)
             .cloned()
@@ -225,8 +276,11 @@ impl AlertStore for MemoryAlerts {
         enabled: bool,
     ) -> Result<AlertRule, AlertStoreError> {
         self.check()?;
-        let mut rules = self.rules();
-        let current = rules.get_mut(&id).ok_or(AlertStoreError::NotFound(id))?;
+        let mut stored = self.lock();
+        let current = stored
+            .rules
+            .get_mut(&id)
+            .ok_or(AlertStoreError::NotFound(id))?;
         if current.revision != expected_revision {
             return Err(AlertStoreError::Conflict {
                 id,
@@ -240,9 +294,8 @@ impl AlertStore for MemoryAlerts {
         current.state = EvaluationState::default();
         current.updated_at = Utc::now();
         let rule = current.clone();
-        drop(rules);
         if !enabled {
-            self.cancel_pending(rule.id);
+            stored.cancel_pending(rule.id);
         }
 
         Ok(rule)
@@ -250,9 +303,11 @@ impl AlertStore for MemoryAlerts {
 
     async fn delete(&self, id: Uuid) -> Result<Option<AlertRule>, AlertStoreError> {
         self.check()?;
-        let removed = self.rules().remove(&id);
+        let mut stored = self.lock();
+        let removed = stored.rules.remove(&id);
         if let Some(rule) = &removed {
-            self.held()
+            stored
+                .notifications
                 .retain(|notification| notification.rule_id != rule.id);
         }
 
@@ -262,8 +317,8 @@ impl AlertStore for MemoryAlerts {
     async fn record(&self, recording: Recording) -> Result<Recorded, AlertStoreError> {
         self.check()?;
         let now = Utc::now();
-        let mut rules = self.rules();
-        let Some(current) = rules.get_mut(&recording.rule_id) else {
+        let mut stored = self.lock();
+        let Some(current) = stored.rules.get_mut(&recording.rule_id) else {
             return Ok(Recorded::Stale);
         };
         if current.revision != recording.revision || !current.enabled {
@@ -306,10 +361,9 @@ impl AlertStore for MemoryAlerts {
         current.state.last_outcome = Some(recording.outcome);
 
         let rule = current.clone();
-        drop(rules);
         if let Some(notification) = &notification {
-            self.held().push(notification.clone());
-            self.trim(rule.id);
+            stored.notifications.push(notification.clone());
+            stored.trim(rule.id, self.notifications_kept_per_rule);
         }
 
         Ok(Recorded::Accepted(Box::new(Accepted {
@@ -326,7 +380,8 @@ impl AlertStore for MemoryAlerts {
         self.check()?;
 
         Ok(self
-            .held()
+            .lock()
+            .notifications
             .iter()
             .rev()
             .filter(|notification| notification.rule_id == rule_id)
@@ -340,7 +395,8 @@ impl AlertStore for MemoryAlerts {
         self.check()?;
 
         Ok(self
-            .held()
+            .lock()
+            .notifications
             .iter()
             .find(|notification| notification.id == id)
             .cloned())
@@ -350,7 +406,8 @@ impl AlertStore for MemoryAlerts {
         self.check()?;
 
         Ok(self
-            .held()
+            .lock()
+            .notifications
             .iter()
             .filter(|notification| notification.status == NotificationStatus::Pending)
             .cloned()
@@ -363,8 +420,8 @@ impl AlertStore for MemoryAlerts {
         attempted: &Attempted,
     ) -> Result<Option<Notification>, AlertStoreError> {
         self.check()?;
-        let mut held = self.held();
-        let Some(current) = held.iter_mut().find(|notification| {
+        let mut stored = self.lock();
+        let Some(current) = stored.notifications.iter_mut().find(|notification| {
             notification.id == id && notification.status == NotificationStatus::Pending
         }) else {
             return Ok(None);

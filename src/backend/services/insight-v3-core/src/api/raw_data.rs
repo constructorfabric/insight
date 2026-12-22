@@ -59,12 +59,14 @@ pub(crate) fn register_routes(
 
 async fn ingest_raw_data(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(caller): Extension<crate::domain::access::Caller>,
     body: Result<Json<RawDataRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     let Json(request) = body.map_err(|error| request_rejection(&error))?;
     let dataset = DefinitionId::parse(&request.dataset).map_err(|_| not_ready(&request.dataset))?;
 
     state
+        .of(caller.tenant)
         .dataset_ingest()
         .receive(&dataset, &request.raw_data)
         .await
