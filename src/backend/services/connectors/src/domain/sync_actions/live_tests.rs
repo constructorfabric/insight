@@ -248,6 +248,26 @@ async fn app_of(
     ))
 }
 
+async fn save_admin_pause(
+    db: &DatabaseConnection,
+    tenant: &str,
+    connector: &str,
+    paused: bool,
+) -> anyhow::Result<()> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,?,'main',?)
+         ON DUPLICATE KEY UPDATE manual_paused=VALUES(manual_paused)",
+        [
+            Uuid::parse_str(tenant)?.into(),
+            connector.into(),
+            paused.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
 async fn record(db: &DatabaseConnection, name: &str) -> anyhow::Result<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
@@ -288,12 +308,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
         Arc::new(crate::domain::connector_catalog::load(false)?),
         None,
     );
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::MySql,
-        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,'example','main',TRUE)",
-        [Uuid::parse_str(TENANT)?.into()],
-    ))
-    .await?;
+    save_admin_pause(&db, TENANT, "example", true).await?;
     warehouse.add(handlers::provide([Configured {
         connector: "example",
     }]));
@@ -301,9 +316,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
     assert_eq!(paused.0, StatusCode::CONFLICT);
     assert!(paused.1.to_string().contains(RESUME_FIRST), "{paused:?}");
     assert!(runs.lock().await.is_empty());
-    db.execute_unprepared(
-        "UPDATE connector_suspensions SET manual_paused=FALSE WHERE connector='example' AND source_id='main'",
-    ).await?;
+    save_admin_pause(&db, TENANT, "example", false).await?;
 
     let key = Uuid::now_v7();
     warehouse.add(handlers::provide([Configured {
@@ -667,12 +680,7 @@ async fn a_bundled_connector_syncs_now_while_an_admin_paused_its_main_instance()
     let ledger =
         crate::test_support::ledger_front(warehouse.url(), &[["zoom", tenant, "main"]]).await?;
     let app = app_of(db.clone(), cluster, &url, &ledger, None).await?;
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::MySql,
-        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,'zoom','main',TRUE)",
-        [Uuid::parse_str(tenant)?.into()],
-    ))
-    .await?;
+    save_admin_pause(&db, tenant, "zoom", true).await?;
 
     warehouse.add(handlers::provide([Configured {
         connector: "zoom-joined",
@@ -714,13 +722,7 @@ async fn an_admin_pause_saved_after_the_status_read_refuses_the_sync_now() -> an
         status: Status::Working,
         actions: vec![Action::SyncNow, Action::Pause],
     };
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::MySql,
-        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,'example','main',TRUE)
-         ON DUPLICATE KEY UPDATE manual_paused=TRUE",
-        [Uuid::parse_str(tenant)?.into()],
-    ))
-    .await?;
+    save_admin_pause(&db, tenant, "example", true).await?;
 
     let result = start(
         &state,
