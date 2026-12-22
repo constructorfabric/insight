@@ -152,9 +152,10 @@ branch's `apply-ch-migrations.sh` and whole dbt graph, proving a contract change
 Today it deploys published images and asserts the edge answers; a real smoke must also assert `/health` + a few
 golden metrics.
 
-**CI:** `e2e-stand.yml` — two **non-required** checks against the compose-stand suite: `api-smoke` (the HTTP
+**CI:** `e2e-stand.yml` — two **required** checks against the compose-stand suite: `api-smoke` (the HTTP
 contract tests, no browser) and `ui-journeys` (the browser journeys, run host-side from the checkout).
-Neither blocks merge — both stand up a full stack against a live IdP and their flake rate is still unmeasured.
+Their jobs run only on a schedule or a manual dispatch. On pull requests and in the merge queue they are
+skipped, and a skipped check passes.
 
 ---
 
