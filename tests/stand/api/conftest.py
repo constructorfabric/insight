@@ -22,14 +22,12 @@ from insight_stand import (
     ApiClient,
     Manifest,
     PersonaSession,
-    analytics_path,
     artifact_dir,
     default_manifest_path,
 )
 
 from . import scratch
 from .operations import deployed_operations
-from .schemas import CustomMetric
 from .v3.personal_lines import (  # noqa: F401  (fixtures for v3/ and tenancy/)
     personal_lines,
     personal_metric,
@@ -76,19 +74,11 @@ def api(lead_session: PersonaSession) -> ApiClient:
     """An authenticated client, for cases that are not about who is calling.
 
     A lead rather than an admin on purpose: every analytics operation but
-    `/v1/usage/summary` and the custom-metric writes is open to any authenticated
+    `/v1/usage/summary` is open to any authenticated
     caller — so an ordinary persona is what those endpoints actually face. The
     admin-only ones take `admin_operator_session` and use a lead for the refusal.
     """
     return lead_session.client
-
-
-@pytest.fixture
-def scratch_custom_metric(api: ApiClient) -> Iterator[CustomMetric]:
-    """A scratch custom metric, hard-deleted afterwards."""
-    metric = scratch.create_custom_metric(api, "metric")
-    yield metric
-    api.delete(analytics_path(f"/v1/metrics/{metric.metric_key}"))
 
 
 @pytest.fixture(scope="session", autouse=True)

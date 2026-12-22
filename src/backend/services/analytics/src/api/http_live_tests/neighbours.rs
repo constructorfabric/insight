@@ -12,8 +12,7 @@ use super::{
     ADMIN_ROLE_ID, app_with_identity, app_with_identity_and_ch, body_json, connect_or_skip,
     create_identity_journal, get, json_req, spawn_identity_me,
 };
-use crate::domain::metric_crud::fetch_custom_metric;
-use crate::live_clickhouse::{Observation, URL_VAR, client_or_skip, create_observation_table};
+use crate::live_clickhouse::{URL_VAR, client_or_skip};
 
 const USAGE_EVENTS_MIGRATION: &str =
     include_str!("../../../../../../ingestion/scripts/migrations/20260816000000_usage-events.sql");
@@ -135,7 +134,7 @@ async fn listed_label(db: &DatabaseConnection, tenant: Uuid, metric_key: &str) -
 
 #[tokio::test]
 #[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
-async fn another_tenant_neither_reads_nor_removes_this_tenants_definition_override() -> R {
+async fn another_tenant_does_not_read_this_tenants_definition_override() -> R {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
@@ -149,139 +148,12 @@ async fn another_tenant_neither_reads_nor_removes_this_tenants_definition_overri
         json!(label),
         "tenant B reads the product definition, not tenant A's override"
     );
-    let path = format!("/v1/metrics/{metric_key}");
-    let removed = admin_app(&db, tenant_b)
-        .await?
-        .oneshot(json_req("DELETE", &path, &json!({}))?)
-        .await?;
-    assert_eq!(removed.status(), StatusCode::NOT_FOUND, "B DELETE {path}");
-
     assert_eq!(
         listed_label(&db, tenant_a, &metric_key).await?,
         json!(label),
         "tenant A keeps its override"
     );
     Ok(())
-}
-
-fn shared_observation(tenant: Uuid) -> Observation<'static> {
-    Observation {
-        tenant,
-        source_key: "shared",
-        measure_key: "events",
-        person: super::VISIBLE_PERSON,
-        metric_date: "2026-07-05",
-        value: 1.0,
-    }
-}
-
-fn portable_metric(metric_key: &str, source_key: &str, table: &str) -> Value {
-    json!({
-        "metric_key": metric_key,
-        "label": "Tenant A",
-        "entity_type": "person",
-        "format": "integer",
-        "direction": "higher_is_better",
-        "computation": "sum",
-        "source_key": source_key,
-        "observation_sql": format!("SELECT * FROM {table}"),
-        "measures": ["events"],
-        "dimensions": [],
-        "inputs": [{"role": "value", "measure_key": "events"}],
-    })
-}
-
-async fn exported_keys(app: Router) -> R<Vec<String>> {
-    let (status, body) = read(app, "/v1/metrics/export").await?;
-    assert_eq!(status, StatusCode::OK, "export answers");
-    let metrics = body["metrics"].as_array().cloned().unwrap_or_default();
-    Ok(metrics
-        .iter()
-        .filter_map(|metric| metric["metric_key"].as_str().map(str::to_owned))
-        .collect())
-}
-
-#[tokio::test]
-#[ignore = "requires live MariaDB + ClickHouse (INTEGRATION_TESTS_MARIADB_URL / _CLICKHOUSE_URL)"]
-async fn metric_export_and_import_stay_inside_the_callers_tenant() -> R {
-    let Some(db) = connect_or_skip().await else {
-        return Ok(());
-    };
-    let Some(ch) = client_or_skip() else {
-        return Ok(());
-    };
-    let (tenant_a, tenant_b) = (Uuid::now_v7(), Uuid::now_v7());
-    let suffix = tenant_a.simple().to_string();
-    let table = format!("custom_neighbour_{suffix}");
-    let metric_key = format!("custom.n{suffix}");
-    let source_key = format!("custom_n{suffix}");
-    create_observation_table(
-        &ch,
-        &table,
-        &[shared_observation(tenant_a), shared_observation(tenant_b)],
-    )
-    .await?;
-
-    let result = async {
-        let graph = portable_metric(&metric_key, &source_key, &table);
-        let created = admin_app_on(&db, tenant_a, &ch)
-            .await?
-            .oneshot(json_req("POST", "/v1/metrics", &graph)?)
-            .await?;
-        assert_eq!(
-            created.status(),
-            StatusCode::CREATED,
-            "seed tenant A's metric"
-        );
-        let before = serde_json::to_value(fetch_custom_metric(&db, tenant_a, &metric_key).await?)?;
-
-        assert!(
-            exported_keys(admin_app_on(&db, tenant_b, &ch).await?)
-                .await?
-                .is_empty(),
-            "tenant B exports none of tenant A's metrics"
-        );
-
-        let mut changed = graph.clone();
-        changed["label"] = json!("Taken by tenant B");
-        let imported = admin_app_on(&db, tenant_b, &ch)
-            .await?
-            .oneshot(json_req(
-                "POST",
-                "/v1/metrics/import",
-                &json!({ "metrics": [changed] }),
-            )?)
-            .await?;
-        assert_eq!(imported.status(), StatusCode::OK, "tenant B imports");
-        let imported = body_json(imported).await?;
-        assert_eq!(
-            imported,
-            json!({ "imported": 1, "skipped": [] }),
-            "tenant A's metric with the same keys does not block tenant B"
-        );
-
-        assert_eq!(
-            serde_json::to_value(fetch_custom_metric(&db, tenant_a, &metric_key).await?)?,
-            before,
-            "tenant B's import leaves tenant A's metric unchanged"
-        );
-        assert_eq!(
-            exported_keys(admin_app_on(&db, tenant_a, &ch).await?).await?,
-            vec![metric_key.clone()],
-            "tenant A exports only its own metric"
-        );
-        R::Ok(())
-    }
-    .await;
-
-    for tenant in [tenant_a, tenant_b] {
-        let _ = crate::domain::metric_crud::delete_custom_metric(&db, tenant, &metric_key).await;
-    }
-    let _ = ch
-        .system_query(&format!("DROP TABLE IF EXISTS {table}"))
-        .execute()
-        .await;
-    result
 }
 
 async fn ensure_usage_events(ch: &insight_clickhouse::Client) -> anyhow::Result<()> {

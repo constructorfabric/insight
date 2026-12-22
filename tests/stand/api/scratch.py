@@ -27,7 +27,6 @@ is the one place this suite should be stricter than the rig.
 
 from __future__ import annotations
 
-import uuid
 from typing import Final
 
 from insight_stand import (
@@ -37,13 +36,12 @@ from insight_stand import (
     SCRATCH_SOURCE_ID,
     SCRATCH_SOURCE_TYPE,
     ApiClient,
-    analytics_path,
     identity_path,
     issued_names,
     scratch_name,
 )
 
-from .schemas import CustomMetric, ListResponse
+from .schemas import ListResponse
 
 #: A listing reduced to the two fields the sweep needs.
 _Named = ListResponse[dict[str, object]]
@@ -60,29 +58,6 @@ OTHER_UNKNOWN_ID: Final[str] = "01900000-0000-7000-8000-0000000000ff"
 #: `Path<Uuid>`, whose deserialization failure is a 400 raised before any
 #: handler logic runs.
 NON_UUID: Final[str] = "not-a-uuid"
-
-#: A well-formed dotted metric_key nothing claims, for the unknown-key 404 cases.
-#: NOT a UUID: `/v1/metrics/{metric_key}` binds `Path<String>`, so an unknown key
-#: is a handler 404, never a path-parse 400.
-UNKNOWN_METRIC_KEY: Final[str] = "example.absent_metric"
-
-#: Observation SQL that the single-SELECT gate accepts and the author-time column
-#: probe passes: one row emitting every observation-contract column. It names no
-#: table — a table the source reads must carry `insight_tenant_id` — so it runs
-#: on any ClickHouse and carries only synthetic placeholder data.
-SCRATCH_OBSERVATION_SQL: Final[str] = (
-    "SELECT "
-    "generateUUIDv4() AS insight_tenant_id, "
-    "'scratch' AS source_key, "
-    "'person' AS entity_type, "
-    "'' AS entity_id, "
-    "toDate('2026-01-01') AS metric_date, "
-    "'events' AS measure_key, "
-    "now() AS observed_at, "
-    "toFloat64(0) AS value, "
-    "'' AS subject_key, "
-    "map('bucket', 'default') AS dimensions"
-)
 
 #: Rows this session created that have NO name to namespace — a person-role
 #: assignment and a visibility grant are identified only by their id. Tracked as
@@ -108,72 +83,6 @@ def track(listing_path: str, id_field: str, value: object) -> str:
     identifier = str(value)
     _CREATED_IDS.append((listing_path, id_field, identifier))
     return identifier
-
-
-def scratch_metric_identity(tag: str) -> tuple[str, str]:
-    """A fresh, attributable `(metric_key, source_key)` for this run.
-
-    Both carry `RUN_TAG` so a leak points back at the run that made it. The key
-    is a dotted `family.name` and the source key is a simple snake_case name,
-    each starting `[a-z]` — the shapes `validate_graph` requires.
-    """
-    slug = f"scratch_{RUN_TAG}_{tag}_{uuid.uuid4().hex[:8]}"
-    return f"example.{slug}", slug
-
-
-def custom_metric_body(
-    metric_key: str,
-    source_key: str,
-    *,
-    subject: str | None = None,
-    tags: list[str] | None = None,
-) -> dict[str, object]:
-    """A minimal valid custom-metric graph: a sum over one measure.
-
-    The create/import/update body. Callers mutate a copy for the rejection cases
-    — a bad key, a non-single-select statement, or SQL that omits a contract
-    column. `subject`/`tags` are omitted unless a caller asks for them, so the
-    default body stays the smallest valid graph.
-    """
-    body: dict[str, object] = {
-        "metric_key": metric_key,
-        "label": "Scratch probe metric",
-        "entity_type": "person",
-        "format": "integer",
-        "direction": "neutral",
-        "computation": "sum",
-        "source_key": source_key,
-        "observation_sql": SCRATCH_OBSERVATION_SQL,
-        "measures": ["events"],
-        "dimensions": [],
-        "inputs": [{"role": "value", "measure_key": "events"}],
-    }
-    if subject is not None:
-        body["subject"] = subject
-    if tags is not None:
-        body["tags"] = tags
-    return body
-
-
-def create_custom_metric(client: ApiClient, tag: str) -> CustomMetric:
-    """`POST /v1/metrics` → 201, validated. The caller hard-deletes it.
-
-    The metric is registered for the survivor sweep by its `metric_key`: a custom
-    metric is removed rather than temporal, so mere presence at session end is a
-    leak.
-    """
-    metric_key, source_key = scratch_metric_identity(tag)
-    response = client.post(
-        analytics_path("/v1/metrics"),
-        json_body=custom_metric_body(metric_key, source_key),
-    )
-    assert response.status_code == 201, (
-        f"create custom metric: status={response.status_code} body={response.text[:300]}"
-    )
-    metric = response.parse(CustomMetric)
-    assert metric.metric_key == metric_key
-    track(analytics_path("/v1/metrics"), "metric_key", metric_key)
-    return metric
 
 
 #: Named resources, and the listing that would still show a leaked one.
@@ -242,16 +151,11 @@ def surviving_scratch_rows(*, analytics: ApiClient, identity: ApiClient) -> list
 __all__ = (
     "NON_UUID",
     "RUN_TAG",
-    "SCRATCH_OBSERVATION_SQL",
     "SCRATCH_PREFIX",
     "SCRATCH_SOURCE_ID",
     "SCRATCH_SOURCE_TYPE",
     "UNKNOWN_ID",
-    "UNKNOWN_METRIC_KEY",
-    "create_custom_metric",
-    "custom_metric_body",
     "issued_names",
-    "scratch_metric_identity",
     "scratch_name",
     "surviving_scratch_rows",
     "track",

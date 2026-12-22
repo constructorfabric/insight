@@ -15,9 +15,6 @@ pub struct FeedbackError;
 #[resource_error("gts.cf.insight.analytics_api.ai_assist.v1~")]
 pub struct AiError;
 
-#[resource_error("gts.cf.insight.analytics_api.custom_metric.v1~")]
-pub struct CustomMetricError;
-
 #[cfg(test)]
 mod tests {
     use axum::body::to_bytes;

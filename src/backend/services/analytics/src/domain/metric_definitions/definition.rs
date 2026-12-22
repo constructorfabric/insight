@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use crate::domain::query_gate::validate_custom_observation_sql;
-
 pub(crate) const GOLD_DATABASE: &str = "insight";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -133,21 +131,18 @@ impl MetricOrigin {
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     ManagedObservation,
-    CustomObservationSql,
 }
 
 impl SourceKind {
     pub fn as_db(self) -> &'static str {
         match self {
             Self::ManagedObservation => "managed_observation",
-            Self::CustomObservationSql => "custom_observation_sql",
         }
     }
 
     pub fn from_db(value: &str) -> Option<Self> {
         match value {
             "managed_observation" => Some(Self::ManagedObservation),
-            "custom_observation_sql" => Some(Self::CustomObservationSql),
             _ => None,
         }
     }
@@ -157,14 +152,11 @@ impl SourceKind {
 pub struct ObservationRelation(String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CustomObservationSql {
-    sql: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObservationSource {
     Managed(ObservationRelation),
-    Custom(CustomObservationSql),
+    // SAFETY: test-only; run its SQL only through `insight_clickhouse::Scoped`.
+    #[cfg(test)]
+    Fixture(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -400,26 +392,6 @@ impl ObservationRelation {
     }
 }
 
-impl CustomObservationSql {
-    pub fn new(sql: String) -> Result<Self, String> {
-        validate_custom_observation_sql(&sql)?;
-        Ok(Self { sql })
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.sql
-    }
-
-    /// The source as a subquery. The tenant predicate outside it only sees
-    /// what the SQL emits, and the SQL can relabel any row it reads.
-    ///
-    /// SAFETY: run it only through `insight_clickhouse::Scoped`, which binds
-    /// every table the SQL reads to the caller's tenant.
-    pub fn render(&self) -> String {
-        format!("(\n{}\n)", self.sql)
-    }
-}
-
 impl ObservationSource {
     pub fn render_from_clause(&self) -> String {
         match self {
@@ -427,14 +399,16 @@ impl ObservationSource {
                 let (database, table) = relation.table_ref();
                 format!("{database}.{table}")
             }
-            Self::Custom(sql) => sql.render(),
+            #[cfg(test)]
+            Self::Fixture(sql) => format!("(\n{sql}\n)"),
         }
     }
 
     pub fn source_ref(&self) -> &str {
         match self {
             Self::Managed(relation) => relation.source_ref(),
-            Self::Custom(sql) => sql.as_str(),
+            #[cfg(test)]
+            Self::Fixture(sql) => sql,
         }
     }
 }
@@ -651,12 +625,11 @@ mod tests {
             Some(&relation),
             "table name must round-trip through parse"
         );
-        for kind in [
-            SourceKind::ManagedObservation,
-            SourceKind::CustomObservationSql,
-        ] {
-            assert_eq!(SourceKind::from_db(kind.as_db()), Some(kind));
-        }
+        assert_eq!(
+            SourceKind::from_db(SourceKind::ManagedObservation.as_db()),
+            Some(SourceKind::ManagedObservation)
+        );
+        assert_eq!(SourceKind::from_db("custom_observation_sql"), None);
         let evidence = EvidenceRelation::parse("ai_metric_evidence")
             .unwrap_or_else(|| panic!("builtin evidence must parse"));
         assert_eq!(evidence.table_ref(), ("insight", "ai_metric_evidence"));

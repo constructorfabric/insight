@@ -37,7 +37,7 @@ async fn an_upgrade_keeps_every_row_and_each_tenant_reads_only_its_own() -> R {
 }
 
 async fn upgrade(db: &DatabaseConnection) -> R {
-    let before = u32::try_from(Migrator::migrations().len() - 1)?;
+    let before = crate::migration::steps_before("m20261216_000001_insight_tenant_id");
     Migrator::up(db, Some(before)).await?;
     open_under_alias(db).await?;
     for (tenant, key) in [
@@ -48,7 +48,7 @@ async fn upgrade(db: &DatabaseConnection) -> R {
         insert_old_shape(db, tenant, key).await?;
     }
 
-    Migrator::up(db, None).await?;
+    Migrator::up(db, Some(1)).await?;
     Migration.up(&SchemaManager::new(db)).await?;
 
     for table in ["metric_sources", "metric_definitions"] {
