@@ -337,7 +337,8 @@ fn recording(rule: &AlertRule, outcome: Outcome) -> Recording {
         revision: rule.revision,
         outcome,
         metric_name: Some(METRIC_NAME.to_owned()),
-        evaluated_at: Utc::now(),
+        // INVARIANT: MariaDB keeps microseconds; a test compares the stored row.
+        evaluated_at: chrono::SubsecRound::trunc_subsecs(Utc::now(), 6),
     }
 }
 
