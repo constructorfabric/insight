@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
@@ -37,6 +38,7 @@ from removals import create_removals
 from sweep.plan import Instance
 
 TENANT = "11111111-1111-4111-8111-111111111111"
+GRAFANA_VALUES = ROOT.parents[2] / "deploy/gitops/system/grafana/values.yaml"
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
 JIRA = Removal(TENANT, "jira", "jira-0123456789ab", 1)
 ZOOM = Removal(TENANT, "zoom", "zoom-0123456789ab", 1)
@@ -342,3 +344,34 @@ def test_the_rebuild_command_marks_what_waits_for_no_run_and_plans_the_next(ledg
         name for _, name, _, _ in json.loads(json.loads(workflow)["metadata"]["annotations"][REMOVALS_ANNOTATION])
     ] == ["zoom"]
     assert [removal.connector for removal in ledger.not_rebuilt()] == ["zoom"]
+
+
+def _alert_rule(uid: str) -> dict[str, object]:
+    groups = yaml.safe_load(GRAFANA_VALUES.read_text(encoding="utf-8"))["alerting"]["rules.yaml"]["groups"]
+    (rule,) = [rule for group in groups for rule in group["rules"] if rule["uid"] == uid]
+    return rule
+
+
+def _insert(ledger: RemovalLedger, connector: str, *, removed: bool, hours: int, rebuilt: bool, version: int) -> None:
+    ledger._post(
+        (
+            "INSERT INTO ingestion_history.connector_removals "
+            f"SELECT '{TENANT}', '{connector}', 'main', {removed}, now64(3) - toIntervalHour({hours}), "
+            f"{'now64(3)' if rebuilt else 'NULL'}, {version}"
+        ).encode()
+    )
+
+
+@needs_clickhouse
+def test_the_alert_names_only_the_removals_that_wait_for_more_than_6_hours(ledger: RemovalLedger) -> None:
+    query = _alert_rule("insight-connector-removal-not-rebuilt")["data"][0]["model"]["rawSql"]
+    _insert(ledger, "recent", removed=True, hours=5, rebuilt=False, version=1)
+    for connector in ("rebuilt", "configured-again"):
+        _insert(ledger, connector, removed=True, hours=7, rebuilt=False, version=1)
+    _insert(ledger, "rebuilt", removed=True, hours=7, rebuilt=True, version=2)
+    _insert(ledger, "configured-again", removed=False, hours=7, rebuilt=False, version=2)
+    assert ledger._select(query) == []
+
+    for connector in ("zoom", "jira"):
+        _insert(ledger, connector, removed=True, hours=7, rebuilt=False, version=1)
+    assert ledger._select(query) == [{"connectors": "jira, zoom", "removals": 2}]

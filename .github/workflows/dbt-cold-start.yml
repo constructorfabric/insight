@@ -32,6 +32,7 @@ on:
       - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
+      - deploy/gitops/system/grafana/values.yaml
       - src/ingestion/reconcile-connectors/python/connector_removals.py
       - src/ingestion/reconcile-connectors/python/sweep/ledger.py
       - src/ingestion/reconcile-connectors/tests/test_connector_removals.py
@@ -59,6 +60,7 @@ on:
       - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
+      - deploy/gitops/system/grafana/values.yaml
       - src/ingestion/reconcile-connectors/python/connector_removals.py
       - src/ingestion/reconcile-connectors/python/sweep/ledger.py
       - src/ingestion/reconcile-connectors/tests/test_connector_removals.py
