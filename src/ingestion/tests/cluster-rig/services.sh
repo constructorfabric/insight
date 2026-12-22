@@ -14,12 +14,16 @@
 # they are built from the tree (debug, like ci.yml's live lanes).
 
 BACKEND="$(cd -- "${RIG_DIR}/../../../backend" && pwd)"
+# shellcheck source=SCRIPTDIR/../../../backend/services/insight-v3-core/tests/oidc-issuer.sh
+source "${BACKEND}/services/insight-v3-core/tests/oidc-issuer.sh"
 SERVICES_BIN="${RIG_SERVICES_BIN:-${CARGO_TARGET_DIR:-${BACKEND}/target}/debug}"
 MARIADB_URL="mysql://insight:insight@127.0.0.1:18306"
 V3_CORE_PORT=18086
 IDENTITY_STUB_PORT=18099
-# INVARIANT: the bearer is JWT-shaped. insight-v3-core reads `sub_type` from its claims before a data write.
-V3_CORE_WRITER_BEARER="Bearer e30.eyJzdWJfdHlwZSI6InVzZXIifQ.c3ludGhldGlj"
+ISSUER_PORT=18443
+# INVARIANT: the person of identity-stub.py; insight-v3-core refuses a token whose subject identity does not name.
+RIG_PERSON="00000000-0000-4000-8000-0000000000aa"
+V3_CORE_BEARER=""
 RIG_TENANT="a4d11000-0000-4000-8000-00000000c1a0"
 RIG_SOURCE="a4d11000-0000-4000-8000-00000000c1a1"
 PERSONS=5
@@ -69,7 +73,7 @@ v3_core_env() {
     "APP__gears__insight_v3_core__config__clickhouse_cluster_name=${CLICKHOUSE_CLUSTER_NAME}"
     "APP__gears__insight_v3_core__config__identity_url=http://127.0.0.1:${IDENTITY_STUB_PORT}"
     "APP__gears__api_gateway__config__bind_addr=127.0.0.1:${V3_CORE_PORT}"
-    "${SERVICES_BIN}/insight-v3-core" -c "${BACKEND}/services/insight-v3-core/config/insight.yaml"
+    "${SERVICES_BIN}/insight-v3-core" -c "${WORKDIR}/issuer/insight.yaml"
   )
 }
 
@@ -120,11 +124,17 @@ stop_v3_core() {
     fi
   done
   V3_CORE_PID="" IDENTITY_STUB_PID=""
+  oidc_issuer_stop
 }
 
 start_v3_core() {
   local round="$1" i
-  local log="${WORKDIR}/v3-core-${round}.log"
+  local log="${WORKDIR}/v3-core-${round}.log" issuer="${WORKDIR}/issuer"
+  mkdir -p "${issuer}"
+  oidc_issuer_start "${issuer}" "${ISSUER_PORT}" || return 1
+  oidc_issuer_config "${issuer}" "${ISSUER_PORT}" \
+    "${BACKEND}/services/insight-v3-core/config/insight.yaml" "${issuer}/insight.yaml"
+  V3_CORE_BEARER="Bearer $(oidc_issuer_mint "${issuer}" "${ISSUER_PORT}" "${RIG_PERSON}" "${RIG_TENANT}" user)"
   python3 "${BACKEND}/services/insight-v3-core/tests/identity-stub.py" "${IDENTITY_STUB_PORT}" &
   IDENTITY_STUB_PID=$!
   v3_core_env
@@ -168,7 +178,7 @@ dataset_lifecycle() {
 dataset_declared() {
   local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}" total i statuses
   local name="rig_events_${round}"
-  local admin=(--header "authorization: Bearer cluster-rig-administrator")
+  local admin=(--header "authorization: ${V3_CORE_BEARER}")
   v3_core_call 200 "declaring ${name}" --request PUT "${admin[@]}" \
     --header 'content-type: application/json' \
     --data-binary '{"title":"Rig events","fields":[{"name":"n","path":"n","type":"int"}]}' \
@@ -177,7 +187,7 @@ dataset_declared() {
   statuses="${WORKDIR}/dataset-${round}.statuses"
   seq 1 "${DATASET_RECORDS}" | xargs -P "${DATASET_WRITERS}" -I{} \
     curl -s -o /dev/null -w '%{http_code}\n' --max-time 20 \
-      --header 'content-type: application/json' --header "authorization: ${V3_CORE_WRITER_BEARER}" \
+      --header 'content-type: application/json' --header "authorization: ${V3_CORE_BEARER}" \
       --data-binary "{\"dataset\":\"${name}\",\"raw_data\":{\"n\":{}}}" "${url}/v1/raw-data" > "${statuses}" || return 1
   if [[ "$(grep -c '^204$' "${statuses}")" != "${DATASET_RECORDS}" ]]; then
     echo "  ${DATASET_RECORDS} records posted by ${DATASET_WRITERS} writers, statuses: $(sort "${statuses}" | uniq -c | tr -s ' \n' ' ')" >&2
@@ -202,7 +212,7 @@ dataset_declared() {
 dataset_dropped() {
   local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}" table
   local name="rig_events_${round}"
-  local admin=(--header "authorization: Bearer cluster-rig-administrator")
+  local admin=(--header "authorization: ${V3_CORE_BEARER}")
   table="$(curl -fs "${RIG_NODES%%,*}/?user=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}" \
     --data-binary "SELECT name FROM system.tables WHERE database = 'insight_datasets' AND name LIKE 'ds_${name}_%'")" || return 1
   if [[ "$(printf '%s\n' "${table}" | grep -c .)" != 1 ]]; then

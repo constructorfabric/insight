@@ -531,6 +531,9 @@ services:
       APP__gears__insight_v3_core__config__external_sources: *external-sources
     volumes:
       - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro
+      # Full-auth plugin config (issuer + CA), as for analytics.
+      - ./deploy/compose/insight-v3-core-fullauth.yaml:/app/config/insight.yaml:ro
+      - ./deploy/compose/authn-tls-certs:/certs:ro
     command:
       - "/app/insight-v3-core" # <watched path>
       - "--"

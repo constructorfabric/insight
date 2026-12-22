@@ -757,6 +757,13 @@ analytics:
 # raw-data envelope; callers do not define ClickHouse columns or types.
 insightV3Core:
   replicaCount: 2
+  # Gateway-JWT verification, as for analytics.
+  gateway:
+    issuer: 'https://{{ .Release.Name }}-authenticator.{{ .Release.Namespace }}.svc.cluster.local:8443'
+    audience: "internal-services"
+    caCertSecret: "insight-authenticator-authn-tls-cert"
+    caCertPaths:
+      - /etc/insight/authn-ca/ca.crt
   # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
   # The pod reads the password by secretKeyRef, so a change rolls the pods.
   clickhouseLogin:

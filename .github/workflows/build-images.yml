@@ -227,6 +227,8 @@ jobs:
             # INVARIANT: Workflow-only edits validate existing images; build-command edits require a manual full rebuild.
             analytics:
               - 'src/backend/services/analytics/!(helm)/**'
+              # INVARIANT: the analytics binary links the insight-v3-core gear.
+              - 'src/backend/services/insight-v3-core/!(helm)/**'
               - 'src/backend/Dockerfile'
               - 'src/backend/.dockerignore'
               - 'src/backend/libs/insight-clickhouse/**'

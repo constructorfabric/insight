@@ -211,7 +211,7 @@ jobs:
           fi
           if echo "$changes_to_test" | grep -q '^src/backend/'; then backend=true; fi
           if echo "$changes_to_test" | grep -q '^src/frontend/'; then frontend=true; fi
-          if echo "$changes_to_test" | grep -qE '^(src/backend/services/analytics/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-external-sources|insight-http-retry-after|insight-print-config)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then analytics=true; fi
+          if echo "$changes_to_test" | grep -qE '^(src/backend/services/analytics/|src/backend/services/insight-v3-core/((src|config)/|Cargo\.toml$)|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-external-sources|insight-http-retry-after|insight-print-config)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then analytics=true; fi
           # INVARIANT: these three cross into gateway.yml, which lints the chart
           # and runs its own e2e suite from these trees — so they read the raw
           # diff, not the stand's filtered list.
@@ -220,7 +220,7 @@ jobs:
           if echo "$changes_to_test" | grep -qE '^(src/backend/services/connectors/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-migration|insight-http-metrics|insight-http-retry-after|insight-log-context|insight-openapi|insight-print-config)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then connectors=true; fi
           if echo "$changed" | grep -qE '^(src/backend/services/gateway/|src/backend/tools/routegen/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then gateway=true; fi
           if echo "$changed" | grep -qE '^(src/backend/tools/routegen/|src/backend/services/gateway/|src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(authenticator-sdk|insight-audit)/|src/backend/Cargo\.(toml|lock)$|src/ingestion/tools/seed/insight_seed/|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/(prebuilt_images|test_prebuilt_images)\.py$)'; then gateway_checks=true; fi
-          if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution|authenticator|gateway)/|src/backend/libs/(authenticator-sdk|insight-audit)/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then downstream_checks=true; fi
+          if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution|authenticator|gateway)/|src/backend/services/insight-v3-core/((src|config)/|Cargo\.toml$)|src/backend/libs/(authenticator-sdk|insight-audit)/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then downstream_checks=true; fi
           if [[ "$GITHUB_EVENT_NAME" == merge_group ]] && \
              [[ "$analytics" == true || "$authenticator" == true || "$identity_resolution" == true || "$connectors" == true || "$gateway" == true ]]; then
             backend_artifacts=true

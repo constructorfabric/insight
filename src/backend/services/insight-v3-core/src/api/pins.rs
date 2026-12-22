@@ -9,7 +9,6 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::listed_json;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
@@ -83,7 +82,8 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/pins")
         .operation_id("insight_v3_core.pins.list")
         .summary("List the dashboards the caller pinned and still sees")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_response(
             StatusCode::OK,
@@ -100,7 +100,8 @@ pub(crate) fn register_routes(
     let pin = OperationBuilder::put("/v1/pins/{dashboard_id}")
         .operation_id("insight_v3_core.pins.pin")
         .summary("Pin a dashboard for the caller; a pinned one keeps its place")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Pinned")
@@ -118,7 +119,8 @@ pub(crate) fn register_routes(
     let unpin = OperationBuilder::delete("/v1/pins/{dashboard_id}")
         .operation_id("insight_v3_core.pins.unpin")
         .summary("Unpin a dashboard for the caller, whether or not it was pinned")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Not pinned")
@@ -137,9 +139,9 @@ pub(crate) fn register_routes(
 
 async fn list_pins(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let pins = state.pins().pins_of(caller).await.map_err(pin_error)?;
 
@@ -149,9 +151,9 @@ async fn list_pins(
 async fn pin_dashboard(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let dashboard = dashboard_id(&id)?;
     pins::pin(state.store(), caller, &dashboard)
@@ -164,9 +166,9 @@ async fn pin_dashboard(
 async fn unpin_dashboard(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let dashboard = dashboard_id(&id)?;
     pins::unpin(state.store(), caller, &dashboard)

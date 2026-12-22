@@ -103,6 +103,11 @@ spec:
               mountPath: /keys
               readOnly: true
             {{- end }}
+            {{- if .Values.gateway.caCertSecret }}
+            - name: authn-ca
+              mountPath: /etc/insight/authn-ca
+              readOnly: true
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -134,4 +139,12 @@ spec:
             items:
               - key: {{ required "serviceKey.key is required with serviceKey.secret" .Values.serviceKey.key | quote }}
                 path: insight-v3.key.pem
+        {{- end }}
+        {{- if .Values.gateway.caCertSecret }}
+        - name: authn-ca
+          secret:
+            secretName: {{ .Values.gateway.caCertSecret | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
