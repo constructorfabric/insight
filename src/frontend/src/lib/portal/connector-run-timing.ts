@@ -25,6 +25,7 @@ type QueueRange = Range & {
   tone: ConnectorTone;
   reasons: string[];
   episodeStarted?: number;
+  connectionEnd?: number;
 };
 
 export type RunSegment =
@@ -77,14 +78,19 @@ function mergeQueue(ranges: QueueRange[]): QueueRange[] {
     last.tone = strongestQueueTone(last.tone, range.tone);
     last.reasons = [...new Set([...last.reasons, ...range.reasons])];
     last.episodeStarted = range.episodeStarted ?? last.episodeStarted;
+    last.connectionEnd = range.connectionEnd ?? last.connectionEnd;
   }
   return merged.map((range) => ({
     ...range,
-    tone: queueTone(
-      range.end - range.start,
-      range.tone,
-      range.end - (range.episodeStarted ?? range.start)
-    ),
+    tone:
+      range.connectionEnd === range.end
+        ? "idle"
+        : queueTone(
+            range.end - (range.connectionEnd ?? range.start),
+            range.tone,
+            range.end -
+              (range.episodeStarted ?? range.connectionEnd ?? range.start)
+          ),
   }));
 }
 
@@ -225,6 +231,10 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
             ? state.tone
             : "idle",
         reasons: [queueReason(wait, stage.stage)],
+        connectionEnd:
+          stage.stage === "bronze" && wait.kind === "lock"
+            ? waiting.end
+            : undefined,
         episodeStarted:
           !wait.ended_at &&
           state.kind === "queued" &&

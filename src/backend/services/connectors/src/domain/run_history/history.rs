@@ -138,7 +138,7 @@ const RUN_COLUMNS: &str = "r.sync_id,r.workflow_name,r.insight_tenant_id,r.conne
 fn ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
     u64::try_from((to - from).num_milliseconds()).unwrap_or_default()
 }
-fn stage_status(status: &str, waits: &[StageWait], now: DateTime<Utc>) -> String {
+fn stage_status(stage: &str, status: &str, waits: &[StageWait], now: DateTime<Utc>) -> String {
     let episode = waits
         .iter()
         .filter_map(|wait| wait.episode_started_at)
@@ -146,6 +146,7 @@ fn stage_status(status: &str, waits: &[StageWait], now: DateTime<Utc>) -> String
     if status == "queued"
         && waits.iter().any(|wait| {
             wait.ended_at.is_none()
+                && !(stage == "bronze" && wait.kind == WaitKind::Lock)
                 && now - episode.unwrap_or(wait.started_at) > chrono::Duration::hours(3)
         })
     {
@@ -221,7 +222,7 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
             reported = r.records_reported;
         }
         stages.push(RunStage {
-            status: stage_status(&r.status, &stage_waits, now),
+            status: stage_status(&r.stage, &r.status, &stage_waits, now),
             waits: stage_waits.into_iter().map(RunStageWait::from).collect(),
             airbyte_job_id: r.airbyte_job_id.clone(),
             stage: r.stage.clone(),
@@ -517,13 +518,21 @@ mod tests {
     }
 
     #[test]
+    fn seven_hours_on_the_connection_lock_never_warn() {
+        let start = DateTime::UNIX_EPOCH;
+        let run = build(&[queued_record(start)], start + chrono::Duration::hours(7));
+        assert_eq!(run.stages[0].status, "queued");
+        assert_eq!(run.status, "queued");
+    }
+
+    #[test]
     fn queue_warning_starts_after_three_hours() {
         let start = DateTime::UNIX_EPOCH;
         let record = queued_record(start);
         for (minutes, expected) in [(179, "queued"), (180, "queued"), (181, "wait_warning")] {
             let now = start + chrono::Duration::minutes(minutes);
             assert_eq!(
-                stage_status(&record.status, &waits(&record), now),
+                stage_status("transform-staging", &record.status, &waits(&record), now),
                 expected,
                 "waited {minutes} minutes"
             );
@@ -553,12 +562,18 @@ mod tests {
                     .to_string(),
                 )?);
             }
-            assert_eq!(stage_status("queued", &waits, at(181)), "queued");
-            assert_eq!(stage_status("queued", &waits, at(182)), "wait_warning");
-            assert_eq!(stage_status("loading", &waits, at(182)), "loading");
+            assert_eq!(stage_status("bronze", "queued", &waits, at(181)), "queued");
+            assert_eq!(
+                stage_status("bronze", "queued", &waits, at(182)),
+                "wait_warning"
+            );
+            assert_eq!(
+                stage_status("bronze", "loading", &waits, at(182)),
+                "loading"
+            );
         }
         waits[2].ended_at = Some(at(182));
-        assert_eq!(stage_status("queued", &waits, at(183)), "queued");
+        assert_eq!(stage_status("bronze", "queued", &waits, at(183)), "queued");
         Ok(())
     }
 

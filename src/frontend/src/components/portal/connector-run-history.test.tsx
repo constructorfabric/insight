@@ -17,6 +17,21 @@ const rows = () =>
 const segments = () =>
   within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
 
+it("keeps a seven-hour connection wait neutral", () => {
+  render(
+    <AppTooltips>
+      <ConnectorRunHistory
+        runs={[waiting]}
+        syncs={[]}
+        limit={50}
+        asOf="2026-01-15T18:40:00Z"
+      />
+    </AppTooltips>
+  );
+  expect(segments()[0]).toHaveAccessibleName("15 Jan 2026 · 11:40:00 · Queued");
+  expect(segments()[0].firstElementChild).toHaveClass("bg-muted-foreground");
+});
+
 it("selects running work before waits and finished runs and preserves a manual choice", async () => {
   const finished = (started_at: string) => ({
     sync_id: started_at,

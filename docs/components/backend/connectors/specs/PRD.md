@@ -136,8 +136,9 @@ request gets 401.
    The timeline counts capacity waits before and between Airbyte submissions as queued time.
    The page shows the scheduler reason when available. It uses a generic label when another sync holds capacity.
    The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
-   For either lock, the warning starts after three hours of waiting.
-7. Before Gold succeeds, the service stops a workflow if a lock wait exceeds six hours.
+   For a writer lock, the warning starts after three hours of waiting.
+   A connection lock has no warning or timeout.
+7. Before Gold succeeds, the service stops a workflow after more than six hours of waiting for a writer lock.
    Post-sync checks run without Argo synchronization.
    A wait for cluster capacity stops the load at the configured limit. The default is six hours.
    The page shows the capacity wait timeout as a separate failure reason.
