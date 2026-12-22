@@ -30,7 +30,11 @@ interface DemoRun {
 export type SyncOutcome = "succeeded" | "failed";
 type RunOwner = Pick<MockConnection, "connector" | "sourceId" | "createdAt">;
 
-const SEEDED_FAILURE = "github/github-example-corp";
+const SEEDED_FAILURES = new Set([
+  "github/github-example-corp",
+  "jira/jira-example-ops",
+]);
+const SEEDED_CANCELLATION = "zoom-joined/main";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const terminalAt = (run: DemoRun) =>
@@ -125,7 +129,9 @@ export function createConnectorSyncDemo(
                 id: crypto.randomUUID(),
                 started: finished - RUN_MS,
                 completes: finished,
-                fails: key === SEEDED_FAILURE,
+                cancelAt:
+                  key === SEEDED_CANCELLATION ? finished - 4_000 : undefined,
+                fails: SEEDED_FAILURES.has(key),
                 records: RECORDS,
               },
             ]

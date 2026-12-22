@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
+import { Ban, LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Badge,
@@ -17,6 +17,7 @@ import {
   UNMEASURED,
   connectorTimestamp,
   describeAge,
+  describeSync,
   elapsedMs,
   formatStarted,
   holderStartTime,
@@ -175,16 +176,20 @@ export function ConnectorLastSync({
   if (!active && !started) return UNMEASURED;
 
   const queued = describeQueued(row, asOf);
-  const waiting =
-    queued && row.latest_run
-      ? describeRunState(projectRun(row.latest_run), asOf)
-      : null;
+  const run =
+    row.latest_run && describeRunState(projectRun(row.latest_run), asOf);
+  const outcome = run ?? (row.last_sync && describeSync(row.last_sync));
+  const cancelled = (row.latest_run ?? row.last_sync)?.status === "cancelled";
+  const problem =
+    !active && (cancelled || outcome?.tone === "failing") ? outcome : null;
+  const ProblemIcon = cancelled ? Ban : X;
 
   return (
     <RunTooltip
       lines={[
+        ...(problem ? [problem.label] : []),
         ...(started ? [`${formatStarted(startedAt)} UTC`] : []),
-        ...(waiting ? queueDetails(waiting.queueReasons, waiting.tone) : []),
+        ...(queued && run ? queueDetails(run.queueReasons, run.tone) : []),
       ]}
       propagateClick
     >
@@ -196,9 +201,21 @@ export function ConnectorLastSync({
           {t("connectors.sync_running")}
         </span>
       ) : (
-        <time dateTime={started?.iso} className="whitespace-nowrap">
-          {describeAge(elapsedMs(asOf, startedAt) ?? 0)}
-        </time>
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+          <time dateTime={started?.iso}>
+            {describeAge(elapsedMs(asOf, startedAt) ?? 0)}
+          </time>
+          {problem && (
+            <ProblemIcon
+              role="img"
+              aria-label={problem.label}
+              className={cn(
+                "size-3.5 shrink-0",
+                cancelled ? "text-muted-foreground" : "text-destructive"
+              )}
+            />
+          )}
+        </span>
       )}
     </RunTooltip>
   );

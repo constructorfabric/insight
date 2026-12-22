@@ -135,7 +135,7 @@ it.each(["pending", "paused"] as const)(
     render(<ConnectorHealthPane />);
 
     const row = rowFor("example-tracker");
-    const nextSync = within(row).getAllByRole("cell")[2];
+    const nextSync = within(row).getAllByRole("cell")[4];
     expect(nextSync).toHaveTextContent(/^—$/);
     expect(within(nextSync).queryByRole("img")).not.toBeInTheDocument();
     expect(
@@ -449,7 +449,7 @@ describe("the pane prints what it was served", () => {
     });
     render(<ConnectorHealthPane />);
 
-    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
     expect(cell).toHaveTextContent(/^—$/);
     expect(within(cell).queryByRole("button")).not.toBeInTheDocument();
   });
@@ -472,7 +472,7 @@ describe("the pane prints what it was served", () => {
     });
     render(<ConnectorHealthPane />);
 
-    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
     expect(cell).toHaveTextContent(/^—$/);
     expect(within(cell).queryByRole("img")).not.toBeInTheDocument();
   });
@@ -507,7 +507,7 @@ describe("the pane prints what it was served", () => {
     const rows = screen.getAllByRole("row", { expanded: false });
     expect(rows).toHaveLength(2);
     for (const [index, detail] of ["UTC", "Europe/Berlin"].entries()) {
-      const cell = within(rows[index]).getAllByRole("cell")[2];
+      const cell = within(rows[index]).getAllByRole("cell")[4];
       const trigger = within(cell).getByRole("button");
       expect(trigger).toHaveTextContent(
         index === 0 ? /^in ~\d+ h$/ : /^in ~4 h$/
@@ -592,7 +592,7 @@ describe("the pane prints what it was served", () => {
       });
       render(<ConnectorHealthPane />);
 
-      const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+      const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
       const trigger = within(cell).getByRole("button");
       const user = userEvent.setup();
       if (gesture === "hover") {
@@ -645,12 +645,12 @@ describe("the pane prints what it was served", () => {
     expect(headings).toEqual([
       "Connector",
       "Name",
-      "Next sync",
       "Status",
       "Last sync",
+      "Next sync",
       "Actions",
     ]);
-    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
     const trigger = within(cell).getByRole("button");
     expect(trigger).toHaveTextContent(/^in ~8 h$/);
     await act(async () => {
@@ -692,7 +692,7 @@ describe("the pane prints what it was served", () => {
       });
       render(<ConnectorHealthPane />);
 
-      const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+      const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
       const trigger = within(cell).getByRole("button");
       expect(trigger).toHaveTextContent(
         timezone == null ? /^Unknown$/ : /^in ~10 h$/
@@ -760,7 +760,7 @@ describe("the pane prints what it was served", () => {
     });
     render(<ConnectorHealthPane />, { wrapper: AppTooltips });
 
-    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
     expect(cell).toHaveTextContent(/^—$/);
     await userEvent.hover(within(cell).getByText("—"));
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -1099,7 +1099,7 @@ describe("a read that failed says so", () => {
     });
     render(<ConnectorHealthPane />);
 
-    const cell = within(rowFor("alpha")).getAllByRole("cell")[4];
+    const cell = within(rowFor("alpha")).getAllByRole("cell")[3];
     expect(cell).toHaveTextContent(/^—$/);
     expect(cell.querySelector("[tabindex]")).toBeNull();
   });
@@ -1701,7 +1701,7 @@ describe("connector workflow runs", () => {
   const selectedRun = () =>
     within(document.querySelector("section strong")!.parentElement!);
   const lastSync = (connector = "example") =>
-    within(rowFor(connector)).getAllByRole("cell")[4];
+    within(rowFor(connector)).getAllByRole("cell")[3];
 
   it.each([
     [
@@ -2135,7 +2135,7 @@ describe("connector workflow runs", () => {
   it.each(["hover", "focus"] as const)(
     "gives the exact UTC time of the last sync on %s",
     async (gesture) => {
-      await openRun({ ...run(1), stages: [] });
+      await openRun({ ...run(1), status: "succeeded", stages: [] });
       const time = within(lastSync()).getByText("1 min ago");
       const trigger = time.closest<HTMLElement>("[tabindex]")!;
 
@@ -2301,6 +2301,76 @@ describe("connector workflow runs", () => {
 
     expect(lastSync().textContent).toBe(text);
   });
+
+  it.each([
+    [{ status: "failed" }, "Failed", "text-destructive"],
+    [{ status: "not_started" }, "Failed", "text-destructive"],
+    [{ status: "wait_timeout" }, "Failed", "text-destructive"],
+    [{ status: "cancelled" }, "Cancelled", "text-muted-foreground"],
+  ])(
+    "marks a last run that is %j after its time, and names the outcome first",
+    async (state, outcome, tone) => {
+      await openRun({ ...run(1), ...state, stages: [] });
+      const icon = within(lastSync()).getByRole("img", { name: outcome });
+
+      expect(lastSync().textContent).toBe("1 min ago");
+      expect(icon).toHaveClass(tone);
+      expect(icon.previousElementSibling).toHaveTextContent("1 min ago");
+      expect(selectedRun().getByText(outcome)).toBeVisible();
+
+      const trigger = icon.closest<HTMLElement>("[tabindex]")!;
+      await act(async () => {
+        trigger.focus();
+      });
+      const tooltip = await screen.findByRole("tooltip");
+      expect(
+        Array.from(tooltip.querySelectorAll("span"), (line) => line.textContent)
+      ).toEqual([outcome, "15 Jan 2026 · 11:59:00 UTC"]);
+      expect(trigger).toHaveAccessibleDescription(
+        expect.stringMatching(new RegExp(`^${outcome}`))
+      );
+    }
+  );
+
+  it.each([
+    [{ status: "succeeded" }],
+    [{ status: "coalesced" }],
+    [{ status: "future-status" }],
+    [{ status: "loading", finished_at: null }],
+    [{ status: "wait_warning", finished_at: null }],
+  ])("shows no outcome icon for a last run that is %j", async (state) => {
+    await openRun({ ...run(1), ...state, stages: [] });
+
+    expect(within(lastSync()).queryByRole("img")).toBeNull();
+  });
+
+  it.each([
+    ["failed", "sync failed"],
+    ["incomplete", "sync incomplete"],
+    ["cancelled", "sync cancelled"],
+    ["succeeded", null],
+    ["unknown", null],
+  ])(
+    "marks a last sync with no run that is %s in the words of its history: %s",
+    (status, outcome) => {
+      mocks.summary.data = summary({
+        connectors: [
+          {
+            connector: "example",
+            configured: true,
+            last_sync: { job_id: "1", status, started_at: stamp(-60) },
+          },
+        ],
+      });
+      render(<ConnectorHealthPane />);
+
+      expect(
+        within(lastSync())
+          .queryAllByRole("img")
+          .map((icon) => icon.getAttribute("aria-label"))
+      ).toEqual(outcome ? [outcome] : []);
+    }
+  );
 
   it("keeps the reason of a failed sync in the history, not in the row", async () => {
     await openRun({

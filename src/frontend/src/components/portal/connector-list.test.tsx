@@ -68,7 +68,7 @@ function renderPage() {
 const rowOf = (name: RegExp) => screen.findByRole("row", { name });
 
 async function expectStatusCell(name: RegExp, state: string, detail: string) {
-  const cell = within(await rowOf(name)).getAllByRole("cell")[3];
+  const cell = within(await rowOf(name)).getAllByRole("cell")[2];
   expect(cell.textContent).toBe(state);
   const trigger = within(cell)
     .getByText(state)
@@ -225,7 +225,7 @@ describe("the connector list", () => {
     const user = userEvent.setup();
     renderPage();
     const row = await rowOf(/Jira\s*Example Ops/);
-    const badge = within(within(row).getAllByRole("cell")[3]!).getByText(
+    const badge = within(within(row).getAllByRole("cell")[2]!).getByText(
       "Paused"
     );
 
@@ -258,9 +258,9 @@ describe("the connector list", () => {
     ).toEqual([
       "Connector",
       "Name",
-      "Next sync",
       "Status",
       "Last sync",
+      "Next sync",
       "Actions",
     ]);
     await user.click(row);
@@ -378,7 +378,7 @@ describe("the connector list", () => {
     renderPage();
     const operator = /Jira\s*Example Ops/;
     const nextSync = async (name: RegExp) =>
-      within(await rowOf(name)).getAllByRole("cell")[2];
+      within(await rowOf(name)).getAllByRole("cell")[4];
 
     expect(await nextSync(operator)).toHaveTextContent(/^—$/);
     await user.click(await rowOf(operator));
@@ -414,12 +414,33 @@ describe("the connector list", () => {
     expect(document.body).not.toHaveTextContent(/Suspended|Manual pause/);
   });
 
+  it.each([
+    [/GitHub\s*Example Corp/, "Failing", ["Failed"]],
+    [/Jira\s*Example Ops/, "Paused", ["Failed"]],
+    [/Jira\s*Example Shared/, "Working", []],
+    [/^Zoom\s*Managed/, "Working", []],
+    [/Zoom Joined Meetings/, "Working", ["Cancelled"]],
+  ])(
+    "marks the last sync of %s, whose status is %s, with %j",
+    async (name, status, outcomes) => {
+      renderPage();
+      const cells = within(await rowOf(name)).getAllByRole("cell");
+
+      expect(cells[2].textContent).toBe(status);
+      expect(
+        within(cells[3])
+          .queryAllByRole("img")
+          .map((icon) => icon.getAttribute("aria-label"))
+      ).toEqual(outcomes);
+    }
+  );
+
   it("says Queued after Sync now, then Syncing until the sync ends, then how long ago it started", async () => {
     const user = fakeTimers();
     renderPage();
     const row = /Jira\s*Example Shared/;
     const lastSync = async () =>
-      within(await rowOf(row)).getAllByRole("cell")[4];
+      within(await rowOf(row)).getAllByRole("cell")[3];
     expect(await lastSync()).toHaveTextContent(/^\d+ (min|h) ago$/);
 
     await user.click(
@@ -467,7 +488,7 @@ describe("the connector list", () => {
     await waitFor(async () =>
       expect(within(await rowOf(row)).getByText("Working")).toBeInTheDocument()
     );
-    expect(within(await rowOf(row)).getAllByRole("cell")[4]).toHaveTextContent(
+    expect(within(await rowOf(row)).getAllByRole("cell")[3]).toHaveTextContent(
       /^just now$/
     );
   });
@@ -655,7 +676,7 @@ describe("adding and changing a connector", () => {
     const main = rows.indexOf(await rowOf(/^Zoom\s*Example Meet/));
     expect(rows[main + 1]).toBe(await rowOf(bundled));
     for (const row of [rows[main], rows[main + 1]])
-      expect(within(row).getAllByRole("cell")[4].textContent).toBe("—");
+      expect(within(row).getAllByRole("cell")[3].textContent).toBe("—");
   });
 
   it("shows the reason of a refused token and lets the admin fix it", async () => {
@@ -732,7 +753,7 @@ describe("adding and changing a connector", () => {
 
     await waitFor(async () =>
       expect(
-        within(await rowOf(row)).getAllByRole("cell")[2]
+        within(await rowOf(row)).getAllByRole("cell")[4]
       ).toHaveTextContent(/^—$/)
     );
     expect(await rowOf(row)).not.toHaveTextContent("Paused");

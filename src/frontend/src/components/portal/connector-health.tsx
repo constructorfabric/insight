@@ -176,14 +176,14 @@ export function ConnectorHealthPane() {
                     <TableHead className="w-full whitespace-normal">
                       {t("connectors.instance")}
                     </TableHead>
-                    <TableHead className="min-w-20 whitespace-normal">
-                      {t("connectors.next_sync")}
-                    </TableHead>
                     <TableHead className="whitespace-normal">
                       {t("connectors.state")}
                     </TableHead>
                     <TableHead className="min-w-24 whitespace-normal">
                       {t("connectors.last_sync")}
+                    </TableHead>
+                    <TableHead className="min-w-20 whitespace-normal">
+                      {t("connectors.next_sync")}
                     </TableHead>
                   </>
                 )}
@@ -248,7 +248,7 @@ export function ConnectorHealthPane() {
                     )}
                   >
                     <TableCell className="whitespace-normal @2xl:whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="flex items-center gap-1.5">
                         <ChevronRight
                           aria-hidden="true"
                           className={cn(
@@ -271,13 +271,13 @@ export function ConnectorHealthPane() {
                         <TableCell className="max-w-0 min-w-24">
                           <RowName row={row} />
                         </TableCell>
-                        <ScheduleCell row={row} />
                         <TableCell className="whitespace-normal">
                           <ConnectorStatus status={row.status} />
                         </TableCell>
                         <TableCell className="tabular-nums">
                           {lastSync}
                         </TableCell>
+                        <ScheduleCell row={row} />
                       </>
                     )}
                     <TableCell
