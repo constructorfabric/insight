@@ -114,7 +114,7 @@ def plan(pending: Collection[Removal], runs: Collection[Run], shipped: Collectio
     rebuilt = covered.intersection(pending)
     not_shipped = frozenset(removal for removal in pending if removal.connector not in shipped) - rebuilt
     left = frozenset(pending) - rebuilt - not_shipped
-    retry_at = _retry_at(runs)
+    retry_at = _retry_at(left, runs)
 
     if not left:
         step = Step.NOTHING
@@ -127,13 +127,10 @@ def plan(pending: Collection[Removal], runs: Collection[Run], shipped: Collectio
     return Plan(rebuilt, not_shipped, left, step)
 
 
-def _retry_at(runs: Collection[Run]) -> datetime | None:
-    """When the next run can start, by the runs that failed after the last one that succeeded."""
-    succeeded = [run.finished_at for run in runs if run.phase is Phase.SUCCEEDED and run.finished_at]
+def _retry_at(pending: frozenset[Removal], runs: Collection[Run]) -> datetime | None:
+    """When the next run can start. A removal that no failed run took does not wait."""
     failed = [
-        run.finished_at
-        for run in runs
-        if run.phase is Phase.FAILED and run.finished_at and all(run.finished_at > end for end in succeeded)
+        run.finished_at for run in runs if run.phase is Phase.FAILED and run.finished_at and pending <= run.removals
     ]
     if not failed:
         return None

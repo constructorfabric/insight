@@ -78,29 +78,55 @@ def test_at_most_one_rebuild_runs_and_it_takes_every_removal_that_waits(
 
 
 @pytest.mark.parametrize(
-    ("failed_hours_ago", "succeeded_hours_ago", "next_run_in_hours"),
+    ("failed_hours_ago", "next_run_in_hours"),
     [
-        ([0.5], None, 0.5),
-        ([1], None, 0),
-        ([1, 3], None, 1),
-        ([2, 4, 8], None, 2),
-        ([23, *range(30, 160, 10)], None, 1),
-        ([24, *range(30, 160, 10)], None, 0),
-        ([1, 3, 6], 2, 0),
+        ([0.5], 0.5),
+        ([1], 0),
+        ([1, 3], 1),
+        ([2, 4, 8], 2),
+        ([23, *range(30, 160, 10)], 1),
+        ([24, *range(30, 160, 10)], 0),
     ],
-    ids=["one", "one-long-ago", "two", "three", "many", "many-long-ago", "a-success-ends-the-count"],
+    ids=["one", "one-long-ago", "two", "three", "many", "many-long-ago"],
 )
-def test_each_failed_run_doubles_the_wait_up_to_a_day(
-    failed_hours_ago: list[float], succeeded_hours_ago: float | None, next_run_in_hours: float
-) -> None:
+def test_each_failed_run_doubles_the_wait_up_to_a_day(failed_hours_ago: list[float], next_run_in_hours: float) -> None:
     runs = [run(Phase.FAILED, JIRA, ago=timedelta(hours=hours)) for hours in failed_hours_ago]
-    if succeeded_hours_ago is not None:
-        runs.append(run(Phase.SUCCEEDED, ZOOM, ago=timedelta(hours=succeeded_hours_ago)))
 
     planned = plan([JIRA], runs, SHIPPED, NOW)
 
     if next_run_in_hours:
         assert (planned.step, planned.retry_at) == (Step.WAIT_AFTER_FAILURE, NOW + timedelta(hours=next_run_in_hours))
+    else:
+        assert (planned.step, planned.retry_at) == (Step.SUBMIT, None)
+
+
+@pytest.mark.parametrize(
+    ("pending", "failed", "next_run_in_minutes"),
+    [
+        ([ZOOM], [[JIRA]], 0),
+        ([JIRA, ZOOM], [[JIRA]], 0),
+        ([JIRA._replace(version=3)], [[JIRA]], 0),
+        ([JIRA, ZOOM], [[JIRA, ZOOM], [JIRA], [JIRA]], 55),
+        ([JIRA], [[JIRA, ZOOM]], 55),
+    ],
+    ids=[
+        "the-failed-one-is-configured-again",
+        "beside-the-failed-one",
+        "removed-again",
+        "its-first-failure",
+        "one-of-the-failed-ones-is-configured-again",
+    ],
+)
+def test_only_the_failed_runs_that_took_every_waiting_removal_delay_the_next_one(
+    pending: list[Removal], failed: list[list[Removal]], next_run_in_minutes: int
+) -> None:
+    runs = [run(Phase.FAILED, *removals, ago=timedelta(minutes=5, hours=age)) for age, removals in enumerate(failed)]
+
+    planned = plan(pending, runs, SHIPPED, NOW)
+
+    if next_run_in_minutes:
+        retry_at = NOW + timedelta(minutes=next_run_in_minutes)
+        assert (planned.step, planned.retry_at) == (Step.WAIT_AFTER_FAILURE, retry_at)
     else:
         assert (planned.step, planned.retry_at) == (Step.SUBMIT, None)
 
