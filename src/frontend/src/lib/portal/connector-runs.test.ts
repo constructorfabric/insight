@@ -19,6 +19,49 @@ const run: ConnectorRun = {
 const now = "2026-11-20T01:03:00Z";
 
 describe("connector run state", () => {
+  it.each([
+    [0, "1h 5m", 3_900_000],
+    [10, "55m 0s", 3_300_000],
+  ] as const)(
+    "includes an unobserved Bronze start before a transformation after %i minutes queued",
+    (minutes, text, duration) => {
+      const at = (minute: number) =>
+        new Date(Date.parse(run.started_at) + minute * 60_000).toISOString();
+      const finished: ConnectorRun = {
+        ...run,
+        status: "succeeded",
+        finished_at: at(65),
+        duration_ms: 300_000,
+        stages: [
+          {
+            stage: "bronze",
+            attempt: 1,
+            status: "succeeded",
+            finished_at: at(60),
+            waits: minutes
+              ? [
+                  {
+                    kind: "connection",
+                    started_at: run.started_at,
+                    ended_at: at(minutes),
+                  },
+                ]
+              : [],
+          },
+          {
+            stage: "transform-staging",
+            attempt: 1,
+            status: "succeeded",
+            started_at: at(60),
+            finished_at: at(65),
+          },
+        ],
+      };
+      expect(runDuration(finished, at(90))).toBe(text);
+      expect(projectRun(finished).duration_ms).toBe(duration);
+    }
+  );
+
   it("omits duration when cancelled during the initial wait", () => {
     const queued = new Date(Date.parse(run.started_at) + 2_000).toISOString();
     const cancelled: ConnectorRun = {

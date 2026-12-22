@@ -205,20 +205,26 @@ fn run_duration(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     initial_waits: &mut [(DateTime<Utc>, DateTime<Utc>)],
+    unobserved_bronze: bool,
 ) -> Option<u64> {
-    let first = stages
-        .iter()
-        .filter(|stage| stage.stage != "connector-checks")
-        .filter_map(|stage| stage.started_at)
-        .min();
-    if let Some(first) = first {
-        return Some(ms(first, end));
+    if !unobserved_bronze {
+        let first = stages
+            .iter()
+            .filter(|stage| stage.stage != "connector-checks")
+            .filter_map(|stage| stage.started_at)
+            .min();
+        if let Some(first) = first {
+            return Some(ms(first, end));
+        }
+        if matches!(
+            status,
+            "queued" | "wait_warning" | "starting" | "checking_start"
+        ) {
+            return None;
+        }
     }
-    if matches!(
-        status,
-        "queued" | "wait_warning" | "starting" | "checking_start"
-    ) || initial_waits.iter().any(|&(_, stop)| stop == end)
-    {
+
+    if initial_waits.iter().any(|&(_, stop)| stop == end) {
         return None;
     }
     Some(ms(start, end).saturating_sub(total(initial_waits)))
@@ -250,6 +256,7 @@ fn build(records: &[Record], now: DateTime<Utc>, workflows: &HashMap<&str, &Reco
     let mut transforms = Vec::new();
     let mut wait_known = true;
     let mut load_known = true;
+    let mut unobserved_bronze = false;
     let mut transform_known = true;
     let mut stages = Vec::new();
     let mut reported = None;
@@ -270,6 +277,7 @@ fn build(records: &[Record], now: DateTime<Utc>, workflows: &HashMap<&str, &Reco
         if r.status == "checking_start" || r.status == "unknown" || unobserved_start {
             if r.stage == "bronze" {
                 load_known = false;
+                unobserved_bronze |= unobserved_start;
             } else if r.stage != "connector-checks" {
                 transform_known = false;
             }
@@ -328,6 +336,7 @@ fn build(records: &[Record], now: DateTime<Utc>, workflows: &HashMap<&str, &Reco
             first.run_start,
             end,
             &mut wait_intervals[..initial_waits],
+            unobserved_bronze,
         ),
         status,
         started_at: first.run_start,
@@ -629,6 +638,38 @@ mod tests {
         let run = build(&[record], end);
         assert_eq!(run.duration_ms, None);
         assert_eq!(run.wait_ms, Some(178_000));
+    }
+
+    #[test]
+    fn an_unobserved_bronze_start_keeps_the_load_in_run_duration() {
+        let at = |minute| DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute);
+        for (minutes, expected) in [(0, 3_900_000), (10, 3_300_000)] {
+            let bronze = Record {
+                status: "succeeded".into(),
+                run_status: Some("succeeded".into()),
+                run_end: Some(at(65)),
+                finished_at: Some(at(60)),
+                waits: (minutes > 0).then(|| {
+                    serde_json::json!([{
+                        "kind": "connection", "started_at": at(0), "ended_at": at(minutes)
+                    }])
+                    .to_string()
+                }),
+                ..queued_record(at(0))
+            };
+            let transform = Record {
+                stage: "transform-staging".into(),
+                queued_at: at(60),
+                started_at: Some(at(60)),
+                finished_at: Some(at(65)),
+                waits: None,
+                ..bronze.clone()
+            };
+            let run = build(&[bronze, transform], at(90));
+            assert_eq!(run.duration_ms, Some(expected), "waited {minutes} minutes");
+            assert_eq!(run.load_ms, None);
+            assert_eq!(run.transform_ms, Some(300_000));
+        }
     }
 
     #[test]

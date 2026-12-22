@@ -125,6 +125,18 @@ function firstStageStart(stages: ConnectorRunStage[]) {
   return first == null ? null : new Date(first).toISOString();
 }
 
+function hasUnobservedBronze(stages: ConnectorRunStage[]) {
+  return stages.some(
+    (stage) =>
+      stage.stage === "bronze" &&
+      stage.started_at == null &&
+      (["succeeded", "failed", "loading", "transforming"].includes(
+        stage.status
+      ) ||
+        (stage.status === "cancelled" && !stage.waits?.length))
+  );
+}
+
 function measuredDuration(
   run: ConnectorRun,
   stages: ConnectorRunStage[],
@@ -132,7 +144,7 @@ function measuredDuration(
 ) {
   if (!end) return run.duration_ms;
   const first = firstStageStart(stages);
-  if (first) return elapsedMs(end, first);
+  if (first && !hasUnobservedBronze(stages)) return elapsedMs(end, first);
 
   const start = parseStamp(run.started_at);
   const stop = parseStamp(end);
@@ -181,7 +193,10 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
   const checksWithoutGold =
     execution == null && gold.length === 0 && stages.length < run.stages.length;
   if (failure || (!goldCompleted && !checksWithoutGold)) {
-    if (run.finished_at && stages[0]?.waits?.length) {
+    if (
+      run.finished_at &&
+      (stages[0]?.waits?.length || hasUnobservedBronze(stages))
+    ) {
       const duration_ms = measuredDuration(run, stages, run.finished_at);
       return { ...run, stages, duration_ms };
     }
@@ -314,7 +329,12 @@ export function runDuration(run: ConnectorRun, asOf: string): string {
   const active = isActiveRun(run);
   const start = firstStageStart(run.stages);
   const state = describeRun(run.status);
-  if (active && state.kind === "queued" && !start) {
+  if (
+    active &&
+    state.kind === "queued" &&
+    !start &&
+    !hasUnobservedBronze(run.stages)
+  ) {
     const duration = formatDuration(elapsedMs(asOf, run.started_at));
     return duration === UNMEASURED
       ? duration

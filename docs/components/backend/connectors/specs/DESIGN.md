@@ -579,7 +579,9 @@ The first entry supplies the default selection. An explicit selection follows th
 The timeline starts at the workflow start time and includes the initial wait.
 The run duration starts at the earliest stage start time and excludes post-sync checks.
 If no stage starts before the run ends in the initial queue, the run duration is null.
-For other runs without recorded stage starts, the service subtracts recorded waits on the first attempt from elapsed workflow time.
+If the observer misses the Bronze start or all stage starts, the service uses elapsed workflow time.
+It subtracts recorded waits on the first attempt.
+A later transformation start cannot replace a missing Bronze start.
 Before the first stage starts, the table shows **Queued** with the elapsed wait time.
 The selected run shows this time once in **Run steps**.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
