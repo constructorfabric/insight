@@ -1,8 +1,7 @@
 use async_trait::async_trait;
 use chrono::NaiveDateTime;
 use sea_orm::{
-    ConnectionTrait as _, DatabaseTransaction, DbErr, FromQueryResult, Statement,
-    TransactionTrait as _, Value,
+    ConnectionTrait as _, DatabaseTransaction, DbErr, FromQueryResult, Statement, Value,
 };
 
 use super::dashboards::{level_of, owner_of};
@@ -358,7 +357,7 @@ impl Grants for MariaDefinitions {
         level: Level,
         by: PersonId,
     ) -> Result<Granting, DefinitionStoreError> {
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         let standing = locked_standing(&transaction, self.tenant, shared, by)
             .await?
             .ok_or_else(|| missing(shared))?;
@@ -386,7 +385,7 @@ impl Grants for MariaDefinitions {
         grantee: Grantee,
         by: PersonId,
     ) -> Result<Withdrawal, DefinitionStoreError> {
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         let standing = locked_standing(&transaction, self.tenant, shared, by)
             .await?
             .ok_or_else(|| missing(shared))?;
@@ -414,7 +413,7 @@ impl Grants for MariaDefinitions {
     ) -> Result<Handover, DefinitionStoreError> {
         let shared = Shared::Dashboard(dashboard);
         seed_lock_row(&self.db, self.tenant, tags::LOCK_TABLE).await?;
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         tags::lock_tags(&transaction, self.tenant).await?;
         if !hand_over(
             &transaction,
@@ -454,7 +453,7 @@ impl Grants for MariaDefinitions {
     ) -> Result<Handover, DefinitionStoreError> {
         let shared = Shared::Folder(folder);
         seed_lock_row(&self.db, self.tenant, super::folders::LOCK_TABLE).await?;
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         lock_folders(&transaction, self.tenant).await?;
         let id = folder.to_string();
         if !hand_over(&transaction, self.tenant, Owned::Folders, &id, from, to).await? {

@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use chrono::NaiveDateTime;
 use sea_orm::{
     ConnectionTrait as _, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult,
-    Statement, TransactionTrait as _,
+    Statement,
 };
 
 use crate::domain::access::Caller;
@@ -473,7 +473,7 @@ impl Definitions for MariaDefinitions {
         if carries_tags {
             seed_lock_row(&self.db, self.tenant, tags::LOCK_TABLE).await?;
         }
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         if carries_tags {
             tags::lock_tags(&transaction, self.tenant).await?;
         }

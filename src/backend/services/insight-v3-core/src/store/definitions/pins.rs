@@ -1,7 +1,5 @@
 use async_trait::async_trait;
-use sea_orm::{
-    ConnectionTrait as _, DatabaseTransaction, FromQueryResult, Statement, TransactionTrait as _,
-};
+use sea_orm::{ConnectionTrait as _, DatabaseTransaction, FromQueryResult, Statement};
 
 use super::folders::statement;
 use super::visibility::dashboard_visible;
@@ -86,7 +84,7 @@ impl Pins for MariaDefinitions {
     async fn pin(&self, caller: Caller, dashboard: &DefinitionId) -> Result<(), PinError> {
         let person = caller.person;
         seed_lock_row(&self.db, self.tenant, LOCK_TABLE).await?;
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         transaction
             .query_all_raw(self.bound(statement(LOCK_PINS, Vec::new())))
             .await?;

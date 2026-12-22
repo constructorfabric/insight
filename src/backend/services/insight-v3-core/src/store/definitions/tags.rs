@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use sea_orm::{
-    ConnectionTrait as _, DatabaseTransaction, DbErr, FromQueryResult, Statement,
-    TransactionTrait as _, Value,
+    ConnectionTrait as _, DatabaseTransaction, DbErr, FromQueryResult, Statement, Value,
 };
 use uuid::Uuid;
 
@@ -268,7 +267,7 @@ impl MariaDefinitions {
         removal: Statement,
     ) -> Result<bool, DefinitionStoreError> {
         seed_lock_row(&self.db, self.tenant, LOCK_TABLE).await?;
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         lock_tags(&transaction, self.tenant).await?;
 
         let removed = transaction.execute_raw(removal).await?.rows_affected() > 0;
@@ -313,7 +312,7 @@ impl Tags for MariaDefinitions {
         tags: &TagSet,
     ) -> Result<(), TagError> {
         seed_lock_row(&self.db, self.tenant, LOCK_TABLE).await?;
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         lock_tags(&transaction, self.tenant).await?;
         let held = counted(
             &transaction,

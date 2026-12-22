@@ -76,6 +76,21 @@ pub(crate) async fn seed_lock_row<C: sea_orm::ConnectionTrait>(
     Ok(())
 }
 
+/// Starts a definitions write at READ COMMITTED.
+///
+/// SAFETY: a locked row (the tenant's lock row or the object row) or a key
+/// orders these writes, not a gap lock. At REPEATABLE READ, a `DELETE` that
+/// matches no row locks the gap up to the next key, which can be another
+/// tenant's. Two tenants then deadlock on their `INSERT`s.
+pub(crate) async fn begin_read_committed(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<sea_orm::DatabaseTransaction, sea_orm::DbErr> {
+    use sea_orm::TransactionTrait;
+
+    db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+        .await
+}
+
 fn like_escaped(needle: &str) -> String {
     needle
         .replace('\\', "\\\\")

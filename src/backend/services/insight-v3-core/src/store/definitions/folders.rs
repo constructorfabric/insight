@@ -2,8 +2,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use sea_orm::{
-    ConnectionTrait as _, DatabaseTransaction, DbBackend, DbErr, FromQueryResult, Statement,
-    TransactionTrait as _, Value,
+    ConnectionTrait as _, DatabaseTransaction, DbBackend, DbErr, FromQueryResult, Statement, Value,
 };
 
 use super::dashboards::{level_of, owner_of};
@@ -284,7 +283,7 @@ impl Folders for MariaDefinitions {
         name: FolderName,
     ) -> Result<Folder, FolderError> {
         seed_lock_row(&self.db, self.tenant, LOCK_TABLE).await?;
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         lock_folders(&transaction, self.tenant).await?;
         if folders_held(&transaction, self.tenant, owner).await? >= MAX_FOLDERS {
             return Err(FolderError::TooMany);
@@ -387,7 +386,7 @@ impl Folders for MariaDefinitions {
         caller: Caller,
         entry: Entry,
     ) -> Result<Entry, FolderError> {
-        let transaction = self.db.begin().await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
         let added = transaction
             .execute_raw(self.bound(add_entry_statement(folder, dashboard, caller, entry)))
             .await
