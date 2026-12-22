@@ -194,8 +194,11 @@ export function ConnectorSyncTable({
                       <ConnectorTimestamp value={row.started} />
                     )}
                     {row.status.connectionWait && (
-                      <div>
-                        <ConnectionHint wait={row.status.connectionWait} />
+                      <div className="flex justify-end *:grow *:cursor-pointer">
+                        <ConnectionHint
+                          wait={row.status.connectionWait}
+                          runStartedAt={row.started}
+                        />
                       </div>
                     )}
                   </TableCell>

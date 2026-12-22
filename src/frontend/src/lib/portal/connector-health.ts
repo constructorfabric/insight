@@ -352,6 +352,22 @@ const utcDate = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
+const utcDayMonth = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+export function holderStartTime(
+  holder: string | null | undefined,
+  run: string | null | undefined
+) {
+  const stamp = connectorTimestamp(holder);
+  if (!stamp) return null;
+  if (stamp.date === connectorTimestamp(run)?.date) return stamp.time;
+  return `${utcDayMonth.format(new Date(stamp.iso))} · ${stamp.time}`;
+}
+
 export function connectorTimestamp(value: string | null | undefined) {
   const parsed = parseStamp(value);
   if (parsed === null) return null;

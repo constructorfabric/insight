@@ -581,7 +581,9 @@ For other runs without recorded stage starts, the service subtracts recorded wai
 Before the first stage starts, the table shows **Queued** with the elapsed wait time.
 The selected run shows this time once in **Run steps**.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
+If the holder started on an earlier UTC day, the hint includes the day and month.
 The tooltip shows the full date and time in UTC.
+Select the hint in the table to open the queued run.
 
 ### 3.10 Starting and cancelling an instance sync
 
