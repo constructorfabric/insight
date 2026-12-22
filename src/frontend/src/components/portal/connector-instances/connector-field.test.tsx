@@ -199,7 +199,7 @@ describe("ConnectorField", () => {
     render(
       <Harness
         of={field({ type: "array", items: "string", title: "Organizations" })}
-        initial={{ kind: "list", value: ["example-org"] }}
+        initial={{ kind: "list", value: ["example-org"], typed: "" }}
         seen={seen}
       />
     );
@@ -211,12 +211,17 @@ describe("ConnectorField", () => {
     expect(last(seen)).toEqual({
       kind: "list",
       value: ["example-org", "example-lab"],
+      typed: "",
     });
 
     await user.click(
       screen.getByRole("button", { name: "Remove example-org" })
     );
-    expect(last(seen)).toEqual({ kind: "list", value: ["example-lab"] });
+    expect(last(seen)).toEqual({
+      kind: "list",
+      value: ["example-lab"],
+      typed: "",
+    });
   });
 
   it("takes only whole numbers into a list of integers", async () => {
@@ -225,19 +230,94 @@ describe("ConnectorField", () => {
     render(
       <Harness
         of={field({ type: "array", items: "integer", title: "Projects" })}
-        initial={{ kind: "list", value: [] }}
+        initial={{ kind: "list", value: [], typed: "" }}
         seen={seen}
       />
     );
 
     const input = screen.getByRole("combobox", { name: "Projects" });
     await user.type(input, "abc{Enter}");
-    expect(seen).toEqual([]);
+    expect(last(seen)).toEqual({ kind: "list", value: [], typed: "abc" });
     expect(input).toHaveValue("abc");
 
     await user.clear(input);
     await user.type(input, "12{Enter}");
-    expect(last(seen)).toEqual({ kind: "list", value: ["12"] });
+    expect(last(seen)).toEqual({ kind: "list", value: ["12"], typed: "" });
+  });
+
+  it.each([
+    ["one value", "string", "example-lab", ["example-org", "example-lab"], ""],
+    ["a value it already has", "string", "example-org", ["example-org"], ""],
+    ["spaces", "string", "  ", ["example-org"], ""],
+    ["a word in a list of numbers", "integer", "abc", ["example-org"], "abc"],
+  ] as const)(
+    "takes %s left in the list box when focus leaves it",
+    async (_case, items, typed, value, left) => {
+      const user = userEvent.setup();
+      const seen: FieldDraft[] = [];
+      render(
+        <Harness
+          of={field({ type: "array", items, title: "Organizations" })}
+          initial={{ kind: "list", value: ["example-org"], typed: "" }}
+          seen={seen}
+        />
+      );
+      const input = screen.getByRole("combobox", { name: "Organizations" });
+
+      await user.type(input, typed);
+      await user.tab();
+
+      expect(last(seen)).toEqual({ kind: "list", value, typed: left });
+      expect(input).toHaveValue(left);
+    }
+  );
+
+  it.each([
+    ["commas", "one, two,one"],
+    ["line breaks", "one\r\ntwo\n\none\n"],
+  ])("splits a pasted list at its %s", async (_separator, pasted) => {
+    const user = userEvent.setup();
+    const seen: FieldDraft[] = [];
+    render(
+      <Harness
+        of={field({ type: "array", items: "string", title: "Organizations" })}
+        initial={{ kind: "list", value: [], typed: "" }}
+        seen={seen}
+      />
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Organizations" }));
+    await user.paste(pasted);
+
+    expect(last(seen)).toEqual({
+      kind: "list",
+      value: ["one", "two"],
+      typed: "",
+    });
+  });
+
+  it("tells how to add more than one value on a list field only", () => {
+    render(
+      <>
+        <Harness
+          of={field({ type: "array", items: "string", title: "Organizations" })}
+          initial={{ kind: "list", value: [], typed: "" }}
+          seen={[]}
+        />
+        <Harness
+          of={field({ key: "b", title: "Address", description: "Its URL." })}
+          initial={{ kind: "text", value: "" }}
+          seen={[]}
+        />
+      </>
+    );
+
+    expect(
+      screen.getByRole("combobox", { name: "Organizations" })
+    ).toHaveAccessibleDescription("Press Enter after each one to add more.");
+    expect(
+      screen.getByRole("textbox", { name: "Address" })
+    ).toHaveAccessibleDescription("Its URL.");
   });
 
   it("asks for a new secret in a password input", async () => {

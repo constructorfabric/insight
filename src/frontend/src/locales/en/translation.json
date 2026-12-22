@@ -1391,9 +1391,11 @@
       "clear": "Clear",
       "keep": "Keep",
       "remove_item": "Remove {{item}}",
+      "list_hint": "Press Enter after each one to add more.",
       "date_placeholder": "Month DD, YYYY",
       "open_calendar": "Choose {{field}} on a calendar",
       "limits": {
+        "not_whole": "Enter whole numbers only.",
         "too_small": "Enter a number of {{minimum}} or more.",
         "too_large": "Enter a number of {{maximum}} or less.",
         "too_short_one": "Enter {{count}} character or more.",

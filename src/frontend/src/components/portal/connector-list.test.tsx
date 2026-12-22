@@ -1024,6 +1024,43 @@ describe("adding and changing a connector", () => {
     ).toHaveAttribute("aria-invalid", "true");
   });
 
+  it("saves an organization that is still in the list box, also when Save takes no focus", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connector" })
+    );
+    const picker = await screen.findByRole("dialog", { name: "Add connector" });
+    await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
+    const form = await screen.findByRole("dialog", { name: "Add GitHub" });
+    await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
+    await user.type(within(form).getByLabelText(/GitHub Token/), "x");
+    await user.type(
+      within(form).getByRole("textbox", { name: /Start Date/ }),
+      "January 01, 2026"
+    );
+    await user.type(
+      within(form).getByRole("combobox", { name: /Organizations/ }),
+      "example-lab"
+    );
+    const save = within(form).getByRole<HTMLButtonElement>("button", {
+      name: "Save",
+    });
+    act(() => save.click());
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+    const saved = await openForm(
+      user,
+      /GitHub\s*Example Lab/,
+      "GitHub · Example Lab"
+    );
+    expect(
+      within(saved).getByRole("button", { name: "Remove example-lab" })
+    ).toBeInTheDocument();
+  });
+
   it("moves to the first field to fix when Save is refused", async () => {
     const user = userEvent.setup();
     renderPage();

@@ -1,4 +1,10 @@
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useId,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -23,7 +29,11 @@ import {
 } from "@gears-frontx/ui-kit";
 import type { CatalogField } from "@/api/connector-instances-client";
 import { pickedDay, pickerDate } from "@/lib/picker-day";
-import type { FieldDraft, SecretAction } from "@/lib/portal/connector-form";
+import {
+  addTyped,
+  type FieldDraft,
+  type SecretAction,
+} from "@/lib/portal/connector-form";
 
 type Draft<K extends FieldDraft["kind"]> = Extract<FieldDraft, { kind: K }>;
 
@@ -49,14 +59,23 @@ export function ConnectorField({
   problem?: string;
   onChange: (draft: FieldDraft) => void;
 }) {
+  const { t } = useTranslation();
   const id = useId();
   const [chosen, setChosen] = useState(false);
   const label = field.title ?? field.key;
-  const helpId = field.description || note ? `${id}-help` : undefined;
+  const help = [
+    note,
+    field.description,
+    draft.kind === "list" ? t("connectors.manage.list_hint") : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const helpId = help ? `${id}-help` : undefined;
   const errorId = problem ? `${id}-error` : undefined;
   const control: Control = {
     id,
-    "aria-describedby": [helpId, errorId].filter(Boolean).join(" ") || undefined,
+    "aria-describedby":
+      [helpId, errorId].filter(Boolean).join(" ") || undefined,
     "aria-invalid": problem ? true : undefined,
     required,
   };
@@ -71,13 +90,7 @@ export function ConnectorField({
         />
         <FieldContent>
           <FieldLabel htmlFor={id}>{label}</FieldLabel>
-          <Help
-            id={helpId}
-            errorId={errorId}
-            field={field}
-            note={note}
-            problem={problem}
-          />
+          <Help id={helpId} errorId={errorId} text={help} problem={problem} />
         </FieldContent>
       </Field>
     );
@@ -107,12 +120,17 @@ export function ConnectorField({
       {draft.kind === "list" ? (
         <ListInput
           {...control}
-          integers={field.items === "integer"}
+          field={field}
           draft={draft}
           onChange={onChange}
         />
       ) : draft.kind === "date" ? (
-        <DateInput {...control} label={label} draft={draft} onChange={onChange} />
+        <DateInput
+          {...control}
+          label={label}
+          draft={draft}
+          onChange={onChange}
+        />
       ) : draft.kind === "secret" ? (
         <SecretInput
           {...control}
@@ -133,13 +151,7 @@ export function ConnectorField({
           }
         />
       )}
-      <Help
-        id={helpId}
-        errorId={errorId}
-        field={field}
-        note={note}
-        problem={problem}
-      />
+      <Help id={helpId} errorId={errorId} text={help} problem={problem} />
     </Field>
   );
 }
@@ -159,23 +171,17 @@ function nativeLimits(field: CatalogField) {
 function Help({
   id,
   errorId,
-  field,
-  note,
+  text,
   problem,
 }: {
   id: string | undefined;
   errorId: string | undefined;
-  field: CatalogField;
-  note: string | undefined;
+  text: string;
   problem: string | undefined;
 }) {
   return (
     <>
-      {(field.description || note) && (
-        <FieldDescription id={id}>
-          {[note, field.description].filter(Boolean).join(" ")}
-        </FieldDescription>
-      )}
+      {text && <FieldDescription id={id}>{text}</FieldDescription>}
       {problem && <FieldError id={errorId}>{problem}</FieldError>}
     </>
   );
@@ -320,30 +326,37 @@ function SetSecret({
   );
 }
 
-const ADDING_KEYS = new Set(["Enter", ","]);
-
 function ListInput({
-  integers,
+  field,
   draft,
   onChange,
   ...control
 }: Control & {
-  integers: boolean;
+  field: CatalogField;
   draft: Draft<"list">;
   onChange: (draft: FieldDraft) => void;
 }) {
   const { t } = useTranslation();
-  const [typed, setTyped] = useState("");
+  const add = (typed: string) => onChange(addTyped(field, { ...draft, typed }));
 
-  function add(event: KeyboardEvent<HTMLInputElement>) {
-    if (!ADDING_KEYS.has(event.key)) return;
+  function addOnEnter(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter") return;
     event.preventDefault();
     (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-    const item = typed.trim();
-    if (item === "" || draft.value.includes(item)) return;
-    if (integers && !/^\d+$/.test(item)) return;
-    onChange({ kind: "list", value: [...draft.value, item] });
-    setTyped("");
+    add(draft.typed);
+  }
+
+  // WORKAROUND: a one-line input drops the line breaks of a pasted list, so the paste is split first.
+  function addPastedLines(event: ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData.getData("text");
+    if (!/[\r\n]/.test(pasted)) return;
+    event.preventDefault();
+    const { value, selectionStart, selectionEnd } = event.currentTarget;
+    add(
+      value.slice(0, selectionStart ?? 0) +
+        pasted +
+        value.slice(selectionEnd ?? value.length)
+    );
   }
 
   return (
@@ -351,9 +364,13 @@ function ListInput({
       multiple
       open={false}
       value={draft.value}
-      inputValue={typed}
-      onValueChange={(value) => onChange({ kind: "list", value })}
-      onInputValueChange={setTyped}
+      inputValue={draft.typed}
+      onValueChange={(value) => onChange({ ...draft, value })}
+      onInputValueChange={(typed, { reason }) => {
+        if (reason !== "input-change") return;
+        if (typed.includes(",")) add(typed);
+        else onChange({ ...draft, typed });
+      }}
     >
       <ComboboxChips>
         {draft.value.map((item) => (
@@ -366,8 +383,12 @@ function ListInput({
         ))}
         <ComboboxChipsInput
           {...control}
-          inputMode={integers ? "numeric" : undefined}
-          onKeyDown={add}
+          inputMode={field.items === "integer" ? "numeric" : undefined}
+          onKeyDown={addOnEnter}
+          onPaste={addPastedLines}
+          onBlur={() => {
+            if (draft.typed !== "") add(draft.typed);
+          }}
         />
       </ComboboxChips>
     </Combobox>

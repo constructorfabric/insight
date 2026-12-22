@@ -14,7 +14,7 @@ export type SecretAction =
 export type FieldDraft =
   | { kind: "text" | "date" | "number"; value: string }
   | { kind: "checkbox"; value: boolean }
-  | { kind: "list"; value: string[] }
+  | { kind: "list"; value: string[]; typed: string }
   | { kind: "secret"; set: boolean; action: SecretAction };
 
 export type Drafts = Record<string, FieldDraft>;
@@ -56,6 +56,7 @@ function draftOf(
       return {
         kind: "list",
         value: Array.isArray(stored) ? stored.map(String) : [],
+        typed: "",
       };
     case "boolean":
       return { kind: "checkbox", value: stored === true };
@@ -86,6 +87,25 @@ export function initialDrafts(
   );
 }
 
+type ListDraft = Extract<FieldDraft, { kind: "list" }>;
+
+export function addTyped(
+  { items }: Pick<CatalogField, "items">,
+  { value, typed }: ListDraft
+): ListDraft {
+  const fits = (item: string) => items !== "integer" || /^\d+$/.test(item);
+  const parts = typed
+    .split(/[,\r\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+
+  return {
+    kind: "list",
+    value: [...new Set([...value, ...parts.filter(fits)])],
+    typed: parts.filter((part) => !fits(part)).join(", "),
+  };
+}
+
 function wireValue(
   field: CatalogField,
   draft: FieldDraft
@@ -98,9 +118,11 @@ function wireValue(
       return draft.value.trim() === "" ? undefined : Number(draft.value);
     case "checkbox":
       return draft.value;
-    case "list":
-      if (draft.value.length === 0) return undefined;
-      return field.items === "integer" ? draft.value.map(Number) : draft.value;
+    case "list": {
+      const { value } = addTyped(field, draft);
+      if (value.length === 0) return undefined;
+      return field.items === "integer" ? value.map(Number) : value;
+    }
     case "secret":
       switch (draft.action.kind) {
         case "keep":
@@ -277,10 +299,11 @@ function limitProblem(
       return draft.action.kind === "replace"
         ? textProblem(t, field, draft.action.value)
         : null;
-    case "list":
-      return draft.value.length === 0
-        ? null
-        : countProblem(t, field, draft.value.length);
+    case "list": {
+      const { value, typed } = addTyped(field, draft);
+      if (typed !== "") return t("connectors.manage.limits.not_whole");
+      return value.length === 0 ? null : countProblem(t, field, value.length);
+    }
     case "checkbox":
       return null;
   }

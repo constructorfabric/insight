@@ -104,8 +104,8 @@ describe("initialDrafts", () => {
         set: false,
         action: { kind: "replace", value: "" },
       },
-      orgs: { kind: "list", value: [] },
-      project_ids: { kind: "list", value: [] },
+      orgs: { kind: "list", value: [], typed: "" },
+      project_ids: { kind: "list", value: [], typed: "" },
       start: { kind: "date", value: "2020-01-01" },
       page_size: { kind: "number", value: "" },
       use_ssl: { kind: "checkbox", value: false },
@@ -121,7 +121,11 @@ describe("initialDrafts", () => {
       set: true,
       action: { kind: "keep" },
     });
-    expect(drafts.orgs).toEqual({ kind: "list", value: ["example-org"] });
+    expect(drafts.orgs).toEqual({
+      kind: "list",
+      value: ["example-org"],
+      typed: "",
+    });
     expect(drafts.page_size).toEqual({ kind: "number", value: "50" });
     expect(drafts.use_ssl).toEqual({ kind: "checkbox", value: true });
   });
@@ -136,8 +140,8 @@ describe("createFields", () => {
         set: false,
         action: { kind: "replace", value: "t0k3n" },
       },
-      orgs: { kind: "list", value: ["example-org"] },
-      project_ids: { kind: "list", value: ["4", "12"] },
+      orgs: { kind: "list", value: ["example-org"], typed: "" },
+      project_ids: { kind: "list", value: ["4", "12"], typed: "" },
       page_size: { kind: "number", value: "100" },
       note: { kind: "text", value: " as typed " },
     };
@@ -165,6 +169,7 @@ describe("limitProblems", () => {
       }),
       field("key", { secret: true, max_length: 4 }),
       field("orgs", { type: "array", min_items: 2, max_items: 3 }),
+      field("ids", { type: "array", items: "integer" }),
     ],
   };
   const check = (key: string, draft: FieldDraft) =>
@@ -173,7 +178,11 @@ describe("limitProblems", () => {
       [key]: draft,
     })[key];
   const text = (value: string): FieldDraft => ({ kind: "text", value });
-  const list = (...value: string[]): FieldDraft => ({ kind: "list", value });
+  const list = (...value: string[]): FieldDraft => ({
+    kind: "list",
+    value,
+    typed: "",
+  });
   const secret = (value: string): FieldDraft => ({
     kind: "secret",
     set: true,
@@ -198,6 +207,18 @@ describe("limitProblems", () => {
       expect(check(key, draft)).toBe(problem);
     }
   );
+
+  it("counts the text left in a list box, and refuses a word in a list of numbers", () => {
+    const left = (typed: string): FieldDraft => ({
+      kind: "list",
+      value: ["1"],
+      typed,
+    });
+
+    expect(check("orgs", left("b"))).toBeUndefined();
+    expect(check("orgs", left("1"))).toBe("Enter 2 items or more.");
+    expect(check("ids", left("4, abc"))).toBe("Enter whole numbers only.");
+  });
 
   it.each([
     ["size", { kind: "number", value: "1" }],
@@ -228,7 +249,7 @@ describe("patchFields", () => {
   it("sends changed plain fields, and null for a field the admin emptied", () => {
     const drafts: Drafts = {
       ...initial,
-      orgs: { kind: "list", value: ["example-org", "example-lab"] },
+      orgs: { kind: "list", value: ["example-org", "example-lab"], typed: "" },
       note: { kind: "text", value: "" },
     };
 
@@ -300,7 +321,7 @@ describe("holdsValue", () => {
     ["use_ssl", { kind: "checkbox", value: false }, false],
     ["use_ssl", { kind: "checkbox", value: true }, true],
     ["note", { kind: "text", value: "" }, false],
-    ["orgs", { kind: "list", value: ["example-org"] }, true],
+    ["orgs", { kind: "list", value: ["example-org"], typed: "" }, true],
     [
       "spare_token",
       { kind: "secret", set: false, action: { kind: "replace", value: "" } },
@@ -429,7 +450,7 @@ describe("requiredProblems", () => {
       "accepts a saved secret it keeps",
       {
         token: { kind: "secret", set: true, action: { kind: "keep" } },
-        orgs: { kind: "list", value: ["example-org"] },
+        orgs: { kind: "list", value: ["example-org"], typed: "" },
         start: { kind: "date", value: "2026-01-01" },
         note: { kind: "text", value: "" },
       },
