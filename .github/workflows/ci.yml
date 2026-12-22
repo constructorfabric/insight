@@ -39,6 +39,8 @@ on:
       - "src/ingestion/tests/connectors/**"
       # insight-seed component root.
       - "src/ingestion/tools/seed/**"
+      # A seed test checks the authenticator's tenant map in this file.
+      - "docker-compose.yml"
       - "src/ingestion/tools/mock-source/**"
       - "src/ingestion/tools/mock-airbyte-api/**"
       # The guards job runs the reconcile renderer's contract tests.

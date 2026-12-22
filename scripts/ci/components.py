@@ -399,7 +399,7 @@ COMPONENTS = [
         "cov_package": "insight_seed",
         "cover": False,
         "collect": False,
-        "paths": ["src/ingestion/tools/seed"],
+        "paths": ["src/ingestion/tools/seed", "docker-compose.yml"],
     },
     # `src/frontend/helm` falls under this path but has no measured lines, so it
     # never moves the number.
