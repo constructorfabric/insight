@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "ci" / "changed.py"
 BUILD_IMAGES = ROOT / ".github" / "workflows" / "build-images.yml"
+RUST_IMAGE_FILTERS = ROOT / ".github" / "workflows" / "scripts" / "rust-image-filters.py"
 HEALTH_SCRIPT = ROOT / "src" / "backend" / "services" / "insight-v3-core" / "tests" / "health.sh"
 CI_DIR = ROOT / "scripts" / "ci"
 sys.path.insert(0, str(CI_DIR))
@@ -64,8 +65,7 @@ class ChangedCliTests(unittest.TestCase):
         workflow = BUILD_IMAGES.read_text()
 
         for required in [
-            "insight_v3_core: ${{ steps.filter.outputs.insight_v3_core }}",
-            "src/backend/services/insight-v3-core/!(helm)/**",
+            "insight_v3_core: ${{ steps.rust_filter.outputs.insight_v3_core }}",
             "backend-insight-v3-core:",
             "merge-insight-v3-core:",
             "${{ env.IMAGE_PREFIX }}/insight-v3-core",
@@ -75,6 +75,11 @@ class ChangedCliTests(unittest.TestCase):
         ]:
             self.assertIn(required, workflow)
         self.assertGreaterEqual(workflow.count("- merge-insight-v3-core"), 2)
+
+        filters = subprocess.run(
+            ["python3", str(RUST_IMAGE_FILTERS)], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout
+        self.assertIn("insight_v3_core:\n  - 'src/backend/services/insight-v3-core/!(helm)/**'", filters)
 
     def test_compare_ref_selects_the_diff_base(self) -> None:
         result = subprocess.run(
