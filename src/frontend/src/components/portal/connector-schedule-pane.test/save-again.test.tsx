@@ -129,17 +129,18 @@ it.each([
   {
     status: 409,
     detail:
-      "Reset requires the deployment schedule annotation; run reconcile before resetting",
+      "The default schedule is not known yet. Try again after the next check.",
     summary: "Can't reset yet. Try after 12:15 UTC.",
   },
   {
     status: 503,
     detail:
-      "The schedule was not changed: the cluster refused the change because the sync job is locked.",
-    summary: "Schedule not changed: the cluster refused the change.",
+      "The schedule did not change. Try again. If this repeats, ask your operator.",
+    summary:
+      "The schedule did not change. Try again. If this repeats, ask your operator.",
   },
 ])(
-  "shows the editor summary and server reason for a $status retry failure",
+  "shows the editor sentence for a $status retry failure",
   async ({ status, detail, summary }) => {
     const schedule = overdueRequest(status === 409);
     schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
@@ -149,10 +150,7 @@ it.each([
     const retry = screen.getByRole("button", { name: "Save again" });
     await userEvent.click(retry);
 
-    const alert = (await screen.findByText(summary)).closest('[role="alert"]')!;
-    expect(within(alert as HTMLElement).getByText(detail)).not.toBeVisible();
-    await userEvent.click(within(alert as HTMLElement).getByText("Details"));
-    expect(screen.getByText(detail)).toBeVisible();
+    expect(await screen.findByText(summary)).toBeVisible();
     expect(retry).not.toHaveAttribute("aria-busy");
     expect(retry).not.toHaveAttribute("aria-disabled", "true");
   }

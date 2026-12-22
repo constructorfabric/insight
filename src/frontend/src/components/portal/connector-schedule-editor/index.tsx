@@ -13,7 +13,6 @@ import { saveError } from "./save-error";
 
 import { ConnectorScheduleHeader } from "@/components/portal/connector-schedule-header";
 import { ConnectorScheduleTooltip } from "../connector-schedule-tooltip";
-import { ConnectorScheduleDetails } from "../connector-schedule-details";
 import { resetScheduleTooltip } from "@/lib/portal/connector-schedule-tooltip";
 import { scheduleTimePhrase } from "@/lib/portal/connector-schedule-time";
 import { validateScheduleCrons } from "@/lib/portal/connector-schedule-validation";
@@ -76,7 +75,6 @@ export function ConnectorScheduleEditor({
   );
   const [error, setError] = useState<string | { kind: "conflict" }>("");
   const [fieldErrors, setFieldErrors] = useState<Violation[]>([]);
-  const [errorDetails, setErrorDetails] = useState("");
   const [busy, setBusy] = useState(false);
   const [validationAttempt, setValidationAttempt] = useState(0);
   const value = choice.kind === "hours" ? `hours-${choice.hours}` : choice.kind;
@@ -163,7 +161,6 @@ export function ConnectorScheduleEditor({
     if (busy || (!reset && (!canBuild || !changed))) return;
     setBusy(true);
     setError("");
-    setErrorDetails("");
     setFieldErrors([]);
     try {
       await save(current.etag, reset ? null : crons);
@@ -193,12 +190,7 @@ export function ConnectorScheduleEditor({
               ]
         );
       } else if (failure instanceof ConnectorsApiError) {
-        const failureMessage = saveError(
-          failure,
-          current.schedule.next_reconcile_at
-        );
-        setError(failureMessage.summary);
-        setErrorDetails(failureMessage.details);
+        setError(saveError(failure, current.schedule.next_reconcile_at));
         try {
           const next = await reload();
           const running = next.schedule.live?.crons;
@@ -241,7 +233,6 @@ export function ConnectorScheduleEditor({
       {message && (
         <Alert role="alert" data-refusal tabIndex={-1} variant="destructive">
           {message}
-          {errorDetails && <ConnectorScheduleDetails text={errorDetails} />}
         </Alert>
       )}
       <fieldset disabled={busy} className="min-w-0 space-y-3">

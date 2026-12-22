@@ -45,9 +45,10 @@ export function ConnectorSchedulePane({
   const [failedRevision, setFailedRevision] = useState<number>();
   const [editing, setEditing] = useState(false);
   const [scheduleBody, captureScheduleHeight] = useHeightTransition(editing);
-  const [retryError, setRetryError] = useState<
-    (ReturnType<typeof saveError> & { read: ScheduleRead }) | null
-  >(null);
+  const [retryError, setRetryError] = useState<{
+    read: ScheduleRead;
+    summary: string;
+  } | null>(null);
   const retrying = useRef(false);
   const editButton = useRef<HTMLButtonElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -155,12 +156,11 @@ export function ConnectorSchedulePane({
         setRetryError({
           read: data,
           summary: t("connectors.schedule.overdue_conflict"),
-          details: "",
         });
       } else {
         setRetryError({
           read,
-          ...saveError(error, read.schedule.next_reconcile_at),
+          summary: saveError(error, read.schedule.next_reconcile_at),
         });
       }
     } finally {
@@ -346,9 +346,6 @@ export function ConnectorSchedulePane({
           {visibleRetryError && (
             <Alert role="alert" variant="destructive">
               {visibleRetryError.summary}
-              {visibleRetryError.details && (
-                <ConnectorScheduleDetails text={visibleRetryError.details} />
-              )}
             </Alert>
           )}
           {suspension.isError && !suspensionConfirmed && (

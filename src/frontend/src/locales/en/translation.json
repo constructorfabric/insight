@@ -1353,14 +1353,11 @@
       "reset_default": "Reset to default"
     },
     "save_error": {
-      "request_not_applied": "Request saved but not applied; restoring the previous schedule failed.",
+      "request_not_applied": "The schedule is saved but not in use yet. If this lasts, ask your operator.",
       "reset_error": "Can't reset yet. Try after the next check.",
       "reset_error_at": "Can't reset yet. Try after {{time}}.",
       "save_error": "Could not save the schedule. Try again.",
-      "not_changed": "Schedule not changed. Try again.",
-      "cluster_error": "Schedule not changed: the cluster returned an error.",
-      "cluster_timeout": "Schedule not changed: the cluster did not answer in time.",
-      "cluster_refused": "Schedule not changed: the cluster refused the change."
+      "not_changed": "The schedule did not change. Try again. If this repeats, ask your operator."
     },
     "validation": {
       "empty_item": "Empty list item.",

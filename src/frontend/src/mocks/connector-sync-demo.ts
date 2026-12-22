@@ -243,7 +243,7 @@ const demoSyncHandlers = [
     const run = history?.find(({ id }) => id === params.runId);
     if (!run) return problem("Sync run not found.", 404);
     if (Date.parse(execution_started_at ?? "") !== run.started)
-      return problem("The sync execution changed.", 409);
+      return problem("The sync changed. Reload the page and try again.", 409);
     const now = Date.now();
     if (terminalAt(run) > now && run.cancelAt === undefined) {
       run.cancelAt = now + 1_600;

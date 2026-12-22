@@ -273,8 +273,7 @@ An accepted or unknown patch whose verification cannot be read keeps the saved r
 200 with `status: null` and `read_error` (Unavailable). A readable job running a different schedule
 keeps the request as Waiting for reconcile unless a successful fence establishes that the previous schedule remains in effect. The editor
 reloads after a failed save and displays a short message for refusals, timeouts, server errors and
-restoration failures. It keeps the Reset reconcile instruction visible and puts the full server detail
-in an expandable Details disclosure. Initial loading uses a neutral label; Unavailable requires a completed failed read.
+restoration failures. It says when to try a Reset again. Initial loading uses a neutral label; Unavailable requires a completed failed read.
 
 **Audit events.** Each successful admin write emits one event to the `insight.audit.events` topic.
 These are the writes:
