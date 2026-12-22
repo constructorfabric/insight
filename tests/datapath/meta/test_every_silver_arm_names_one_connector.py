@@ -20,10 +20,17 @@ if TYPE_CHECKING:
 
 CONNECTORS_DIR = REPO_ROOT / "src/ingestion/connectors"
 
-#: An arm that holds the rows of no connector instance: its source id is a constant.
+#: It gives the rows of every Cursor instance one constant source id, so no removal matches them.
 WITHOUT_AN_INSTANCE = frozenset({"seed_identity_inputs_from_cursor"})
 
+#: It counts the copies of an analysis. A Silver model that reads it takes no row from it.
+ATTEMPTS = "model.ingestion.sonarqube__attempts"
+
 FILTERS = ("union_by_tag(", "without_removed_instances(")
+
+WATERMARK = re.compile(r"silver_incremental_watermark\(\[([^]]*)\]")
+#: `unique_key` is a boundary for each row, so no other row can hide it.
+NAMES_THE_CONNECTOR = frozenset({"source", "data_source", "insight_source_type", "unique_key"})
 
 HISTORY_READ = re.compile(r"(without_removed_data_sources\()?ref\('(\w+)'\)")
 
@@ -85,7 +92,7 @@ def test_every_model_that_reads_staging_leaves_out_the_removed_instances(
         node
         for key, node in models.items()
         if key not in connector_models
-        and connector_models.intersection(node["depends_on"]["nodes"])
+        and (connector_models - {ATTEMPTS}).intersection(node["depends_on"]["nodes"])
     ]
     assert len(readers) > 50, f"only {len(readers)} readers parsed"
 
@@ -93,6 +100,19 @@ def test_every_model_that_reads_staging_leaves_out_the_removed_instances(
         node["name"] for node in readers if not any(macro in node["raw_code"] for macro in FILTERS)
     ]
     assert unfiltered == []
+
+
+def test_every_silver_watermark_names_the_connector(models: dict[str, dict[str, Any]]) -> None:
+    """Two connectors can use one source id. The newer rows of one then hide the rows of the other."""
+    keys = {
+        node["name"]: frozenset(re.findall(r"'(\w+)'", watermark))
+        for node in models.values()
+        if not node["original_file_path"].startswith("../connectors/")
+        for watermark in WATERMARK.findall(node["raw_code"])
+    }
+    assert len(keys) > 40, f"only {len(keys)} watermarks parsed"
+
+    assert [name for name, columns in keys.items() if not columns & NAMES_THE_CONNECTOR] == []
 
 
 @pytest.fixture(scope="module")
