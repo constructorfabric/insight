@@ -160,6 +160,7 @@ class ChangedCliTests(unittest.TestCase):
 
         paths = {owned for comp in COMPONENTS for owned in comp["paths"]}
         paths.update(RECONCILE_GUARD_PATHS)
+        paths.update(changed.CI_FILE_PROBES)
         for owned in sorted(paths):
             probe = owned if "." in owned.rsplit("/", 1)[-1] else owned + "/file"
             self.assertTrue(
@@ -206,6 +207,98 @@ class ChangedCliTests(unittest.TestCase):
 
         chart_ci = (ROOT / ".github" / "workflows" / "insight-helm.yml").read_text()
         self.assertIn(fixture, trigger_paths(chart_ci, "pull_request"))
+
+    def _matrix_for(self, diff: str) -> dict[str, list]:
+        completed = subprocess.CompletedProcess(args=["git", "diff"], returncode=0, stdout=diff)
+        with patch.object(changed.subprocess, "run", return_value=completed):
+            return changed.changed_components("origin/main", COMPONENTS)
+
+    def test_ci_cache_action_change_runs_a_rust_job(self) -> None:
+        """No component owns the composite action, so without a probe a break
+        in it shows up later, on an unrelated pull request."""
+        matrix = self._matrix_for(".github/actions/ci-cache/setup.sh\n.github/actions/ci-cache/stats/post.js\n")
+
+        self.assertEqual(matrix["python"], [])
+        self.assertEqual(matrix["js"], [])
+        self.assertEqual(len(matrix["rust"]), 1)
+        job = matrix["rust"][0]
+        self.assertEqual(job["name"], "insight-print-config")
+        self.assertTrue(job["lint"] and job["test"] and job["cover"])
+
+    def test_ci_script_change_runs_one_covered_job_per_language(self) -> None:
+        matrix = self._matrix_for("scripts/ci/coverage.py\n")
+
+        for lang in ("rust", "python", "js"):
+            self.assertEqual(len(matrix[lang]), 1, lang)
+            self.assertTrue(matrix[lang][0]["cover"], lang)
+
+    def test_ci_workflow_change_enters_every_conditional_producer_step(self) -> None:
+        """Each `if:` of the producer jobs must run on a ci.yml change, or a
+        break in that step passes here and fails the next unrelated PR."""
+        matrix = self._matrix_for(".github/workflows/ci.yml\n")
+
+        rust, python = matrix["rust"], matrix["python"]
+        steps = {
+            "rust live_db": any(j["live_db"] for j in rust),
+            "rust live_ch": any(j["live_ch"] for j in rust),
+            "rust coverage with a database": any(j["cover"] and j["live_db"] for j in rust),
+            "rust test without coverage": any(j["test"] and not j["cover"] for j in rust),
+            "rust live_test": any(j["live_test"] for j in rust),
+            "rust include_ignored": any(j["include_ignored"] for j in rust),
+            "python live_ch": any(j["live_ch"] for j in python),
+            "python coverage": any(j["cover"] and j["collect"] for j in python),
+            "js coverage": any(j["cover"] for j in matrix["js"]),
+        }
+        self.assertEqual([step for step, hit in steps.items() if not hit], [])
+
+    def test_registry_entry_change_runs_that_component(self) -> None:
+        diff = subprocess.CompletedProcess(args=["git", "diff"], returncode=0, stdout="scripts/ci/components.py\n")
+        with (
+            patch.object(changed.subprocess, "run", return_value=diff),
+            patch.object(changed, "registry_changes", return_value={"connectors", "routegen"}) as registry,
+        ):
+            matrix = changed.changed_components("origin/main", COMPONENTS)
+
+        registry.assert_called_once_with("origin/main", COMPONENTS)
+        names = {job["name"] for lang in matrix.values() for job in lang}
+        self.assertTrue({"connectors", "routegen", *changed.CI_FILE_PROBES["scripts/ci"]} <= names)
+        self.assertNotIn("identity-resolution", names)
+
+    def test_registry_changes_compares_entries_with_the_merge_base(self) -> None:
+        base = [dict(c) for c in COMPONENTS if c["name"] != "routegen"]  # routegen is new at HEAD
+        next(c for c in base if c["name"] == "connectors")["live_db_name"] = "something-else"
+        source = "COMPONENTS = " + repr(base) + "\n"
+
+        def run(cmd, **_kwargs):
+            out = "abc123\n" if cmd[1] == "merge-base" else source
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=out)
+
+        with patch.object(changed.subprocess, "run", side_effect=run):
+            self.assertEqual(changed.registry_changes("origin/main", COMPONENTS), {"connectors", "routegen"})
+
+    def test_registry_changes_at_head_is_empty(self) -> None:
+        self.assertEqual(changed.registry_changes("HEAD", COMPONENTS), set())
+
+    def test_start_clickhouse_change_runs_a_live_clickhouse_job_per_language(self) -> None:
+        matrix = self._matrix_for(".github/workflows/scripts/start-clickhouse.sh\n")
+
+        self.assertEqual([job["name"] for job in matrix["rust"]], ["insight-clickhouse"])
+        self.assertEqual([job["name"] for job in matrix["python"]], ["ingestion-scripts"])
+        self.assertEqual(matrix["js"], [])
+        self.assertTrue(matrix["rust"][0]["live_ch"] and matrix["rust"][0]["cover"])
+        self.assertTrue(matrix["python"][0]["live_ch"])
+
+    def test_other_workflow_or_action_change_runs_no_job(self) -> None:
+        matrix = self._matrix_for(".github/workflows/security.yml\n.github/actions/install-scanners/action.yml\n")
+
+        self.assertEqual(matrix, {"rust": [], "python": [], "js": []})
+
+    def test_every_ci_file_probe_is_a_registered_component(self) -> None:
+        """A renamed component would otherwise drop out of the probe silently."""
+        names = {comp["name"] for comp in COMPONENTS}
+        for path, probes in changed.CI_FILE_PROBES.items():
+            for probe in probes:
+                self.assertIn(probe, names, path)
 
 
 if __name__ == "__main__":

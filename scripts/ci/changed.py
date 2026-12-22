@@ -14,6 +14,7 @@ Output: {"rust": [<entry>...], "python": [...], "js": [...]}
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import subprocess
 import sys
@@ -30,6 +31,72 @@ from components import COMPARE_BRANCH, COMPONENTS, ROOT, component_for
 BACKEND_RUST_ROOT = "src/backend"
 _SHARED_RUST_SUFFIXES = (".rs", ".toml", ".lock")
 _SHARED_BACKEND_DIRS = ("src/backend/libs/", "src/backend/plugins/")
+
+# CI files that no component owns. A change to one of them runs the listed
+# components, so each producer job that uses the file runs once and exercises
+# it. Each language has a probe that produces coverage, so the gate's report
+# handling runs too.
+_CI_PROBES_EVERY_LANG = ("insight-print-config", "sonarqube", "frontend")
+CI_FILE_PROBES = {
+    # The rust job wires sccache and the download cache through this action.
+    ".github/actions/ci-cache": ("insight-print-config",),
+    # Probes that together enter every conditional step of the producer jobs:
+    # analytics is the only covered crate with a database, insight-v3-core the
+    # only one with live_test and include_ignored, ingestion-scripts the only
+    # Python job with a ClickHouse.
+    ".github/workflows/ci.yml": (*_CI_PROBES_EVERY_LANG, "analytics", "insight-v3-core", "ingestion-scripts"),
+    "scripts/ci": _CI_PROBES_EVERY_LANG,
+    # The rust and python jobs start their live ClickHouse with this script.
+    ".github/workflows/scripts/start-clickhouse.sh": ("insight-clickhouse", "ingestion-scripts"),
+}
+
+
+REGISTRY_PATH = "scripts/ci/components.py"
+
+
+def _literal_components(source: str) -> list[dict]:
+    """COMPONENTS from registry source, read as literals: a name bound to a
+    module-level literal (CONNECTOR_RESOURCE_FIXTURE) is substituted, and no
+    code runs."""
+    consts: dict[str, object] = {}
+
+    class Inline(ast.NodeTransformer):
+        def visit_Name(self, node: ast.Name) -> ast.AST:
+            return ast.Constant(consts[node.id]) if node.id in consts else node
+
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if node.targets[0].id == "COMPONENTS":
+                return ast.literal_eval(Inline().visit(node.value))
+            try:
+                consts[node.targets[0].id] = ast.literal_eval(node.value)
+            except ValueError:
+                pass  # not a literal (ROOT); COMPONENTS does not use it
+    raise ValueError("no COMPONENTS in the registry")
+
+
+def registry_changes(compare_branch: str, components: list[dict]) -> set[str]:
+    """Names of the registry entries that are new or differ from the registry at
+    the merge-base with compare_branch: a changed entry changes that component's
+    job, so the job must run."""
+    base = subprocess.run(
+        ["git", "merge-base", compare_branch, "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    shown = subprocess.run(
+        ["git", "show", f"{base}:{REGISTRY_PATH}"], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    if shown.returncode != 0:  # no registry at the base: every entry is new
+        return {c["name"] for c in components}
+    before = {c["name"]: c for c in _literal_components(shown.stdout)}
+    return {c["name"] for c in components if before.get(c["name"]) != c}
+
+
+def ci_file_probes(path: str) -> tuple[str, ...]:
+    """The probe components for a CI file (prefix match), or ()."""
+    for prefix, probes in CI_FILE_PROBES.items():
+        if path == prefix or path.startswith(prefix + "/"):
+            return probes
+    return ()
 
 
 def _matrix_entry(comp: dict, *, lint: bool = False, cover: bool = True, test: bool = False) -> dict:
@@ -92,6 +159,7 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
     by_name = {c["name"]: c for c in components}
     changed: set[str] = set()
     fanout_lint = False  # a shared-config / lib / plugin change re-lints all backend crates and re-runs drift tests
+    probes: set[str] = set()  # CI_FILE_PROBES hits; they do not co-trigger dependents
     for line in out.splitlines():
         path = line.strip()
         if not path:
@@ -108,6 +176,10 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
                 fanout_lint = True  # a shared lib/plugin changed → re-lint dependents
         elif path.startswith(BACKEND_RUST_ROOT + "/") and path.endswith(_SHARED_RUST_SUFFIXES):
             fanout_lint = True  # workspace-level Rust file (clippy.toml, Cargo.*, …)
+        else:
+            probes.update(ci_file_probes(path))
+            if path == REGISTRY_PATH:
+                probes.update(registry_changes(compare_branch, components))
 
     # Registry-declared co-triggering: a component with `triggered_by` joins the
     # matrix whenever any of the named components changed (e.g. the connector
@@ -117,6 +189,7 @@ def changed_components(compare_branch: str, components: list[dict]) -> dict[str,
     for comp in components:
         if any(t in directly_changed for t in comp.get("triggered_by", ())):
             changed.add(comp["name"])
+    changed |= probes
 
     result: dict[str, list] = {lang: [] for lang in ("rust", "python", "js")}
     for comp in components:  # registry order → deterministic matrix
