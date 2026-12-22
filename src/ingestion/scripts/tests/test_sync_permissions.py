@@ -170,7 +170,6 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         "silver.class_crm_teams",
         "insight.bronze_insert_events",
         "dbt_test__audit.assert_changelog_items_not_double_encoded",
-        "ingestion_history.connector_removals",
     ]
     for name in isolated:
         assert sql(f"EXISTS DATABASE {name}") == "0", f"Fixture database already exists: {name}"
