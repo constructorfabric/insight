@@ -230,7 +230,11 @@ Rules:
 - `PATCH` starts from all the data of the stored Secret. It keeps each key that the patch does not name, also a key that is not a catalog field, for example a setting that an operator added. It keeps the stored bytes of such a key, also when they are not UTF-8 text. A secret field that the patch does not name counts as present when its stored value is not empty, also when the value is not UTF-8 text. A patch cannot set or clear a key that is not a catalog field.
 - The API generates the `source_id` on create: `<connector>-<12 random hex characters>`, for example `github-3f9a1c07be52`. A body with a `source_id` answers 400. The id is a valid label value of at most 39 characters, because a connector name has at most 26 (section 5.5). A bundled instance uses the `source_id` of its main instance (section 4). An operator Secret keeps the `source_id` of its annotation.
 - A new instance never gets the `source_id` of another instance, of an operator instance or of a deleted instance. The caller cannot choose the id, and 48 random bits do not repeat in practice. So the API does not compare the new id with the ledger or with the other Secrets. Kubernetes still refuses a second Secret with the same name in one atomic create, and the API then answers 409 (section 5.2).
-- The API does not detect a repeated `POST`. Each accepted `POST` makes a new instance, also when the display name and the fields are the same.
+- Two instances of one connector in one tenant cannot have the same display name. A `POST` or a `PATCH` with a name that another instance uses answers 409 with the code `DISPLAY_NAME_IN_USE`.
+  - The API compares the names without the spaces at their ends and without regard to letter case. An instance can change the letter case of its own name.
+  - The name of an instance of another connector or of another tenant does not count. An operator instance has no display name, so its `source_id` does not count either.
+  - So a `POST` that a client sends again after a lost answer makes no second instance.
+  - The service holds one lock from the read of the names to the write. The chart runs exactly one replica, and stops it before it starts the next one, so two requests at the same moment cannot take one name. One case stays: a write that the caller or the timeout ended can still reach Kubernetes after the service freed the lock.
 - A tenant has at most 20 instances in version 1. The limit counts only the connector Secrets of the tenant, not the rows of the ledger. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile converts the stored text to the type of the connector spec.
 - An optional field can be absent. In a `PATCH`, `null` removes an optional field and is a violation for a required field.
@@ -245,7 +249,7 @@ Rules:
 - An instance that an operator manages, or whose connector has `ui_supported: false` or no catalog entry, is read-only. A `PATCH` or `DELETE` of it answers 409, and its row has no revision.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 - A `PATCH` that changes no stored value and not the display name writes nothing. It answers 200 with the current revision, starts no run and records no audit event. A stale `If-Match` still answers 412.
-- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again, and that makes a second instance.
+- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again, and that `POST` answers 409, although the instance exists.
 
 ## 7. Flows
 
@@ -334,13 +338,16 @@ The run for one instance:
 - **Filter.** Every silver model reads its staging models through `union_by_tag` or `without_removed_instances`. These macros leave out the rows of each recorded instance, by tenant, connector and `source_id`. The connector comes from the tag of the staging model. An identity model stores a hash of the `source_id`, so the filter compares that hash too.
 - **Rebuild.** An incremental model keeps the rows that it built before the removal. So reconcile starts one Workflow of the template `connector-removal-rebuild` after the removals of all tenants. The Workflow rebuilds the models downstream of the removed connectors with a dbt `--full-refresh`, under the dbt mutexes of the syncs. It does not run a sync, and it does not rebuild the staging models of the connectors.
   - At most one rebuild runs at a time. It takes every removal that waits. A later removal waits for the next rebuild.
-  - The removal row gets `rebuilt_at` when the rebuild succeeds. After a failed rebuild, reconcile logs an ERROR at each tick and starts a new one after 1 hour.
+  - The removal row gets `rebuilt_at` when the rebuild succeeds. After a failed rebuild, reconcile logs an ERROR at each tick and starts a new one after 1 hour. Each more failure doubles the wait, up to 24 hours. A run for one instance logs a WARN and does not fail.
+  - When Insight no longer ships the connector of a removal, no model holds its rows. Reconcile leaves the connector out of the rebuild, sets `rebuilt_at` and logs a WARN.
   - Until the rebuild ends, analytics still counts the data.
   - A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does.
 - **History classes.** `class_git_ci_runs`, `class_git_deployments` and `class_git_deployment_events` have `full_refresh=false`, because they hold history that their source no longer has. So the rebuild leaves the rows of a removed instance in them. Gold reads these classes through `without_removed_data_sources`, which leaves the rows out at each build.
-- **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back. Without this rule, the new data of a running connector stays hidden. The next sync brings the old data of the instance back too.
+- **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back. Without this rule, the new data of a running connector stays hidden. The next sync brings the old data of the instance back too. SonarQube is slower: each run copies the files and the lines of at most 40 analyses, so a long history needs several syncs.
 - **Limits.**
-  - A custom metric still counts the rows when it reads a bronze or staging table directly, or one of the three history classes.
+  - A custom metric still counts the rows when it reads a bronze or staging table directly.
+  - A v3 custom metric on `class_git_ci_runs`, `class_git_deployments` or `class_git_deployment_events` still counts the rows. The rebuild leaves the rows in these classes, and the metric does not read them through `without_removed_data_sources`.
+  - `seed_identity_inputs_from_cursor` writes one constant source id for the members of every Cursor instance. So the filter cannot leave out the identity rows of a removed Cursor instance that this seed wrote.
   - When Insight no longer ships a connector, reconcile removes its sources without a record.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
 

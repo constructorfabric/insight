@@ -638,6 +638,11 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Source id.** The service generates the source id of a new instance:
   `<connector>-<12 random hex characters>`. A caller cannot choose it, so a create cannot take over
   another instance, an operator instance or the data of a deleted instance.
+- **Display name.** A create or a rename to the name of another instance of the same connector in the
+  tenant answers 409 with `DISPLAY_NAME_IN_USE`. The comparison ignores letter case and the spaces
+  at the ends. So a create that a client sends again after a lost answer makes no second instance.
+  The service holds a lock of its process from the read of the names to the write. This lock is
+  enough while the chart runs one replica with the `Recreate` strategy.
 - **Removed data.** After a delete, reconcile records the removal in
   `ingestion_history.connector_removals` before it deletes an Airbyte or Argo object. The silver
   models leave the rows of a recorded instance out, and one dbt rebuild takes them out of silver and
