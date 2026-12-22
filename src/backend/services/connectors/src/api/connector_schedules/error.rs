@@ -117,9 +117,12 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
         | Error::NotChanged(_)
         | Error::ResourcesNotChanged(_)
         | Error::RestoreFailed(_)
-        | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
-            .with_detail(error.to_string())
-            .create(),
+        | Error::ResourceRestoreFailed(_) => {
+            tracing::error!(?error, "The change of the sync job did not complete.");
+            CanonicalError::service_unavailable()
+                .with_detail(error.to_string())
+                .create()
+        }
         Error::Database(error) => unavailable(&error),
         Error::SyncHistory(error) => crate::api::error::quota_refusal("connector schedule", &error)
             .unwrap_or_else(|| unavailable(&error)),
@@ -128,7 +131,9 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
         Error::Lock(error) => unavailable(&error),
         Error::LockBusy => {
             let canonical = CanonicalError::service_unavailable()
-                .with_detail("The schedule was not changed: the instance is busy or no save slot is free; try again")
+                .with_detail(
+                    "The schedule did not change because another change is running. Try again.",
+                )
                 .create();
             let mut response = ScheduleError::from(canonical);
             response.problem.context["reason"] = "INSTANCE_BUSY".into();
@@ -143,7 +148,7 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
 pub(super) fn unavailable(error: &dyn std::fmt::Display) -> CanonicalError {
     tracing::error!(error = %error, "connector schedule operation failed");
     CanonicalError::service_unavailable()
-        .with_detail("failed to read or write connector schedules")
+        .with_detail("The schedule cannot be read or changed now. Try again later.")
         .create()
 }
 
@@ -154,12 +159,12 @@ mod tests {
     #[test]
     fn busy_and_missing_reset_target_errors_explain_why_the_schedule_cannot_change() {
         for (error, status, reason) in [
-            (Error::LockBusy, 503, "schedule was not changed"),
-            (Error::LockBusy, 503, "try again"),
+            (Error::LockBusy, 503, "schedule did not change"),
+            (Error::LockBusy, 503, "Try again"),
             (
                 Error::ResetUnavailable,
                 409,
-                "Reset requires the deployment schedule annotation",
+                "default schedule is not known yet",
             ),
         ] {
             let response = domain_error(error);

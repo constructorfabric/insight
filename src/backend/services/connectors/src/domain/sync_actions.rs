@@ -29,7 +29,7 @@ pub(crate) enum Error {
     NotReady,
     #[error("The sync is already running.")]
     Active,
-    #[error("The sync execution changed.")]
+    #[error("The sync changed. Reload the page and try again.")]
     Stale,
     #[error("The sync operation is unavailable.")]
     Unavailable,

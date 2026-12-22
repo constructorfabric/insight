@@ -829,7 +829,8 @@ spec:
       start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on. Use the format YYYY-MM-DD.
+        description: >-
+          Insight loads data from this day on. If empty, Insight starts 7 days ago. Use the format YYYY-MM-DD.
         default: ""
         order: 5
     additionalProperties: true

@@ -4047,7 +4047,8 @@ spec:
       allure_start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on. Use the format YYYY-MM-DD.
+        description: >-
+          Insight loads data from this day on. If empty, Insight starts 90 days ago. Use the format YYYY-MM-DD.
         pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         examples:
           - "2025-01-01"

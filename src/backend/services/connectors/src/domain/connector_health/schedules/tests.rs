@@ -273,13 +273,11 @@ async fn invalid_instances_only_hide_their_own_schedule_status() -> R {
             .as_ref()
             .ok_or("invalid row")?;
         assert!(bad.last_observation.is_none(), "{invalid}");
-        let reason = bad.read_error.as_deref().ok_or("reason")?;
-        let expected = match invalid {
-            "bad_source" => "source_id",
-            "identity" => "identity",
-            _ => "52",
-        };
-        assert!(reason.contains(expected), "{invalid}: {reason}");
+        assert_eq!(
+            bad.read_error.as_deref(),
+            Some(apply::LIVE_UNREADABLE),
+            "{invalid}"
+        );
         let good = rows.connectors[1]
             .schedule_request
             .as_ref()

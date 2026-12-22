@@ -47,7 +47,7 @@
       "bamboohr_start_date": {
         "type": "string",
         "title": "Start date",
-        "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+        "description": "Insight loads data from this day on. If empty, Insight starts on 1 January 2020. Use the format YYYY-MM-DD.",
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
         "default": "2020-01-01",
         "examples": ["2024-01-01"],

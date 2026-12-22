@@ -201,7 +201,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+          "description": "Insight loads data from this day on. If empty, Insight starts 90 days ago. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "allure_start_date",
@@ -261,7 +261,7 @@
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+          "description": "Insight loads data from this day on. If empty, Insight starts on 1 January 2020. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "bamboohr_start_date",
@@ -407,7 +407,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "Sign in to ChatGPT and open chatgpt.com/api/auth/session to find it.",
+          "description": "The person who runs your ChatGPT proxy has this ID.",
           "format": null,
           "items": null,
           "key": "chatgpt_account_id",
@@ -422,7 +422,7 @@
         {
           "credential_route": true,
           "default": "",
-          "description": "It is on the same page as the account ID. Leave it empty to skip subscription costs.",
+          "description": "The person who runs your ChatGPT proxy has this ID. Leave it empty to skip subscription costs.",
           "format": null,
           "items": null,
           "key": "chatgpt_org_id",
@@ -467,7 +467,7 @@
         {
           "credential_route": false,
           "default": "",
-          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+          "description": "Insight loads data from this day on. If empty, Insight starts 7 days ago. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "start_date",
@@ -510,7 +510,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on.",
+          "description": "Insight loads data from this day on. If empty, Insight starts 14 days ago.",
           "format": "date",
           "items": null,
           "key": "start_date",
@@ -583,7 +583,7 @@
         {
           "credential_route": false,
           "default": "",
-          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+          "description": "Insight loads data from this day on. If empty, Insight starts 7 days ago. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "start_date",
@@ -988,7 +988,7 @@
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+          "description": "Insight loads data from this day on. If empty, Insight starts on 1 January 2020. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "jira_start_date",
@@ -1469,7 +1469,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+          "description": "Insight loads data from this day on. If empty, Insight loads all data. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "zendesk_start_date",

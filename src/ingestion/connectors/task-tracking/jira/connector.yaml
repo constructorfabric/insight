@@ -3535,7 +3535,8 @@ spec:
       jira_start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on. Use the format YYYY-MM-DD.
+        description: >-
+          Insight loads data from this day on. If empty, Insight starts on 1 January 2020. Use the format YYYY-MM-DD.
         default: "2020-01-01"
         order: 6
       jira_story_points_field_id:

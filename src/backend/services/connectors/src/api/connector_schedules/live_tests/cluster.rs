@@ -105,12 +105,9 @@ async fn failed_saves_restore_the_exact_previous_row_and_lost_responses_are_conf
 
 fn assert_not_changed(response: &Value) -> R {
     let detail = response["detail"].as_str().ok_or("detail")?;
-    assert!(detail.contains("schedule was not changed"), "{detail}");
-    assert!(
-        detail.contains("synthetic private server detail")
-            || detail.contains("timed out")
-            || detail.contains("different schedule"),
-        "{detail}"
+    assert_eq!(
+        detail,
+        "The schedule did not change. Try again. If this repeats, ask your operator."
     );
     Ok(())
 }
@@ -163,7 +160,7 @@ async fn save_uses_three_second_cluster_calls_and_keeps_unconfirmed_requests() -
                 answer["detail"]
                     .as_str()
                     .ok_or("detail")?
-                    .contains("did not answer in time")
+                    .contains("schedule did not change")
             );
             assert!(row.is_none());
         }
@@ -196,7 +193,7 @@ async fn resetting_without_deployment_changes_nothing_and_same_schedule_saves_st
         refusal["detail"]
             .as_str()
             .ok_or("detail")?
-            .contains("Reset requires the deployment schedule annotation")
+            .contains("default schedule is not known yet")
     );
     assert!(h.workflow.patches().await.is_empty());
     assert_eq!(
@@ -261,7 +258,7 @@ async fn failed_restore_reports_saved_but_not_applied() -> R {
         response["detail"]
             .as_str()
             .ok_or("detail")?
-            .contains("request is saved but not applied")
+            .contains("schedule is saved but not in use yet")
     );
     assert_eq!(
         Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))

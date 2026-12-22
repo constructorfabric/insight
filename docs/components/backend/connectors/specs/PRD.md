@@ -210,8 +210,8 @@ request gets 401.
    the same way.
 4. Reset to default shows Default at once; the sync job runs the default schedule, and the next pass
    keeps it.
-5. With the service's permission to change sync jobs removed, a save says the schedule was not changed,
-   with the cluster's reason; the saved schedule, the sync job and the badge keep their previous values.
+5. With the service's permission to change sync jobs removed, a save says the schedule did not change,
+   and the service logs the cluster's reason; the saved schedule, the sync job and the badge keep their previous values.
 6. The saved schedule fires, the sync succeeds, and the row shows the sync as succeeded.
 7. A failed sync shows as failed in the row, sorts first, and is listed in the sync history.
 8. With the read-only account unable to read saved schedules, a reconcile pass changes no sync job's

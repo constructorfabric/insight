@@ -34,7 +34,7 @@
       "hubspot_start_date": {
         "type": "string",
         "title": "Start date",
-        "description": "Insight loads data from this day on.",
+        "description": "Insight loads data from this day on. If empty, Insight starts 2 years ago.",
         "format": "date",
         "examples": ["2024-01-01"],
         "order": 3

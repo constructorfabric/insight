@@ -857,7 +857,8 @@ spec:
       zendesk_start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on. Use the format YYYY-MM-DD.
+        description: >-
+          Insight loads data from this day on. If empty, Insight loads all data. Use the format YYYY-MM-DD.
         pattern: "^(\\d{4}-\\d{2}-\\d{2})?$"
         order: 5
       zendesk_jira_external_id:

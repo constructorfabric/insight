@@ -31,9 +31,7 @@ pub(crate) const DB_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error(
-        "No connector instance {connector}/{source_id} is configured on this install. Connector health lists the configured instances by connector and source id."
-    )]
+    #[error("The connector was not found.")]
     NotFound {
         connector: String,
         source_id: String,
@@ -44,7 +42,7 @@ pub(crate) enum Error {
     InvalidMatch,
     #[error("If-Match must be a single quoted suspension ETag")]
     InvalidSuspensionMatch,
-    #[error("The sync job suspension changed since it was last read.")]
+    #[error("The schedule changed. Reload the page and try again.")]
     SuspensionStale,
     #[error("schedule revision does not match If-Match")]
     Stale(u64),
@@ -66,25 +64,25 @@ pub(crate) enum Error {
     StoredCrons(serde_json::Error),
     #[error("stored resource settings are invalid")]
     StoredResources(serde_json::Error),
-    #[error("The resources were not changed: {0}")]
+    #[error("The resource settings did not change. Try again. If this repeats, ask your operator.")]
     ResourcesNotChanged(String),
     #[error(
-        "The request is saved but not applied: {0}. The previous resource settings could not be restored."
+        "The resource settings are saved but not in use yet. If this lasts, ask your operator."
     )]
     ResourceRestoreFailed(String),
     #[error("cluster read failed: {0}")]
     Cluster(#[from] crate::infra::cluster::Error),
-    #[error("The schedule was not changed: {0}")]
+    #[error("The schedule did not change. Try again. If this repeats, ask your operator.")]
     NotChanged(String),
-    #[error("The request is saved but not applied: {0}; restoring the previous schedule failed")]
+    #[error("The schedule is saved but not in use yet. If this lasts, ask your operator.")]
     RestoreFailed(String),
-    #[error("Reset requires the deployment schedule annotation; run reconcile before resetting")]
+    #[error("The default schedule is not known yet. Try again after the next check.")]
     ResetUnavailable,
-    #[error("The connector has no scheduled sync job yet")]
+    #[error("This connector is not ready to sync yet.")]
     SuspensionUnavailable,
-    #[error("The schedule has no pause that an admin started.")]
+    #[error("There is no pause that you can end.")]
     ResumeUnavailable,
-    #[error("The sync job suspension could not be confirmed. Reload its state and try again.")]
+    #[error("The change could not be confirmed. Reload the page and try again.")]
     SuspensionUnconfirmed,
     #[error("schedule save task failed")]
     Task(#[from] tokio::task::JoinError),

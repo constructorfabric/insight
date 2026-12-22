@@ -1146,7 +1146,8 @@ spec:
       start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on.
+        description: >-
+          Insight loads data from this day on. If empty, Insight starts 14 days ago.
         format: date
         order: 3
       base_url:
