@@ -14,6 +14,7 @@ The real destination creates the bronze tables of GitHub, GitHub directory, GitL
 - Squash results: a merge result is derived (`git_derived_commits`) or supersedes file changes (`git_superseded_file_changes`) only in the tenant of its pull request. Bitbucket reports the result as a 12-character prefix. A fast-forward result, an ambiguous prefix and a request with no linked commit collected mark nothing. The merge results of a repository with many unrelated commits stay in a small memory limit.
 - `test_two_connectors.py`: two connectors with the same source, repository and request number each resolve a merge result from their own linked commits.
 - `test_merge_result_match.py`: a reported merge hash matches each commit that it is a prefix of, and the join stays in a small memory limit.
+- `test_gold_spill_threshold.py`: with the settings of the gold models, an aggregation over a large join does not spill each block to disk.
 - Bitbucket: the merge time comes from the merge commit of the same tenant.
 - Account emails: an email or a login that one tenant owns does not resolve in the other tenant.
 - `test_github_directory.py`: member profiles and identity inputs per tenant.
