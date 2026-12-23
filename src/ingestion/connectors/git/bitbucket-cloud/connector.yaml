@@ -2895,7 +2895,7 @@ spec:
         order: 1
       bitbucket_username:
         type: string
-        title: Email
+        title: Email or username
         description: "Only for an API token: the Atlassian account that owns it."
         order: 2
       bitbucket_token:
@@ -2912,7 +2912,7 @@ spec:
         items:
           type: string
         title: Workspaces
-        description: The name in the Bitbucket address, for example acme.
+        description: For example, acme in bitbucket.org/acme.
         order: 5
       git_proxy_url:
         type: string
@@ -2929,7 +2929,6 @@ spec:
       bitbucket_api_base_url:
         type: string
         title: API URL
-        description: Keep the default for Bitbucket Cloud.
         default: "https://api.bitbucket.org/2.0"
         order: 9
       bitbucket_exclude_repositories:
@@ -2938,8 +2937,7 @@ spec:
           type: string
         default: []
         title: Excluded repositories
-        description: >-
-          Repositories whose name matches one of these regular expressions, for example -archive$.
+        description: Regular expressions, for example -archive$.
         examples:
           - ['\.rospecs$', '\.vhispecs$']
         order: 11
@@ -2950,13 +2948,11 @@ spec:
         type: string
         pattern: "^[1-9][0-9]*$"
         title: API requests per hour
-        description: Raise it if your Bitbucket plan allows more.
         default: "1000"
         order: 10
       bitbucket_start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on.
         format: date
         order: 8
     additionalProperties: true

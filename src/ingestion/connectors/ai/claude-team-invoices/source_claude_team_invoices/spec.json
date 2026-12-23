@@ -10,20 +10,17 @@
       "proxy_url": {
         "type": "string",
         "title": "Proxy URL",
-        "description": "The person who runs your Claude proxy has this address.",
         "order": 0
       },
       "proxy_auth_token": {
         "type": "string",
         "title": "Proxy token",
-        "description": "The person who runs your Claude proxy has this token.",
         "airbyte_secret": true,
         "order": 1
       },
       "claude_org_id": {
         "type": "string",
         "title": "Organization ID",
-        "description": "The ID of your Claude organization, not its name.",
         "order": 2
       },
       "insight_tenant_id": {

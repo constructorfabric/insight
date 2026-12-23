@@ -3508,8 +3508,7 @@ spec:
     properties:
       jira_instance_url:
         type: string
-        title: Jira URL
-        description: For example, https://acme.atlassian.net.
+        title: Jira Cloud URL
         order: 0
       jira_email:
         type: string
@@ -3535,14 +3534,13 @@ spec:
       jira_start_date:
         type: string
         title: Start date
-        description: >-
-          Insight loads data from this day on. If empty, Insight starts on 1 January 2020. Use the format YYYY-MM-DD.
+        description: Use the format YYYY-MM-DD.
         default: "2020-01-01"
         order: 6
       jira_story_points_field_id:
         type: string
         title: Story points field ID
-        description: For example, customfield_10016. Leave it empty to find it automatically.
+        description: For example, customfield_10016. If empty, Insight finds it automatically.
         order: 8
     additionalProperties: true
 

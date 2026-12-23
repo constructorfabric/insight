@@ -311,20 +311,17 @@ spec:
       zulip_proxy_base_url:
         type: string
         title: Proxy URL
-        description: The person who runs your Zulip proxy has this address.
         examples:
           - https://zulip.example.com/api
         order: 2
       zulip_proxy_api_key:
         type: string
         title: Proxy token
-        description: The person who runs your Zulip proxy has this token.
         airbyte_secret: true
         order: 3
       zulip_proxy_start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on.
         format: date
         examples:
           - "2024-01-01"
@@ -332,7 +329,6 @@ spec:
       zulip_proxy_throttle_ms:
         type: string
         title: Request pause (ms)
-        description: A higher value puts less load on your Zulip proxy.
         default: "5000"
         examples:
           - "5000"
