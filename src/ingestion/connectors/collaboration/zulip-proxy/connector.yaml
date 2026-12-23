@@ -323,15 +323,11 @@ spec:
         type: string
         title: Start date
         format: date
-        examples:
-          - "2024-01-01"
         order: 4
       zulip_proxy_throttle_ms:
         type: string
         title: Request pause (ms)
         default: "5000"
-        examples:
-          - "5000"
         order: 5
     additionalProperties: true
 

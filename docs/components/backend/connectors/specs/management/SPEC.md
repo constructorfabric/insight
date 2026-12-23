@@ -83,7 +83,7 @@ A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` 
 Each connector entry holds:
 
 - `name`, area, title, link to its README, default schedule;
-- `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`, and the limits `minimum`, `maximum`, `min_length`, `max_length`, `min_items`, `max_items` (each one only when the spec sets it);
+- `fields[]`: `key`, `title`, `description`, `placeholder` (the first entry of the `examples` of the spec), `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`, and the limits `minimum`, `maximum`, `min_length`, `max_length`, `min_items`, `max_items` (each one only when the spec sets it);
 - `ui_supported`: `false` when the portal cannot draw the form. Such a connector is shown, but only an operator can add it.
 
 An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.

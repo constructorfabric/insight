@@ -218,6 +218,12 @@
               "null"
             ]
           },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "required": {
             "type": "boolean"
           },

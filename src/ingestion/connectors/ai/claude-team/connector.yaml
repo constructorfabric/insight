@@ -811,6 +811,7 @@ spec:
       proxy_url:
         type: string
         title: Proxy URL
+        examples: ["https://claude-proxy.example.com"]
         order: 2
       proxy_auth_token:
         type: string
@@ -826,7 +827,8 @@ spec:
       start_date:
         type: string
         title: Start date
-        description: If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.
+        description: If empty, Insight loads the last 7 days.
+        examples: ["2026-01-01"]
         default: ""
         order: 5
     additionalProperties: true

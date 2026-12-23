@@ -39,7 +39,6 @@
         "type": "integer",
         "title": "Port",
         "description": "If empty, Insight uses 636 with TLS and 389 without.",
-        "examples": [636, 389],
         "order": 3
       },
       "ad_use_ssl": {
@@ -58,7 +57,6 @@
       "ad_bind_dn": {
         "type": "string",
         "title": "Bind account",
-        "description": "For example, svc-insight@corp.example.com.",
         "examples": ["svc-insight@corp.example.com"],
         "order": 6
       },
@@ -71,7 +69,6 @@
       "ad_search_base": {
         "type": "string",
         "title": "Search base",
-        "description": "For example, DC=corp,DC=example,DC=com.",
         "examples": ["DC=corp,DC=example,DC=com"],
         "order": 8
       },

@@ -841,7 +841,7 @@ spec:
       zendesk_subdomain:
         type: string
         title: Subdomain
-        description: For example, acme.
+        examples: ["acme"]
         pattern: ^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$
         order: 2
       zendesk_client_id:
@@ -857,7 +857,8 @@ spec:
       zendesk_start_date:
         type: string
         title: Start date
-        description: If empty, Insight loads all data. Use the format YYYY-MM-DD.
+        description: If empty, Insight loads all data.
+        examples: ["2026-01-01"]
         pattern: "^(\\d{4}-\\d{2}-\\d{2})?$"
         order: 5
       zendesk_jira_external_id:

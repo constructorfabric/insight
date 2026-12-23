@@ -291,6 +291,7 @@ class CatalogField(BaseModel):
     network: Network | None = None
     order: int | None = None
     pattern: str | None = None
+    placeholder: str | None = None
     required: bool
     secret: bool
     title: str | None = None

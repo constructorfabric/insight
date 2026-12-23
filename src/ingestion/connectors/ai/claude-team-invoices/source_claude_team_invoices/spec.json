@@ -10,6 +10,7 @@
       "proxy_url": {
         "type": "string",
         "title": "Proxy URL",
+        "examples": ["https://claude-proxy.example.com"],
         "order": 0
       },
       "proxy_auth_token": {
