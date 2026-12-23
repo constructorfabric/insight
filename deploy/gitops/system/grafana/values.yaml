@@ -12645,20 +12645,22 @@ alerting:
                   -- WORKAROUND: memory_usage leaves out the refused allocation of a query that
                   -- stopped at its limit, so that query counts as 100 percent.
                   SELECT extract(query, '"node_id": "model\\.\\w+\\.(\\w+)"') AS model, log_comment,
-                      max(event_time_microseconds) AS finished_at,
-                      max(if(exception LIKE '%Query memory limit exceeded%', 100,
-                          100 * memory_usage / toUInt64OrZero(Settings['max_memory_usage']))) AS percent
+                      maxIf(event_time_microseconds, query_kind = 'Insert') AS finished_at,
+                      maxIf(if(exception LIKE '%Query memory limit exceeded%', 100,
+                              100 * memory_usage / toUInt64OrZero(Settings['max_memory_usage'])),
+                          toUInt64OrZero(Settings['max_memory_usage']) > 0) AS percent
                   FROM system.query_log
-                  WHERE event_date >= toDate(now() - INTERVAL 26 HOUR) AND event_time >= now() - INTERVAL 26 HOUR
+                  WHERE event_date >= toDate(now() - INTERVAL 2 DAY)
                     AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
                     AND log_comment LIKE 'insight:sync=%'
-                    AND toUInt64OrZero(Settings['max_memory_usage']) > 0
                   GROUP BY model, log_comment
+                  HAVING finished_at >= now() - INTERVAL 26 HOUR
               )
-              SELECT model, round(argMax(percent, finished_at)) AS memory_percent
+              SELECT model, ceil(argMax(percent, finished_at)) AS memory_percent
               FROM builds
               WHERE model != ''
               GROUP BY model
+              HAVING memory_percent > 0
         - refId: C
           relativeTimeRange:
             from: 0
