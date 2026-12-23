@@ -5,12 +5,14 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::{Action, Target};
 use serde::{Deserialize, Serialize};
 use toolkit::api::{OpenApiRegistry, OperationBuilder};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::Audit;
 use super::errors::ApiErrors;
 use crate::chat::{Ask, ChatError, Proposal, Turn};
 use crate::domain::assistant::DatasetSchemas;
@@ -167,6 +169,7 @@ async fn handle_chat(
                 .store_proposal(metric, widgets, dashboard)
                 .await
                 .map_err(proposal_error)?;
+            audit_stored(&Audit::of_request(&state, &auth, caller), &stored);
             let (created, updated) = reported(&stored);
 
             Ok(Json(ChatCreatedResponse {
@@ -176,6 +179,20 @@ async fn handle_chat(
             })
             .into_response())
         }
+    }
+}
+
+fn audit_stored(audit: &Audit<'_>, stored: &[StoredItem]) {
+    for item in stored {
+        let action = match item.arrival {
+            Arrival::Created => Action::DefinitionCreated,
+            Arrival::Replaced => Action::DefinitionUpdated,
+        };
+        audit.emit(
+            action,
+            Target::new(item.kind.singular(), item.id.as_str()),
+            serde_json::json!({ "name": item.name.as_str() }),
+        );
     }
 }
 

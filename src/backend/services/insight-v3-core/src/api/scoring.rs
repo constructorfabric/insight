@@ -8,6 +8,7 @@ use axum::Router;
 use axum::extract::{Extension, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use insight_audit::{Action, Target};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
@@ -15,6 +16,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
 use super::AppState;
+use super::audit::{Audit, SCORING_CONFIG, SCORING_RUN};
 use super::errors::ApiErrors;
 use crate::domain::access::{Caller, PersonId, TenantId};
 use crate::domain::definition::DefinitionId;
@@ -277,6 +279,7 @@ async fn save_config(
     let caller = admin(&state, &auth).await?;
     let role_id = asked_role(query.role.as_deref())?;
     let version = store_config(&state, &caller, role_id, config, query.expected_version).await?;
+    audit_config(&Audit::of_request(&state, &auth, caller), role_id, version);
     Ok(Json(json!({ "version": version })).into_response())
 }
 
@@ -351,7 +354,25 @@ async fn recalculate(
         ));
     }
     let body = run_calculation(&state, caller).await?;
+    audit_run(&Audit::of_request(&state, &auth, caller), &body);
     Ok(Json(body).into_response())
+}
+
+pub(crate) fn audit_config(audit: &Audit<'_>, role_id: Uuid, version: u64) {
+    audit.emit(
+        Action::ScoringConfigSaved,
+        Target::new(SCORING_CONFIG, role_id.to_string()),
+        json!({ "version": version }),
+    );
+}
+
+pub(crate) fn audit_run(audit: &Audit<'_>, published: &Value) {
+    let run_id = published["run_id"].as_str().unwrap_or_default();
+    audit.emit(
+        Action::ScoringRunPublished,
+        Target::new(SCORING_RUN, run_id),
+        json!({ "scored": published["scored"] }),
+    );
 }
 
 pub(crate) async fn run_calculation(
@@ -3510,6 +3531,54 @@ mod tests {
         assert!(
             !has_run(crate::domain::access::TenantId::TEST).await,
             "A has no run until A is scored"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_nightly_run_is_audited_once_as_the_service_in_its_tenant() {
+        let tenant_b = crate::domain::access::TenantId::new(Uuid::from_u128(0xb))
+            .unwrap_or_else(|| panic!("not nil"));
+        let readings = vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)];
+        let (emitter, mut records) =
+            insight_audit::Emitter::recording(super::super::audit::SERVICE);
+        let state = state()
+            .with_preset_scores(PresetReadings {
+                not_applicable: rates(),
+                now: readings.clone(),
+                prior: readings,
+            })
+            .with_audit(emitter);
+
+        let ran =
+            crate::api::scoring_nightly::run_nightly(&state, tenant_b, day("2026-12-03")).await;
+
+        let published = ran.unwrap_or_else(|error| panic!("{error:?}"));
+        let mut seen = Vec::new();
+        while let Ok(record) = records.try_recv() {
+            seen.push(
+                record
+                    .envelope()
+                    .unwrap_or_else(|error| panic!("a record holds an envelope: {error}")),
+            );
+        }
+        assert_eq!(seen.len(), 1, "one run is one event: {seen:?}");
+        let event = &seen[0];
+        assert_eq!(event.action, insight_audit::Action::ScoringRunPublished);
+        assert_eq!(Uuid::from(event.tenant_id), tenant_b.uuid());
+        assert_eq!(
+            event.actor.subject_type,
+            insight_audit::SubjectType::Service
+        );
+        assert_eq!(event.actor.id, super::super::audit::SERVICE);
+        assert_eq!(event.target.target_type, super::SCORING_RUN);
+        assert_eq!(
+            event.target.id,
+            published["run_id"].as_str().unwrap_or_default()
+        );
+        assert_eq!(
+            event.request_id,
+            event.event_id.to_string(),
+            "no request: the event id stands in"
         );
     }
 

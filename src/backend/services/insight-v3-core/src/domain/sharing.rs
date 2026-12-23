@@ -390,7 +390,7 @@ impl<'a> Sharing<'a> {
         &self,
         dashboard: &DefinitionId,
         to: PersonId,
-    ) -> Result<(), SharingError> {
+    ) -> Result<PersonId, SharingError> {
         let missing = || SharingError::NotFound(dashboard.as_str().to_owned());
         let standing = self
             .store
@@ -419,14 +419,14 @@ impl<'a> Sharing<'a> {
             "ownership transferred"
         );
 
-        Ok(())
+        Ok(owner)
     }
 
     pub(crate) async fn transfer_folder(
         &self,
         folder: FolderId,
         to: PersonId,
-    ) -> Result<(), SharingError> {
+    ) -> Result<PersonId, SharingError> {
         let missing = || SharingError::FolderNotFound(folder);
         let held = self
             .store
@@ -467,7 +467,7 @@ impl<'a> Sharing<'a> {
             "ownership transferred"
         );
 
-        Ok(())
+        Ok(owner)
     }
 
     async fn recipient(&self, to: PersonId, noun: &'static str) -> Result<(), SharingError> {

@@ -9,12 +9,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use chrono::SecondsFormat;
+use insight_audit::{Action, Target};
 use serde::{Deserialize, Serialize};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::Audit;
 use super::errors::ApiErrors;
 use super::folders::{folder_error, holding_json};
 use super::tags::{names_json, tag_error, tags_in};
@@ -466,7 +468,14 @@ async fn delete_definition(
         .delete(kind, &id)
         .await
     {
-        Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Ok(()) => {
+            Audit::of_request(&state, &auth, caller).emit(
+                Action::DefinitionDeleted,
+                Target::new(kind.singular(), id.as_str()),
+                serde_json::json!({}),
+            );
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
         Err(CustomError::NotFound { .. }) => Ok(StatusCode::NOT_FOUND.into_response()),
         Err(other) => Err(custom_error(other)),
     }
@@ -540,6 +549,11 @@ async fn create_definition(
         .create(kind, &name, &request.body)
         .await
         .map_err(custom_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::DefinitionCreated,
+        Target::new(kind.singular(), id.as_str()),
+        serde_json::json!({ "name": name.as_str() }),
+    );
 
     let created = CreatedResponse {
         id: id.into_string(),
@@ -566,6 +580,11 @@ async fn replace_definition(
         .replace(kind, &id, &name, &request.body)
         .await
         .map_err(custom_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::DefinitionUpdated,
+        Target::new(kind.singular(), id.as_str()),
+        serde_json::json!({ "name": name.as_str() }),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }

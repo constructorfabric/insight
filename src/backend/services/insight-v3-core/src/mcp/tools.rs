@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use axum::http::request::Parts;
+use insight_audit::{Action, Target};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
@@ -11,6 +12,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::auth::{McpAdministrator, McpDataWrite};
+use crate::api::audit::{
+    Audit, DASHBOARD, DATASET, FOLDER, METRIC, PERSON_ROLE, SCORING_CONFIG, SCORING_ROLE,
+};
 use crate::api::definitions::{dashboards_json, listed_json, owner_json};
 use crate::api::folders::{folder_json, folders_json, holding_json};
 use crate::api::tags::{names_json, tags_json};
@@ -28,7 +32,7 @@ use crate::domain::sharing::{
     AdministratorsError, Directory, Grant, Shared, Sharing, SharingError,
 };
 use crate::domain::surfaces::CustomError;
-use crate::domain::tags::{self, TagError, TagSet};
+use crate::domain::tags::{self, TagError, TagName, TagSet};
 use crate::domain::violation::said;
 use crate::store::catalog::{CatalogError, TableSchema};
 
@@ -38,6 +42,7 @@ mod share_live_tests;
 mod tests;
 
 const DESCRIBE_LIMIT: usize = 20;
+const MAIN_ROLE_RULE: &str = "main_role_rule";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct KindRequest {
@@ -230,6 +235,23 @@ impl CustomSurfaces {
         self.state.of(self.tenant)
     }
 
+    pub(super) fn audit(&self, parts: &Parts, caller: Caller) -> Audit<'_> {
+        Audit::of_mcp(&self.state, parts, caller)
+    }
+
+    fn audit_definition(
+        &self,
+        parts: &Parts,
+        caller: Caller,
+        action: Action,
+        kind: DefinitionKind,
+        id: &DefinitionId,
+        details: Value,
+    ) {
+        self.audit(parts, caller)
+            .emit(action, Target::new(kind.singular(), id.as_str()), details);
+    }
+
     async fn read_page(
         &self,
         caller: Caller,
@@ -295,7 +317,18 @@ impl CustomSurfaces {
         let surfaces = view.surfaces(caller);
         let Some(raw) = request.id else {
             return match surfaces.create(kind, &name, &request.body).await {
-                Ok(id) => written(&id, &name, true),
+                Ok(id) => {
+                    let details = json!({ "name": name.as_str() });
+                    self.audit_definition(
+                        parts,
+                        caller,
+                        Action::DefinitionCreated,
+                        kind,
+                        &id,
+                        details,
+                    );
+                    written(&id, &name, true)
+                }
                 Err(error) => tool_error(&error),
             };
         };
@@ -305,7 +338,11 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
         match surfaces.replace(kind, &id, &name, &request.body).await {
-            Ok(()) => written(&id, &name, false),
+            Ok(()) => {
+                let details = json!({ "name": name.as_str() });
+                self.audit_definition(parts, caller, Action::DefinitionUpdated, kind, &id, details);
+                written(&id, &name, false)
+            }
             Err(error) => tool_error(&error),
         }
     }
@@ -429,7 +466,17 @@ impl CustomSurfaces {
             .arrange(&id, &request.items)
             .await
         {
-            Ok(body) => CallToolResult::structured(body),
+            Ok(body) => {
+                self.audit_definition(
+                    &parts,
+                    caller,
+                    Action::DefinitionUpdated,
+                    DefinitionKind::Dashboard,
+                    &id,
+                    json!({}),
+                );
+                CallToolResult::structured(body)
+            }
             Err(error) => tool_error(&error),
         }
     }
@@ -541,10 +588,17 @@ impl CustomSurfaces {
             .create_folder(caller.person, name)
             .await
         {
-            Ok(folder) => CallToolResult::structured(folder_json(&SeenFolder {
-                folder,
-                access: FolderAccess::Owner,
-            })),
+            Ok(folder) => {
+                self.audit(&parts, caller).emit(
+                    Action::FolderCreated,
+                    Target::new(FOLDER, folder.id.to_string()),
+                    json!({ "name": folder.name.as_str() }),
+                );
+                CallToolResult::structured(folder_json(&SeenFolder {
+                    folder,
+                    access: FolderAccess::Owner,
+                }))
+            }
             Err(error) => folder_refusal(&error),
         }
     }
@@ -564,11 +618,14 @@ impl CustomSurfaces {
         };
 
         match folders::add(self.view().store(), caller, into, &parsed).await {
-            Ok(entry) => CallToolResult::structured(json!({
-                "dashboard": dashboard,
-                "folder": folder,
-                "carries": entry.carries(),
-            })),
+            Ok(entry) => {
+                self.audit_entry(&parts, caller, Action::FolderDashboardAdded, into, &parsed);
+                CallToolResult::structured(json!({
+                    "dashboard": dashboard,
+                    "folder": folder,
+                    "carries": entry.carries(),
+                }))
+            }
             Err(error) => folder_refusal(&error),
         }
     }
@@ -588,10 +645,19 @@ impl CustomSurfaces {
         };
 
         match folders::remove(self.view().store(), caller, from, &parsed).await {
-            Ok(()) => CallToolResult::structured(json!({
-                "dashboard": dashboard,
-                "folder": folder,
-            })),
+            Ok(()) => {
+                self.audit_entry(
+                    &parts,
+                    caller,
+                    Action::FolderDashboardRemoved,
+                    from,
+                    &parsed,
+                );
+                CallToolResult::structured(json!({
+                    "dashboard": dashboard,
+                    "folder": folder,
+                }))
+            }
             Err(error) => folder_refusal(&error),
         }
     }
@@ -637,6 +703,11 @@ impl CustomSurfaces {
         if let Err(error) = tags::retag(self.view().store(), caller, &parsed, &wanted).await {
             return tag_refusal(&error);
         }
+        self.audit(&parts, caller).emit(
+            Action::DashboardTagsSaved,
+            Target::new(DASHBOARD, parsed.as_str()),
+            json!({ "tags": wanted.names().iter().map(TagName::as_str).collect::<Vec<_>>() }),
+        );
 
         match self.view().tags().tags_of(&parsed).await {
             Ok(carried) => CallToolResult::structured(json!({
@@ -666,7 +737,17 @@ impl CustomSurfaces {
         };
 
         match self.view().surfaces(caller).delete(kind, &parsed).await {
-            Ok(()) => CallToolResult::structured(json!({"deleted": id})),
+            Ok(()) => {
+                self.audit_definition(
+                    &parts,
+                    caller,
+                    Action::DefinitionDeleted,
+                    kind,
+                    &parsed,
+                    json!({}),
+                );
+                CallToolResult::structured(json!({"deleted": id}))
+            }
             Err(error) => tool_error(&error),
         }
     }
@@ -713,7 +794,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<PutRequest>,
     ) -> CallToolResult {
-        let Some(McpAdministrator(caller)) = parts.extensions.get::<McpAdministrator>() else {
+        let Some(caller) = parts
+            .extensions
+            .get::<McpAdministrator>()
+            .and_then(|McpAdministrator(subject)| PersonId::parse(subject))
+            .map(|person| Caller::administrator(person, self.tenant))
+        else {
             return refuse("only an administrator declares a dataset");
         };
         if parts.extensions.get::<McpDataWrite>().is_none() {
@@ -727,7 +813,7 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
 
-        tracing::info!(%caller, dataset = name.as_str(), "declaring a dataset over MCP");
+        tracing::info!(caller = %caller.person, dataset = name.as_str(), "declaring a dataset over MCP");
 
         match self
             .view()
@@ -735,10 +821,17 @@ impl CustomSurfaces {
             .declare(&name, &request.body)
             .await
         {
-            Ok(stored) => CallToolResult::structured(json!({
-                "name": request.name,
-                "declaration": stored,
-            })),
+            Ok(stored) => {
+                self.audit(&parts, caller).emit(
+                    Action::DatasetSaved,
+                    Target::new(DATASET, name.as_str()),
+                    json!({}),
+                );
+                CallToolResult::structured(json!({
+                    "name": request.name,
+                    "declaration": stored,
+                }))
+            }
             Err(error) => change_refusal(error),
         }
     }
@@ -844,9 +937,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(PersonalRequest { metric, settings }): Parameters<PersonalRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let parsed = match parse_id(DefinitionKind::Metric, &metric) {
             Ok(parsed) => parsed,
             Err(refusal) => return refusal,
@@ -863,7 +957,7 @@ impl CustomSurfaces {
             .set_personal(&parsed, Some(&settings))
             .await
         {
-            Ok(true) => {}
+            Ok(true) => self.audit_personal(&parts, caller, &parsed, true),
             Ok(false) => return refuse(&format!("metric `{metric}` was not found")),
             Err(error) => return tool_error(&CustomError::Store(error)),
         }
@@ -894,16 +988,20 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(MetricRequest { metric }): Parameters<MetricRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let parsed = match parse_id(DefinitionKind::Metric, &metric) {
             Ok(parsed) => parsed,
             Err(refusal) => return refusal,
         };
 
         match self.view().store().set_personal(&parsed, None).await {
-            Ok(true) => CallToolResult::structured(json!({"metric": metric, "personal": false})),
+            Ok(true) => {
+                self.audit_personal(&parts, caller, &parsed, false);
+                CallToolResult::structured(json!({"metric": metric, "personal": false}))
+            }
             Ok(false) => refuse(&format!("metric `{metric}` was not found")),
             Err(error) => tool_error(&CustomError::Store(error)),
         }
@@ -929,11 +1027,18 @@ impl CustomSurfaces {
             .grant(Shared::Metric(&parsed), grantee, Level::Viewer)
             .await
         {
-            Ok(()) => CallToolResult::structured(json!({
-                "metric": metric,
-                "grantee": grantee.to_string(),
-                "level": Level::Viewer.as_str(),
-            })),
+            Ok(()) => {
+                self.audit(&parts, caller).emit(
+                    Action::GrantSaved,
+                    Target::new(METRIC, parsed.as_str()),
+                    json!({ "grantee": grantee.to_string(), "level": Level::Viewer.as_str() }),
+                );
+                CallToolResult::structured(json!({
+                    "metric": metric,
+                    "grantee": grantee.to_string(),
+                    "level": Level::Viewer.as_str(),
+                }))
+            }
             Err(error) => sharing_refusal(&error),
         }
     }
@@ -958,11 +1063,18 @@ impl CustomSurfaces {
             .withdraw(Shared::Metric(&parsed), grantee)
             .await
         {
-            Ok(()) => CallToolResult::structured(json!({
-                "metric": metric,
-                "grantee": grantee.to_string(),
-                "withdrawn": true,
-            })),
+            Ok(()) => {
+                self.audit(&parts, caller).emit(
+                    Action::GrantDeleted,
+                    Target::new(METRIC, parsed.as_str()),
+                    json!({ "grantee": grantee.to_string() }),
+                );
+                CallToolResult::structured(json!({
+                    "metric": metric,
+                    "grantee": grantee.to_string(),
+                    "withdrawn": true,
+                }))
+            }
             Err(error) => sharing_refusal(&error),
         }
     }
@@ -1022,6 +1134,48 @@ impl CustomSurfaces {
         settings
             .check_timed(&query, declaration.as_ref())
             .map_err(|error| refuse(&error.to_string()))
+    }
+
+    fn audit_personal(&self, parts: &Parts, caller: Caller, metric: &DefinitionId, personal: bool) {
+        let details = json!({ "personal": personal });
+        self.audit_definition(
+            parts,
+            caller,
+            Action::DefinitionUpdated,
+            DefinitionKind::Metric,
+            metric,
+            details,
+        );
+    }
+
+    fn audit_entry(
+        &self,
+        parts: &Parts,
+        caller: Caller,
+        action: Action,
+        folder: FolderId,
+        dashboard: &DefinitionId,
+    ) {
+        self.audit(parts, caller).emit(
+            action,
+            Target::new(FOLDER, folder.to_string()),
+            json!({ "dashboard_id": dashboard.as_str() }),
+        );
+    }
+
+    fn audit_person_role(
+        &self,
+        parts: &Parts,
+        caller: Caller,
+        action: Action,
+        person: PersonId,
+        details: Value,
+    ) {
+        self.audit(parts, caller).emit(
+            action,
+            Target::new(PERSON_ROLE, person.to_string()),
+            details,
+        );
     }
 }
 
@@ -1322,7 +1476,14 @@ impl CustomSurfaces {
         )
         .await
         {
-            Ok(version) => CallToolResult::structured(json!({ "version": version })),
+            Ok(version) => {
+                crate::api::scoring::audit_config(
+                    &self.audit(&parts, caller),
+                    request.role_id,
+                    version,
+                );
+                CallToolResult::structured(json!({ "version": version }))
+            }
             Err(error) => refuse(&error.to_string()),
         }
     }
@@ -1336,13 +1497,20 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleId>,
     ) -> CallToolResult {
-        let _caller = match subject(&parts, self.tenant) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
         let on = chrono::Utc::now().date_naive();
         match self.view().scoring().delete_role(role.role_id, on).await {
-            Ok(()) => CallToolResult::structured(json!({ "deleted": true })),
+            Ok(()) => {
+                self.audit(&parts, caller).emit(
+                    Action::ScoringRoleDeleted,
+                    Target::new(SCORING_ROLE, role.role_id.to_string()),
+                    json!({}),
+                );
+                CallToolResult::structured(json!({ "deleted": true }))
+            }
             Err(error) => {
                 tracing::error!(%error, "the role could not be deleted");
                 refuse("the request could not be completed")
@@ -1391,7 +1559,10 @@ impl CustomSurfaces {
         };
         let _ = request;
         match crate::api::scoring::run_calculation(&self.state, caller).await {
-            Ok(body) => CallToolResult::structured(body),
+            Ok(body) => {
+                crate::api::scoring::audit_run(&self.audit(&parts, caller), &body);
+                CallToolResult::structured(body)
+            }
             Err(error) => refuse(&error.to_string()),
         }
     }
@@ -1425,14 +1596,18 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleName>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         match self.view().scoring().create_role(&role.name).await {
-            Ok(created) => CallToolResult::structured(json!({
-                "id": created.id,
-                "name": created.name,
-            })),
+            Ok(created) => {
+                self.audit_role(&parts, caller, Action::ScoringRoleCreated, &created);
+                CallToolResult::structured(json!({
+                    "id": created.id,
+                    "name": created.name,
+                }))
+            }
             Err(error) => scoring_refusal(&error),
         }
     }
@@ -1446,9 +1621,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleRename>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let link = if role.replace_formula {
             crate::store::scoring_catalog::FormulaLink::Set(role.formula_id)
         } else {
@@ -1460,10 +1636,13 @@ impl CustomSurfaces {
             .update_role(role.role_id, role.name.as_deref(), link)
             .await
         {
-            Ok(updated) => CallToolResult::structured(json!({
-                "id": updated.id,
-                "name": updated.name,
-            })),
+            Ok(updated) => {
+                self.audit_role(&parts, caller, Action::ScoringRoleUpdated, &updated);
+                CallToolResult::structured(json!({
+                    "id": updated.id,
+                    "name": updated.name,
+                }))
+            }
             Err(error) => scoring_refusal(&error),
         }
     }
@@ -1491,9 +1670,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<RuleBody>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let current = match self.view().scoring().rule().await {
             Ok(rule) => rule,
             Err(error) => return scoring_refusal(&error),
@@ -1516,7 +1696,14 @@ impl CustomSurfaces {
             return refuse(&error.to_string());
         }
         match self.view().scoring().save_rule(&rule).await {
-            Ok(()) => CallToolResult::structured(rule_json(&rule)),
+            Ok(()) => {
+                self.audit(&parts, caller).emit(
+                    Action::ScoringRuleSaved,
+                    Target::new(SCORING_CONFIG, MAIN_ROLE_RULE),
+                    rule_json(&rule),
+                );
+                CallToolResult::structured(rule_json(&rule))
+            }
             Err(error) => scoring_refusal(&error),
         }
     }
@@ -1530,9 +1717,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonMain>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let person = match role_person(&body.person_id) {
             Ok(person) => person,
             Err(refusal) => return refusal,
@@ -1544,7 +1732,17 @@ impl CustomSurfaces {
             .set_main(&person.to_string(), body.role_id, on)
             .await
         {
-            Ok(()) => CallToolResult::structured(json!({ "saved": true })),
+            Ok(()) => {
+                let details = json!({ "role_id": body.role_id, "main": true });
+                self.audit_person_role(
+                    &parts,
+                    caller,
+                    Action::ScoringPersonRoleSaved,
+                    person,
+                    details,
+                );
+                CallToolResult::structured(json!({ "saved": true }))
+            }
             Err(error) => scoring_refusal(&error),
         }
     }
@@ -1603,15 +1801,26 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRef>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let person = match role_person(&body.person_id) {
             Ok(person) => person,
             Err(refusal) => return refusal,
         };
         match self.view().scoring().clear_main(&person.to_string()).await {
-            Ok(true) => CallToolResult::structured(json!({ "cleared": true })),
+            Ok(true) => {
+                let details = json!({ "main": true });
+                self.audit_person_role(
+                    &parts,
+                    caller,
+                    Action::ScoringPersonRoleDeleted,
+                    person,
+                    details,
+                );
+                CallToolResult::structured(json!({ "cleared": true }))
+            }
             Ok(false) => CallToolResult::structured(json!({
                 "cleared": false,
                 "reason": "the person has no open administrator main row",
@@ -1629,9 +1838,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRoleLink>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let person = match role_person(&body.person_id) {
             Ok(person) => person,
             Err(refusal) => return refusal,
@@ -1643,7 +1853,17 @@ impl CustomSurfaces {
             .add_additional(&person.to_string(), body.role_id, on)
             .await
         {
-            Ok(()) => CallToolResult::structured(json!({ "saved": true })),
+            Ok(()) => {
+                let details = json!({ "role_id": body.role_id, "main": false });
+                self.audit_person_role(
+                    &parts,
+                    caller,
+                    Action::ScoringPersonRoleSaved,
+                    person,
+                    details,
+                );
+                CallToolResult::structured(json!({ "saved": true }))
+            }
             Err(error) => scoring_refusal(&error),
         }
     }
@@ -1657,9 +1877,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRoleLink>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts, self.tenant) {
-            return refusal;
-        }
+        let caller = match subject(&parts, self.tenant) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
         let person = match role_person(&body.person_id) {
             Ok(person) => person,
             Err(refusal) => return refusal,
@@ -1671,7 +1892,17 @@ impl CustomSurfaces {
             .remove_additional(&person.to_string(), body.role_id, on)
             .await
         {
-            Ok(()) => CallToolResult::structured(json!({ "saved": true })),
+            Ok(()) => {
+                let details = json!({ "role_id": body.role_id, "main": false });
+                self.audit_person_role(
+                    &parts,
+                    caller,
+                    Action::ScoringPersonRoleDeleted,
+                    person,
+                    details,
+                );
+                CallToolResult::structured(json!({ "saved": true }))
+            }
             Err(error) => scoring_refusal(&error),
         }
     }
@@ -1788,6 +2019,22 @@ struct PersonRef {
 struct PersonRoleLink {
     person_id: String,
     role_id: uuid::Uuid,
+}
+
+impl CustomSurfaces {
+    fn audit_role(
+        &self,
+        parts: &Parts,
+        caller: Caller,
+        action: Action,
+        role: &crate::store::scoring_catalog::RoleRecord,
+    ) {
+        self.audit(parts, caller).emit(
+            action,
+            Target::new(SCORING_ROLE, role.id.to_string()),
+            json!({ "name": role.name, "formula_id": role.formula_id }),
+        );
+    }
 }
 
 fn formula_for_role(role_id: uuid::Uuid) -> crate::domain::scoring::Formula {

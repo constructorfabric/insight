@@ -1,6 +1,6 @@
 # Audit events
 
-Backend services publish audit events to the Redpanda topic `insight.audit.events`. The emitters are the authenticator (sign-in and tokens), identity-resolution, connectors and analytics (admin writes). The Rust crate `insight-audit` (`src/backend/libs/insight-audit`) holds the envelope, the action catalogue and the producer. Every service that emits audit events uses this crate.
+Backend services publish audit events to the Redpanda topic `insight.audit.events`. The emitters are the authenticator (sign-in and tokens), identity-resolution, connectors, analytics (admin writes) and insight-v3-core (writes to metrics, dashboards, folders, datasets, alerts and scoring). The Rust crate `insight-audit` (`src/backend/libs/insight-audit`) holds the envelope, the action catalogue and the producer. Every service that emits audit events uses this crate.
 
 No consumer reads the topic yet. There is no audit store and no read API. The structured `target: "audit"` log lines stay the record that operators read.
 
@@ -15,7 +15,7 @@ Each message is one JSON object. The schema name is `insight.audit.event.v1`. A 
 | `timestamp` | RFC 3339 UTC, milliseconds | yes | The time the service built the event. |
 | `tenant_id` | UUID | yes | The tenant of the event. Never empty and never the nil UUID. |
 | `service` | string | yes | The service that emitted the event, for example `authenticator`. |
-| `category` | string | yes | The group of the action. See the action catalogue. |
+| `category` | string | yes | The group of the action: `auth`, `admin` or `content`. See the action catalogue. |
 | `action` | string | yes | What happened. See the action catalogue. |
 | `outcome` | `success` or `failure` | yes | The result of the action. |
 | `actor.type` | `person`, `service`, `idp` or `anonymous` | yes | The kind of subject that did the action. |
@@ -31,6 +31,8 @@ Each message is one JSON object. The schema name is `insight.audit.event.v1`. A 
 In a view-as session, `actor` is the person the session acts as, and `impersonator` is the real person. The authenticator puts the real person in the RFC 8693 `act` claim of the gateway JWT: `"act": { "sub": "<person id>" }`. A session that is not a view-as session has no `act` claim. Events built from a request token read the claim with `Impersonator::from_context`. A token without the claim gives `impersonator: null`.
 
 A service emits an admin event with `Emitter::emit_request`. The tenant, the actor and the impersonator come from the `SecurityContext` of the request, never from the request body. A service emits an admin event only after the write succeeds. A refused or failed request emits no event. A write that succeeds but changes nothing still emits one event, for example a correction where each account is already decided. An identity correction where no account is applied and at least one is refused emits one event with `outcome: failure`. The identity corrections put their counts, the `operations` journal id and each account key with its outcome in `details`. A merge also puts `source_person_id` in `details`. The journal id is `null` when the journal write failed.
+
+insight-v3-core emits a `content` or `admin` event for each write through its REST API and its MCP tools, after the write succeeds. A write through an MCP tool has the person of the MCP token as `actor` and the `X-Correlation-Id` of the MCP request as `request_id`. The nightly scoring job emits as the `service` actor `insight-v3-core`, once for each tenant it scores.
 
 Synthetic example:
 
@@ -103,6 +105,36 @@ The authenticator logs these sign-in failures only, because they have no tenant:
 | `ai_context_created` | `admin` | analytics | `ai_context` | An admin added a tenant-scope AI context entry. A person-scope entry emits no event. |
 | `ai_context_updated` | `admin` | analytics | `ai_context` | An admin changed a tenant-scope AI context entry. |
 | `ai_context_deleted` | `admin` | analytics | `ai_context` | An admin deleted a tenant-scope AI context entry. |
+| `definition_created` | `content` | insight-v3-core | `metric`, `widget`, `dashboard` | A person created a metric, a widget or a dashboard, or duplicated a dashboard. A chat proposal (`POST /v1/chat`) emits one event for each item that it creates. A duplicate puts `duplicated_from` in `details`. |
+| `definition_updated` | `content` | insight-v3-core | `metric`, `widget`, `dashboard` | A person replaced a definition, arranged a dashboard, or made a metric personal or not personal. A chat proposal emits one event for each item that it replaces. |
+| `definition_deleted` | `content` | insight-v3-core | `metric`, `widget`, `dashboard` | A person deleted a definition. |
+| `folder_created` | `content` | insight-v3-core | `folder` | A person created a dashboard folder. |
+| `folder_updated` | `content` | insight-v3-core | `folder` | A person renamed a folder. |
+| `folder_deleted` | `content` | insight-v3-core | `folder` | A person deleted a folder. |
+| `folder_dashboard_added` | `content` | insight-v3-core | `folder` | A person put a dashboard in a folder. `details` holds `dashboard_id`. |
+| `folder_dashboard_removed` | `content` | insight-v3-core | `folder` | A person took a dashboard out of a folder. `details` holds `dashboard_id`. |
+| `grant_saved` | `content` | insight-v3-core | `metric`, `dashboard`, `folder` | A person shared an object. `details` holds the `grantee` and the `level`. |
+| `grant_deleted` | `content` | insight-v3-core | `metric`, `dashboard`, `folder` | A person withdrew a grant. `details` holds the `grantee`. |
+| `owner_transferred` | `content` | insight-v3-core | `dashboard`, `folder` | An admin gave an object to another person. `details` holds the previous owner `from` and the new owner `to`. |
+| `dashboard_tags_saved` | `content` | insight-v3-core | `dashboard` | An admin set the tags of a dashboard. `details` holds the `tags`. |
+| `pin_created` | `content` | insight-v3-core | `dashboard` | A person pinned a dashboard. |
+| `pin_deleted` | `content` | insight-v3-core | `dashboard` | A person unpinned a dashboard. |
+| `dataset_saved` | `admin` | insight-v3-core | `dataset` | A data writer declared or changed a dataset. |
+| `dataset_deleted` | `admin` | insight-v3-core | `dataset` | A data writer removed a dataset. A removal that is already under way emits no event. |
+| `dataset_records_ingested` | `admin` | insight-v3-core | `dataset` | A data writer sent a batch of records to a dataset, over REST or the MCP tool `put_records`. One event for each batch, with `received` and `stored` in `details`. A record sent alone to `POST /v1/raw-data` makes no event. |
+| `alert_created` | `admin` | insight-v3-core | `alert` | An admin created an alert rule. `details` holds the `name` and the `revision`. |
+| `alert_updated` | `admin` | insight-v3-core | `alert` | An admin replaced an alert rule. |
+| `alert_deleted` | `admin` | insight-v3-core | `alert` | An admin deleted an alert rule. |
+| `alert_enabled` | `admin` | insight-v3-core | `alert` | An admin enabled an alert rule. |
+| `alert_disabled` | `admin` | insight-v3-core | `alert` | An admin disabled an alert rule. |
+| `scoring_config_saved` | `admin` | insight-v3-core | `scoring_config` | An admin saved the scoring formula of a role. The target id is the role id. `details` holds the `version`. |
+| `scoring_run_published` | `admin` | insight-v3-core | `scoring_run` | An admin or the nightly job published a scoring run. The nightly job is the `service` actor `insight-v3-core`. |
+| `scoring_role_created` | `admin` | insight-v3-core | `scoring_role` | An admin created a scoring role. `details` holds `name` and `formula_id`. |
+| `scoring_role_updated` | `admin` | insight-v3-core | `scoring_role` | An admin changed a scoring role. `details` holds the `name` and the `formula_id` after the change; a null `formula_id` means the role has no formula. |
+| `scoring_role_deleted` | `admin` | insight-v3-core | `scoring_role` | An admin deleted a scoring role. |
+| `scoring_rule_saved` | `admin` | insight-v3-core | `scoring_config` | An admin saved the rule that picks the main role of a person. `details` holds the saved rule: `id`, `source`, `field`, `cases` (`regex`, `role_id`) and `default_role_id`. |
+| `scoring_person_role_saved` | `admin` | insight-v3-core | `person_role` | An admin set the main role or added a role of a person. The target id is the person id. |
+| `scoring_person_role_deleted` | `admin` | insight-v3-core | `person_role` | An admin cleared the main role or removed a role of a person. |
 
 To add an action, add a variant to `insight_audit::Action`, give it a category, and add a row to this table. Do not rename or reuse a wire name.
 

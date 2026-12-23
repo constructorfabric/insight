@@ -39,6 +39,9 @@ data:
   {{- if not $scored }}
   APP__gears__insight_v3_core__config__scoring_nightly__enabled: "false"
   {{- end }}
+  APP__gears__insight_v3_core__config__audit__brokers: {{ .Values.redpanda.brokers | default "" | quote }}
+  APP__gears__insight_v3_core__config__audit__retention_ms: {{ .Values.audit.topicRetentionMs | int64 | quote }}
+  APP__gears__insight_v3_core__config__audit__replication_factor: {{ .Values.audit.topicReplicationFactor | int | quote }}
   {{- end }}
   MARIADB_USERNAME: {{ required "mariadb.username is required" .Values.mariadb.username | quote }}
 

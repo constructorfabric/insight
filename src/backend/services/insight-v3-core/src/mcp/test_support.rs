@@ -86,7 +86,7 @@ impl Issuer {
         let now = now.as_secs();
 
         json!({
-            "sub": "test-user",
+            "sub": "0192a1b2-0000-7000-8000-000000000001",
             "tenant_id": crate::domain::access::TenantId::TEST.to_string(),
             "roles": "user admin",
             "sub_type": "user",

@@ -5,12 +5,14 @@ use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::{Action, Target};
 use serde::{Deserialize, Serialize};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::CanonicalError;
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::{Audit, DASHBOARD};
 use super::definitions::{DefinitionApiError, custom_error};
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel};
@@ -81,6 +83,11 @@ async fn duplicate_dashboard(
         .duplicate(&from, &name)
         .await
         .map_err(custom_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::DefinitionCreated,
+        Target::new(DASHBOARD, to.as_str()),
+        serde_json::json!({ "name": name.as_str(), "duplicated_from": from.as_str() }),
+    );
 
     let created = DuplicateResponse {
         id: to.into_string(),

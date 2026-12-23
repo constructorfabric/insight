@@ -6,14 +6,16 @@ use axum::extract::{Extension, Query};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Json, Router};
+use insight_audit::Action;
 use serde::{Deserialize, Serialize};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http};
 use utoipa::ToSchema;
 
 use super::{RawDataApiError, ingest_error, internal_error, invalid_records, not_ready};
-use crate::api::AppState;
 use crate::api::admission::{self, IngestAdmission, MAX_BATCH_BODY_BYTES};
+use crate::api::audit::{Audit, DATASET};
+use crate::api::{AppState, Authenticated};
 use crate::domain::access::Caller;
 use crate::domain::dataset_ingest::{Batch, DecodeError, Format, Landed, Submitted, decode};
 use crate::domain::definition::DefinitionId;
@@ -121,6 +123,7 @@ pub(super) fn register_route(
 async fn ingest_batch(
     Extension(state): Extension<Arc<AppState>>,
     Extension(caller): Extension<Caller>,
+    auth: Authenticated,
     target: Result<Query<Target>, QueryRejection>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
@@ -142,6 +145,11 @@ async fn ingest_batch(
         .receive_batch(Tenant::from(caller.tenant), &dataset, batch)
         .await
         .map_err(|error| ingest_error(&dataset, error))?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::DatasetRecordsIngested,
+        insight_audit::Target::new(DATASET, dataset.as_str()),
+        serde_json::json!({ "received": landed.received, "stored": landed.stored }),
+    );
 
     Ok(Json(landed.into()))
 }

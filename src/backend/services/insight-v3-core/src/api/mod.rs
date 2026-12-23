@@ -13,6 +13,7 @@ use toolkit_security::SecurityContext;
 pub(crate) mod admission;
 pub(crate) mod alert_jobs;
 pub(crate) mod alerts;
+pub(crate) mod audit;
 pub(crate) mod chat;
 pub(crate) mod dashboard_widgets;
 pub(crate) mod data_write;
@@ -58,6 +59,7 @@ pub(crate) const UNIDENTIFIED: &str = "the caller could not be identified";
 pub(crate) struct Authenticated {
     ctx: SecurityContext,
     authorization: HeaderMap,
+    request_id: String,
 }
 
 impl Authenticated {
@@ -75,11 +77,16 @@ impl Authenticated {
         Ok(Self {
             ctx,
             authorization: authorization_of(headers),
+            request_id: insight_log_context::correlation_id(headers).to_owned(),
         })
     }
 
     pub(crate) fn context(&self) -> &SecurityContext {
         &self.ctx
+    }
+
+    pub(crate) fn request_id(&self) -> &str {
+        &self.request_id
     }
 
     pub(crate) fn bearer(&self) -> Result<Bearer, CanonicalError> {
@@ -108,6 +115,7 @@ impl Authenticated {
         Ok(Self {
             ctx: verified_as(subject, "user", &[]),
             authorization: authorization_of(headers),
+            request_id: insight_log_context::correlation_id(headers).to_owned(),
         })
     }
 }
@@ -233,6 +241,7 @@ pub(crate) struct AppState {
     record_links: RecordLinks,
     scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
     host: crate::host::Host,
+    audit: insight_audit::Emitter,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
     scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
@@ -356,6 +365,7 @@ impl AppState {
             record_links: RecordLinks::default(),
             scoring: Arc::new(crate::store::scoring::MemoryScoringTenants::default()),
             host: crate::host::Host::default(),
+            audit: insight_audit::Emitter::disabled(audit::SERVICE),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
             scoring_today: std::sync::Mutex::new(None),
@@ -453,6 +463,15 @@ impl AppState {
             .test_bearer
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn with_audit(mut self, audit: insight_audit::Emitter) -> Self {
+        self.audit = audit;
+        self
+    }
+
+    pub(crate) fn audit(&self) -> &insight_audit::Emitter {
+        &self.audit
     }
 
     pub(crate) fn with_host(mut self, host: Arc<toolkit::ClientHub>) -> Self {

@@ -5,6 +5,7 @@ use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::{Action, Target};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
@@ -12,6 +13,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::{Audit, FOLDER};
 use super::definitions::owner_json;
 use super::errors::ApiErrors;
 use crate::domain::access::{FOLDER_NOT_EDITOR, FOLDER_NOT_OWNER, FolderAccess};
@@ -305,6 +307,11 @@ async fn create_folder(
         .create_folder(caller.person, name)
         .await
         .map_err(folder_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::FolderCreated,
+        Target::new(FOLDER, folder.id.to_string()),
+        json!({ "name": folder.name.as_str() }),
+    );
     let seen = SeenFolder {
         folder,
         access: FolderAccess::Owner,
@@ -327,6 +334,11 @@ async fn rename_folder(
     let seen = folders::rename(state.of(caller.tenant).store(), caller, id, name)
         .await
         .map_err(folder_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::FolderUpdated,
+        Target::new(FOLDER, id.to_string()),
+        json!({ "name": seen.folder.name.as_str() }),
+    );
 
     Ok(Json(folder_json(&seen)).into_response())
 }
@@ -342,6 +354,11 @@ async fn delete_folder(
     folders::delete(state.of(caller.tenant).store(), caller, id)
         .await
         .map_err(folder_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::FolderDeleted,
+        Target::new(FOLDER, id.to_string()),
+        json!({}),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -363,6 +380,11 @@ async fn add_entry(
     let entry = folders::add(state.of(caller.tenant).store(), caller, folder, &dashboard)
         .await
         .map_err(folder_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::FolderDashboardAdded,
+        Target::new(FOLDER, folder.to_string()),
+        json!({ "dashboard_id": dashboard.as_str() }),
+    );
 
     Ok(Json(json!({ "carries": entry.carries() })).into_response())
 }
@@ -379,6 +401,11 @@ async fn remove_entry(
     folders::remove(state.of(caller.tenant).store(), caller, folder, &dashboard)
         .await
         .map_err(folder_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::FolderDashboardRemoved,
+        Target::new(FOLDER, folder.to_string()),
+        json!({ "dashboard_id": dashboard.as_str() }),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }

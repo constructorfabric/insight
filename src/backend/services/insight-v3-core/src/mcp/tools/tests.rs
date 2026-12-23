@@ -3,11 +3,13 @@ use std::sync::Arc;
 
 use axum::http::request::Parts;
 use clickhouse::test::{Mock, handlers};
+use insight_audit::{Action, Envelope, Record};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 use super::*;
 use crate::api::AppState;
@@ -100,6 +102,17 @@ fn built_with(
     warehouse: &str,
     identity: Option<IdentityClient>,
 ) -> CustomSurfaces {
+    let state = state_with(catalog, datasets, warehouse, identity);
+
+    CustomSurfaces::new(Arc::new(state), crate::domain::access::TenantId::TEST)
+}
+
+fn state_with(
+    catalog: Catalog,
+    datasets: crate::api::Datasets,
+    warehouse: &str,
+    identity: Option<IdentityClient>,
+) -> AppState {
     let client =
         || insight_clickhouse::Client::new(insight_clickhouse::Config::new(warehouse, "insight"));
 
@@ -110,16 +123,14 @@ fn built_with(
         identity
     });
 
-    let state = Arc::new(AppState::new(
+    AppState::new(
         Warehouse::for_tests(client(), People::new("identity")),
         Arc::new(MemoryDefinitions::new()),
         ChatClient::keyless(),
         identity,
         datasets,
         catalog,
-    ));
-
-    CustomSurfaces::new(state, crate::domain::access::TenantId::TEST)
+    )
 }
 
 fn metric_body() -> Value {
@@ -2857,6 +2868,207 @@ async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
         .find(|role| role.id == created.id)
         .map(|role| role.formula_id);
     assert_eq!(link, Some(None));
+}
+
+fn audited() -> (CustomSurfaces, mpsc::Receiver<Record>) {
+    let (emitter, records) = insight_audit::Emitter::recording("insight-v3-core");
+    let state = state_with(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding("http://offline.invalid", &[("commits", commits())]),
+        "http://clickhouse.invalid",
+        None,
+    )
+    .with_audit(emitter);
+
+    let surfaces = CustomSurfaces::new(Arc::new(state), crate::domain::access::TenantId::TEST);
+    (surfaces, records)
+}
+
+fn drained(records: &mut mpsc::Receiver<Record>) -> Vec<Envelope> {
+    let mut seen = Vec::new();
+    while let Ok(record) = records.try_recv() {
+        seen.push(
+            record
+                .envelope()
+                .unwrap_or_else(|error| panic!("a record holds an envelope: {error}")),
+        );
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_made_folder_is_audited_once_as_its_person_in_the_tenant() {
+    let (surfaces, mut records) = audited();
+
+    let id = made_folder(&surfaces, "Platform").await;
+
+    let seen = drained(&mut records);
+    assert_eq!(seen.len(), 1, "one write is one event: {seen:?}");
+    let event = &seen[0];
+    assert_eq!(event.action, Action::FolderCreated);
+    assert_eq!(
+        uuid::Uuid::from(event.tenant_id),
+        crate::domain::access::TenantId::TEST.uuid()
+    );
+    assert_eq!(event.actor.id, ADMIN);
+    assert_eq!(event.target.target_type, "folder");
+    assert_eq!(event.target.id, id);
+    assert_eq!(event.details, json!({ "name": "Platform" }));
+}
+
+#[tokio::test]
+async fn a_put_is_audited_as_created_and_a_replacement_as_updated() {
+    let (surfaces, mut records) = audited();
+
+    let id = created(
+        &surfaces
+            .put_metric(administrator(), put("commits", metric_body()))
+            .await,
+    );
+    assert_accepted(
+        &surfaces
+            .put_metric(administrator(), replacing(&id, "renamed", metric_body()))
+            .await,
+    );
+
+    let seen: Vec<(Action, String, String, Value)> = drained(&mut records)
+        .into_iter()
+        .map(|event| {
+            (
+                event.action,
+                event.target.target_type,
+                event.target.id,
+                event.details,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                Action::DefinitionCreated,
+                "metric".to_owned(),
+                id.clone(),
+                json!({ "name": "commits" }),
+            ),
+            (
+                Action::DefinitionUpdated,
+                "metric".to_owned(),
+                id,
+                json!({ "name": "renamed" }),
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_role_update_is_audited_with_the_formula_it_leaves_the_role() {
+    let (surfaces, mut records) = audited();
+    let Ok(role) = surfaces.view().scoring().create_role("Analyst").await else {
+        panic!("a role is created");
+    };
+
+    assert_accepted(
+        &surfaces
+            .update_role(
+                administrator(),
+                Parameters(RoleRename {
+                    role_id: role.id,
+                    name: Some("Lead analyst".to_owned()),
+                    replace_formula: true,
+                    formula_id: None,
+                }),
+            )
+            .await,
+    );
+
+    let seen = drained(&mut records);
+    assert_eq!(seen.len(), 1, "one write is one event: {seen:?}");
+    assert_eq!(seen[0].action, Action::ScoringRoleUpdated);
+    assert_eq!(seen[0].target.id, role.id.to_string());
+    assert_eq!(
+        seen[0].details,
+        json!({ "name": "Lead analyst", "formula_id": null })
+    );
+}
+
+#[tokio::test]
+async fn a_saved_main_role_rule_is_audited_with_the_rule() {
+    let (surfaces, mut records) = audited();
+    let Ok(role) = surfaces.view().scoring().create_role("Analyst").await else {
+        panic!("a role is created");
+    };
+
+    let saved = surfaces
+        .set_main_role_rule(
+            administrator(),
+            Parameters(super::RuleBody {
+                source: None,
+                field: Some("title".to_owned()),
+                cases: vec![super::RuleCaseBody {
+                    regex: "analyst".to_owned(),
+                    role_id: role.id,
+                }],
+                default_role_id: None,
+            }),
+        )
+        .await;
+
+    assert_accepted(&saved);
+    let seen = drained(&mut records);
+    assert_eq!(seen.len(), 1, "one write is one event: {seen:?}");
+    assert_eq!(seen[0].action, Action::ScoringRuleSaved);
+    assert_eq!(seen[0].details["field"], "title");
+    assert_eq!(
+        seen[0].details["cases"],
+        json!([{ "regex": "analyst", "role_id": role.id }])
+    );
+    assert_eq!(seen[0].details["default_role_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_refused_write_is_not_audited() {
+    let (surfaces, mut records) = audited();
+
+    let folder = surfaces
+        .create_folder(administrator(), folder_named("  "))
+        .await;
+    let metric = surfaces
+        .put_metric(administrator(), put("  ", metric_body()))
+        .await;
+    let stranger = surfaces
+        .create_folder(parts(None), folder_named("Platform"))
+        .await;
+
+    assert_refused(&folder, "1 to 64 characters");
+    assert_eq!(metric.is_error, Some(true), "{metric:?}");
+    assert_eq!(stranger.is_error, Some(true), "{stranger:?}");
+    assert!(drained(&mut records).is_empty());
+}
+
+#[tokio::test]
+async fn a_read_is_not_audited() {
+    let (surfaces, mut records) = audited();
+    let id = created(
+        &surfaces
+            .put_metric(administrator(), put("commits", metric_body()))
+            .await,
+    );
+    drained(&mut records);
+
+    assert_accepted(&surfaces.list_folders(administrator()).await);
+    assert_accepted(
+        &surfaces
+            .list_definitions(administrator(), listing(DefinitionKind::Metric))
+            .await,
+    );
+    assert_accepted(
+        &surfaces
+            .get_definition(administrator(), named(DefinitionKind::Metric, &id))
+            .await,
+    );
+
+    assert!(drained(&mut records).is_empty());
 }
 
 mod person_role_rows {
