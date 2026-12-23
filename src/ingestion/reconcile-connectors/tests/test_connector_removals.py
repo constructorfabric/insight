@@ -271,10 +271,14 @@ def removed(ledger: RemovalLedger) -> list[tuple[str, str]]:
 def test_a_repeated_record_and_a_repeated_forget_write_no_row(ledger: RemovalLedger) -> None:
     instance = Instance("jira", TENANT, "it's")
     versions = []
-    for write in (ledger.record, ledger.record, ledger.forget, ledger.forget, ledger.record):
-        write(instance)
-        (row,) = ledger._select("SELECT toUInt32(count()) AS rows FROM ingestion_history.connector_removals")
-        versions.append((removed(ledger), row["rows"]))
+    ledger._post(b"SYSTEM STOP MERGES ingestion_history.connector_removals")
+    try:
+        for write in (ledger.record, ledger.record, ledger.forget, ledger.forget, ledger.record):
+            write(instance)
+            (row,) = ledger._select("SELECT toUInt32(count()) AS rows FROM ingestion_history.connector_removals")
+            versions.append((removed(ledger), row["rows"]))
+    finally:
+        ledger._post(b"SYSTEM START MERGES ingestion_history.connector_removals")
 
     present, absent = [("jira", "it's")], []
     assert versions == [(present, 1), (present, 1), (absent, 2), (absent, 2), (present, 3)]
