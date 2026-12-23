@@ -3062,8 +3062,8 @@ spec:
         type: string
         title: Access token
         description: >-
-          Needs the permissions read_api and read_repository. Loading all projects or users needs
-          a personal token; user emails need an administrator's.
+          Needs the permissions read_api and read_repository. Needs an administrator's personal
+          token to load user emails.
         airbyte_secret: true
         order: 3
       gitlab_groups:
@@ -3072,15 +3072,15 @@ spec:
           type: string
         title: Groups
         description: >-
-          The path in the GitLab address, for example acme/platform. Leave groups and projects
-          empty to load every project the token can see, except on gitlab.com.
+          If empty, with no projects either, Insight loads every project a personal token can
+          see, except on gitlab.com. For example, acme/platform.
         order: 4
       gitlab_projects:
         type: array
         items:
           type: string
         title: Projects
-        description: Projects outside these groups, for example acme/tools/cli.
+        description: For example, acme/tools/cli.
         order: 5
       gitlab_include_forks:
         # A string, not a boolean: a Secret's values reach the source config as
@@ -3094,8 +3094,8 @@ spec:
         type: array
         items:
           type: string
-        title: Excluded projects
-        description: Regular expressions, for example ^acme/sandbox/.
+        title: Excluded project patterns
+        description: For example, ^acme/sandbox/.
         order: 7
       gitlab_instance_users:
         type: string
@@ -3131,12 +3131,11 @@ spec:
         pattern: "^[1-9][0-9]*$"
         default: "8"
         title: Parallel requests
-        description: At most 32.
         order: 12
       gitlab_commit_email_hostname:
         type: string
         title: Commit email domain
-        description: Only if your administrator changed the domain of private commit emails.
+        description: If empty, Insight uses the GitLab default.
         order: 13
     # On gitlab.com the instance-wide listing is every public project on the
     # platform and the user directory every account on it; the spec refuses

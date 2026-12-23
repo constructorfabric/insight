@@ -1138,16 +1138,13 @@ spec:
       analytics_api_key:
         type: string
         title: Analytics API key
-        description: >-
-          A Primary Owner creates it at claude.ai/analytics/api-keys with the permission
-          read:analytics.
+        description: Needs the permission read:analytics.
         airbyte_secret: true
         order: 2
       start_date:
         type: string
         title: Start date
-        description: >-
-          If empty, Insight loads the last 14 days. The earliest date is 1 January 2026.
+        description: If empty, Insight loads the last 14 days.
         format: date
         order: 3
       base_url:

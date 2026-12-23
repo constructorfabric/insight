@@ -1205,24 +1205,18 @@ spec:
         type: string
         minLength: 1
         title: Email
-        description: The Atlassian account that owns the API token.
         order: 2
       atlassian_api_token:
         type: string
         minLength: 1
         title: API token
-        description: >-
-          Create it at id.atlassian.com under Security > API tokens. The account needs access to
-          Compass.
+        description: Needs access to Compass.
         airbyte_secret: true
         order: 3
       atlassian_cloud_id:
         type: string
         minLength: 1
         title: Cloud ID
-        description: >-
-          Open acme.atlassian.net/_edge/tenant_info, with your site name in place of acme, to find
-          it.
         order: 4
     additionalProperties: true
 

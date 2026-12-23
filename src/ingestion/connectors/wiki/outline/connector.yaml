@@ -767,7 +767,6 @@ spec:
       outline_api_token:
         type: string
         title: API key
-        description: Create it in Outline under Settings > API Keys.
         airbyte_secret: true
         order: 3
       outline_start_date:

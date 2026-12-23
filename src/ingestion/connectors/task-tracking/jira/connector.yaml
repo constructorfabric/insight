@@ -3513,12 +3513,10 @@ spec:
       jira_email:
         type: string
         title: Email
-        description: The Atlassian account that owns the API token.
         order: 1
       jira_api_token:
         type: string
         title: API token
-        description: Create it at id.atlassian.com under Security > API tokens.
         airbyte_secret: true
         order: 2
       insight_tenant_id:
@@ -3540,7 +3538,7 @@ spec:
       jira_story_points_field_id:
         type: string
         title: Story points field ID
-        description: For example, customfield_10016. If empty, Insight finds it automatically.
+        description: If empty, Insight finds it automatically. For example, customfield_10016.
         order: 8
     additionalProperties: true
 

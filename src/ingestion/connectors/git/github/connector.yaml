@@ -4604,7 +4604,7 @@ spec:
         items:
           type: string
         title: Organizations
-        description: For example, acme in github.com/acme.
+        description: For example, acme.
         order: 3
       git_proxy_url:
         type: string

@@ -52,7 +52,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "A read-only account: its full DN or user principal name, for example svc-insight@corp.example.com.",
+          "description": "For example, svc-insight@corp.example.com.",
           "format": null,
           "items": null,
           "key": "ad_bind_dn",
@@ -156,7 +156,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Create it in your Allure TestOps profile under API tokens.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "allure_api_token",
@@ -229,7 +229,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Create it in BambooHR under Account > API Keys.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "bamboohr_api_key",
@@ -245,7 +245,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "For example, acme in acme.bamboohr.com.",
+          "description": "For example, acme.",
           "format": null,
           "items": null,
           "key": "bamboohr_domain",
@@ -289,7 +289,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "Only for an API token: the Atlassian account that owns it.",
+          "description": "If empty, Insight treats the token as an access token.",
           "format": null,
           "items": null,
           "key": "bitbucket_username",
@@ -304,7 +304,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "An API token needs the permissions read:repository:bitbucket and read:pullrequest:bitbucket. A workspace, project or repository access token needs repository and pullrequest.",
+          "description": "Needs the permissions read:repository:bitbucket and read:pullrequest:bitbucket for an API token, or repository and pullrequest for an access token.",
           "format": null,
           "items": null,
           "key": "bitbucket_token",
@@ -319,7 +319,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, acme in bitbucket.org/acme.",
+          "description": "For example, acme.",
           "format": null,
           "items": "string",
           "key": "bitbucket_workspaces",
@@ -379,7 +379,7 @@
         {
           "credential_route": false,
           "default": [],
-          "description": "Regular expressions, for example -archive$.",
+          "description": "For example, -archive$.",
           "format": null,
           "items": "string",
           "key": "bitbucket_exclude_repositories",
@@ -388,7 +388,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Excluded repositories",
+          "title": "Excluded repository patterns",
           "type": "array"
         }
       ],
@@ -495,7 +495,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "A Primary Owner creates it at claude.ai/analytics/api-keys with the permission read:analytics.",
+          "description": "Needs the permission read:analytics.",
           "format": null,
           "items": null,
           "key": "analytics_api_key",
@@ -510,7 +510,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "If empty, Insight loads the last 14 days. The earliest date is 1 January 2026.",
+          "description": "If empty, Insight loads the last 14 days.",
           "format": "date",
           "items": null,
           "key": "start_date",
@@ -670,7 +670,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The Atlassian account that owns the API token.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "atlassian_email",
@@ -686,7 +686,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Create it at id.atlassian.com under Security > API tokens. The account needs access to Compass.",
+          "description": "Needs access to Compass.",
           "format": null,
           "items": null,
           "key": "atlassian_api_token",
@@ -702,7 +702,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "Open acme.atlassian.net/_edge/tenant_info, with your site name in place of acme, to find it.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "atlassian_cloud_id",
@@ -746,7 +746,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The Atlassian account that owns the API token.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "confluence_email",
@@ -761,7 +761,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Create it at id.atlassian.com under Security > API tokens.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "confluence_api_token",
@@ -821,7 +821,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Create it in Cursor under Settings > Team > API.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "cursor_api_key",
@@ -864,7 +864,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, acme in github.com/acme.",
+          "description": "For example, acme.",
           "format": null,
           "items": "string",
           "key": "github_organizations",
@@ -958,7 +958,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The Atlassian account that owns the API token.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "jira_email",
@@ -973,7 +973,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Create it at id.atlassian.com under Security > API tokens.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "jira_api_token",
@@ -1003,7 +1003,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, customfield_10016. If empty, Insight finds it automatically.",
+          "description": "If empty, Insight finds it automatically. For example, customfield_10016.",
           "format": null,
           "items": null,
           "key": "jira_story_points_field_id",
@@ -1031,7 +1031,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The app needs the application permissions Reports.Read.All and User.Read.All, with admin consent.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "azure_client_id",
@@ -1061,7 +1061,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "Needs the application permissions Reports.Read.All and User.Read.All, with admin consent.",
           "format": null,
           "items": null,
           "key": "azure_client_secret",
@@ -1132,7 +1132,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The app needs the application permission User.Read.All, with admin consent.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "azure_client_id",
@@ -1162,7 +1162,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "Needs the application permission User.Read.All, with admin consent.",
           "format": null,
           "items": null,
           "key": "azure_client_secret",
@@ -1205,7 +1205,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Create it in Outline under Settings > API Keys.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "outline_api_token",
@@ -1292,7 +1292,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The user needs the permissions Browse and See Source Code on the projects.",
+          "description": "Needs the permissions Browse and See Source Code on the projects.",
           "format": null,
           "items": null,
           "key": "sonarqube_token",
@@ -1424,7 +1424,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "For example, acme in acme.zendesk.com.",
+          "description": "For example, acme.",
           "format": null,
           "items": null,
           "key": "zendesk_subdomain",
@@ -1439,7 +1439,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "An administrator creates a confidential OAuth client with the permission read.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "zendesk_client_id",
@@ -1454,7 +1454,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "Needs the permission read.",
           "format": null,
           "items": null,
           "key": "zendesk_secret",
@@ -1484,7 +1484,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Only for the Jira integration V2. Copy it from Admin Center > Apps and integrations > Integrations > Jira > Edit.",
+          "description": "If empty, Insight skips links from the Jira integration V2.",
           "format": null,
           "items": null,
           "key": "zendesk_jira_external_id",
@@ -1532,7 +1532,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "From a Server-to-Server OAuth app with the permissions dashboard:read:chat:admin, dashboard:read:list_meetings:admin, dashboard:read:list_meeting_participants:admin, user:read:list_users:admin and report:read:user:admin.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "zoom_client_id",
@@ -1547,7 +1547,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "Needs a Server-to-Server OAuth app with the permissions dashboard:read:chat:admin, dashboard:read:list_meetings:admin, dashboard:read:list_meeting_participants:admin, user:read:list_users:admin and report:read:user:admin.",
           "format": null,
           "items": null,
           "key": "zoom_client_secret",
