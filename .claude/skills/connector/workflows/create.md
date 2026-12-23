@@ -1081,9 +1081,9 @@ Run (deterministic — no credentials, no Docker, no network; an unmatched HTTP 
 ```bash
 cd src/ingestion/tests/connectors
 uv sync --locked --extra dev
-uv run python -m pytest ../../connectors/<category>/<name>/tests/    # one suite
-uv run python -m pytest                                              # harness meta + all nocode suites
-uv run python -m pytest --cov=connector_tests --cov-report term      # with the CI coverage measure
+uv run --locked python -m pytest ../../connectors/<category>/<name>/tests/    # one suite
+uv run --locked python -m pytest                                              # harness meta + all nocode suites
+uv run --locked python -m pytest --cov=connector_tests --cov-report term      # with the CI coverage measure
 ```
 
 Coverage counts toward the `connector-mock-tests` component (`scripts/ci/components.py`) via the shared 80% gate; when adding a suite for a connector not yet listed there, append the connector's package dir to that component's `paths`.

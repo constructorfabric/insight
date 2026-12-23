@@ -229,5 +229,6 @@ changes, the next sync opens or closes the id row again.
 
 ```bash
 cd src/ingestion/tests/connectors
-uv run python -m pytest ../../connectors/git/gitlab/tests -q
+uv sync --locked --extra dev
+uv run --locked python -m pytest ../../connectors/git/gitlab/tests -q
 ```

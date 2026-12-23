@@ -35,7 +35,7 @@ L1 of the test ladder.
 
 ```bash
 # one-time env: cd src/ingestion/tests/connectors && uv sync --locked --extra dev
-cd src/ingestion/tests/connectors && uv run python -m pytest ../../connectors/CONNECTOR_PATH/tests/
+cd src/ingestion/tests/connectors && uv run --locked python -m pytest ../../connectors/CONNECTOR_PATH/tests/
 ```
 
 - If the suite fails: fix the manifest (or the tests, if the behavior change is intended), STOP before live testing.
