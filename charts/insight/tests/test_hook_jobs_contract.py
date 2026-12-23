@@ -13,7 +13,6 @@ MIGRATE_HOOKS = {
     "contract-clickhouse-migrate",
     "contract-connectors-migrate",
     "contract-identity-resolution-migrate",
-    "contract-v3-core-migrate",
 }
 
 

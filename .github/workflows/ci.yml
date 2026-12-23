@@ -3,8 +3,8 @@ name: Lint and test
 on:
   # Per-language producer jobs build, lint and test the changed components and
   # upload a Cobertura report each. `coverage-gate` checks the reports with
-  # scripts/ci/coverage.py. `ci-gate` ("CI gate") is the one check the `main`
-  # ruleset requires: it fails when any job above it did not succeed.
+  # scripts/ci/coverage.py. `ci-gate` ("CI gate") fails when any job above it
+  # did not succeed. The `main` ruleset states if it is required.
   #
   # No `paths:` filter on pull_request or merge_group (merge_group supports
   # none). A required check whose workflow never starts stays pending, so
@@ -39,6 +39,8 @@ on:
       - "src/ingestion/tests/connectors/**"
       # insight-seed component root.
       - "src/ingestion/tools/seed/**"
+      # A seed test checks the authenticator's tenant map in this file.
+      - "docker-compose.yml"
       - "src/ingestion/tools/mock-source/**"
       - "src/ingestion/tools/mock-airbyte-api/**"
       # The guards job runs the reconcile renderer's contract tests.
@@ -55,7 +57,8 @@ on:
 
 # A new push obsoletes any run still in flight for the same ref — cancel it so a
 # rebase/force-push doesn't leave a slow instrumented build burning minutes.
-# The merge queue tests each merged tree, so a cancelled run on main loses no gate.
+# A run on main is not a gate. Each merge group has a unique ref, so a queue run
+# never cancels another.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -318,18 +321,16 @@ jobs:
           downloads: |
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          downloads-key: cargo-${{ hashFiles('src/backend/Cargo.lock', 'src/ingestion/connectors/task-tracking/jira/enrich/Cargo.lock') }}
+          downloads-key: cargo-${{ hashFiles('src/backend/Cargo.lock') }}
           downloads-restore-keys: cargo-
 
       # Runners without the shared caches (GitHub-hosted) keep the target cache.
       - if: ${{ steps.cache.outputs.mode == 'none' }}
         uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
-          # Both possible workspaces declared; only the relevant one is used per
-          # crate. Per-component cache key so jobs don't thrash a shared target.
+          # Per-component cache key so jobs don't thrash a shared target.
           workspaces: |
             src/backend -> target
-            src/ingestion/connectors/task-tracking/jira/enrich -> target
           key: ${{ matrix.entry.name }}
           save-if: ${{ github.event_name == 'push' }}
 
@@ -385,6 +386,10 @@ jobs:
           docker exec -i insight-maria mariadb -uroot -proot <<'SQL'
           GRANT ALL PRIVILEGES ON `${{ matrix.entry.live_db_name }}\_%`.* TO 'insight'@'%';
           SQL
+          for db in ${{ matrix.entry.live_db_extra }}; do
+            docker exec -i insight-maria mariadb -uroot -proot \
+              -e "CREATE DATABASE \`$db\`; GRANT ALL PRIVILEGES ON \`$db\`.* TO 'insight'@'%';"
+          done
 
       - name: Start ClickHouse (${{ matrix.entry.name }})
         if: ${{ matrix.entry.live_ch && (matrix.entry.cover || matrix.entry.test) }}
@@ -416,12 +421,16 @@ jobs:
           INTEGRATION_TESTS_CLICKHOUSE_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          MIGRATE: ${{ matrix.entry.migrate }}
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/coverage"
           feats=""
           if [ "${{ matrix.entry.all_features }}" = "true" ]; then feats="--all-features"; fi
-          if [ "${{ matrix.entry.live_db }}" = "true" ]; then
+          if [ -n "$MIGRATE" ]; then
+            "$MIGRATE"
+            cargo llvm-cov --no-report --package "${{ matrix.entry.package }}" $feats -- --include-ignored
+          elif [ "${{ matrix.entry.live_db }}" = "true" ]; then
             # The gear reads its DB URL from APP__gears__analytics__config__database_url
             # (the gear config key is "analytics" — dash-free, so the env var
             # survives sh/dash entrypoints and k8s envFrom).
@@ -444,9 +453,9 @@ jobs:
 
       # Changed crates with cover=false (authenticator — no in-process tests yet) still
       # run plain `cargo test`: a failure fails this job; only the Cobertura
-      # collection and the coverage gates are skipped. Lint-only fanout entries
-      # (test=false) skip this too — coverage/tests stay per-changed-crate.
-      # include_ignored entries (insight-v3-core, connectors) keep their live
+      # collection and the coverage gates are skipped. A crate that only depends
+      # on a changed crate runs here too; lint-only entries (test=false) skip it.
+      # include_ignored entries keep their live
       # database suites #[ignore]d so a plain local `cargo test` stays offline; the
       # containers are up and the URLs exported here, so they run.
       - name: Test (${{ matrix.entry.name }}, no coverage)
@@ -458,20 +467,25 @@ jobs:
           INTEGRATION_TESTS_CLICKHOUSE_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          # The insight-v3-core migrator stamps every row with the install tenant and refuses to run without one.
+          INTEGRATION_TESTS_TENANT_ID: ${{ matrix.entry.name == 'insight-v3-core' && '00000000-0000-4000-8000-000000000001' || '' }}
+          MIGRATE: ${{ matrix.entry.migrate }}
         run: |
           set -euo pipefail
           feats=""
           if [ "${{ matrix.entry.all_features }}" = "true" ]; then feats="--all-features"; fi
-          if [ "${{ matrix.entry.live_db }}" = "true" ]; then
+          if [ -n "$MIGRATE" ]; then
+            "$MIGRATE"
+          elif [ "${{ matrix.entry.live_db }}" = "true" ]; then
             # Apply migrations once up front (a failed migration fails the
             # job); the live tests then re-run the migrator to prove
             # idempotency. The gear name may contain a dash
             # (identity-resolution), so the env override is passed via
             # `env` — a plain NAME=VALUE prefix is not a valid sh assignment.
-            # A service whose migrator also owns ClickHouse tables
-            # (insight-v3-core) validates both connections before it runs, so
-            # the URL goes in whenever the entry asked for a warehouse. Empty
-            # for an entry that did not, which leaves the config's own value.
+            # A service whose migrator also owns ClickHouse tables validates
+            # both connections before it runs, so the URL goes in whenever the
+            # entry asked for a warehouse. Empty for an entry that did not,
+            # which leaves the config's own value.
             env "APP__gears__${{ matrix.entry.name }}__config__database_url=$INTEGRATION_TESTS_MARIADB_URL" \
               ${INTEGRATION_TESTS_CLICKHOUSE_URL:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_url=$INTEGRATION_TESTS_CLICKHOUSE_URL"} \
               ${INTEGRATION_TESTS_CLICKHOUSE_USER:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_user=$INTEGRATION_TESTS_CLICKHOUSE_USER"} \
@@ -792,8 +806,7 @@ jobs:
           extra=""; [ "$FULL" = "true" ] && extra="--no-patch"
           python3 scripts/ci/coverage.py gate $extra --require "$required" --summary "$GITHUB_STEP_SUMMARY"
 
-  # INVARIANT: the job name "CI gate" is a required context in the `main`
-  # ruleset. Renaming it holds every pull request and every merge group.
+  # INVARIANT: Keep the job name stable: a ruleset can name it.
   ci-gate:
     name: CI gate
     needs: [changes, guards, rust, python, js, coverage-gate]

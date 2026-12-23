@@ -10,7 +10,8 @@ use super::rule::{
     RuleDraft, RuleError, RuleSpec, Write, parse_context_columns,
 };
 use super::scalar::Outcome;
-use super::schedule::{AlertSchedule, Scheduled};
+use super::schedule::{AlertSchedule, RuleKey, Scheduled};
+use crate::domain::access::TenantId;
 use crate::domain::definition::{DefinitionId, Page};
 use crate::domain::metric_run::{Columns, MetricRuns};
 use crate::domain::query::time_window::WindowRequest;
@@ -40,6 +41,7 @@ impl toolkit::api::api_dto::RequestApiDto for PreviewDraft {}
 
 #[derive(Debug)]
 pub(crate) struct AlertRules<'a> {
+    tenant: TenantId,
     store: &'a dyn AlertStore,
     schedule: &'a dyn AlertSchedule,
     runs: MetricRuns<'a>,
@@ -49,6 +51,7 @@ pub(crate) struct AlertRules<'a> {
 
 impl<'a> AlertRules<'a> {
     pub(crate) fn new(
+        tenant: TenantId,
         store: &'a dyn AlertStore,
         schedule: &'a dyn AlertSchedule,
         runs: MetricRuns<'a>,
@@ -56,6 +59,7 @@ impl<'a> AlertRules<'a> {
         destinations: &'a Destinations,
     ) -> Self {
         Self {
+            tenant,
             store,
             schedule,
             runs,
@@ -219,7 +223,11 @@ impl<'a> AlertRules<'a> {
             return Err(AlertsError::NotFound(id));
         };
 
-        if let Err(error) = self.schedule.remove(rule.id).await {
+        if let Err(error) = self
+            .schedule
+            .remove(RuleKey::of(self.tenant, rule.id))
+            .await
+        {
             tracing::error!(rule_id = %rule.id, error = ?error, "a deleted alert's checks could not be unscheduled");
         }
 
@@ -238,9 +246,11 @@ impl<'a> AlertRules<'a> {
 
     async fn reschedule(&self, rule: &AlertRule) {
         let written = if rule.enabled {
-            self.schedule.upsert(Scheduled::of(rule)).await
+            self.schedule.upsert(Scheduled::of(self.tenant, rule)).await
         } else {
-            self.schedule.remove(rule.id).await
+            self.schedule
+                .remove(RuleKey::of(self.tenant, rule.id))
+                .await
         };
 
         if let Err(error) = written {

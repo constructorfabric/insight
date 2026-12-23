@@ -1,7 +1,7 @@
 name: Security scans
 
 # Repository scanning (#2020): dependencies and misconfiguration (Trivy), SAST
-# (Semgrep) and secrets (TruffleHog). Two blocking jobs on a pull request, one
+# (Semgrep) and secrets (TruffleHog). Two jobs can fail a pull request, one
 # report job on main and nightly, two nightly secret sweeps.
 #
 #   secrets (diff)   — TruffleHog on the PR squashed onto the base tip, on each
@@ -11,7 +11,9 @@ name: Security scans
 #   security scan    — Trivy CRITICAL (the one pass that also scans secrets, so
 #                      its output stays in the log and never reaches a SARIF
 #                      upload) plus, on a pull request, Semgrep findings added
-#                      by the PR against `--baseline-commit`. BLOCKING.
+#                      by the PR against `--baseline-commit`. Fails the
+#                      check, but the ruleset does not require it. No run in
+#                      the merge queue.
 #   report           — every Trivy severity with generated Python locks and
 #                      rendered Helm charts (`trivy-fs`, `trivy-helm`), and the
 #                      Semgrep full-tree baseline (`semgrep`), uploaded to Code
@@ -149,7 +151,7 @@ jobs:
         with:
           trivy: "true"
 
-      - name: Trivy fs scan — CRITICAL only (blocking)
+      - name: Trivy fs scan — CRITICAL only
         # Waivers: `.trivyignore.yaml` at the repo root, passed explicitly — the YAML form is not auto-detected.
         run: |
           trivy fs \
@@ -171,7 +173,7 @@ jobs:
           # uv is pinned in this lane alone: its toolchain must be reproducible end to end.
           version: "0.12.17"
 
-      - name: Semgrep scan — findings added by this pull request (BLOCKING)
+      - name: Semgrep scan — findings added by this pull request
         # Scoped to the PR's own findings; plain `--error` would fail on the existing baseline.
         # No SARIF from this pass — a baseline-scoped report would mark the baseline fixed.
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -195,7 +197,7 @@ jobs:
         with:
           version: "4.3.2"
 
-      - name: Render Helm charts (blocking)
+      - name: Render Helm charts
         if: ${{ !cancelled() }}
         run: .github/workflows/scripts/render-scan-charts.sh "$RUNNER_TEMP/helm-rendered"
 

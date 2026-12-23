@@ -318,7 +318,8 @@ fn cleanup_for(error: &DatasetTableError) -> Cleanup {
     match error {
         DatasetTableError::NotOurs(_)
         | DatasetTableError::Unhealed(_)
-        | DatasetTableError::Timeout => Cleanup::Leave,
+        | DatasetTableError::Timeout
+        | DatasetTableError::ReadOnly => Cleanup::Leave,
         DatasetTableError::Vanished
         | DatasetTableError::ClickHouse(_)
         | DatasetTableError::NotOurDatabase

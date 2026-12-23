@@ -310,7 +310,9 @@ def test_the_service_writes_connector_secrets_in_the_namespace_its_roles_grant()
     documents = connectors_documents(CONNECTORS_CHART)
     configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
     config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
-    granted = {doc["metadata"]["namespace"] for doc in documents if doc["kind"] == "Role" and "namespace" in doc["metadata"]}
+    granted = {
+        doc["metadata"]["namespace"] for doc in documents if doc["kind"] == "Role" and "namespace" in doc["metadata"]
+    }
 
     assert config["connector_secrets_namespace"] in granted
     assert config["connector_secrets_namespace"].endswith("-connector-secrets")
@@ -474,6 +476,6 @@ def test_the_compose_stand_offers_the_mock_connector() -> None:
 def test_compose_migrate_gives_rows_without_a_tenant_the_stack_tenant() -> None:
     root = Path(__file__).resolve().parents[6]
     services = yaml.safe_load((root / "docker-compose.yml").read_text())["services"]
-    stack_tenant = services["insight-v3-core"]["environment"]["APP__gears__insight_v3_core__config__tenant_id"]
+    stack_tenant = services["analytics"]["environment"]["APP__gears__insight_v3_core__config__tenant_id"]
     migrate = services["connectors-migrate"]["environment"]
     assert migrate.get("APP__gears__connectors__config__tenant_id") == stack_tenant

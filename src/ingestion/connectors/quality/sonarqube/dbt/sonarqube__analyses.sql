@@ -45,16 +45,16 @@ WITH analyses AS (
         h.revision,
         h._airbyte_extracted_at AS extracted_at
     FROM {{ this }} AS h FINAL
-    LEFT SEMI JOIN {{ ref('sonarqube__snapshots') }} AS s FINAL
+    -- WORKAROUND: with join_use_nulls=1, ClickHouse rejects an outer or SEMI JOIN ON term that compares both sides.
+    -- INVARIANT: sonarqube__snapshots holds one row per key, so this INNER JOIN returns each analysis once.
+    INNER JOIN {{ ref('sonarqube__snapshots') }} AS s FINAL
         ON h.insight_tenant_id = s.insight_tenant_id
         AND h.insight_source_id = s.insight_source_id
         AND h.project_key = s.project_key
         AND h.branch = s.branch
         AND h.analysis_id = s.analysis_id
-        AND (
-            h.snapshot_extracted_at < s._airbyte_extracted_at
-            OR (h.snapshot_status != 'complete' AND s.snapshot_status = 'complete')
-        )
+    WHERE h.snapshot_extracted_at < s._airbyte_extracted_at
+        OR (h.snapshot_status != 'complete' AND s.snapshot_status = 'complete')
     {% endif %}
 )
 

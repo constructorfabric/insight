@@ -143,7 +143,12 @@ async fn list_pins(
 ) -> Result<Response, CanonicalError> {
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
-    let pins = state.pins().pins_of(caller).await.map_err(pin_error)?;
+    let pins = state
+        .of(caller.tenant)
+        .pins()
+        .pins_of(caller)
+        .await
+        .map_err(pin_error)?;
 
     Ok(Json(json!({ "pins": listed_json(&pins) })).into_response())
 }
@@ -156,7 +161,7 @@ async fn pin_dashboard(
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let dashboard = dashboard_id(&id)?;
-    pins::pin(state.store(), caller, &dashboard)
+    pins::pin(state.of(caller.tenant).store(), caller, &dashboard)
         .await
         .map_err(pin_error)?;
 
@@ -171,7 +176,7 @@ async fn unpin_dashboard(
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let dashboard = dashboard_id(&id)?;
-    pins::unpin(state.store(), caller, &dashboard)
+    pins::unpin(state.of(caller.tenant).store(), caller, &dashboard)
         .await
         .map_err(pin_error)?;
 

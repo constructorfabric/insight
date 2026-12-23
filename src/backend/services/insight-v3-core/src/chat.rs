@@ -17,7 +17,7 @@ use prompt::system_prompt;
 pub(crate) use proposal::{Proposal, Proposed};
 
 use crate::domain::definition::{DefinitionKind, Listed};
-use crate::domain::query::metric_query::{MetricQueryError, People};
+use crate::domain::query::metric_query::{MetricQueryError, QueryScope};
 
 const CHAT_TIMEOUT_SECS: u64 = 30;
 
@@ -57,7 +57,7 @@ pub(crate) struct Ask<'a> {
     pub(crate) catalogue: &'a Catalogue,
     pub(crate) allowed: &'a [String],
     pub(crate) schemas: &'a dyn Schemas,
-    pub(crate) people: &'a People,
+    pub(crate) people: &'a QueryScope,
 }
 
 #[async_trait::async_trait]

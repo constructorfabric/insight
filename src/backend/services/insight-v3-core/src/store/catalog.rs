@@ -5,6 +5,8 @@ use serde::Deserialize;
 use thiserror::Error;
 use tokio::sync::RwLock;
 
+use crate::domain::query::metric_query::{TENANT_COLUMN, is_closed};
+
 #[cfg(test)]
 mod tests;
 
@@ -192,6 +194,7 @@ impl Catalog {
 
         Ok(rows
             .chunk_by(|left, right| left.database == right.database && left.table == right.table)
+            .filter(|one_table| is_readable(one_table))
             .filter_map(|one_table| schema_of(one_table, &self.gold_database))
             .collect())
     }
@@ -205,6 +208,19 @@ impl fmt::Debug for Catalog {
             .field("datasets_database", &self.datasets_database)
             .finish_non_exhaustive()
     }
+}
+
+/// A table a metric may read: outside the closed databases, and cut to a
+/// tenant by its `insight_tenant_id` column.
+fn is_readable(columns_of_one_table: &[ColumnRow]) -> bool {
+    let [first, ..] = columns_of_one_table else {
+        return false;
+    };
+
+    !is_closed(&first.database)
+        && columns_of_one_table
+            .iter()
+            .any(|row| row.name == TENANT_COLUMN)
 }
 
 fn schema_of(columns_of_one_table: &[ColumnRow], gold_database: &str) -> Option<TableSchema> {

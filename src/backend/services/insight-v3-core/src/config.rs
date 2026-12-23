@@ -195,6 +195,7 @@ pub(crate) struct ScoringNightlyConfig {
     pub(crate) lock_secs: u64,
     pub(crate) attempts: u32,
     pub(crate) backoff_secs: u64,
+    pub(crate) tenants: String,
 }
 
 impl Default for ScoringNightlyConfig {
@@ -207,6 +208,7 @@ impl Default for ScoringNightlyConfig {
             lock_secs: 1800,
             attempts: 3,
             backoff_secs: 600,
+            tenants: String::new(),
         }
     }
 }
@@ -287,12 +289,6 @@ impl AlertsConfig {
                 .collect(),
         )
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Host {
-    Standalone,
-    SecondGear,
 }
 
 #[derive(Debug)]
@@ -400,7 +396,6 @@ pub(crate) struct ServiceCredential<'a> {
     pub(crate) name: &'a str,
     pub(crate) endpoint: &'a str,
     pub(crate) key_path: &'a str,
-    pub(crate) tenant_id: &'a str,
 }
 
 #[derive(Debug)]
@@ -424,15 +419,24 @@ pub(crate) struct ValidatedConfig {
     service_name: String,
     service_token_endpoint: String,
     service_private_key_path: String,
-    tenant_id: String,
+    install_tenant: Option<crate::domain::access::TenantId>,
     mcp: McpConfig,
     alerts: AlertsConfig,
     scoring_nightly: ScoringNightlyConfig,
+    scoring_tenants: Vec<crate::domain::access::TenantId>,
     scoring: ScoringConfig,
     external_sources: ExternalSourceRegistry,
 }
 
 impl ValidatedConfig {
+    pub(crate) fn scoring_tenants(&self) -> &[crate::domain::access::TenantId] {
+        &self.scoring_tenants
+    }
+
+    pub(crate) fn install_tenant(&self) -> Option<crate::domain::access::TenantId> {
+        self.install_tenant
+    }
+
     pub(crate) fn route_prefix(&self) -> &str {
         &self.route_prefix
     }
@@ -498,7 +502,6 @@ impl ValidatedConfig {
             name: &self.service_name,
             endpoint: &self.service_token_endpoint,
             key_path: &self.service_private_key_path,
-            tenant_id: &self.tenant_id,
         })
     }
 
@@ -536,21 +539,15 @@ impl ValidatedConfig {
 }
 
 impl GearConfig {
-    pub(crate) fn decide(
-        section: Option<&serde_json::Value>,
-        host: Host,
-    ) -> Result<Decision, ConfigLoadError> {
+    pub(crate) fn decide(section: Option<&serde_json::Value>) -> Result<Decision, ConfigLoadError> {
         let Some(raw) = section else {
-            return match host {
-                Host::Standalone => Err(ConfigLoadError::MissingSection),
-                Host::SecondGear => Ok(Decision::Off),
-            };
+            return Ok(Decision::Off);
         };
         let config = serde_json::from_value::<Self>(raw.clone())?;
         if !config.enabled {
             return Ok(Decision::Off);
         }
-        if host == Host::SecondGear && config.route_prefix.is_empty() {
+        if config.route_prefix.is_empty() {
             return Err(ConfigLoadError::Invalid(ConfigError::RoutePrefixRequired));
         }
 
@@ -624,13 +621,19 @@ impl GearConfig {
         )?;
         validate_mcp(&self.mcp)?;
         let install_tenant = parse_install_tenant(&self.tenant_id)?;
-        validate_service_credential(
-            &self.service_token_endpoint,
-            &self.service_private_key_path,
-            install_tenant,
-        )?;
+        validate_service_credential(&self.service_token_endpoint, &self.service_private_key_path)?;
+        if install_tenant.is_none() && self.mcp.enabled {
+            return Err(ConfigError::NoTenantForWork);
+        }
         let alerts = validate_alerts(self.alerts)?;
         let scoring_nightly = validate_scoring_nightly(self.scoring_nightly, &alerts)?;
+        let scoring_tenants = parse_scoring_tenants(&scoring_nightly.tenants)?;
+        let scores_nightly = scoring_nightly.enabled
+            && !scoring_nightly.redis_url.expose_secret().is_empty()
+            && !self.service_token_endpoint.is_empty();
+        if scores_nightly && scoring_tenants.is_empty() {
+            return Err(ConfigError::NoScoringTenants);
+        }
         let scoring = validate_scoring(self.scoring)?;
         let external_sources = ExternalSourceRegistry::new(&self.external_sources)
             .map_err(ConfigError::ExternalSources)?;
@@ -655,14 +658,34 @@ impl GearConfig {
             service_name: self.service_name,
             service_token_endpoint: self.service_token_endpoint,
             service_private_key_path: self.service_private_key_path,
-            tenant_id: self.tenant_id,
+            install_tenant: install_tenant.and_then(crate::domain::access::TenantId::new),
             mcp: self.mcp,
             alerts,
             scoring_nightly,
+            scoring_tenants,
             scoring,
             external_sources,
         })
     }
+}
+
+fn parse_scoring_tenants(raw: &str) -> Result<Vec<crate::domain::access::TenantId>, ConfigError> {
+    let mut tenants = Vec::new();
+    for item in raw
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
+        let tenant = Uuid::parse_str(item)
+            .ok()
+            .and_then(crate::domain::access::TenantId::new)
+            .ok_or(ConfigError::ScoringTenant)?;
+        if !tenants.contains(&tenant) {
+            tenants.push(tenant);
+        }
+    }
+
+    Ok(tenants)
 }
 
 fn validate_datasets_database(datasets: &str, warehouse: &str) -> Result<(), ConfigError> {
@@ -717,13 +740,8 @@ fn parse_install_tenant(tenant_id: &str) -> Result<Option<Uuid>, ConfigError> {
     }
 }
 
-fn validate_service_credential(
-    endpoint: &str,
-    key_path: &str,
-    install_tenant: Option<Uuid>,
-) -> Result<(), ConfigError> {
-    let any = !endpoint.is_empty() || !key_path.is_empty();
-    if any && (endpoint.is_empty() || key_path.is_empty() || install_tenant.is_none()) {
+fn validate_service_credential(endpoint: &str, key_path: &str) -> Result<(), ConfigError> {
+    if endpoint.is_empty() != key_path.is_empty() {
         return Err(ConfigError::IncompleteServiceCredential);
     }
     Ok(())
@@ -903,7 +921,7 @@ pub(crate) enum ConfigError {
     )]
     RoutePrefix,
     #[error(
-        "gears.insight-v3-core.config.route_prefix must be set when the gear runs beside another gear"
+        "gears.insight-v3-core.config.route_prefix must be set: the gear shares the analytics router"
     )]
     RoutePrefixRequired,
     #[error(
@@ -914,12 +932,22 @@ pub(crate) enum ConfigError {
         "clickhouse_query_user and clickhouse_query_password are required. The service runs metric queries only as this reader"
     )]
     MissingQueryCredentials,
-    #[error(
-        "service_token_endpoint and service_private_key_path must both be set or both empty, and tenant_id must be set with them"
-    )]
+    #[error("service_token_endpoint and service_private_key_path must both be set or both empty")]
     IncompleteServiceCredential,
     #[error("gears.insight-v3-core.config.tenant_id must be empty or a UUID that is not nil")]
     InstallTenant,
+    #[error(
+        "gears.insight-v3-core.config.tenant_id is required when MCP is on. MCP works in the install tenant"
+    )]
+    NoTenantForWork,
+    #[error(
+        "gears.insight-v3-core.config.scoring_nightly.tenants is required when the nightly scoring job is on. List every tenant of the install, comma-separated"
+    )]
+    NoScoringTenants,
+    #[error(
+        "gears.insight-v3-core.config.scoring_nightly.tenants must be UUIDs that are not nil, comma-separated"
+    )]
+    ScoringTenant,
     #[error("gears.insight-v3-core.config.mcp.bind_addr is not a socket address")]
     McpBindAddr,
     #[error("gears.insight-v3-core.config.dataset_preview_rows must be 1 to {0}")]
@@ -962,8 +990,6 @@ pub(crate) enum ConfigError {
 
 #[derive(Debug, Error)]
 pub(crate) enum ConfigLoadError {
-    #[error("missing gears.insight-v3-core.config section")]
-    MissingSection,
     #[error("invalid gears.insight-v3-core.config: {0}")]
     Decode(#[from] serde_json::Error),
     #[error("invalid gears.insight-v3-core.config: {0}")]

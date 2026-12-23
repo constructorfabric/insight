@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from tenant_stores import Entry, Relation, Store, StoreClass, entry_for, has_standard_column
@@ -17,6 +17,11 @@ from tenant_stores import Entry, Relation, Store, StoreClass, entry_for, has_sta
 #: ClickHouse engines that store no rows of their own.
 CLICKHOUSE_VIEW_ENGINES = frozenset({"View", "MaterializedView", "LiveView", "WindowView", "Dictionary"})
 MARIADB_BASE_TABLE_TYPES = frozenset({"BASE TABLE", "SYSTEM VERSIONED"})
+#: The insight-v3-core registry of dataset tables: each row names the ClickHouse table of one dataset.
+DATASET_REGISTRY = "datasets"
+#: The ClickHouse database of the dataset tables (`DEFAULT_DATASETS_DATABASE` of insight-v3-core; the chart keeps it).
+DATASET_DATABASE = "insight_datasets"
+DATASET_TABLE_COLUMN = "physical_table"
 
 
 class Server(StrEnum):
@@ -27,6 +32,8 @@ class Server(StrEnum):
 class Action(StrEnum):
     DELETE = "delete"
     DROP = "drop"
+    #: Delete the rows of the tenant, then drop the table. For a table that only the tenant owns.
+    REMOVE = "remove"
     BLOCKER = "blocker"
 
 
@@ -74,17 +81,32 @@ def refusal(tenant: uuid.UUID, known: Sequence[uuid.UUID], suspended: Sequence[u
     """Why the chart does not allow a delete of `tenant`, or None."""
     if tenant not in known:
         return f"Tenant {tenant} is not in the chart. Known tenants: {', '.join(map(str, known)) or 'none'}."
-    if len(set(known)) > 1:
-        return (
-            f"The install has {len(set(known))} tenants. A tenant delete is refused in a multi-tenant install: "
-            "insight-v3-core keeps no tenant on its rows (#4379), so the delete cannot separate them."
-        )
     if tenant not in suspended:
         return (
             f"Tenant {tenant} is not suspended. Set suspended: true on the tenant in the chart, "
             "deploy, and run the delete again."
         )
     return None
+
+
+def mixed(lines: Sequence[Line], known: Sequence[uuid.UUID]) -> str | None:
+    """Why a delete in a multi-tenant install cannot separate the tenants, or None.
+
+    A blocker relation has no tenant column. With one tenant its rows are the rows of that
+    tenant, and the delete keeps them. With more tenants nothing tells whose they are.
+    """
+    if len(set(known)) < 2:
+        return None
+    held = [line for line in lines if line.step.action is Action.BLOCKER and line.rows > 0]
+    if not held:
+        return None
+    names = ", ".join(f"{line.step.relation} (#{line.step.issue})" for line in held)
+    return (
+        f"The install has {len(set(known))} tenants, and these relations hold rows without a tenant column: "
+        f"{names}. The delete cannot separate the tenants. Create each relation again with a filled "
+        "insight_tenant_id column, or drop a relation that no other tenant needs. Then run the delete again. "
+        "A drop deletes the rows of every tenant in the relation."
+    )
 
 
 def _ident(name: str) -> str:
@@ -155,7 +177,9 @@ def _clickhouse_step(store: Store, table: Table, tenant: uuid.UUID) -> Step | No
     if entry is not None and entry.store is StoreClass.TRANSIENT:
         return Step(Server.CLICKHOUSE, relation.name, Action.DROP, "1")
     if entry is not None and entry.store is StoreClass.BLOCKER:
-        return Step(Server.CLICKHOUSE, relation.name, Action.BLOCKER, "1", entry.issue) if stored else None
+        if not has_standard_column(store.standard, relation):
+            return Step(Server.CLICKHOUSE, relation.name, Action.BLOCKER, "1", entry.issue) if stored else None
+        entry = None
     if entry is not None and entry.store is StoreClass.CHILD:
         raise PlanError(f"{relation.name}: ClickHouse has no foreign keys, a child entry cannot apply")
 
@@ -165,6 +189,36 @@ def _clickhouse_step(store: Store, table: Table, tenant: uuid.UUID) -> Step | No
     if not table.kind.endswith("MergeTree"):
         raise PlanError(f"{relation.name}: engine {table.kind} holds tenant rows and has no DELETE")
     return Step(Server.CLICKHOUSE, relation.name, Action.DELETE, clickhouse_condition(*column, tenant))
+
+
+def dataset_registries(store: Store, tables: Iterable[Table]) -> list[Table]:
+    """The insight-v3-core dataset registries. Found by shape: the chart can rename their database."""
+    return [
+        table
+        for table in tables
+        if table.relation.table == DATASET_REGISTRY
+        and table.kind in MARIADB_BASE_TABLE_TYPES
+        and DATASET_TABLE_COLUMN in table.relation.columns
+        and has_standard_column(store.standard, table.relation)
+    ]
+
+
+def dataset_tables_query(store: Store, registry: Table, tenant: uuid.UUID) -> str:
+    column = store.standard.column
+    return (
+        f"SELECT {_ident(DATASET_TABLE_COLUMN)} FROM {qualified(registry.name)} "
+        f"WHERE {mariadb_condition(column, registry.relation.columns[column], tenant)} "
+        f"AND {_ident(DATASET_TABLE_COLUMN)} IS NOT NULL"
+    )
+
+
+def removing_owned_tables(steps: Sequence[Step], owned: Iterable[str]) -> list[Step]:
+    """The delete of each dataset table of the tenant becomes a remove: the registry row goes, so the table must too."""
+    relations = {f"{DATASET_DATABASE}.{name}" for name in owned}
+    return [
+        replace(step, action=Action.REMOVE) if step.action is Action.DELETE and step.relation in relations else step
+        for step in steps
+    ]
 
 
 def mariadb_steps(
@@ -275,7 +329,11 @@ def _referencing_first(steps: Mapping[str, Step], foreign_keys: Sequence[Foreign
 
 def report(lines: Sequence[Line], *, applied: bool) -> str:
     verb = "deleted" if applied else "to delete"
-    held = [line for line in lines if line.rows > 0 and line.step.action is not Action.BLOCKER]
+    held = [
+        line
+        for line in lines
+        if line.step.action is Action.REMOVE or (line.rows > 0 and line.step.action is not Action.BLOCKER)
+    ]
     width = max((len(line.step.relation) for line in held), default=8)
     out = [f"{'server':<10}  {'relation':<{width}}  {'action':<6}  rows {verb}"]
     out += [

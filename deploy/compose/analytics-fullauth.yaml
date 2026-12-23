@@ -97,3 +97,16 @@ gears:
       redis_url: ""
       metric_catalog:
         tenant_metrics_enabled: true
+
+  # The second gear. Its leaves come from APP__gears__insight_v3_core__* env.
+  insight-v3-core:
+    config:
+      # INVARIANT: deploy/compose/gateway/routes.yaml rewrites /api/v3 to this prefix.
+      route_prefix: "/v3"
+      clickhouse_url: ""
+      clickhouse_database: "insight"
+      mcp:
+        enabled: false
+        bind_addr: "0.0.0.0:8087"
+        public_url: ""
+        allow_insecure_private_network: false

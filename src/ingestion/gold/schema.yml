@@ -208,6 +208,45 @@ models:
         tests:
           - not_null
 
+  - name: git_merge_results
+    description: >
+      The commit a merged pull request produced on its destination, one row per
+      request whose reported hash names exactly one collected commit and that
+      has at least one linked commit collected. A result that is itself a
+      linked commit (a fast-forward merge) has no row. Materialized so the
+      resolution runs once per build in its own query budget for the two models
+      that read it.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: project_key
+        description: "Project the repository belongs to"
+      - name: repo_slug
+        description: "Repository of the pull request"
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: pr_id
+        description: "Pull request identifier within the repository"
+        tests:
+          - not_null
+      - name: commit_hash
+        description: "The result commit, resolved to its full collected hash"
+        tests:
+          - not_null
+      - name: linked_hashes
+        description: "Distinct hashes of the commits linked to the request, collected or not"
+      - name: is_fully_collected
+        description: "1 when every linked commit was collected, 0 when only some were"
+
   - name: git_superseded_file_changes
     description: >
       Paths on a merge-result commit whose work a collected commit of the same

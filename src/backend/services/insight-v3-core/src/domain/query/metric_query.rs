@@ -9,6 +9,7 @@ mod money;
 pub(crate) mod over;
 mod people;
 mod runner;
+mod scope;
 mod top;
 
 use std::collections::{BTreeMap, HashMap};
@@ -35,7 +36,8 @@ pub(crate) use filter::FilterBind;
 pub(crate) use label::FieldLabel;
 pub(crate) use money::{Currency, Money, MoneyConflict, whole_units};
 pub(crate) use people::People;
-pub(crate) use runner::{MetricRunError, MetricRunner, RunPeriods, RunResult};
+pub(crate) use runner::{MetricRunError, MetricRunner, RunPeriods, RunResult, Warehouse};
+pub(crate) use scope::{QueryScope, TENANT_COLUMN, is_closed};
 
 use clock::TimeField;
 use field::Field;
@@ -815,6 +817,11 @@ pub(crate) enum MetricQueryError {
     NoTable,
     #[error("a metric reads a dataset, so it may not name a `table` or a `database`")]
     AddressesARelation,
+    #[error(
+        "a metric may not read database `{0}`: bronze, staging and the system databases are \
+         closed, and a dataset is read by its `dataset` name"
+    )]
+    OutsideScope(String),
     #[error("`{0}` selects an array element, so it and its `where` must read json")]
     Selector(String),
     #[error("{0}")]

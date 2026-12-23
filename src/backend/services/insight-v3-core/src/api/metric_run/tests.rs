@@ -12,7 +12,7 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::definition::Definitions;
-use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::query::metric_query::Warehouse;
 use crate::store::definitions::memory::MemoryDefinitions;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -57,7 +57,7 @@ impl TestHarness {
         let definitions = Arc::new(MemoryDefinitions::new());
         let datasets = a_ready_dataset(metrics_url);
         let state = Arc::new(AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 metrics_client,
                 crate::domain::query::metric_query::People::new("identity"),
             ),
@@ -771,5 +771,69 @@ async fn a_run_that_drops_a_series_says_it_reached_the_limit_and_shows_only_its_
         server.abort();
     }
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_spent_tenant_quota_answers_429_with_retry_after() -> R {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let upstream = Router::new().route(
+        "/",
+        post(|| async {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Code: 201. DB::Exception: Quota for user `insight_v3_reader` for 3600s has been \
+                 exceeded: queries = 3/2. Interval will end at 2026-12-23 12:00:00. \
+                 (QUOTA_EXCEEDED)",
+            )
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+    let url = format!("http://{address}");
+    let definitions = Arc::new(MemoryDefinitions::new());
+    let state = Arc::new(AppState::new(
+        Warehouse::for_tests(
+            insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "insight")),
+            crate::domain::query::metric_query::People::new("identity"),
+        ),
+        definitions.clone(),
+        ChatClient::keyless(),
+        crate::store::identity::IdentityClient::fixed(true),
+        a_ready_dataset(&url),
+        crate::store::catalog::Catalog::fixed(Vec::new()),
+    ));
+    let id = crate::domain::definition::DefinitionId::parse("spent")?;
+    definitions
+        .create(
+            crate::domain::definition::DefinitionKind::Metric,
+            &id,
+            &crate::domain::definition::DefinitionLabel::of_id(&id),
+            &clocked_metric(),
+        )
+        .await?;
+    let router = crate::api::register_routes(
+        Router::new(),
+        &toolkit::api::OpenApiRegistryImpl::new(),
+        state,
+        crate::api::IngestAdmission::new(),
+    );
+    let request = Request::builder()
+        .header("authorization", "Bearer synthetic-token")
+        .method("POST")
+        .uri("/v1/metrics/spent/run")
+        .body(Body::empty())?;
+
+    let response = router.oneshot(request).await?;
+
+    server.abort();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        response
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()),
+        Some("3600")
+    );
     Ok(())
 }

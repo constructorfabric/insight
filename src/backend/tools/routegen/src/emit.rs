@@ -494,15 +494,18 @@ fn emit_api_location(
     writeln!(c, "        # route: {} -> {}", route.prefix, route.upstream)?;
     match route.auth {
         Authentication::Session => {
-            emit_api_location_block(c, &ctx, "", "")?;
+            emit_api_location_block(c, &ctx, "", "", None)?;
         }
         Authentication::ApiToken if route.upstream_path != UpstreamPath::Keep => {
-            emit_api_location_block(c, &ctx, "= ", "")?;
-            emit_api_location_block(c, &ctx, "^~ ", "/")?;
+            emit_api_location_block(c, &ctx, "= ", "", None)?;
+            emit_api_location_block(c, &ctx, "^~ ", "/", None)?;
         }
         Authentication::Bearer | Authentication::ApiToken => {
-            emit_api_location_block(c, &ctx, "= ", "")?;
+            emit_api_location_block(c, &ctx, "= ", "", None)?;
         }
+    }
+    for limit in &route.body_limits {
+        emit_api_location_block(c, &ctx, "= ", &limit.path, Some(limit.max_bytes))?;
     }
 
     Ok(())
@@ -519,6 +522,7 @@ fn emit_api_location_block(
     ctx: &LocationContext<'_>,
     modifier: &str,
     suffix: &str,
+    max_body_bytes: Option<u64>,
 ) -> anyhow::Result<()> {
     let LocationContext {
         route,
@@ -528,6 +532,9 @@ fn emit_api_location_block(
         settings,
     } = ctx;
     writeln!(c, "        location {modifier}{}{suffix} {{", route.prefix)?;
+    if let Some(bytes) = max_body_bytes {
+        writeln!(c, "            client_max_body_size {bytes};")?;
+    }
     match route.auth {
         Authentication::Session if route.api_tokens => {
             c.push_str(

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::query::metric_query::{
-    CompiledQuery, Currency, FieldType, MetricQuery, People, TableEngine, Unit,
+    CompiledQuery, Currency, FieldType, MetricQuery, QueryScope, TableEngine, Unit,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -111,7 +111,7 @@ fn compile(
     children: &[(&str, MetricQuery)],
     window: &Window,
 ) -> Result<CompiledQuery, CompositeError> {
-    let people = People::new("identity");
+    let people = QueryScope::test();
     let admitted = admitted(composite, children)
         .unwrap_or_else(|error| panic!("the children are admitted: {error}"));
 
@@ -142,7 +142,7 @@ fn compile(
 fn subquery_sql(child: &MetricQuery, window: &Window, read_by: Option<u32>) -> String {
     child
         .compile_subquery(
-            &People::new("identity"),
+            &QueryScope::test(),
             window,
             TableEngine::MergeTree,
             None,
@@ -169,7 +169,8 @@ fn a_child_compiled_for_a_composite_keeps_every_row_in_no_order() {
 
     assert_eq!(
         sql,
-        "SELECT `team` AS `team`, count() AS `count` FROM `deploys` GROUP BY `team`"
+        "SELECT `team` AS `team`, count() AS `count` FROM (SELECT * FROM `deploys` WHERE \
+         `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1) GROUP BY `team`"
     );
 }
 

@@ -54,6 +54,25 @@ pub fn check_committed(
     manifest_dir: &str,
     service: &str,
 ) -> Result<(), DriftError> {
+    check_committed_printed_by(
+        document,
+        manifest_dir,
+        service,
+        &format!("{service} -- openapi"),
+    )
+}
+
+/// As [`check_committed`], for a document that another binary prints.
+/// `printer` is `<package> -- <subcommand>`.
+///
+/// # Errors
+/// As [`check_committed`].
+pub fn check_committed_printed_by(
+    document: &OpenApi,
+    manifest_dir: &str,
+    service: &str,
+    printer: &str,
+) -> Result<(), DriftError> {
     let repo_path = committed_document_repo_path(service);
     let path = committed_document_path(manifest_dir, &repo_path);
     let committed =
@@ -63,7 +82,7 @@ pub fn check_committed(
         return Ok(());
     }
 
-    let regenerate = regenerate_command(service);
+    let regenerate = regenerate_command(service, printer);
     match first_difference(&committed, &generated) {
         Some(difference) => Err(DriftError::Stale {
             path: repo_path,
@@ -91,9 +110,9 @@ fn committed_document_path(manifest_dir: &str, repo_path: &Path) -> PathBuf {
         .join(repo_path)
 }
 
-fn regenerate_command(service: &str) -> String {
+fn regenerate_command(service: &str, printer: &str) -> String {
     format!(
-        "(cd src/backend && cargo run -p {service} -- openapi) > docs/components/backend/{service}/openapi.json"
+        "(cd src/backend && cargo run -p {printer}) > docs/components/backend/{service}/openapi.json"
     )
 }
 

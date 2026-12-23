@@ -82,11 +82,6 @@ ingestion:
 # cluster, so `IfNotPresent` finds them without a registry. Build them first:
 #     ./dev-compose.sh build            # builds all backend service images :dev
 
-insightV3Core:
-  image: { repository: insight-v3-core, tag: dev, pullPolicy: IfNotPresent }
-  replicaCount: 1
-  existingSecret: insight-v3-core-config
-
 # Full auth — no auth_disabled anywhere. The nginx
 # `gateway` is the single edge: auth_request -> authenticator, ES256 gateway-JWT
 # injection, fan-out to the app services + SPA. The in-stack Keycloak is the
@@ -190,9 +185,12 @@ tenants:
 analytics:
   image: { repository: insight-analytics, tag: dev, pullPolicy: IfNotPresent }
   replicaCount: 1
+  # compose-app-secrets.sh reads the name from here, not from the chart defaults.
+  v3:
+    existingSecret: insight-v3-core-config
   resources:
-    requests: { cpu: 50m, memory: 128Mi }
-    limits:   { cpu: 500m, memory: 512Mi }
+    requests: { cpu: 50m, memory: 256Mi }
+    limits:   { cpu: "1", memory: 1Gi }
 
 # Identity Resolution. Owns the MariaDB `identity` database
 # (its pre-install/pre-upgrade migrate hook Job applies the schema). The database

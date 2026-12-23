@@ -34,9 +34,13 @@ from tenant_delete_plan import (
     Step,
     Table,
     clickhouse_steps,
+    dataset_registries,
+    dataset_tables_query,
     mariadb_steps,
+    mixed,
     qualified,
     refusal,
+    removing_owned_tables,
     report,
 )
 from tenant_stores import CATALOGUE_PATH, Catalogue, Relation, load
@@ -47,6 +51,10 @@ MARIADB_SYSTEM_DATABASES = ("mysql", "information_schema", "performance_schema",
 
 EXIT_FAILED = 1
 EXIT_REFUSED = 2
+#: Tables counted in one ClickHouse statement.
+#: INVARIANT: keep it small. In cluster mode, all counts of one statement share one
+#: CH_HTTP_MAX_TIME_S limit (`lib/ch-exec.sh`). It also keeps a statement below max_query_size.
+COUNT_CHUNK = 50
 
 _TENANTS = TypeAdapter(list[uuid.UUID])
 
@@ -68,6 +76,31 @@ def _tables(rows: Iterable[Sequence[object]]) -> list[Table]:
 
 def _excluded(names: Sequence[str]) -> str:
     return ", ".join(f"'{name}'" for name in names)
+
+
+def count_statement(steps: Sequence[Step]) -> str:
+    """One statement that counts the rows of each step. Each answer row is (position of the step, rows)."""
+    return " UNION ALL ".join(
+        f"SELECT {position} AS step, count() AS n FROM {qualified(step.relation)} WHERE {step.where}"
+        for position, step in enumerate(steps)
+    )
+
+
+def _first_answer_line(error: RuntimeError) -> str:
+    """The first line of the ClickHouse answer. The line before it is the statement, which can be long."""
+    lines = [line for line in str(error).splitlines() if line.strip()]
+    if len(lines) > 1:
+        return lines[1]
+    return lines[0] if lines else "no answer"
+
+
+def counted(steps: Sequence[Step], rows: Sequence[Sequence[str]]) -> dict[Step, int]:
+    """The answer of `count_statement`, in the order of the steps."""
+    found = {int(position): int(count) for position, count in rows}
+    missing = [step.relation for position, step in enumerate(steps) if position not in found]
+    if missing or len(found) != len(steps):
+        raise RuntimeError(f"ClickHouse did not count every relation: {', '.join(missing) or 'extra rows'}")
+    return {step: found[position] for position, step in enumerate(steps)}
 
 
 class ClickHouse:
@@ -96,11 +129,37 @@ class ClickHouse:
     def count(self, step: Step) -> int:
         return int(self.rows(f"SELECT count() FROM {qualified(step.relation)} WHERE {step.where}")[0][0])
 
+    def counts(self, steps: Sequence[Step]) -> dict[Step, int]:
+        """Rows per step, many tables per statement."""
+        found: dict[Step, int] = {}
+        for start in range(0, len(steps), COUNT_CHUNK):
+            chunk = steps[start : start + COUNT_CHUNK]
+            try:
+                found.update(counted(chunk, self.rows(count_statement(chunk))))
+            except RuntimeError as error:
+                sys.stderr.write(
+                    f"Count of tables {start + 1}-{start + len(chunk)} in one statement failed: "
+                    f"{_first_answer_line(error)}. The tool counts each table of this chunk alone.\n"
+                )
+                # SAFETY: a refused batch does not say which table failed. Count one by one,
+                # so the error names the statement and its table.
+                found.update({step: self.count(step) for step in chunk})
+        return found
+
     def run(self, step: Step) -> None:
         if step.action is Action.DROP:
             self.rows(f"DROP TABLE IF EXISTS {qualified(step.relation)}")
             return
         self.rows(f"ALTER TABLE {qualified(step.relation)} DELETE WHERE {step.where} SETTINGS mutations_sync = 2")
+        if step.action is Action.REMOVE:
+            self._drop_if_empty(step)
+
+    def _drop_if_empty(self, step: Step) -> None:
+        # SAFETY: the registry names one tenant for the table, but drop it only when no row of any tenant is left.
+        left = int(self.rows(f"SELECT count() FROM {qualified(step.relation)}")[0][0])
+        if left:
+            raise RuntimeError(f"{step.relation}: {left} rows of another tenant are left, the table stays")
+        self.rows(f"DROP TABLE IF EXISTS {qualified(step.relation)}")
 
 
 class MariaDB:
@@ -149,6 +208,15 @@ class MariaDB:
             for (schema, table, _), (columns, parent, parent_columns) in keys.items()
         ]
 
+    def owned_tables(self, catalogue: Catalogue, tables: Sequence[Table], tenant: uuid.UUID) -> list[str]:
+        """The names of the dataset tables of the tenant. Read before the delete removes the registry rows."""
+        store = catalogue.mariadb
+        return [
+            str(name)
+            for registry in dataset_registries(store, tables)
+            for (name,) in self.rows(dataset_tables_query(store, registry, tenant))
+        ]
+
     def changed(self, sql: str) -> int:
         """Rows the statement changed, in the open transaction."""
         with self.connection.cursor() as cursor:
@@ -186,13 +254,15 @@ def _tenant_list(name: str) -> list[uuid.UUID]:
 
 
 def _plan(catalogue: Catalogue, tenant: uuid.UUID, ch: ClickHouse, maria: MariaDB) -> tuple[list[Step], list[Step]]:
-    ch_plan = clickhouse_steps(catalogue.clickhouse, ch.tables(), tenant)
-    maria_plan = mariadb_steps(catalogue.mariadb, maria.tables(), maria.foreign_keys(), tenant)
+    maria_tables = maria.tables()
+    owned = maria.owned_tables(catalogue, maria_tables, tenant)
+    ch_plan = removing_owned_tables(clickhouse_steps(catalogue.clickhouse, ch.tables(), tenant), owned)
+    maria_plan = mariadb_steps(catalogue.mariadb, maria_tables, maria.foreign_keys(), tenant)
     return ch_plan, maria_plan
 
 
 class ClickHouseWrites(Protocol):
-    def count(self, step: Step) -> int: ...
+    def counts(self, steps: Sequence[Step]) -> dict[Step, int]: ...
     def run(self, step: Step) -> None: ...
 
 
@@ -204,10 +274,17 @@ class MariaDBWrites(Protocol):
 def _apply(
     ch: ClickHouseWrites, maria: MariaDBWrites, ch_lines: Sequence[Line], maria_lines: Sequence[Line]
 ) -> list[Line]:
+    # INVARIANT: the dataset tables go before the MariaDB delete removes the registry rows that name them,
+    # so a run that fails here finds them again on the next run.
+    removes = [line for line in ch_lines if line.step.action is Action.REMOVE]
+    for line in removes:
+        ch.run(line.step)
+
     maria_deletes = [line.step for line in maria_lines if line.step.action is Action.DELETE]
     deleted = {line.step: line.rows for line in maria.delete(maria_deletes)}
+    deleted.update({line.step: line.rows for line in removes})
     for line in ch_lines:
-        if line.step.action is Action.BLOCKER:
+        if line.step.action in (Action.BLOCKER, Action.REMOVE):
             continue
         if line.rows > 0:
             ch.run(line.step)
@@ -217,13 +294,13 @@ def _apply(
     # table again, also a table that was empty, and delete the rows that arrived late.
     ch_deletes = [line.step for line in ch_lines if line.step.action is Action.DELETE]
     late_maria = {step: rows for step in maria_deletes if (rows := maria.count(step)) > 0}
-    late_ch = {step: rows for step in ch_deletes if (rows := ch.count(step)) > 0}
+    late_ch = {step: rows for step, rows in ch.counts(ch_deletes).items() if rows > 0}
     maria.delete(list(late_maria))
     for step in late_ch:
         ch.run(step)
 
     left = [step.relation for step in late_maria if maria.count(step) > 0]
-    left += [step.relation for step in late_ch if ch.count(step) > 0]
+    left += [step.relation for step, rows in ch.counts(list(late_ch)).items() if rows > 0]
     if left:
         raise RuntimeError(f"Rows of the tenant are still in the database after the delete: {', '.join(left)}")
 
@@ -235,7 +312,8 @@ def _apply(
 
 def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path) -> str:
     """The report. Raises Refused when the delete may not run."""
-    refused = refusal(tenant, _tenant_list("INSIGHT_TENANTS"), _tenant_list("INSIGHT_SUSPENDED_TENANTS"))
+    known = _tenant_list("INSIGHT_TENANTS")
+    refused = refusal(tenant, known, _tenant_list("INSIGHT_SUSPENDED_TENANTS"))
     if refused:
         raise Refused(refused)
 
@@ -243,9 +321,13 @@ def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path) -> str:
     maria = MariaDB()
     try:
         ch_plan, maria_plan = _plan(load(catalogue_path), tenant, ch, maria)
-        ch_lines = [Line(step, ch.count(step)) for step in ch_plan]
+        ch_counts = ch.counts(ch_plan)
+        ch_lines = [Line(step, ch_counts[step]) for step in ch_plan]
         maria_lines = [Line(step, maria.count(step)) for step in maria_plan]
         maria.connection.rollback()
+        refused = mixed([*maria_lines, *ch_lines], known)
+        if refused:
+            raise Refused(refused)
 
         if not apply:
             return report([*maria_lines, *ch_lines], applied=False)

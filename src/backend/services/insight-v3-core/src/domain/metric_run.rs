@@ -11,7 +11,7 @@ use super::query::composite::{Composite, CompositeError};
 use super::query::metric::Metric;
 use super::query::metric_query::over::Over;
 use super::query::metric_query::{
-    ColumnKind, CompiledQuery, FieldLabel, MetricQuery, MetricQueryError, MetricRunner, People,
+    ColumnKind, CompiledQuery, FieldLabel, MetricQuery, MetricQueryError, MetricRunner, QueryScope,
     RunPeriods, RunResult, rows_each_period,
 };
 use super::query::time_window::{Grain, Window, WindowRequest, moment};
@@ -251,7 +251,9 @@ impl<'a> MetricRuns<'a> {
         query: &MetricQuery,
     ) -> Result<Vec<(String, ColumnKind)>, CustomError> {
         let Some(named) = query.dataset() else {
-            query.check_table().map_err(CustomError::Compile)?;
+            query
+                .check_table(self.metrics.scope())
+                .map_err(CustomError::Compile)?;
             return Ok(query.column_kinds(None, false));
         };
         let (declaration, _) = self.ready_dataset(named).await?;
@@ -426,13 +428,16 @@ impl<'a> MetricRuns<'a> {
     ) -> Result<RunResult, CustomError> {
         let window = Self::resolve(request, now)?.grained(children.grain());
         children
+            .check_tables(self.metrics.scope())
+            .map_err(CustomError::Compile)?;
+        children
             .read_engines(self.metrics)
             .await
             .map_err(CustomError::Run)?;
         let compiled = children
             .compile(
                 composite,
-                self.metrics.people(),
+                self.metrics.scope(),
                 &window,
                 self.datasets_database,
             )
@@ -461,7 +466,9 @@ impl<'a> MetricRuns<'a> {
         request: &WindowRequest,
         now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
-        metric.check_table().map_err(CustomError::Compile)?;
+        metric
+            .check_table(self.metrics.scope())
+            .map_err(CustomError::Compile)?;
 
         let engine = self
             .metrics
@@ -470,7 +477,7 @@ impl<'a> MetricRuns<'a> {
             .map_err(CustomError::Run)?;
         let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
-            .compile_window(self.metrics.people(), &window, engine, None)
+            .compile_window(self.metrics.scope(), &window, engine, None)
             .map_err(CustomError::Compile)?;
 
         let mut result = self
@@ -532,7 +539,7 @@ impl<'a> MetricRuns<'a> {
 
         let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
-            .compile_over(self.metrics.people(), &window, over)
+            .compile_over(self.metrics.scope(), &window, over)
             .map_err(CustomError::Compile)?;
 
         let mut result = self
@@ -573,7 +580,7 @@ impl<'a> MetricRuns<'a> {
         let over = self.over_of(&declaration, &table);
 
         let compiled = metric
-            .compile_over(self.metrics.people(), &Window::legacy(), over)
+            .compile_over(self.metrics.scope(), &Window::legacy(), over)
             .map_err(CustomError::Compile)?;
 
         let mut result = self
@@ -600,7 +607,9 @@ impl<'a> MetricRuns<'a> {
 
     pub(crate) async fn reading(&self, metric: &MetricQuery) -> Result<Reading, CustomError> {
         let Some(named) = metric.dataset() else {
-            metric.check_table().map_err(CustomError::Compile)?;
+            metric
+                .check_table(self.metrics.scope())
+                .map_err(CustomError::Compile)?;
             let engine = self
                 .metrics
                 .engine_of(metric.database(), metric.table_name())
@@ -624,7 +633,7 @@ impl<'a> MetricRuns<'a> {
         &self,
         reading: &Reading,
         compile: impl FnOnce(
-            &People,
+            &QueryScope,
             TableEngine,
             Option<Over<'_>>,
         ) -> Result<CompiledQuery, MetricQueryError>,
@@ -638,7 +647,7 @@ impl<'a> MetricRuns<'a> {
         &self,
         reading: &Reading,
         compile: impl FnOnce(
-            &People,
+            &QueryScope,
             TableEngine,
             Option<Over<'_>>,
         ) -> Result<CompiledQuery, MetricQueryError>,
@@ -648,7 +657,7 @@ impl<'a> MetricRuns<'a> {
             .as_ref()
             .map(|(declaration, table)| self.over_of(declaration, table));
 
-        compile(self.metrics.people(), reading.engine, over).map_err(CustomError::Compile)
+        compile(self.metrics.scope(), reading.engine, over).map_err(CustomError::Compile)
     }
 
     async fn ready_dataset(&self, named: &str) -> Result<(Declaration, String), CustomError> {
@@ -667,7 +676,7 @@ impl<'a> MetricRuns<'a> {
         over: Option<Over<'_>>,
     ) -> Result<UndatedCount, CustomError> {
         let Some(query) = metric
-            .undated_query(engine, over)
+            .undated_query(engine, over, self.metrics.scope())
             .map_err(CustomError::Compile)?
         else {
             return Ok(UndatedCount::default());

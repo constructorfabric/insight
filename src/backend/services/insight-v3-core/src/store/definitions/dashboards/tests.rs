@@ -6,7 +6,7 @@ use crate::domain::folders::FolderId;
 use crate::store::definitions::visibility::assert_bound;
 
 fn caller() -> Caller {
-    Caller::administrator(PersonId::new(Uuid::from_u128(
+    Caller::admin(PersonId::new(Uuid::from_u128(
         0x0192_a1b2_0000_7000_8000_0000_0000_0001,
     )))
 }
