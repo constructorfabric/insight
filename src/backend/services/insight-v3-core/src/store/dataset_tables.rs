@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use clickhouse::sql::Identifier;
-use insight_clickhouse::{Ddl, MissingRelation, TableSpec, Unfinished};
+use insight_clickhouse::{Ddl, MissingRelation, ReadOnlyReplica, TableSpec, Unfinished};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -208,10 +208,17 @@ impl DatasetTables {
     }
 
     fn ingest_spec(&self, table: &str) -> Ddl {
-        Ddl::create_table(
-            TableSpec::merge_tree(&self.client.config().database, table, &COLUMNS, &SORT_KEY)
-                .keep_existing(),
-        )
+        let config = self.client.config();
+        let spec =
+            TableSpec::merge_tree(&config.database, table, &COLUMNS, &SORT_KEY).keep_existing();
+        if config.topology.is_replicated() {
+            return Ddl::create_table(spec);
+        }
+
+        Ddl::create_table(spec.setting(
+            dedup::DEDUPLICATION_WINDOW_SETTING,
+            dedup::DEDUPLICATION_WINDOW_BLOCKS,
+        ))
     }
 
     pub(crate) async fn drop_table(&self, table: &str) -> Result<(), DatasetTableError> {
@@ -244,6 +251,8 @@ pub(crate) enum DatasetTableError {
     Vanished,
     #[error("the datasets database did not answer in time")]
     Timeout,
+    #[error("the replica holds the dataset table read-only for now")]
+    ReadOnly,
     #[error("the datasets database did not answer")]
     ClickHouse(clickhouse::error::Error),
     #[error("the dataset's table was aimed at a database this service does not own")]
@@ -291,6 +300,12 @@ impl Tenant {
     }
 }
 
+impl From<crate::domain::access::TenantId> for Tenant {
+    fn from(tenant: crate::domain::access::TenantId) -> Self {
+        Self(tenant.uuid())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, clickhouse::Row)]
 struct CountRow {
     total: u64,
@@ -331,6 +346,7 @@ impl From<clickhouse::error::Error> for DatasetTableError {
             clickhouse::error::Error::TimedOut => Self::Timeout,
             ref reported if Unfinished::from_error(reported).is_some() => Self::Timeout,
             ref reported if MissingRelation::from_error(reported).is_some() => Self::Vanished,
+            ref reported if ReadOnlyReplica::from_error(reported).is_some() => Self::ReadOnly,
             error => Self::ClickHouse(error),
         }
     }
@@ -347,7 +363,11 @@ impl From<insight_clickhouse::Error> for DatasetTableError {
     }
 }
 
+mod batch;
+mod dedup;
 mod heal;
+
+pub(crate) use batch::Keyed;
 
 pub(crate) use heal::{HealError, Healed};
 

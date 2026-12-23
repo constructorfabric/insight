@@ -110,6 +110,9 @@ jobs:
             --image "insight-gateway:${policy}"
           docker tag insight-gateway:e2e-prebuilt insight-gateway:ci
 
+      - name: Test entrypoint real-IP CIDR splitting
+        run: sh src/backend/services/gateway/tests/test-entrypoint-real-ip.sh
+
       - name: Generate + nginx -t via the container's own startup path
         run: |
           # Exercise the real entrypoint (routegen -> nginx -t) against the
@@ -122,7 +125,6 @@ jobs:
             --add-host identity-resolution:127.0.0.1 \
             --add-host authenticator:127.0.0.1 \
             --add-host insight-front:127.0.0.1 \
-            --add-host insight-v3-core:127.0.0.1 \
             -e GATEWAY_VALIDATE_ONLY=1 \
             -e GATEWAY_AUTHENTICATOR_URL=http://authenticator:8083 \
             -e GATEWAY_FRONT_URL=http://insight-front:8080 \
@@ -148,7 +150,6 @@ jobs:
           docker run --rm \
             --add-host insight-analytics:127.0.0.1 --add-host insight-connectors:127.0.0.1 \
             --add-host insight-identity-resolution:127.0.0.1 \
-            --add-host insight-v3-core:127.0.0.1 \
             --add-host insight-authenticator:127.0.0.1 --add-host insight-frontend:127.0.0.1 \
             -e GATEWAY_VALIDATE_ONLY=1 \
             -e GATEWAY_AUTHENTICATOR_URL=http://insight-authenticator:8083 \

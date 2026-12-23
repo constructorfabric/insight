@@ -73,7 +73,7 @@ CH_PORT="$(yq -r '.clickhouse.port // 8123' "$VALUES")"
 CH_USER="$(yq -r '.clickhouse.username // "insight"' "$VALUES")"
 V3_ENABLED="$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")"
 V3_DB=""
-[ "$V3_ENABLED" = "true" ] && V3_DB="$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")"
+[ "$V3_ENABLED" = "true" ] && V3_DB="$(yq -r '.analytics.v3.databaseName // "insight_v3"' "$VALUES")"
 MARIADB_DROPPED="${IDENTITY_DB}, ${KEYCLOAK_DB}, ${ANALYTICS_DB}${V3_DB:+, $V3_DB}"
 
 MARIADB_IMAGE="docker.io/bitnamilegacy/mariadb:11.4.4-debian-12-r0"  # mirrors templates/mariadb-init-svcdbs-job.yaml
@@ -96,9 +96,9 @@ require_key() {
 # The persona password the keycloakConfig Job puts into the realm users.
 require_key insight-seed-persona password
 if [ "$V3_ENABLED" = "true" ]; then
-  v3_service_key="$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")"
+  v3_service_key="$(yq -r '.analytics.v3.serviceKey.secret // ""' "$VALUES")"
   if [ -n "$v3_service_key" ]; then
-    require_key "$v3_service_key" "$(yq -r '.insightV3Core.serviceKey.key // "key.pem"' "$VALUES")"
+    require_key "$v3_service_key" "$(yq -r '.analytics.v3.serviceKey.key // "key.pem"' "$VALUES")"
   fi
 fi
 if [ "$(yq -r '.global.mcp.enabled // false' "$VALUES")" = "true" ] || [ "$(yq -r '.global.sqlApi.enabled // false' "$VALUES")" = "true" ]; then

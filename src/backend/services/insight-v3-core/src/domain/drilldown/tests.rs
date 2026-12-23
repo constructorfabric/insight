@@ -5,7 +5,7 @@ use super::order::{OrderKey, is_reserved, presented};
 use super::paged::wrap;
 use super::*;
 use crate::domain::query::metric_query::{
-    ColumnKind, FieldLabel, FilterBind, MetricQuery, People, PersonalRead, RECORD_COLUMN,
+    ColumnKind, FieldLabel, FilterBind, MetricQuery, PersonalRead, QueryScope, RECORD_COLUMN,
     RowIdentity, TWIN_COLUMN, TableEngine, carried_column,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
@@ -466,7 +466,7 @@ fn carrying(
 
     metric
         .compile_paged(
-            &People::new("identity"),
+            &QueryScope::test(),
             &Window::legacy(),
             TableEngine::Other,
             None,
@@ -868,7 +868,7 @@ impl PersonalPage {
                     window: &window,
                     keys: &keys,
                 },
-                &People::new("identity"),
+                &QueryScope::test(),
                 TableEngine::Other,
                 None,
             )

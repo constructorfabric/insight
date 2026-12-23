@@ -349,6 +349,7 @@ def test_one_token_gets_a_separate_exchange_for_each_resource(client):
         ("PUT", "/api/v3/v1/datasets/commits", "v3:data-write"),
         ("DELETE", "/api/v3/v1/datasets/commits", "v3:data-write"),
         ("POST", "/api/v3/v1/raw-data", "v3:data-write"),
+        ("POST", "/api/v3/v1/raw-data/batch", "v3:data-write"),
         ("POST", "/api/v3/v1/raw-data-archive", "v3:api"),
     ],
 )
@@ -417,3 +418,32 @@ def test_unknown_token_flood_is_429_and_auth_stays_open(client):
     assert headers["cache-control"] == "no-store"
     assert json.loads(body)["status"] == 429
     assert client.request(f"{GW}/auth/csrf", headers={"Cookie": f"__Host-sid={sid}"})[0] == 200
+
+
+BATCH_BODY_CAP_BYTES = 9437184
+DEFAULT_BODY_CAP_BYTES = 1048576
+
+
+def _v3_body(client, token, path, size):
+    status, _, _ = client.request(
+        f"{GW}{path}",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method="POST",
+        data=b" " * size,
+    )
+    return status
+
+
+@pytest.mark.parametrize(
+    ("path", "size", "status"),
+    [
+        ("/api/v3/v1/raw-data/batch", BATCH_BODY_CAP_BYTES, 200),
+        ("/api/v3/v1/raw-data/batch", BATCH_BODY_CAP_BYTES + 1, 413),
+        ("/api/v3/v1/raw-data/batch?dataset=commits", BATCH_BODY_CAP_BYTES, 200),
+        ("/api/v3/v1/raw-data", DEFAULT_BODY_CAP_BYTES + 1, 413),
+        ("/api/v3/v1/raw-data/batch/other", DEFAULT_BODY_CAP_BYTES + 1, 413),
+    ],
+)
+def test_only_the_batch_ingest_path_takes_a_body_over_the_default_cap(client, path, size, status):
+    token = _token(abs(hash((path, size))) % 10**9 + 200, "known-data-write")
+    assert _v3_body(client, token, path, size) == status, f"{path} with {size} bytes"

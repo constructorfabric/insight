@@ -16,8 +16,8 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::definition::DefinitionKind;
-use crate::domain::folders::DefinitionStore;
-use crate::domain::query::metric_query::{MetricRunner, carried_column};
+use crate::domain::definition::Definitions as _;
+use crate::domain::query::metric_query::{Warehouse, carried_column};
 use crate::domain::record_link::RecordLinks;
 use crate::store::definitions::memory::MemoryDefinitions;
 
@@ -26,7 +26,7 @@ type Seen = Arc<Mutex<Vec<String>>>;
 
 struct TestHarness {
     router: Router,
-    definitions: Arc<dyn DefinitionStore>,
+    definitions: Arc<MemoryDefinitions>,
 }
 
 impl TestHarness {
@@ -40,7 +40,7 @@ impl TestHarness {
             metrics_url,
             "insight",
         ));
-        let definitions: Arc<dyn DefinitionStore> = Arc::new(MemoryDefinitions::new());
+        let definitions = Arc::new(MemoryDefinitions::new());
         let datasets = crate::api::Datasets::holding(
             metrics_url,
             &[(
@@ -57,7 +57,7 @@ impl TestHarness {
         );
         let state = Arc::new(
             AppState::new(
-                MetricRunner::new(
+                Warehouse::for_tests(
                     metrics_client,
                     crate::domain::query::metric_query::People::new("identity"),
                 ),
@@ -486,7 +486,7 @@ async fn a_column_carries_its_field_label_and_the_currency_of_its_money() -> R {
     Ok(())
 }
 
-const NO_ENGINE: &[u8] = b"\x01\x06engine\x06String";
+const NO_ENGINE: &[u8] = b"\x02\x06engine\x0etenant_columns\x06String\x06UInt64";
 const NO_UUID: &[u8] = b"\x01\x04uuid\x06String";
 
 pub(crate) fn linked_to_the_example_host() -> RecordLinks {

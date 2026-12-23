@@ -19,6 +19,9 @@ const TENANT_COLUMN: &str = "insight_tenant_id";
 /// Settings a caller may put on a scoped read: tags and resource limits. A
 /// setting that decides which rows a read sees, or how the server plans the
 /// filter, is not among them.
+///
+/// `use_with_fill_by_sorting_prefix` only decides how `WITH FILL` fills the
+/// gaps of each series in rows the filter already let through.
 const CALLER_SETTINGS: &[&str] = &[
     "group_by_overflow_mode",
     "log_comment",
@@ -32,6 +35,7 @@ const CALLER_SETTINGS: &[&str] = &[
     "max_threads",
     "result_overflow_mode",
     "timeout_overflow_mode",
+    "use_with_fill_by_sorting_prefix",
 ];
 
 /// The tenants a read may see, taken from the caller's [`SecurityContext`].
@@ -101,6 +105,13 @@ impl<'a> Scoped<'a> {
         Ok(Self {
             client,
             scope: TenantScope::of(ctx)?,
+        })
+    }
+
+    pub(crate) fn for_tenant(client: &'a Client, tenant: Uuid) -> Result<Self, Error> {
+        Ok(Self {
+            client,
+            scope: TenantScope::named(tenant)?,
         })
     }
 

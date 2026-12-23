@@ -97,10 +97,23 @@ kubectl apply -f src/ingestion/secrets/connectors/gitlab.yaml
 | `pull_request_label_events` | `/merge_requests/{iid}/resource_label_events` | windowed MR parent | `created_at` |
 | `pipelines` | GraphQL `project.pipelines` | incremental, per project | `updatedAt` |
 | `jobs` | GraphQL `pipeline.jobs` | pipeline parent | parent `updatedAt` |
+| `child_pipelines` | GraphQL `project.pipelines(source: "parent_pipeline")` | incremental, per project | child `updatedAt` |
+| `child_pipeline_jobs` | GraphQL `pipeline.jobs` | child pipeline | child `updatedAt` |
 | `environments` | `/projects/{id}/environments` | full refresh, per project | — |
 | `deployments` | `/projects/{id}/deployments` | incremental, per project | `updated_at` |
 | `group_members` | `/groups/{g}/members/all`, `/projects/{p}/members/all` | full refresh, per configured scope | — |
 | `users` | `/users` (keyset) | full refresh, on by default | — |
+
+### Child pipelines
+
+`child_pipelines` stores the status of each child under its own GitLab ID.
+`parent_pipeline_id` identifies the immediate parent when GitLab returns it.
+Join `child_pipeline_jobs.pipeline_id` to `child_pipelines.id` within the same tenant, source and project.
+
+The two streams keep separate sync state. Their first read starts at `gitlab_start_date`.
+Each later read uses the child update time with a one-day overlap.
+Both streams stay in bronze. Use `FINAL` on each table to read one row per `unique_key` before ClickHouse merges the parts.
+Existing CI metrics continue to read `pipelines`.
 
 ### Scopes
 

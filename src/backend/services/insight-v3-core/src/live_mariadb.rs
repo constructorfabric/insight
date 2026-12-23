@@ -1,9 +1,11 @@
 use uuid::Uuid;
 
 use crate::store::definitions::MariaDefinitions;
-use crate::store::definitions::migration::{Migrator, name_the_first_migration};
+use crate::store::definitions::migration::migrate;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
+
+pub(crate) const INSTALL_TENANT: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);
 
 static MIGRATED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
@@ -16,8 +18,6 @@ async fn connect(url: &str) -> sea_orm::DatabaseConnection {
 }
 
 pub(crate) async fn store_or_skip() -> Option<MariaDefinitions> {
-    use sea_orm_migration::MigratorTrait as _;
-
     let url = std::env::var(URL_VAR).unwrap_or_default();
     if url.is_empty() {
         eprintln!("skipping: {URL_VAR} not set");
@@ -29,18 +29,49 @@ pub(crate) async fn store_or_skip() -> Option<MariaDefinitions> {
     MIGRATED
         .get_or_init(|| async {
             let db = connect(&url).await;
-            name_the_first_migration(&db)
-                .await
-                .unwrap_or_else(|error| panic!("the ledger must be readable: {error}"));
             for _ in 0..2 {
-                Migrator::up(&db, None).await.unwrap_or_else(|error| {
-                    panic!("the migrations must apply twice over: {error}")
-                });
+                migrate(&db, Some(INSTALL_TENANT))
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!("the migrations must apply twice over: {error}")
+                    });
             }
+            without_tenant_default(&db).await;
         })
         .await;
 
-    Some(MariaDefinitions::new(connect(&url).await))
+    Some(MariaDefinitions::new(
+        connect(&url).await,
+        crate::domain::access::TenantId::TEST,
+    ))
+}
+
+/// INVARIANT: the stores write `insight_tenant_id` on every insert. The
+/// column keeps a default for old replicas during an upgrade; without it
+/// here, an insert that leaves the tenant out fails every live test.
+async fn without_tenant_default(db: &sea_orm::DatabaseConnection) {
+    use sea_orm::{ConnectionTrait as _, Statement};
+
+    let tables = db
+        .query_all_raw(Statement::from_string(
+            sea_orm::DbBackend::MySql,
+            "SELECT table_name AS name FROM information_schema.columns
+WHERE table_schema = DATABASE() AND column_name = 'insight_tenant_id'",
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("the tenant columns must be listed: {error}"));
+    assert!(!tables.is_empty(), "every v3 table holds insight_tenant_id");
+
+    for table in tables {
+        let name: String = table
+            .try_get("", "name")
+            .unwrap_or_else(|error| panic!("a table name must read: {error}"));
+        db.execute_unprepared(&format!(
+            "ALTER TABLE `{name}` ALTER COLUMN insight_tenant_id DROP DEFAULT"
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("the default on {name} must drop: {error}"));
+    }
 }
 
 pub(crate) async fn database_or_skip() -> Option<sea_orm::DatabaseConnection> {

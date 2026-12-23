@@ -327,7 +327,11 @@ Dashboards **MUST** open quickly at reference-organization scale.
 
 Published artifacts **MUST** carry no critical findings.
 
-**Threshold**: zero critical findings across dependency, code, secret and image scans; a critical finding blocks the merge.
+**Threshold**: zero critical findings across dependency, code, secret and image scans. Each scan enforces this threshold at a different point:
+
+- Secret scan: `secrets (diff)` runs on a pull request to `main` and is a required check there. A finding blocks the merge. A pull request to a `release-**` branch gets no secret scan.
+- Dependency and code scans: on a pull request to `main`, `security scan` fails on a fixable critical Trivy finding or on a Semgrep finding that the pull request adds. The ruleset does not require this check, and the merge queue does not run it. A red `security scan` does not block the merge. A pull request to a `release-**` branch gets no dependency or code scan.
+- Image scan: the image build fails on a fixable critical finding, in the merge queue and on a pull request to a `release-**` branch. This check is not required. On `main` and on `release-**` branches, the same scan stops the publish: the image gets no tag. Two images have no scan before the publish. A nightly scan of `insight-seed:latest` fails on a fixable critical finding. `insight-ui-tests` has no image scan.
 
 #### Versatility
 
@@ -372,7 +376,7 @@ TBD
 
 ## 9. Acceptance Criteria
 
-The three Constructor Fabric quality gates, enforced in CI and blocking:
+The three Constructor Fabric quality gates are below. CI runs the tests and checks the coverage on each pull request and in the merge queue. `Coverage gate` checks the coverage, and `CI gate` fails when a test, lint or coverage job fails. The ruleset does not require these checks, so a failure does not block the merge.
 
 - [ ] Tests and metrics exist and pass for every one of the five quality vectors
 - [ ] New-code line coverage above 80%, and no change lowers a component's coverage

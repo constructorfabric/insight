@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::domain::query::metric_query::{
-    CompiledQuery, FilterBind, MetricQuery, MetricQueryError, People, TableEngine,
+    CompiledQuery, FilterBind, MetricQuery, MetricQueryError, QueryScope, TableEngine,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -11,7 +11,7 @@ fn query(body: Value) -> MetricQuery {
 
 fn compile(metric: &MetricQuery) -> Result<CompiledQuery, MetricQueryError> {
     metric.compile_window(
-        &People::new("identity"),
+        &QueryScope::test(),
         &Window::legacy(),
         TableEngine::MergeTree,
         None,
@@ -384,12 +384,7 @@ fn per_repo_daily(top: &Value, limit: Option<u32>) -> CompiledQuery {
         .unwrap_or_else(|error| panic!("the range resolves: {error}"));
 
     query(body)
-        .compile_window(
-            &People::new("identity"),
-            &window,
-            TableEngine::MergeTree,
-            None,
-        )
+        .compile_window(&QueryScope::test(), &window, TableEngine::MergeTree, None)
         .unwrap_or_else(|error| panic!("the metric compiles: {error}"))
 }
 

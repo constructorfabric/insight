@@ -10,7 +10,6 @@ use crate::domain::alerts::{Outcome, UnknownReason};
 
 type R = Result<(), Box<dyn Error>>;
 
-const URL_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
 const UNBOUNDED: u64 = u64::MAX;
 
 #[test]
@@ -74,8 +73,10 @@ mod memory {
     use uuid::Uuid;
 
     use super::super::memory::MemoryAlerts;
+    use crate::domain::access::TenantId;
+    use crate::domain::alerts::delivery::Attempted;
     use crate::domain::alerts::rule::{
-        AlertName, AlertStore, AlertStoreError, NotificationStatus, Recording,
+        AlertName, AlertStore, AlertStoreError, NotificationStatus, Recorded, Recording,
     };
     use crate::domain::definition::Page;
 
@@ -210,28 +211,84 @@ mod memory {
 
         Ok(())
     }
+
+    #[tokio::test]
+    async fn a_tenant_neither_sees_nor_changes_the_rules_of_another() -> R {
+        let first = MemoryAlerts::keeping(1);
+        let second = first.scoped(super::other_tenant());
+        let rule = first.create(super::write(10), 1).await?;
+        let Recorded::Accepted(accepted) = first
+            .record(super::recording(&rule, super::breach(12)))
+            .await?
+        else {
+            panic!("the breach is recorded");
+        };
+        let owed = accepted
+            .notification
+            .unwrap_or_else(|| panic!("the breach owes a notification"));
+        let rule = accepted.rule;
+
+        assert_eq!(second.get(rule.id).await?, None);
+        assert_eq!(second.page("", Page::parse(None, None)?).await?.total, 0);
+        assert!(second.enabled().await?.is_empty());
+        assert!(
+            second
+                .notifications(rule.id, Page::parse(None, None)?)
+                .await?
+                .is_empty()
+        );
+        assert_eq!(second.notification(owed.id).await?, None);
+        assert!(second.pending_notifications().await?.is_empty());
+
+        assert!(matches!(
+            second
+                .replace(rule.id, rule.revision, super::write(20))
+                .await,
+            Err(AlertStoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            second.set_enabled(rule.id, rule.revision, false).await,
+            Err(AlertStoreError::NotFound(_))
+        ));
+        assert_eq!(
+            second
+                .record(super::recording(&rule, super::clear(1)))
+                .await?,
+            Recorded::Stale
+        );
+        assert_eq!(
+            second
+                .record_attempt(owed.id, &Attempted::Failed("refused".to_owned()))
+                .await?,
+            None
+        );
+        assert_eq!(second.delete(rule.id).await?, None);
+        assert_eq!(first.get(rule.id).await?, Some(rule.clone()));
+        assert_eq!(first.notification(owed.id).await?, Some(owed));
+
+        let twin = second.create(super::write(10), 1).await?;
+        assert_eq!(twin.spec, rule.spec, "both tenants hold the same rule");
+        assert!(matches!(
+            first.create(super::write(10), 1).await,
+            Err(AlertStoreError::TooMany(1))
+        ));
+        assert_eq!(
+            second.scoped(TenantId::TEST).get(rule.id).await?,
+            Some(rule)
+        );
+
+        Ok(())
+    }
 }
 
-/// The tests share one database and run at once, and the ledger takes one
-/// writer, so the migrations are applied once per process.
-static MIGRATED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+fn other_tenant() -> TenantId {
+    TenantId::new(Uuid::now_v7()).unwrap_or_else(|| panic!("a v7 id is never nil"))
+}
 
 async fn store() -> Option<MariaAlerts> {
-    let url = std::env::var(URL_VAR).ok().filter(|url| !url.is_empty())?;
-    let db = sea_orm::Database::connect(url)
-        .await
-        .unwrap_or_else(|error| panic!("{URL_VAR} must be reachable: {error}"));
-    MIGRATED
-        .get_or_init(|| async {
-            <crate::store::definitions::migration::Migrator as sea_orm_migration::MigratorTrait>::up(
-                &db, None,
-            )
-            .await
-            .unwrap_or_else(|error| panic!("the migrations must apply: {error}"));
-        })
-        .await;
+    let db = crate::live_mariadb::database_or_skip().await?;
 
-    Some(MariaAlerts::new(db, 3))
+    Some(MariaAlerts::new(db, 3, TenantId::TEST))
 }
 
 fn spec(threshold: i64) -> RuleSpec {
@@ -280,7 +337,8 @@ fn recording(rule: &AlertRule, outcome: Outcome) -> Recording {
         revision: rule.revision,
         outcome,
         metric_name: Some(METRIC_NAME.to_owned()),
-        evaluated_at: Utc::now(),
+        // INVARIANT: MariaDB keeps microseconds; a test compares the stored row.
+        evaluated_at: chrono::SubsecRound::trunc_subsecs(Utc::now(), 6),
     }
 }
 
@@ -478,10 +536,11 @@ async fn a_rule_written_before_context_columns_reads_back_with_none() -> R {
     let created = store.create(write(10), UNBOUNDED).await?;
     store
         .db
-        .execute_raw(statement(
-            "UPDATE alert_rules SET context_columns = NULL WHERE id = ?".to_owned(),
+        .execute_raw(store.bound(statement(
+            "UPDATE alert_rules SET context_columns = NULL WHERE insight_tenant_id = {tenant} AND id = ?"
+                .to_owned(),
             [id_column(created.id)],
-        ))
+        )))
         .await?;
 
     let read = store
@@ -629,10 +688,10 @@ async fn creates_racing_at_the_bound_never_exceed_it() -> R {
     let Some(store) = store().await else {
         return Ok(());
     };
-    let before = TotalRow::find_by_statement(Statement::from_string(
+    let before = TotalRow::find_by_statement(store.bound(Statement::from_string(
         DbBackend::MySql,
-        "SELECT COUNT(*) AS total FROM alert_rules",
-    ))
+        "SELECT COUNT(*) AS total FROM alert_rules WHERE insight_tenant_id = {tenant}",
+    )))
     .one(&store.db)
     .await?
     .map_or(0, |row| u64::try_from(row.total).unwrap_or(0));
@@ -735,6 +794,140 @@ async fn a_send_is_recorded_only_on_a_notification_still_owed() -> R {
     );
 
     store.delete(rule.id).await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs INTEGRATION_TESTS_MARIADB_URL"]
+async fn a_tenant_neither_sees_nor_changes_the_rules_of_another() -> R {
+    use crate::domain::alerts::delivery::Attempted;
+    use crate::store::Tenants as _;
+
+    let _turn = crate::live_mariadb::TURN.lock().await;
+    let Some(store) = store().await else {
+        return Ok(());
+    };
+    let first = store.of(other_tenant());
+    let second = store.of(other_tenant());
+    let rule = first.create(write(10), 1).await?;
+    let Recorded::Accepted(accepted) = first.record(recording(&rule, breach(12))).await? else {
+        panic!("the breach is recorded");
+    };
+    let owed = accepted
+        .notification
+        .unwrap_or_else(|| panic!("the breach owes a notification"));
+    let rule = accepted.rule;
+
+    assert_eq!(second.get(rule.id).await?, None);
+    assert_eq!(
+        second
+            .page(rule.spec.name.as_str(), Page::parse(None, None)?)
+            .await?
+            .total,
+        0
+    );
+    assert!(second.enabled().await?.is_empty());
+    assert!(
+        second
+            .notifications(rule.id, Page::parse(None, None)?)
+            .await?
+            .is_empty()
+    );
+    assert_eq!(second.notification(owed.id).await?, None);
+    assert!(second.pending_notifications().await?.is_empty());
+
+    assert!(matches!(
+        second.replace(rule.id, rule.revision, write(20)).await,
+        Err(AlertStoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        second.set_enabled(rule.id, rule.revision, false).await,
+        Err(AlertStoreError::NotFound(_))
+    ));
+    assert_eq!(
+        second.record(recording(&rule, clear(1))).await?,
+        Recorded::Stale
+    );
+    assert_eq!(
+        second
+            .record_attempt(owed.id, &Attempted::Failed("refused".to_owned()))
+            .await?,
+        None
+    );
+    assert_eq!(second.delete(rule.id).await?, None);
+    assert_eq!(first.get(rule.id).await?, Some(rule.clone()));
+    assert_eq!(first.notification(owed.id).await?, Some(owed.clone()));
+    assert!(
+        first
+            .pending_notifications()
+            .await?
+            .iter()
+            .any(|pending| pending.id == owed.id)
+    );
+
+    let twin = second.create(write(10), 1).await?;
+    assert_eq!(twin.spec, rule.spec, "both tenants hold the same rule");
+    assert_eq!(
+        second
+            .enabled()
+            .await?
+            .iter()
+            .map(|held| held.id)
+            .collect::<Vec<_>>(),
+        [twin.id]
+    );
+    assert!(matches!(
+        first.create(write(10), 1).await,
+        Err(AlertStoreError::TooMany(1))
+    ));
+    assert!(
+        first.create(write(10), 2).await.is_ok(),
+        "the other tenant's rule takes none of this tenant's room"
+    );
+
+    for view in [&first, &second] {
+        for held in view.page("", Page::parse(None, None)?).await?.alerts {
+            view.delete(held.id).await?;
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs INTEGRATION_TESTS_MARIADB_URL"]
+async fn the_tenants_to_reconcile_are_those_with_an_enabled_rule() -> R {
+    use crate::domain::alerts::rule::AlertTenants as _;
+
+    let _turn = crate::live_mariadb::TURN.lock().await;
+    let Some(store) = store().await else {
+        return Ok(());
+    };
+    let tenants = super::MariaAlertTenants::new(store.db.clone());
+    let enabled = other_tenant();
+    let disabled = other_tenant();
+    let rule = MariaAlerts::new(store.db.clone(), 3, enabled)
+        .create(write(10), UNBOUNDED)
+        .await?;
+    MariaAlerts::new(store.db.clone(), 3, disabled)
+        .create(
+            Write {
+                enabled: false,
+                ..write(10)
+            },
+            UNBOUNDED,
+        )
+        .await?;
+
+    let listed = tenants.tenants().await?;
+    assert!(listed.contains(&enabled), "{listed:?}");
+    assert!(!listed.contains(&disabled), "{listed:?}");
+
+    MariaAlerts::new(store.db.clone(), 3, enabled)
+        .delete(rule.id)
+        .await?;
+    assert!(!tenants.tenants().await?.contains(&enabled));
 
     Ok(())
 }

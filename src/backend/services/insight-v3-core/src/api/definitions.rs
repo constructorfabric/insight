@@ -345,12 +345,13 @@ async fn dashboard_meta(
     let seen = surfaces.seen(id).await.map_err(custom_error)?;
     let visibility = surfaces.visibility(id).await.map_err(custom_error)?;
     let names = owner_names(state, bearer, std::iter::once(seen.owner)).await;
-    let folders = state
+    let view = state.of(surfaces.caller().tenant);
+    let folders = view
         .folders()
         .folders_holding(id, surfaces.caller())
         .await
         .map_err(folder_error)?;
-    let tags = state.tags().tags_of(id).await.map_err(tag_error)?;
+    let tags = view.tags().tags_of(id).await.map_err(tag_error)?;
 
     Ok(DashboardMeta {
         owner_person_id: owner_json(seen.owner),
@@ -459,7 +460,12 @@ async fn delete_definition(
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
 
-    match state.surfaces(caller).delete(kind, &id).await {
+    match state
+        .of(caller.tenant)
+        .surfaces(caller)
+        .delete(kind, &id)
+        .await
+    {
         Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
         Err(CustomError::NotFound { .. }) => Ok(StatusCode::NOT_FOUND.into_response()),
         Err(other) => Err(custom_error(other)),
@@ -529,6 +535,7 @@ async fn create_definition(
     let name =
         DefinitionLabel::parse(&request.name).map_err(DefinitionApiError::definition_error)?;
     let id = state
+        .of(caller.tenant)
         .surfaces(caller)
         .create(kind, &name, &request.body)
         .await
@@ -554,6 +561,7 @@ async fn replace_definition(
     let name =
         DefinitionLabel::parse(&request.name).map_err(DefinitionApiError::definition_error)?;
     state
+        .of(caller.tenant)
         .surfaces(caller)
         .replace(kind, &id, &name, &request.body)
         .await
@@ -592,7 +600,8 @@ async fn definition_dependents(
     let Ok(id) = DefinitionId::parse(&id) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    let surfaces = state.surfaces(caller);
+    let view = state.of(caller.tenant);
+    let surfaces = view.surfaces(caller);
 
     if let Err(CustomError::NotFound { .. }) = surfaces.get(kind, &id).await {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -631,7 +640,8 @@ async fn get_definition(
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
 
-    let surfaces = state.surfaces(caller);
+    let view = state.of(caller.tenant);
+    let surfaces = view.surfaces(caller);
     let stored = match surfaces.read(kind, &id).await {
         Ok(stored) => stored,
         Err(CustomError::NotFound { .. }) => return Ok(StatusCode::NOT_FOUND.into_response()),
@@ -714,9 +724,16 @@ async fn list_definitions(
     )
     .map_err(|error| query_error(&error))?;
     let bearer = auth.bearer()?;
-    let (items, total) = listed_page(&state, &state.surfaces(caller), &bearer, kind, &query, page)
-        .await
-        .map_err(custom_error)?;
+    let (items, total) = listed_page(
+        &state,
+        &state.of(caller.tenant).surfaces(caller),
+        &bearer,
+        kind,
+        &query,
+        page,
+    )
+    .await
+    .map_err(custom_error)?;
 
     Ok(Json(serde_json::json!({
         "items": items,

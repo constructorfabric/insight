@@ -102,7 +102,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a catalogue the install marks planned", { timeout: 20_000 }, () => {
+describe("a catalogue the install marks planned", () => {
   it.each(["/dashboards/alerts", "/dashboards/alerts/new"])(
     "sends an administrator with planned sections off from %s to the dashboards",
     async (path) => {

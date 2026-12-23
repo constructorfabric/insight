@@ -203,12 +203,12 @@ export function ConnectorLastSync({
   );
 }
 
-export function RunningSyncIndicator() {
+export function RunningSyncIndicator({ className }: { className?: string }) {
   return (
     <LoaderCircle
       aria-hidden="true"
       data-slot="running-sync-indicator"
-      className="size-3.5 shrink-0 motion-safe:animate-spin"
+      className={cn("size-3.5 shrink-0 motion-safe:animate-spin", className)}
       strokeWidth={2.5}
     />
   );

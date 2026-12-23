@@ -1770,6 +1770,7 @@ describe("connector workflow runs", () => {
       expect(
         within(bronze).getByText(/Not enough free resources/).textContent
       ).toBe(message);
+      expect(within(bronze).queryByText(/Insufficient memory/)).toBeNull();
       expect(
         within(bronze).queryByRole("img", { name: /failed/i })
       ).not.toBeInTheDocument();
@@ -1799,7 +1800,7 @@ describe("connector workflow runs", () => {
     }
   );
 
-  it("shows a separate Bronze line for each withdrawal in the same execution", async () => {
+  it("sums up the withdrawals of one execution in a single Bronze line", async () => {
     const started_at = stamp(-600);
     await openRun({
       ...run(1),
@@ -1834,12 +1835,11 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Load data").closest("li")!;
     const lines = within(bronze).getAllByText(/Not enough free resources/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Not enough free resources at first. The sync tried again.",
-      "Not enough free resources at first. The sync tried again.",
+      "Not enough free resources 2 times. The sync tried again.",
     ]);
   });
 
-  it("remembers the first resend while the second withdrawal waits", async () => {
+  it("shows the wait of the last withdrawal after an earlier resend", async () => {
     const started_at = stamp(-600);
     await openRun({
       ...run(1),
@@ -1874,8 +1874,7 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Load data").closest("li")!;
     const lines = within(bronze).getAllByText(/Not enough free resources/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Not enough free resources at first. The sync tried again.",
-      "Not enough free resources. The sync waits to try again.",
+      "Not enough free resources 2 times. The sync waits to try again.",
     ]);
   });
 
@@ -2773,7 +2772,7 @@ describe("connector workflow runs", () => {
     const history = screen.getByRole("list", { name: /status/i });
     const marks = within(history).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks[0]).toHaveAttribute("aria-pressed", "true");
+    expect(marks.at(-1)).toHaveAttribute("aria-pressed", "true");
     const rows = () => within(screen.getByRole("list", { name: "Steps" }));
     expect(rows().getByText("Load data")).toBeVisible();
     expect(rows().getByText("Queued").closest("li")).toHaveAttribute(
@@ -2825,11 +2824,13 @@ describe("connector workflow runs", () => {
       screen.getByRole("list", { name: /status/i })
     ).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks.at(-1)).toHaveAccessibleName(
-      "15 Jan 2026 · 11:10:00 · Succeeded"
+    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Succeeded");
+    expect(marks.at(-2)).toHaveAccessibleName(
+      "15 Jan 2026 · 11:58:00 · Failed"
     );
-    expect(marks[1]).toHaveAccessibleName("15 Jan 2026 · 11:58:00 · Failed");
-    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Succeeded");
+    expect(marks.at(-1)).toHaveAccessibleName(
+      "15 Jan 2026 · 11:59:00 · Succeeded"
+    );
     const older = screen.getByRole("button", { name: "Older syncs" });
     for (let page = 1; page < 10; page++) await userEvent.click(older);
     expect(screen.getByText("46–50 of 50")).toBeVisible();

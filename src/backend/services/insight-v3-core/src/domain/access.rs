@@ -35,6 +35,47 @@ impl fmt::Display for PersonId {
     }
 }
 
+/// The tenant every stored row belongs to. Never nil: a nil tenant would
+/// name the rows of no one and match the rows of a store that forgot it.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "Uuid", into = "Uuid")]
+pub(crate) struct TenantId(Uuid);
+
+impl TenantId {
+    #[cfg(test)]
+    pub(crate) const TEST: Self = Self(Uuid::from_u128(0x7e57_0000_0000_4000_8000_0000_0000_0001));
+
+    pub(crate) fn new(id: Uuid) -> Option<Self> {
+        (!id.is_nil()).then_some(Self(id))
+    }
+
+    pub(crate) const fn uuid(self) -> Uuid {
+        self.0
+    }
+}
+
+impl TryFrom<Uuid> for TenantId {
+    type Error = &'static str;
+
+    fn try_from(id: Uuid) -> Result<Self, Self::Error> {
+        Self::new(id).ok_or("the nil UUID names no tenant")
+    }
+}
+
+impl From<TenantId> for Uuid {
+    fn from(tenant: TenantId) -> Self {
+        tenant.0
+    }
+}
+
+impl fmt::Display for TenantId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.hyphenated().fmt(formatter)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     Administrator,
@@ -45,13 +86,15 @@ pub(crate) enum Role {
 pub(crate) struct Caller {
     pub(crate) person: PersonId,
     pub(crate) role: Role,
+    pub(crate) tenant: TenantId,
 }
 
 impl Caller {
-    pub(crate) const fn administrator(person: PersonId) -> Self {
+    pub(crate) const fn administrator(person: PersonId, tenant: TenantId) -> Self {
         Self {
             person,
             role: Role::Administrator,
+            tenant,
         }
     }
 
@@ -60,7 +103,13 @@ impl Caller {
         Self {
             person,
             role: Role::Member,
+            tenant: TenantId::TEST,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn admin(person: PersonId) -> Self {
+        Self::administrator(person, TenantId::TEST)
     }
 
     pub(crate) fn is_administrator(self) -> bool {

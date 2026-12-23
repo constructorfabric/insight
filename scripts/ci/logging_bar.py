@@ -15,8 +15,9 @@ it meets the logging bar this release agreed:
 - leaks        - the service carries seeded-leak tests proving no token, session
                  credential or personal data reaches a line (AC-4).
 
-Services are discovered, not listed: every ``src/backend/services/*/Cargo.toml``
-is held to the bar, so a new service that misses it is reported, not skipped.
+Services are discovered, not listed: every ``src/backend/services/*`` crate with a
+``src/main.rs`` is held to the bar (a gear library runs inside its host binary),
+so a new service that misses it is reported, not skipped.
 Pure file inspection - no cargo, no helm, stdlib only. Prints a markdown verdict
 table; exits non-zero when any service misses the bar.
 """
@@ -54,7 +55,11 @@ def rust_services(root: Path) -> list[Path]:
     services = root / SERVICES_DIR
     if not services.is_dir():
         return []
-    return sorted(entry for entry in services.iterdir() if entry.is_dir() and (entry / "Cargo.toml").is_file())
+    return sorted(
+        entry
+        for entry in services.iterdir()
+        if (entry / "Cargo.toml").is_file() and (entry / "src" / "main.rs").is_file()
+    )
 
 
 def read_or_empty(path: Path) -> str:

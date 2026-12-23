@@ -217,6 +217,7 @@
 {% macro jira_norm_value(kind, v) %}
     multiIf(
         {{ kind }} = 'scalar',       {{ jira_norm_scalar(v) }},
+        {{ kind }} = 'archive_flag', {{ jira_norm_scalar("JSONExtractRaw(" ~ v ~ ", 'isArchived')") }},
         {{ kind }} = 'datetime',     {{ jira_norm_datetime(v) }},
         {{ kind }} = 'duration',     {{ jira_norm_duration(v) }},
         {{ kind }} = 'option',       {{ jira_norm_single_obj(v) }},

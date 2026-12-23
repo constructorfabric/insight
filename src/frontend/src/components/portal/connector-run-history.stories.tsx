@@ -8,6 +8,7 @@ import {
   running,
   starting,
   waiting,
+  withdrawn,
 } from "./connector-run-history.fixture";
 
 const meta = {
@@ -33,4 +34,22 @@ export const StartingHolder: StoryObj<typeof meta> = {
 
 export const FinishedWithoutStageStart: StoryObj<typeof meta> = {
   args: { runs: [finished], syncs: [], limit: 50, asOf },
+};
+
+export const RepeatedWithdrawals: StoryObj<typeof meta> = {
+  args: {
+    runs: [
+      waiting,
+      running,
+      withdrawn,
+      ...Array.from({ length: 15 }, (_, index) => ({
+        ...finished,
+        sync_id: `finished-${index}`,
+        started_at: new Date(Date.UTC(2026, 0, 14, 23 - index)).toISOString(),
+      })),
+    ],
+    syncs: [],
+    limit: 50,
+    asOf,
+  },
 };

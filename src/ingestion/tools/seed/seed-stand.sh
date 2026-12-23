@@ -257,16 +257,13 @@ CLICKHOUSE_CLUSTER_MODE="$(cm_value CLICKHOUSE_CLUSTER_MODE)"
 CLICKHOUSE_CLUSTER_NAME="$(cm_value CLICKHOUSE_CLUSTER_NAME)"
 
 # The manifest's v3_core capability reports what runs, not what a value asks for.
-v3_core_deployments="$(kube -n "$NAMESPACE" get deployment \
-  -l "app.kubernetes.io/name=insight-v3-core,app.kubernetes.io/instance=$RELEASE" -o name)" \
-  || die "listing the insight-v3-core Deployment in namespace '$NAMESPACE' failed."
 # INVARIANT: the analytics gears ConfigMap has an insight-v3-core section only when analytics hosts the v3 gear.
 analytics_config="$(kube -n "$NAMESPACE" get configmap \
   -l "app.kubernetes.io/name=analytics,app.kubernetes.io/instance=$RELEASE" \
   -o jsonpath='{.items[*].data.analytics\.yaml}')" \
   || die "listing the analytics ConfigMaps in namespace '$NAMESPACE' failed."
 V3_CORE="false"
-if [[ -n "$v3_core_deployments" ]] || grep -Eq '^[[:space:]]+insight-v3-core:[[:space:]]*$' <<<"$analytics_config"; then
+if grep -Eq '^[[:space:]]+insight-v3-core:[[:space:]]*$' <<<"$analytics_config"; then
   V3_CORE="true"
 fi
 
@@ -280,7 +277,7 @@ fi
 if [[ -z "$V3_DB" && "$V3_CORE" == "true" ]]; then
   V3_DB="$(cm_value MARIADB_V3_DATABASE)"
   if [[ -z "$V3_DB" && ( "$STEP" == "analytics" || "$STEP" == "all" ) ]]; then
-    die "the release runs insight-v3-core, but configmap/$platform_cm names no MARIADB_V3_DATABASE; pass --v3-db."
+    die "the release runs the insight-v3-core gear, but configmap/$platform_cm names no MARIADB_V3_DATABASE; pass --v3-db."
   fi
 fi
 

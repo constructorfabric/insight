@@ -60,7 +60,7 @@ async fn me_body(
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn each_tenant_session_gets_its_own_title_and_nav_and_never_the_other() -> R {
     let (a, b, c) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     let mut cfg = AuthenticatorConfig::default();

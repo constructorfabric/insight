@@ -15,7 +15,7 @@ use crate::chat::ChatClient;
 use crate::domain::access::PersonId;
 use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem, WidgetSize};
 use crate::domain::personal::{Direction, MetricFormat, PersonalSettings};
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::store::catalog::{Catalog, Column, Layer, TableSchema};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
@@ -111,7 +111,7 @@ fn built_with(
     });
 
     let state = Arc::new(AppState::new(
-        MetricRunner::new(client(), People::new("identity")),
+        Warehouse::for_tests(client(), People::new("identity")),
         Arc::new(MemoryDefinitions::new()),
         ChatClient::keyless(),
         identity,
@@ -119,7 +119,7 @@ fn built_with(
         catalog,
     ));
 
-    CustomSurfaces::new(state)
+    CustomSurfaces::new(state, crate::domain::access::TenantId::TEST)
 }
 
 fn metric_body() -> Value {
@@ -1663,6 +1663,7 @@ async fn board_of(surfaces: &CustomSurfaces, id: &str, owner: &str) {
 
     surfaces
         .state
+        .of(crate::domain::access::TenantId::TEST)
         .definitions()
         .apply(&[
             crate::domain::definition::Change::Create(
@@ -2306,7 +2307,10 @@ async fn a_viewer_reads_a_shared_dashboard_but_may_not_change_it() {
     board_of(&surfaces, "theirs", SOMEONE_ELSE).await;
     let parsed = DefinitionId::parse("theirs").unwrap_or_else(|error| panic!("{error}"));
     crate::domain::sharing::Grants::grant(
-        surfaces.state.store(),
+        surfaces
+            .state
+            .of(crate::domain::access::TenantId::TEST)
+            .store(),
         crate::domain::sharing::Shared::Dashboard(&parsed),
         crate::domain::access::Grantee::Person(person(ADMIN)),
         crate::domain::access::Level::Viewer,
@@ -2465,7 +2469,7 @@ async fn personal_of(surfaces: &CustomSurfaces, metric: &str) -> Option<Personal
     let id = DefinitionId::parse(metric).unwrap_or_else(|error| panic!("an id: {error}"));
 
     surfaces
-        .state()
+        .view()
         .store()
         .personal_of(&id)
         .await
@@ -2802,7 +2806,7 @@ async fn recalculating_scores_without_an_administrator_is_refused_and_stores_no_
         .await;
 
     assert_refused(&refused, "only an administrator");
-    let stored = surfaces.state().scoring().has_run().await;
+    let stored = surfaces.view().scoring().has_run().await;
     assert!(matches!(stored, Ok(false)), "{stored:?}");
 }
 
@@ -2829,7 +2833,7 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
 #[tokio::test]
 async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
     let surfaces = surfaces();
-    let Ok(created) = surfaces.state().scoring().create_role("Analyst").await else {
+    let Ok(created) = surfaces.view().scoring().create_role("Analyst").await else {
         panic!("a role is created");
     };
 
@@ -2846,7 +2850,7 @@ async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
         .await;
 
     assert_refused(&refused, "formula_id");
-    let roles = surfaces.state().scoring().list_roles().await.ok();
+    let roles = surfaces.view().scoring().list_roles().await.ok();
     let link = roles
         .unwrap_or_default()
         .iter()
@@ -2878,7 +2882,7 @@ mod person_role_rows {
     }
 
     async fn role(surfaces: &CustomSurfaces, name: &str) -> uuid::Uuid {
-        let Ok(created) = surfaces.state().scoring().create_role(name).await else {
+        let Ok(created) = surfaces.view().scoring().create_role(name).await else {
             panic!("a role is created");
         };
         created.id
@@ -2909,7 +2913,8 @@ mod person_role_rows {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
         let reviewer = role(&surfaces, "Reviewer").await;
-        let scoring = surfaces.state().scoring();
+        let view = surfaces.view();
+        let scoring = view.scoring();
         let _ = scoring
             .set_main(PERSON, Some(analyst), day(2026, 3, 2))
             .await;
@@ -3001,7 +3006,7 @@ mod person_role_rows {
             }
         }
 
-        let rows = surfaces.state().scoring().assignments().await.ok();
+        let rows = surfaces.view().scoring().assignments().await.ok();
         assert_eq!(rows, Some(Vec::new()));
     }
 
@@ -3023,7 +3028,7 @@ mod person_role_rows {
                 .await,
         );
 
-        let Ok(rows) = surfaces.state().scoring().assignments().await else {
+        let Ok(rows) = surfaces.view().scoring().assignments().await else {
             panic!("assignments read");
         };
         let stored: Vec<&str> = rows.iter().map(|row| row.person_id.as_str()).collect();
@@ -3051,7 +3056,8 @@ mod person_role_rows {
     async fn clearing_sends_the_person_back_to_the_rule_on_the_next_resolution() {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
-        let scoring = surfaces.state().scoring();
+        let view = surfaces.view();
+        let scoring = view.scoring();
         let Ok(mut rule) = scoring.rule().await else {
             panic!("the rule reads");
         };
@@ -3109,7 +3115,8 @@ mod person_role_rows {
     async fn clearing_a_main_role_the_rule_gave_changes_nothing_and_says_so() {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
-        let scoring = surfaces.state().scoring();
+        let view = surfaces.view();
+        let scoring = view.scoring();
         let Ok(mut rule) = scoring.rule().await else {
             panic!("the rule reads");
         };

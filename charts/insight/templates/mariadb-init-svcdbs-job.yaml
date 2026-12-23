@@ -103,7 +103,7 @@ spec:
               echo "Provisioned ${IDENTITY_DB} (granted to ${MARIADB_USER}@%)."
               {{- end }}
               {{- if (((.Values.global).insightV3Core).deploy) }}
-              CORE_DB={{ required "insightV3Core.databaseName is required" .Values.insightV3Core.databaseName | quote }}
+              CORE_DB={{ required "analytics.v3.databaseName is required" .Values.analytics.v3.databaseName | quote }}
               SQL=$(printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`%%`; FLUSH PRIVILEGES;' \
                 "$CORE_DB" "$CORE_DB" "$MARIADB_USER")
               mariadb -h"$MARIADB_HOST" -P"$MARIADB_PORT" -uroot -e "$SQL"

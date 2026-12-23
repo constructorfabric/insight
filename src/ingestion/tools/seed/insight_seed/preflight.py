@@ -65,7 +65,7 @@ from .config import (
     EnvContractError,
     MariaDb,
 )
-from .profiles import seeded_tenants
+from .profiles import activity_tenants
 
 LOG = logging.getLogger("seed.preflight")
 
@@ -539,7 +539,7 @@ def check(env: dict[str, str] | None = None, steps: Iterable[str] = STEPS) -> No
         problems += _check_clickhouse(
             config.parse_clickhouse(environ),
             _ingestion_scripts_dir(),
-            seeded_tenants(environ),
+            activity_tenants(environ),
             force=config.force_enabled(environ),
         )
 

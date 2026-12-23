@@ -553,7 +553,7 @@ definitions:
           repo_path: {type: [string, "null"]}
           updated_at: {type: [string, "null"]}
         additionalProperties: true
-    retriever:
+    retriever: &pipeline_window_retriever
       type: SimpleRetriever
       requester:
         <<: *graphql_requester
@@ -627,6 +627,26 @@ definitions:
             path: [updated_at]
             value: "{{ record['updatedAt'] }}"
             value_type: string
+
+  child_pipelines_window_parent: &child_pipelines_window_parent
+    <<: *pipelines_window_parent
+    name: child_pipelines_window
+    retriever:
+      <<: *pipeline_window_retriever
+      requester:
+        <<: *graphql_requester
+        request_body_json:
+          query: |
+            query($project: ID!, $updatedAfter: Time, $cursor: String) {
+              project(fullPath: $project) {
+                pipelines(source: "parent_pipeline", updatedAfter: $updatedAfter, first: 100, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { id iid updatedAt }
+                }
+              }
+            }
+          variables:
+            project: "{{ stream_partition.project_path }}"
 
 check:
   type: CheckStream
@@ -1982,16 +2002,17 @@ streams:
   # pipeline; GraphQL returns the whole row in one paged query per project.
   # GraphQL ids are global (`gid://gitlab/Ci::Pipeline/N`); the numeric tail
   # is what the REST API and the UI show, so both are kept.
-  - type: DeclarativeStream
+  - &pipeline_stream
+    type: DeclarativeStream
     name: pipelines
     primary_key:
       - unique_key
     schema_loader:
       type: InlineSchemaLoader
-      schema:
+      schema: &pipeline_schema
         type: object
         $schema: http://json-schema.org/schema#
-        properties:
+        properties: &pipeline_properties
           unique_key: {type: string}
           insight_tenant_id: {type: [string, "null"]}
           insight_source_id: {type: [string, "null"]}
@@ -2019,7 +2040,7 @@ streams:
         required:
           - unique_key
         additionalProperties: true
-    retriever:
+    retriever: &pipeline_retriever
       type: SimpleRetriever
       requester:
         <<: *graphql_requester
@@ -2094,7 +2115,8 @@ streams:
     transformations:
       - type: AddFields
         fields: *standard_fields
-      - type: AddFields
+      - &pipeline_fields
+        type: AddFields
         fields:
           - type: AddedFieldDefinition
             path: [project_id]
@@ -2164,7 +2186,8 @@ streams:
             path: [unique_key]
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['id'] }}:{{ record['id'] }}
-      - type: RemoveFields
+      - &pipeline_remove_fields
+        type: RemoveFields
         field_pointers:
           - [user]
           - [mergeRequest]
@@ -2174,12 +2197,69 @@ streams:
           - [finishedAt]
           - [queuedDuration]
 
+  - <<: *pipeline_stream
+    name: child_pipelines
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        <<: *pipeline_schema
+        properties:
+          <<: *pipeline_properties
+          parent_pipeline_id: {type: [integer, "null"]}
+    retriever:
+      <<: *pipeline_retriever
+      requester:
+        <<: *graphql_requester
+        request_body_json:
+          query: |
+            query($project: ID!, $updatedAfter: Time, $cursor: String) {
+              project(fullPath: $project) {
+                pipelines(source: "parent_pipeline", updatedAfter: $updatedAfter, first: 100, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    id
+                    iid
+                    sha
+                    ref
+                    status
+                    source
+                    createdAt
+                    updatedAt
+                    startedAt
+                    finishedAt
+                    duration
+                    queuedDuration
+                    retryable
+                    user { id username name }
+                    mergeRequest { iid }
+                    upstream { id }
+                  }
+                }
+              }
+            }
+          variables:
+            project: "{{ stream_partition.project_path }}"
+    transformations:
+      - type: AddFields
+        fields: *standard_fields
+      - *pipeline_fields
+      - *pipeline_remove_fields
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [parent_pipeline_id]
+            value: "{{ (((record.get('upstream') or {}).get('id') or '') | string).rsplit('/', 1)[-1] or none }}"
+      - type: RemoveFields
+        field_pointers:
+          - [upstream]
+
   # Every job of a pipeline, retried attempts included: build jobs, trigger
   # (bridge) jobs, and statuses posted by external CI (`kind` = external).
   # INVARIANT: every job transition reprocesses its pipeline, and each
   # terminal or re-opening pipeline transition stamps its updatedAt, so a
   # pipeline is re-read after its last job change.
-  - type: DeclarativeStream
+  - &jobs_stream
+    type: DeclarativeStream
     name: jobs
     primary_key:
       - unique_key
@@ -2217,7 +2297,7 @@ streams:
         required:
           - unique_key
         additionalProperties: true
-    retriever:
+    retriever: &jobs_retriever
       type: SimpleRetriever
       requester:
         <<: *graphql_requester
@@ -2270,7 +2350,8 @@ streams:
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
-          - type: ParentStreamConfig
+          - &jobs_parent
+            type: ParentStreamConfig
             parent_key: id
             partition_field: pipeline_id
             extra_fields:
@@ -2388,6 +2469,16 @@ streams:
           - [startedAt]
           - [finishedAt]
           - [queuedDuration]
+
+  - <<: *jobs_stream
+    name: child_pipeline_jobs
+    retriever:
+      <<: *jobs_retriever
+      partition_router:
+        type: SubstreamPartitionRouter
+        parent_stream_configs:
+          - <<: *jobs_parent
+            stream: *child_pipelines_window_parent
 
   # The deployment listing embeds its environment without the tier; the
   # environment listing carries it. Full refresh: a tier or name can change,
@@ -3174,6 +3265,8 @@ metadata:
     pull_request_label_events: false
     pipelines: false
     jobs: false
+    child_pipelines: false
+    child_pipeline_jobs: false
     environments: false
     deployments: false
     group_members: false

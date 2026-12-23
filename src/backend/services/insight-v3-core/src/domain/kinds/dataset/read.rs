@@ -21,7 +21,12 @@ pub(crate) fn read(field: &Field, form: Form, payload: &str) -> String {
     }
 }
 
-pub(crate) fn collapsed(declaration: &Declaration, database: &str, table: &str) -> String {
+pub(crate) fn collapsed(
+    declaration: &Declaration,
+    database: &str,
+    table: &str,
+    tenant_rows: &str,
+) -> String {
     let relation = format!("`{database}`.`{table}`");
     let identity: Vec<String> = declaration
         .row_identity
@@ -31,7 +36,7 @@ pub(crate) fn collapsed(declaration: &Declaration, database: &str, table: &str) 
         .collect();
 
     if identity.is_empty() {
-        return relation;
+        return format!("(SELECT * FROM {relation} WHERE {tenant_rows})");
     }
 
     let complete = identity
@@ -41,7 +46,7 @@ pub(crate) fn collapsed(declaration: &Declaration, database: &str, table: &str) 
         .join(" AND ");
 
     format!(
-        "(SELECT * FROM {relation} ORDER BY received_at DESC, id DESC LIMIT 1 BY {}, if({complete}, '', toString(id)))",
+        "(SELECT * FROM {relation} WHERE {tenant_rows} ORDER BY received_at DESC, id DESC LIMIT 1 BY {}, if({complete}, '', toString(id)))",
         identity.join(", ")
     )
 }

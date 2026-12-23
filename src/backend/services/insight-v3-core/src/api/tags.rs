@@ -161,7 +161,12 @@ async fn list_tags(
 ) -> Result<Response, CanonicalError> {
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
-    let listed = state.tags().list_tags(caller).await.map_err(tag_error)?;
+    let listed = state
+        .of(caller.tenant)
+        .tags()
+        .list_tags(caller)
+        .await
+        .map_err(tag_error)?;
 
     Ok(Json(tags_json(&listed)).into_response())
 }
@@ -178,7 +183,7 @@ async fn set_tags(
     let dashboard = DefinitionId::parse(&id)
         .map_err(|_| TagApiError::malformed_id(DefinitionKind::Dashboard, &id))?;
     let wanted = TagSet::parse(&request.tags).map_err(tag_error)?;
-    tags::retag(state.store(), caller, &dashboard, &wanted)
+    tags::retag(state.of(caller.tenant).store(), caller, &dashboard, &wanted)
         .await
         .map_err(tag_error)?;
 

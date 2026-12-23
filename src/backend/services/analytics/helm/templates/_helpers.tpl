@@ -30,7 +30,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{- define "insight-analytics.v3Enabled" -}}
-{{- with ((.Values.global).insightV3Core) }}{{ if and .deploy .inAnalytics }}true{{ end }}{{ end }}
+{{- with ((.Values.global).insightV3Core) }}{{ if .deploy }}true{{ end }}{{ end }}
 {{- end }}
 
 {{- define "insight-analytics.v3Env" -}}

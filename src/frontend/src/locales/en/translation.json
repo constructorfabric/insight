@@ -1135,9 +1135,12 @@
         "placement_blocked": "Waiting for free resources — another sync is active"
       },
       "withdrawn": {
-        "waiting": "Not enough free resources. The sync waits to try again.",
-        "resent": "Not enough free resources at first. The sync tried again.",
-        "closed": "Not enough free resources."
+        "waiting_one": "Not enough free resources. The sync waits to try again.",
+        "waiting_other": "Not enough free resources {{count}} times. The sync waits to try again.",
+        "resent_one": "Not enough free resources at first. The sync tried again.",
+        "resent_other": "Not enough free resources {{count}} times. The sync tried again.",
+        "closed_one": "Not enough free resources.",
+        "closed_other": "Not enough free resources {{count}} times."
       },
       "reason": {
         "airbyte_launch_rejected": "The sync did not start. If this repeats, ask your operator.",
@@ -1248,7 +1251,7 @@
       "succeeded_counts": "{{succeeded}} of {{total}} finished syncs succeeded, {{failed}} failed",
       "latest": "Latest {{count}}",
       "heading": "Recent syncs",
-      "statuses_label": "Recent sync statuses",
+      "statuses_label": "Recent sync statuses, first table row on the right",
       "run_label": "Sync {{index}}: {{state}}, started {{started}}",
       "empty": "No syncs yet.",
       "started_utc": "Started (UTC)",

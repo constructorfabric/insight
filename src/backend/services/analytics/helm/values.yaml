@@ -3,16 +3,17 @@ replicaCount: 1
 global:
   sqlApi:
     enabled: false
-  # deploy and inAnalytics both true run insight-v3-core in this pod.
+  # deploy runs insight-v3-core in this pod.
   insightV3Core:
     deploy: false
-    inAnalytics: false
   mcp:
     enabled: false
     publicUrl: ""
     jwksUrl: ""
 
 podAnnotations: {}
+# The umbrella renders the Deployment itself to add its own pod annotations.
+renderedByUmbrella: false
 
 image:
   repository: ghcr.io/constructorfabric/insight-analytics

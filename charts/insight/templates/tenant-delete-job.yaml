@@ -5,8 +5,9 @@ in the toolbox image). It renders only while tenantDelete.tenantId is set, and
 runs after the ClickHouse migrations on each install and upgrade.
 
 The script refuses (exit 2, the upgrade fails) a tenant that is not in the
-chart, not suspended, or in an install with more than one tenant. Read the
-report in the log of the Job pod: the pod stays after success.
+chart or not suspended, and a multi-tenant install where a relation with no
+tenant column holds rows. Read the report in the log of the Job pod: the pod
+stays after success.
 Runbook: "Delete the data of a tenant" in deploy/gitops/README.md.
 */}}
 {{- with .Values.tenantDelete }}

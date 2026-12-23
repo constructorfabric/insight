@@ -4,7 +4,12 @@ import { expect, it } from "vitest";
 
 import { AppTooltips } from "@/test/tooltip";
 import { ConnectorRunHistory } from "./connector-run-history";
-import { asOf, running, waiting } from "./connector-run-history.fixture";
+import {
+  asOf,
+  running,
+  waiting,
+  withdrawn,
+} from "./connector-run-history.fixture";
 
 const history = (runs = [waiting, running]) => (
   <AppTooltips>
@@ -16,8 +21,9 @@ const rows = () =>
   within(screen.getByRole("table"))
     .getAllByRole("row")
     .filter((row) => within(row).queryByRole("button"));
-const segments = () =>
+const bars = () =>
   within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
+const segments = () => bars().toReversed();
 
 it.each([
   ["starting", "bronze", null],
@@ -95,6 +101,10 @@ it("selects running work before waits and finished runs and preserves a manual c
 it("marks only running rows and segments with the motion-safe indicator", () => {
   render(history());
   const selector = '[data-slot="running-sync-indicator"]';
+  const bar = bars().at(-1)!;
+  expect(bar).toHaveAccessibleName(/11:10:00/);
+  expect(bar.firstElementChild).toHaveClass("h-3");
+  expect(bar.querySelector(selector)).toHaveClass("size-2.5");
   for (const [active, queued] of [rows(), segments()]) {
     expect(active.querySelector(selector)).toHaveClass(
       "motion-safe:animate-spin"
@@ -169,4 +179,14 @@ it("shows the status strip only when there is more than one run", () => {
 
   view.rerender(history([waiting, running]));
   expect(segments()).toHaveLength(2);
+});
+
+it("sums up repeated withdrawals of the load in one line without the scheduler reason", () => {
+  render(history([withdrawn]));
+  const steps = within(screen.getByRole("list", { name: "Steps" }));
+
+  expect(
+    steps.getByText("Not enough free resources 8 times. The sync tried again.")
+  ).toBeVisible();
+  expect(steps.queryByText(/Insufficient memory/)).toBeNull();
 });

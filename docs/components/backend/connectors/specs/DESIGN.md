@@ -559,13 +559,13 @@ If the result contains no matching run, `holder_started_at` is null and the page
 
 The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock (`lock`).
 The Connectors page renders a generic label from the flag. It does not show the scheduler reason.
-The **Load data** step shows one line per withdrawn job. The line shows whether the sync waits to try again or has a new job.
-If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+The **Load data** step shows one summary for all withdrawn jobs, with their count. The last withdrawal decides whether it shows a wait to try again or a new job.
+If the last wait closes without a new job, the summary shows only that there were not enough free resources.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
 
 The page sorts the combined history before it applies the limit.
-The strip and table use this order.
+The table uses this order from top to bottom. The strip uses it from right to left.
 
 1. Active syncs with status `running`, `loading` or `transforming` and no open `connection` wait.
 2. All other active syncs without that wait, including syncs that start, wait for a writer or capacity, or cancel.
@@ -744,7 +744,7 @@ loaded by `dev-compose.sh` so the routes have instances to address.
 reading the connectors spec too.
 
 **CI registrations.** `src/backend/Cargo.toml` member; `scripts/ci/components.py` entry
-(`live_db`, `live_ch`, `include_ignored`, `cover: False`, `drift_test`, paths including its `openapi.json`); the logging
+(`live_db`, `live_ch`, `include_ignored`, `cover: False`, paths including its `openapi.json`); the logging
 bar's two test files; `GEARS_SERVICES` in the identity-resolution helm test;
 `.github/workflows/build-images.yml` jobs and their `needs`, `release-helm.yml`,
 `.github/workflows/scripts/bump-service-appversions.sh`, `ghcr-cleanup.yml`, `trivy-images.yml`,

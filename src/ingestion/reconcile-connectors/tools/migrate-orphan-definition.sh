@@ -51,6 +51,14 @@ if [[ $# -ne 1 || -z "${1:-}" ]]; then
 fi
 CONNECTOR_NAME="$1"
 
+if ! command -v timeout >/dev/null; then
+  if ! command -v gtimeout >/dev/null; then
+    printf 'Migration requires timeout or gtimeout. Install GNU coreutils (brew install coreutils on macOS).\n' >&2
+    exit 1
+  fi
+  timeout() { gtimeout "$@"; }
+fi
+
 SCRIPT_DIR="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )"
 LIB_DIR="$( cd "${SCRIPT_DIR}/../lib" && pwd )"
 PY_DIR="$( cd "${SCRIPT_DIR}/../python" && pwd )"

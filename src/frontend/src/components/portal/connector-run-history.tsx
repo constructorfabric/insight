@@ -113,34 +113,26 @@ function QueuedEvent({
 
 function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
   const { t } = useTranslation();
-  return stages.flatMap((stage) => {
-    const waits = stage.waits ?? [];
-    return waits.map((wait, index) => {
-      if (wait.kind !== "placement" || !wait.withdrawn_job) return null;
-      const resent =
-        (stage.airbyte_job_id && stage.airbyte_job_id !== wait.withdrawn_job) ||
-        waits
-          .slice(index + 1)
-          .some(
-            (later) =>
-              later.kind === "placement" &&
-              later.withdrawn_job &&
-              later.withdrawn_job !== wait.withdrawn_job
-          );
-      const message = !wait.ended_at
-        ? "connectors.runs.withdrawn.waiting"
-        : resent
-          ? "connectors.runs.withdrawn.resent"
-          : "connectors.runs.withdrawn.closed";
-      return (
-        <StepNote
-          key={`${stage.attempt}:${wait.withdrawn_job}:${wait.started_at}`}
-        >
-          {t(message)}
-        </StepNote>
-      );
-    });
-  });
+  const loads = stages.flatMap((stage) =>
+    (stage.waits ?? []).flatMap((wait) =>
+      wait.kind === "placement" && wait.withdrawn_job
+        ? [{ ...wait, currentJob: stage.airbyte_job_id }]
+        : []
+    )
+  );
+  const last = loads.at(-1);
+  if (!last) return null;
+
+  const outcome = !last.ended_at
+    ? "waiting"
+    : last.currentJob && last.currentJob !== last.withdrawn_job
+      ? "resent"
+      : "closed";
+  return (
+    <StepNote>
+      {t(`connectors.runs.withdrawn.${outcome}`, { count: loads.length })}
+    </StepNote>
+  );
 }
 
 function RunSteps({ run, asOf }: { run: ConnectorRun; asOf: string }) {
@@ -293,7 +285,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                 gridTemplateColumns: `repeat(${history.length}, 1fr)`,
               }}
             >
-              {history.map(({ id, record }) => {
+              {history.toReversed().map(({ id, record }) => {
                 const running = isRunningSync(record);
                 const state =
                   "sync_id" in record
@@ -313,7 +305,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                 return (
                   <li
                     key={id}
-                    className={cn("group", running ? "min-w-5" : "min-w-0")}
+                    className={cn("group", running ? "min-w-3.5" : "min-w-0")}
                   >
                     <Tooltip>
                       <TooltipTrigger
@@ -328,11 +320,13 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                           aria-hidden="true"
                           className={cn(
                             "absolute inset-x-0 top-1/2 grid h-3 -translate-y-1/2 place-items-center border-background/50 group-not-last:border-r group-first:rounded-l-full group-last:rounded-r-full",
-                            running && "h-4 text-primary-foreground",
+                            running && "text-primary-foreground",
                             historySegmentStyle(record.status, state.tone)
                           )}
                         >
-                          {running && <RunningSyncIndicator />}
+                          {running && (
+                            <RunningSyncIndicator className="size-2.5" />
+                          )}
                         </span>
                         {id === selected?.id && (
                           <span

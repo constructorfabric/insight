@@ -13,7 +13,6 @@ use crate::api::AppState;
 use crate::chat::{ChatClient, Proposal, Proposed};
 use crate::domain::datasets::Datasets as _;
 use crate::domain::definition::{Definitions as _, Lookup as _};
-use crate::domain::query::metric_query::MetricRunner;
 use crate::store::definitions::memory::MemoryDefinitions;
 
 struct TestHarness {
@@ -93,7 +92,7 @@ impl TestHarness {
         let url = mock.url();
         let definitions = Arc::new(MemoryDefinitions::new());
         let state = Arc::new(AppState::new(
-            MetricRunner::new(
+            crate::domain::query::metric_query::Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                     metrics.unwrap_or(url),
                     "insight",
@@ -588,10 +587,7 @@ async fn a_dashboard_the_assistant_creates_is_the_callers() {
         .unwrap_or_else(|error| panic!("the id must parse: {error}"));
     let standing = harness
         .definitions
-        .standing(
-            &parsed,
-            crate::domain::access::Caller::administrator(chatting()),
-        )
+        .standing(&parsed, crate::domain::access::Caller::admin(chatting()))
         .await
         .unwrap_or_else(|error| panic!("the store must answer: {error}"));
     assert_eq!(
