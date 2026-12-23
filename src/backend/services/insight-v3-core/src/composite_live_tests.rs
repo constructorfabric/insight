@@ -7,7 +7,7 @@ use crate::domain::query::metric_query::{MetricRunner, People, RunResult};
 use crate::domain::query::time_window::WindowRequest;
 use crate::store::datasets::memory::MemoryDatasets;
 use crate::store::definitions::memory::MemoryDefinitions;
-use crate::window_live_tests::{execute, live_client};
+use crate::window_live_tests::{execute, live_client, own_by_test_tenant};
 
 const COMPOSITE: &str = "incidents-per-deploy";
 
@@ -33,6 +33,7 @@ impl Stand {
     async fn table(&mut self, prefix: &str, schema: &str, rows: &[&str]) -> String {
         let table = format!("{prefix}_{}", self.suffix);
         execute(&self.client, &format!("CREATE TABLE {table} {schema}")).await;
+        own_by_test_tenant(&self.client, &table).await;
         self.made.push(format!("TABLE {table}"));
         execute(
             &self.client,
@@ -51,7 +52,7 @@ impl Stand {
     }
 
     async fn run(&self, people: People, request: &WindowRequest) -> RunResult {
-        let runner = MetricRunner::new(
+        let runner = MetricRunner::for_tests(
             insight_clickhouse::Client::new(self.client.config().clone()),
             people,
         );
@@ -489,6 +490,7 @@ async fn a_child_resolving_people_by_name_combines_on_the_name() {
         ),
     )
     .await;
+    own_by_test_tenant(&stand.client, &format!("{people}.identity_persons")).await;
     execute(
         &stand.client,
         &format!(

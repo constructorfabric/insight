@@ -6,23 +6,25 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use clickhouse::sql::Identifier;
-
 use super::compiler::CUT_COLUMN;
 use super::engine::TableEngine;
 use super::field::{Unit, coerce_value};
 use super::filter::FilterBind;
 use super::people::People;
-use super::{CompiledQuery, UndatedQuery};
-use crate::domain::access::PersonId;
+use super::{CompiledQuery, QueryScope, UndatedQuery};
+use crate::domain::access::{PersonId, TenantId};
 use crate::domain::query::time_window::Period;
 use crate::domain::query::undated::UndatedCount;
 
-const READ_ENGINE: &str = "SELECT engine FROM system.tables
-WHERE database = if(empty(?), currentDatabase(), ?) AND name = ?";
+const READ_RELATION: &str = "SELECT t.engine AS engine,
+countIf(c.name = 'insight_tenant_id') AS tenant_columns
+FROM system.tables AS t
+LEFT JOIN system.columns AS c ON c.database = t.database AND c.table = t.name
+WHERE t.database = if(empty(?), currentDatabase(), ?) AND t.name = ?
+GROUP BY t.engine";
 const READ_UUID: &str = "SELECT toString(uuid) AS uuid FROM system.tables
 WHERE database = if(empty(?), currentDatabase(), ?) AND name = ?";
-const COUNT_PERSON: &str = "SELECT count() FROM ?.? WHERE person_id = toUUID(?)";
+const FILL_BY_SORTING_PREFIX: &str = "use_with_fill_by_sorting_prefix";
 const FETCH_TIMEOUT_SECS: u64 = 30;
 const MAX_RESULT_BYTES: usize = 5 * 1024 * 1024;
 
@@ -96,8 +98,9 @@ impl RunPeriods {
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
-struct EngineRow {
+struct RelationRow {
     engine: String,
+    tenant_columns: u64,
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
@@ -116,32 +119,80 @@ struct ClickHouseJsonResult {
     data: Vec<serde_json::Map<String, serde_json::Value>>,
 }
 
-pub(crate) struct MetricRunner {
+/// The warehouse reads of every tenant. [`Warehouse::of`] binds them to one.
+pub(crate) struct Warehouse {
     client: insight_clickhouse::Client,
-    fetch_timeout: Duration,
     people: People,
+    datasets_database: String,
 }
 
-impl MetricRunner {
-    pub(crate) fn new(client: insight_clickhouse::Client, people: People) -> Self {
+impl Warehouse {
+    pub(crate) fn new(
+        client: insight_clickhouse::Client,
+        people: People,
+        datasets_database: impl Into<String>,
+    ) -> Self {
         Self {
             client,
-            fetch_timeout: Duration::from_secs(FETCH_TIMEOUT_SECS),
             people,
+            datasets_database: datasets_database.into(),
         }
     }
 
-    pub(crate) fn people(&self) -> &People {
-        &self.people
+    #[cfg(test)]
+    pub(crate) fn for_tests(client: insight_clickhouse::Client, people: People) -> Self {
+        Self::new(client, people, "insight_datasets")
+    }
+
+    pub(crate) fn of(&self, tenant: TenantId) -> MetricRunner {
+        MetricRunner {
+            client: self.client.clone(),
+            fetch_timeout: Duration::from_secs(FETCH_TIMEOUT_SECS),
+            scope: QueryScope::new(tenant, self.people.clone(), &self.datasets_database),
+        }
+    }
+}
+
+impl fmt::Debug for Warehouse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Warehouse")
+            .field("people", &self.people)
+            .field("datasets_database", &self.datasets_database)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The warehouse reads of one tenant: each one sees only the rows of that tenant.
+pub(crate) struct MetricRunner {
+    client: insight_clickhouse::Client,
+    fetch_timeout: Duration,
+    scope: QueryScope,
+}
+
+impl MetricRunner {
+    #[cfg(test)]
+    pub(crate) fn for_tests(client: insight_clickhouse::Client, people: People) -> Self {
+        Warehouse::for_tests(client, people).of(TenantId::TEST)
+    }
+
+    pub(crate) fn scope(&self) -> &QueryScope {
+        &self.scope
+    }
+
+    fn scoped(&self) -> Result<insight_clickhouse::Scoped<'_>, MetricRunError> {
+        Ok(self.client.scoped_to(self.scope.tenant().uuid())?)
     }
 
     pub(crate) async fn holds_person(&self, person: PersonId) -> Result<bool, MetricRunError> {
-        let (database, table) = self.people.persons();
+        let (database, table) = self.scope.persons();
+        let sql = format!(
+            "SELECT count() FROM `{database}`.`{table}` WHERE `person_id` = toUUID(?) AND {}",
+            self.scope.rows_predicate()
+        );
         let counted = self
-            .client
-            .system_query(COUNT_PERSON)
-            .bind(Identifier(database))
-            .bind(Identifier(table))
+            .scoped()?
+            .query(&sql)?
             .bind(person.to_string())
             .fetch_all::<u64>();
         let found = tokio::time::timeout(self.fetch_timeout, counted)
@@ -151,29 +202,42 @@ impl MetricRunner {
         Ok(found.first().is_some_and(|count| *count > 0))
     }
 
+    // SAFETY: reads the metadata of the one relation the caller named and the
+    // compiler admitted (`QueryScope::admits`), and answers only its engine.
+    /// Refuses a relation without `insight_tenant_id`: no filter can cut it to
+    /// the tenant.
     pub(crate) async fn engine_of(
         &self,
         database: Option<&str>,
         table: &str,
     ) -> Result<TableEngine, MetricRunError> {
-        let database = database.unwrap_or_default();
+        let named = database.unwrap_or_default();
         let rows = self
-            .client
-            .inner()
-            .query(READ_ENGINE)
-            .bind(database)
-            .bind(database)
+            .scoped()?
+            .unfiltered(READ_RELATION)
+            .bind(named)
+            .bind(named)
             .bind(table)
-            .fetch_all::<EngineRow>();
+            .fetch_all::<RelationRow>();
         let found = tokio::time::timeout(self.fetch_timeout, rows)
             .await
             .map_err(|_| MetricRunError::Timeout)??;
 
-        Ok(found
-            .first()
-            .map_or(TableEngine::Other, |row| TableEngine::parse(&row.engine)))
+        let Some(relation) = found.first() else {
+            return Ok(TableEngine::Other);
+        };
+        if relation.tenant_columns == 0 {
+            let qualified = database.map_or_else(
+                || table.to_owned(),
+                |database| format!("{database}.{table}"),
+            );
+            return Err(MetricRunError::Untenanted(qualified));
+        }
+
+        Ok(TableEngine::parse(&relation.engine))
     }
 
+    // SAFETY: as `engine_of`, one relation the caller admitted before.
     pub(crate) async fn table_uuid(
         &self,
         database: Option<&str>,
@@ -181,8 +245,8 @@ impl MetricRunner {
     ) -> Result<Option<String>, MetricRunError> {
         let database = database.unwrap_or_default();
         let rows = self
-            .client
-            .system_query(READ_UUID)
+            .scoped()?
+            .unfiltered(READ_UUID)
             .bind(database)
             .bind(database)
             .bind(table)
@@ -256,13 +320,11 @@ impl MetricRunner {
     }
 
     async fn fetch(&self, sql: &str, binds: &[FilterBind]) -> Result<Vec<u8>, MetricRunError> {
-        // SAFETY: returns the rows of every tenant, because the runner gets no caller
-        // tenant. #4600 reads dataset tables through `Client::scoped`.
         // INVARIANT: a bucketed run fills the buckets of each series apart only with this setting.
         let mut query = self
-            .client
-            .system_query(sql)
-            .with_setting("use_with_fill_by_sorting_prefix", "1");
+            .scoped()?
+            .query(sql)?
+            .with_setting(FILL_BY_SORTING_PREFIX, "1")?;
         for bind in binds {
             query = bind.bind_onto(query);
         }
@@ -305,6 +367,21 @@ pub(crate) enum MetricRunError {
     ClickHouse(clickhouse::error::Error),
     #[error(transparent)]
     InvalidResponse(#[from] serde_json::Error),
+    #[error("metric query was refused by the tenant scope: {0}")]
+    Scope(String),
+    #[error("table `{0}` has no `insight_tenant_id` column, so a metric cannot read it")]
+    Untenanted(String),
+}
+
+impl From<insight_clickhouse::Error> for MetricRunError {
+    fn from(error: insight_clickhouse::Error) -> Self {
+        match error {
+            insight_clickhouse::Error::Clickhouse(error) => error.into(),
+            insight_clickhouse::Error::Timeout => Self::Timeout,
+            error @ (insight_clickhouse::Error::InvalidQuery(_)
+            | insight_clickhouse::Error::Topology(_)) => Self::Scope(error.to_string()),
+        }
+    }
 }
 
 impl From<clickhouse::error::Error> for MetricRunError {

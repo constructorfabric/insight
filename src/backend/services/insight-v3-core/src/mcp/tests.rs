@@ -12,7 +12,7 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::config::McpConfig;
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::mcp::test_support::Issuer;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
@@ -32,7 +32,7 @@ fn surfaces() -> tools::CustomSurfaces {
     };
 
     let state = Arc::new(AppState::new(
-        MetricRunner::new(client(), People::new("identity")),
+        Warehouse::for_tests(client(), People::new("identity")),
         Arc::new(MemoryDefinitions::new()),
         ChatClient::keyless(),
         identity,

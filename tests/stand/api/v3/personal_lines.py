@@ -61,7 +61,7 @@ def _dataset_tables() -> list[str]:
     ).split()
 
 
-def _write_lines(table: str, author: str, day: str) -> None:
+def _write_lines(table: str, tenant: str, author: str, day: str) -> None:
     values = []
 
     for index in range(ROWS):
@@ -78,11 +78,11 @@ def _write_lines(table: str, author: str, day: str) -> None:
             .replace("\\", "\\\\")
             .replace("'", "\\'")
         )
-        values.append(f"(generateUUIDv4(), 'example_lines', '{raw}', now64(3))")
+        values.append(f"('{tenant}', generateUUIDv4(), 'example_lines', '{raw}', now64(3))")
 
     _clickhouse(
-        f"INSERT INTO insight_datasets.{table} (id, table_name, raw_data, received_at) VALUES "
-        + ", ".join(values)
+        f"INSERT INTO insight_datasets.{table} "
+        "(insight_tenant_id, id, table_name, raw_data, received_at) VALUES " + ", ".join(values)
     )
 
 
@@ -201,10 +201,11 @@ def personal_metric(
 def personal_lines(
     personal_metric: PersonalLines,
     lead_session: PersonaSession,
+    stand_manifest: Manifest,
 ) -> PersonalLines:
     tables = _dataset_tables()
     assert len(tables) == 1, tables
-    _write_lines(tables[0], lead_session.email, personal_metric.day)
+    _write_lines(tables[0], stand_manifest.tenant, lead_session.email, personal_metric.day)
 
     return personal_metric
 

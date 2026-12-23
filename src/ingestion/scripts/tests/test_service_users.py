@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Iterator
@@ -298,3 +299,83 @@ def test_analytics_reads_gold_in_an_app_database_with_a_custom_name(provisioned:
     assert ok, f"presentation should read gold in {custom}: {resp}"
     ok, resp = _query(f"INSERT INTO {custom}.metric VALUES (1)", user="presentation", password=password)
     assert not ok and "ACCESS_DENIED" in resp, "gold must stay read-only"
+
+
+V3_READER = "insight_v3_reader"
+V3_READER_PASSWORD = "reader';\\Example"
+PROVISION_V3_SCRIPT = PROVISION_SCRIPT.with_name("provision-v3-access.sh")
+
+READER_ALLOWED = [
+    f"SELECT count() FROM {APP_DB}.reader_probe",
+    "SELECT count() FROM silver.reader_probe",
+    "SELECT count() FROM insight_datasets.owned",
+    "SELECT count() FROM identity.identity_persons",
+    "SELECT count() FROM system.tables WHERE database = 'silver'",
+    "SELECT count() FROM system.columns WHERE database = 'silver'",
+]
+
+READER_DENIED = [
+    f"SELECT count() FROM {BRONZE_DB}.events",
+    "SELECT count() FROM bronze_added_later.events",
+    "SELECT count() FROM staging.reader_probe",
+    "SELECT count() FROM system.query_log",
+    "SELECT count() FROM system.users",
+    f"INSERT INTO {APP_DB}.reader_probe VALUES (1)",
+    "INSERT INTO insight_datasets.owned VALUES (1)",
+]
+
+
+@pytest.fixture(scope="module")
+def reader(provisioned: None) -> None:
+    for sql in [
+        f"CREATE TABLE IF NOT EXISTS {APP_DB}.reader_probe (x UInt8) ENGINE=MergeTree ORDER BY x",
+        "CREATE DATABASE IF NOT EXISTS silver",
+        "CREATE TABLE IF NOT EXISTS silver.reader_probe (x UInt8) ENGINE=MergeTree ORDER BY x",
+        "CREATE DATABASE IF NOT EXISTS staging",
+        "CREATE TABLE IF NOT EXISTS staging.reader_probe (x UInt8) ENGINE=MergeTree ORDER BY x",
+        # An install provisioned before #4600 gave the role every table.
+        "CREATE ROLE IF NOT EXISTS insight_v3_ro",
+        "GRANT SELECT ON *.* TO insight_v3_ro",
+        "INSERT INTO identity.identity_persons VALUES ('tenant-a', 'person-a')",
+    ]:
+        ok, resp = _admin(sql)
+        assert ok, f"fixture statement failed: {sql!r}: {resp}"
+
+    result = _run(PROVISION_V3_SCRIPT, CLICKHOUSE_V3_READER_PASSWORD=V3_READER_PASSWORD)
+    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+    # A connector adds a bronze database after the deploy provisioned the role.
+    for sql in [
+        "CREATE DATABASE IF NOT EXISTS bronze_added_later",
+        "CREATE TABLE IF NOT EXISTS bronze_added_later.events (x UInt8) ENGINE=MergeTree ORDER BY x",
+    ]:
+        ok, resp = _admin(sql)
+        assert ok, f"fixture statement failed: {sql!r}: {resp}"
+
+
+@pytest.mark.parametrize("sql", READER_ALLOWED)
+def test_the_metric_reader_reads_every_database_but_bronze_staging_and_system(reader: None, sql: str) -> None:
+    ok, resp = _query(sql, user=V3_READER, password=V3_READER_PASSWORD)
+    assert ok, f"{V3_READER} should read: {sql!r}: {resp}"
+
+
+@pytest.mark.parametrize("sql", READER_DENIED)
+def test_the_metric_reader_is_refused_bronze_staging_system_data_and_writes(reader: None, sql: str) -> None:
+    ok, resp = _query(sql, user=V3_READER, password=V3_READER_PASSWORD)
+    assert not ok, f"{V3_READER} should be refused: {sql!r}"
+    assert "ACCESS_DENIED" in resp, resp
+
+
+def test_the_metric_reader_may_bind_a_read_to_a_tenant(reader: None) -> None:
+    sql = "SELECT count() FROM identity.identity_persons"
+    settings = (
+        "additional_table_filters={'identity.identity_persons':'insight_tenant_id = \\'nobody\\''}&quota_key=nobody"
+    )
+    url = SERVER["url"] + "/?" + urllib.parse.quote(settings, safe="=&")
+    req = urllib.request.Request(
+        url, data=sql.encode(), headers={"X-ClickHouse-User": V3_READER, "X-ClickHouse-Key": V3_READER_PASSWORD}
+    )
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (the URL is the test's own container)
+        assert resp.read().decode().strip() == "0", "the filter keeps the rows of tenant-a out"
+    ok, unfiltered = _query(sql, user=V3_READER, password=V3_READER_PASSWORD)
+    assert ok and unfiltered.strip() != "0", unfiltered
