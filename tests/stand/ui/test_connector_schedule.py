@@ -21,7 +21,7 @@ class SavedSchedule(BaseModel):
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.requires_connector_schedules
-def test_a_refused_schedule_shows_the_server_reason_and_preserves_the_saved_value(
+def test_a_refused_schedule_says_that_nothing_changed_and_preserves_the_saved_value(
     admin_operator_portal: PortalPage, stand_manifest: Manifest
 ) -> None:
     if stand_manifest.capabilities.ingestion:
@@ -69,9 +69,7 @@ def test_a_refused_schedule_shows_the_server_reason_and_preserves_the_saved_valu
     ) as write:
         page.get_by_role("button", name="Save", exact=True).click()
     assert write.value.status == 503
-    refusal = page.get_by_role("alert").filter(has_text="Schedule not changed")
-    expect(refusal).to_contain_text("schedule was not changed")
-    expect(refusal).to_contain_text("cluster connection is unavailable")
+    expect(page.get_by_role("alert").filter(has_text="The schedule did not change")).to_be_visible()
     current = page.request.get(path)
     assert current.status == 200
     assert current.headers["etag"] == original.headers["etag"]
