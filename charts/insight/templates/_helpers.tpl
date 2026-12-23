@@ -337,6 +337,18 @@ run writes a finding for each of them, so each per-tenant alert can resolve.
 {{- $ids | uniq | sortAlpha | toJson -}}
 {{- end -}}
 
+{{- /* The tenants the v3 nightly job scores: every known tenant that is not suspended. */ -}}
+{{- define "insight.v3.scoringTenants" -}}
+{{- $suspended := include "insight.suspendedTenants" . | fromJsonArray -}}
+{{- $ids := list -}}
+{{- range $t := include "insight.knownTenants" . | fromJsonArray -}}
+{{- if not (has $t $suspended) -}}
+{{- $ids = append $ids $t -}}
+{{- end -}}
+{{- end -}}
+{{- $ids | toJson -}}
+{{- end -}}
+
 {{- define "insight.gateway.host"             -}}{{- printf "%s-gateway"              .Release.Name -}}{{- end -}}
 {{- define "insight.authenticator.host"       -}}{{- printf "%s-authenticator"        .Release.Name -}}{{- end -}}
 {{- define "insight.analytics.host"           -}}{{- printf "%s-analytics"            .Release.Name -}}{{- end -}}

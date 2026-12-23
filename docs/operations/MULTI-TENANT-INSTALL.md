@@ -299,8 +299,23 @@ for the details and for resume.
 ## Delete a tenant
 
 The tenant delete removes every ClickHouse and MariaDB row of one suspended
-tenant, the insight-v3-core tables and datasets included (#4481). The rows of
-the other tenants stay.
+tenant, the insight-v3-core tables and datasets included (#4481). It also
+removes the insight-v3-core jobs of the tenant from Redis (#4697):
+
+- the alert checks of the tenant (queue `insight-v3-alerts-evaluate`);
+- the queued alert notifications of the tenant (`insight-v3-alerts-deliver`);
+- the nightly scoring run of the tenant (`insight-v3-scoring-nightly`).
+
+The rows and the jobs of the other tenants stay. When a worker runs a job of
+the tenant, the delete waits up to 10 minutes and removes the job when the
+worker ends it. When a worker still runs the job after 10 minutes, the delete
+fails. Run it again. Rows that the job writes before it ends are deleted too.
+A suspended tenant gets no nightly scoring run, so insight-v3-core does not
+add the run again.
+
+Jobs from an insight-v3-core release before #4646 have no tenant in their
+ids, so the delete keeps them. insight-v3-core removes their schedulers
+itself. Their finished records stay until newer jobs replace them.
 
 In an install with more than one tenant, the delete refuses to run, and
 changes nothing, when a relation in `presentation` with no tenant column
@@ -329,7 +344,8 @@ too early, these things occur:
 For the steps, read "Delete the data of a tenant" in
 [`deploy/gitops/README.md`](../../deploy/gitops/README.md#delete-the-data-of-a-tenant).
 The delete keeps no export. It does not remove the Keycloak realm, the Airbyte
-objects, the CronWorkflows or the Redis keys of the tenant.
+objects, the CronWorkflows or the other Redis keys of the tenant, for example
+the authenticator sessions.
 
 ## Quotas and rate limits
 

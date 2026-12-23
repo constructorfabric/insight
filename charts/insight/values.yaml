@@ -673,8 +673,9 @@ tenants: []
 #       lastName: Example
 #       orgUnit: development
 localLoginUsers: {}
-# Delete the ClickHouse and MariaDB data of one tenant. With tenantId
-# set, a hook Job runs after each install and upgrade. Without apply it only
+# Delete the ClickHouse and MariaDB data and the insight-v3-core Redis jobs of
+# one tenant. With tenantId set, a hook Job runs after each install and
+# upgrade. Without apply it only
 # counts the rows to delete; the report is in the log of the Job pod. The Job
 # refuses a tenant that is not in `tenants` or not suspended. In an install
 # with more than one tenant, it also refuses when a relation with no tenant

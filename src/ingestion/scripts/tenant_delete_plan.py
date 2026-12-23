@@ -347,6 +347,13 @@ def report(lines: Sequence[Line], *, applied: bool) -> str:
     if kept:
         out.append("Kept: these relations have no tenant column. The delete does not change them:")
         out += [f"  {line.step.server}  {line.step.relation}: {line.rows} rows (#{line.step.issue})" for line in kept]
-    if not applied:
-        out.append("Dry run: nothing was deleted. Run again with --apply to delete.")
+    return "\n".join(out)
+
+
+def late_report(late: Mapping[Step, int]) -> str:
+    """Rows that a writer added while the delete removed the jobs, deleted."""
+    if not late:
+        return "No row of the tenant arrived while the delete removed the jobs."
+    out = ["Rows of the tenant that arrived while the delete removed the jobs, deleted:"]
+    out += [f"  {step.server}  {step.relation}: {rows}" for step, rows in late.items()]
     return "\n".join(out)

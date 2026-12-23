@@ -1,7 +1,7 @@
-"""The tenant delete removes every row of one suspended tenant and no row of another tenant (#4390, #4481).
+"""The tenant delete removes every row and job of one suspended tenant and none of another tenant (#4390, #4481, #4697).
 
 Tenants A and B get one row in every ClickHouse and MariaDB table that holds tenant rows,
-the insight-v3-core tables included. The chart of the test install has both tenants, and
+the insight-v3-core tables included, and the insight-v3-core BullMQ jobs in Redis. The chart of the test install has both tenants, and
 only the deleted one is suspended. The delete runs as an operator runs it:
 `tenant_delete.py` in a process.
 """
@@ -12,6 +12,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -19,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from insight_datapath import clickhouse as ch
-from insight_datapath import mariadb
+from insight_datapath import mariadb, v3_jobs
 from insight_datapath import tenant_rows as tr
 from insight_datapath import tenant_stores as ts
 from insight_datapath.ch_seeder import CHSeeder
@@ -51,6 +53,8 @@ def _tool(
         "MARIADB_PORT": str(cfg.mariadb_port),
         "MARIADB_USER": cfg.mariadb_user,
         "MARIADB_PASSWORD": cfg.mariadb_password,
+        "V3_ALERTS_REDIS_URL": v3_jobs.url(cfg),
+        "V3_SCORING_REDIS_URL": v3_jobs.url(cfg),
     }
     args = [sys.executable, str(SCRIPT), "--tenant", str(tenant), *(["--apply"] if apply else [])]
     return subprocess.run(args, env=env, capture_output=True, text=True, timeout=1800, check=False)
@@ -245,15 +249,105 @@ def seeded(
 
 
 @pytest.fixture(scope="module")
-def dry_run(instance_cfg: InstanceConfig, seeded: Seeded) -> dict[str, int]:
-    return _delete(instance_cfg, seeded.tenant_a, [seeded.tenant_a, seeded.tenant_b], apply=False)
+def queued(instance_cfg: InstanceConfig, seeded: Seeded) -> Iterator[dict[str, frozenset[str]]]:
+    """The same alert check, notifications and nightly run for A and B. The ids of each queue before the delete."""
+    v3_jobs.clear(instance_cfg)
+    try:
+        for tenant in (seeded.tenant_a, seeded.tenant_b):
+            v3_jobs.seed(instance_cfg, tenant)
+        yield v3_jobs.state(instance_cfg)
+    finally:
+        v3_jobs.clear(instance_cfg)
 
 
 @pytest.fixture(scope="module")
-def applied(
-    instance_cfg: InstanceConfig, seeded: Seeded, dry_run: dict[str, int]
-) -> dict[str, int]:
-    return _delete(instance_cfg, seeded.tenant_a, [seeded.tenant_a, seeded.tenant_b], apply=True)
+def held(instance_cfg: InstanceConfig, seeded: Seeded, queued: dict[str, frozenset[str]]) -> str:
+    """A notification of A that a worker holds when the delete starts."""
+    return v3_jobs.hold(instance_cfg, seeded.tenant_a)
+
+
+@pytest.fixture(scope="module")
+def dry_run_report(
+    instance_cfg: InstanceConfig, seeded: Seeded, queued: dict[str, frozenset[str]], held: str
+) -> str:
+    done = _tool(
+        instance_cfg,
+        seeded.tenant_a,
+        known=[seeded.tenant_a, seeded.tenant_b],
+        suspended=[seeded.tenant_a],
+        apply=False,
+    )
+    assert done.returncode == 0, f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
+    return done.stdout
+
+
+@pytest.fixture(scope="module")
+def dry_run(dry_run_report: str) -> dict[str, int]:
+    return _report_rows(dry_run_report)
+
+
+@dataclass
+class HeldJob:
+    """A worker that holds a job of the tenant during the delete, writes rows of the tenant, then ends the job."""
+
+    cfg: InstanceConfig
+    tenant: uuid.UUID
+    job: str
+    #: The tables the job writes, parents first.
+    writes: Sequence[tr.TenantTable]
+    done: threading.Event = field(default_factory=threading.Event)
+    released: threading.Event = field(default_factory=threading.Event)
+    error: BaseException | None = None
+
+    def run(self) -> None:
+        try:
+            self._run()
+        except BaseException as error:
+            self.error = error
+
+    def _run(self) -> None:
+        while not self.done.is_set():
+            if set().union(*v3_jobs.of_tenant(v3_jobs.state(self.cfg), self.tenant).values()) == {
+                self.job
+            }:
+                seed = tr.MariaSeed()
+                with mariadb.connection(self.cfg) as connection:
+                    for table in self.writes:
+                        tr.insert_mariadb_row(connection, table, self.tenant, seed)
+                v3_jobs.let_go(self.cfg, self.job)
+                self.released.set()
+                return
+            time.sleep(0.5)
+
+
+@pytest.fixture(scope="module")
+def applied_report(
+    instance_cfg: InstanceConfig, seeded: Seeded, dry_run: dict[str, int], held: str
+) -> str:
+    v3_tables = [table for table in seeded.mariadb if table.database == "insight_v3"]
+    holder = HeldJob(instance_cfg, seeded.tenant_a, held, v3_tables)
+    worker = threading.Thread(target=holder.run)
+    worker.start()
+    try:
+        run = _tool(
+            instance_cfg,
+            seeded.tenant_a,
+            known=[seeded.tenant_a, seeded.tenant_b],
+            suspended=[seeded.tenant_a],
+            apply=True,
+        )
+    finally:
+        holder.done.set()
+        worker.join()
+    assert holder.error is None, f"the held job failed: {holder.error!r}"
+    assert run.returncode == 0, f"exit {run.returncode}\n{run.stdout}\n{run.stderr}"
+    assert holder.released.is_set(), "the delete did not wait for the held job"
+    return run.stdout
+
+
+@pytest.fixture(scope="module")
+def applied(applied_report: str) -> dict[str, int]:
+    return _report_rows(applied_report)
 
 
 def test_every_tenant_table_got_a_row_of_each_tenant(seeded: Seeded, dataset_table: str) -> None:
@@ -291,6 +385,47 @@ def test_the_dry_run_changes_nothing(
     instance_cfg: InstanceConfig, seeded: Seeded, dry_run: dict[str, int]
 ) -> None:
     assert _counts(instance_cfg, seeded) == seeded.before
+
+
+def test_every_queue_got_the_jobs_of_each_tenant(
+    seeded: Seeded, queued: dict[str, frozenset[str]]
+) -> None:
+    for tenant in (seeded.tenant_a, seeded.tenant_b):
+        empty = [queue for queue, ids in v3_jobs.of_tenant(queued, tenant).items() if not ids]
+        assert not empty, f"seeding missed the queues {empty} of {tenant}"
+
+
+def test_the_dry_run_lists_every_job_of_the_tenant_and_changes_no_job(
+    instance_cfg: InstanceConfig,
+    seeded: Seeded,
+    queued: dict[str, frozenset[str]],
+    dry_run_report: str,
+) -> None:
+    listed = {
+        line.split()[-1] for line in dry_run_report.splitlines() if line.startswith("redis  ")
+    }
+
+    expected = set().union(*v3_jobs.of_tenant(queued, seeded.tenant_a).values())
+    assert listed == expected
+    assert v3_jobs.state(instance_cfg) == queued
+
+
+def test_apply_removes_every_job_of_the_tenant_and_keeps_those_of_another(
+    instance_cfg: InstanceConfig,
+    seeded: Seeded,
+    queued: dict[str, frozenset[str]],
+    held: str,
+    applied_report: str,
+) -> None:
+    after = v3_jobs.state(instance_cfg)
+
+    assert not any(v3_jobs.of_tenant(after, seeded.tenant_a).values()), after
+    assert v3_jobs.of_tenant(after, seeded.tenant_b) == v3_jobs.of_tenant(queued, seeded.tenant_b)
+    assert f"insight-v3-alerts-deliver  job  {held}" in applied_report, applied_report
+    assert (
+        "Rows of the tenant that arrived while the delete removed the jobs, deleted:"
+        in applied_report
+    )
 
 
 def test_apply_deletes_every_row_of_the_tenant(
@@ -356,7 +491,11 @@ def test_a_second_apply_deletes_nothing(
     ],
 )
 def test_the_delete_refuses_a_tenant_the_chart_does_not_allow_and_changes_nothing(
-    instance_cfg: InstanceConfig, seeded: Seeded, chart: str, message: str
+    instance_cfg: InstanceConfig,
+    seeded: Seeded,
+    queued: dict[str, frozenset[str]],
+    chart: str,
+    message: str,
 ) -> None:
     tenant_a, tenant_b = seeded.tenant_a, seeded.tenant_b
     known, suspended = {
@@ -364,13 +503,17 @@ def test_the_delete_refuses_a_tenant_the_chart_does_not_allow_and_changes_nothin
         "unknown": ([tenant_b], [tenant_b]),
         "other-suspended": ([tenant_a, tenant_b], [tenant_b]),
     }[chart]
+    v3_jobs.seed(instance_cfg, tenant_a)
     before = _counts(instance_cfg, seeded)
+    jobs = v3_jobs.state(instance_cfg)
+    assert all(v3_jobs.of_tenant(jobs, tenant_a).values()), f"seeding missed jobs of A: {jobs}"
 
     done = _tool(instance_cfg, tenant_a, known=known, suspended=suspended, apply=True)
 
     assert done.returncode == EXIT_REFUSED, f"{done.stdout}\n{done.stderr}"
     assert message in done.stderr
     assert _counts(instance_cfg, seeded) == before
+    assert v3_jobs.state(instance_cfg) == jobs
 
 
 @pytest.fixture

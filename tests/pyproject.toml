@@ -61,6 +61,8 @@ dependencies = [
     "clickhouse-connect>=0.7",
     # Identity state the data-path lane reads and resets lives in MariaDB.
     "pymysql>=1.1",
+    # The tenant delete removes the insight-v3-core Redis jobs through BullMQ.
+    "bullmq==3.6.4",
 ]
 
 [dependency-groups]
