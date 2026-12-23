@@ -5,7 +5,9 @@
     schema=var('gold_database'),
     settings={'allow_nullable_key': 1},
     tags=['gold'],
-    query_settings=metric_serving_query_settings()
+    query_settings=metric_serving_query_settings(
+        query_settings_overrides={'query_plan_join_swap_table': 'false'}
+    )
 ) }}
 
 -- Paths on a merge-result commit whose work a COLLECTED commit of the same

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from git_rows import EMAIL, GOLD, ci_measures, commits, expected, key, measures, pull_requests
@@ -277,10 +278,11 @@ def test_partial_squash_matches_paths_within_budget_despite_unrelated_files(case
         " concat('src/', toString(number), '.py') FROM numbers(1000000)",
         parameters={"tenant": TENANT, "source": DATA_SOURCE},
     )
-    model = (DBT / "target/compiled/gold/git_superseded_file_changes.sql").read_text()
-    rows = case.client.query(
-        model, settings={"max_memory_usage": 100_000_000, "max_threads": 2, "join_algorithm": "auto"}
-    ).result_rows
+    manifest = json.loads((DBT / "target/manifest.json").read_text())
+    model = manifest["nodes"]["model.ingestion.git_superseded_file_changes"]
+    settings = model["config"]["query_settings"]
+    assert settings["query_plan_join_swap_table"] == "false"
+    rows = case.client.query(model["compiled_code"], settings=settings | {"max_memory_usage": 100_000_000}).result_rows
 
     assert rows == [(TENANT, DATA_SOURCE, squash, "src/a.py")], rows
 
