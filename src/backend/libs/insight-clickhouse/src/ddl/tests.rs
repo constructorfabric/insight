@@ -219,8 +219,6 @@ fn a_create_that_mints_its_own_name_fails_on_a_collision() {
     );
 }
 
-/// A key ClickHouse reads back from `system.tables` carries no quotes, so a
-/// reader recognising a table it made compares against the bare form.
 #[test]
 fn a_compound_sort_key_is_parenthesised_and_a_single_one_is_not() {
     assert!(standalone(&records()).ends_with("ORDER BY (table_name, received_at, id)"));
@@ -274,6 +272,20 @@ fn a_partition_key_comes_between_the_engine_and_the_sort_key() {
 }
 
 #[test]
+fn a_comment_follows_the_key_with_its_quotes_escaped() {
+    let ddl = Ddl::create_table(
+        TableSpec::merge_tree("insight_datasets", "ds_a", &[("id", "UUID")], &["id"])
+            .comment(r"it's a \ copy"),
+    );
+
+    assert_eq!(
+        standalone(&ddl),
+        "CREATE TABLE `insight_datasets`.`ds_a` (\n    id UUID\n) ENGINE = MergeTree \
+         ORDER BY id COMMENT 'it\\'s a \\\\ copy'"
+    );
+}
+
+#[test]
 fn a_partition_replace_names_the_partition_by_its_value() {
     assert_eq!(
         standalone(&replace()),
@@ -281,4 +293,45 @@ fn a_partition_replace_names_the_partition_by_its_value() {
          REPLACE PARTITION '01234567-89ab-cdef-0123-456789abcdef' \
          FROM `identity`.`identity_persons_staging_abc`"
     );
+}
+
+#[test]
+fn table_settings_follow_the_sort_key_on_either_topology() {
+    let spec = TableSpec::merge_tree(
+        "insight_datasets",
+        "ds_orders_abc",
+        &[("id", "UUID")],
+        &["id"],
+    )
+    .setting("non_replicated_deduplication_window", "1000")
+    .comment("note");
+
+    for topology in [Topology::Standalone, Topology::Replicated] {
+        let sql = Ddl::create_table(spec.clone()).render(topology);
+
+        assert!(
+            sql.ends_with(
+                "ORDER BY id SETTINGS non_replicated_deduplication_window = 1000 COMMENT 'note'"
+            ),
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn a_setting_change_names_its_table_and_no_cluster() {
+    let ddl = Ddl::modify_setting(
+        "insight_datasets",
+        "ds_orders_abc",
+        "non_replicated_deduplication_window",
+        "1000",
+    );
+
+    for topology in [Topology::Standalone, Topology::Replicated] {
+        assert_eq!(
+            ddl.render(topology),
+            "ALTER TABLE `insight_datasets`.`ds_orders_abc` MODIFY SETTING non_replicated_deduplication_window = 1000"
+        );
+    }
+    assert_eq!(ddl.database(), "insight_datasets");
 }

@@ -1,12 +1,8 @@
 version: 2
 
-# Bronze (Airbyte-produced) source declarations.
-# Connector-level models union into silver `class_task_*` via `union_by_tag`
-# (see src/ingestion/silver/task-tracking/).
-
 sources:
   - name: bronze_jira
-    # Source freshness (TAF #1322): the newest Airbyte row must be recent,
+    # Source freshness: the newest Airbyte row must be recent,
     # else the sync silently stopped and dashboards go stale with no error.
     freshness:
       warn_after: {count: 36, period: hour}
@@ -23,8 +19,6 @@ sources:
       - name: jira_worklogs
       - name: jira_sprints
       - name: jira_boards
-      # Lightweight substream parent (issue key + updated). Also read by the
-      # availability classifier (id↔key mapping).
       - name: jira_issue_keys
       # Normalized lookup streams — populated globally per source instance.
       # `jira_issue` references these by ID only; display names come from JOIN.
@@ -37,9 +31,7 @@ sources:
       # _airbyte_extracted_at is its last-seen timestamp.
       - name: jira_project_visibility
       - name: jira_issue_census
-      # Worklog deletion tombstones from /rest/api/3/worklog/deleted.
       - name: jira_worklog_deleted
-      # Per-board estimation field + column-to-status mapping.
       - name: jira_board_configuration
 
 models:

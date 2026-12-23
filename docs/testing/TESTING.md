@@ -19,7 +19,7 @@ schedule reader, plus capacity tests through Airbyte.
 |---|---|---|---|
 | **Unit** | One function / module in isolation | `cargo test`, `pytest`, `vitest` | CI (every PR) |
 | **Integration** | Components against real stores; the API contract | Testcontainers · dbt tests · OpenAPI-drift + metric-coverage · API & metric rig | CI (every PR) |
-| **E2E** | The whole system through its real surfaces | ingestion (Airbyte → Argo) · chart install + smoke · compose-stand suite (API contract + UI journeys, Playwright) | CI (smoke, +2 non-required compose-stand checks) · Test (full) · Beta (shallow) |
+| **E2E** | The whole system through its real surfaces | ingestion (Airbyte → Argo) · chart install + smoke · compose-stand suite (API contract + UI journeys, Playwright) | CI (smoke, 2 required compose-stand checks, skipped on pull requests) · Test (full) · Beta (shallow) |
 | **Performance** | It stays fast under load | latency p50/95/99 · load · stress · soak | Test · Beta |
 
 **Push tests down** — write each check at the lowest level that gives confidence; higher levels exist only for what
@@ -59,8 +59,13 @@ A build is **promoted up** (CI → Test → Beta); a proven check is **gated dow
 
 - Line-coverage threshold is **80 %** per component, plus **80 % on new code** (diff-cover).
 - Enforced by `scripts/ci/coverage.py` over Cobertura reports: per-language jobs upload reports, the `coverage-gate`
-  job judges them and writes a job-summary. `coverage-gate` **must** be the required status check.
+  job judges them and writes a job-summary. The aggregate check is `CI gate`: it fails when `coverage-gate` or any
+  other job of `ci.yml` does not succeed. `ci.yml` runs on each pull request and each merge-queue group. The
+  `main` ruleset (Settings → Rules) lists the required checks.
 - Only **changed** components are measured on a PR (`scripts/ci/changed.py`).
+- A change to a CI file that no component owns (`ci.yml`, `scripts/ci/**`, the `ci-cache` action,
+  `start-clickhouse.sh`) also runs the probe components listed in `CI_FILE_PROBES` in `scripts/ci/changed.py`,
+  and a change to an entry in `scripts/ci/components.py` runs that component; the gate requires their reports.
 - Both gates only see files present in a Cobertura report. A path excluded from a component's own coverage
   config is invisible to the new-code gate too — it is not scored zero, it is omitted. For the frontend that
   exemption covers the thin `src/routes/**` wrappers, generated files, and stories
@@ -79,7 +84,7 @@ cd src/ingestion/connectors/<domain>/<name> && pytest        # Python connector
 cargo fmt --check && cargo clippy --all-targets              # lint
 ```
 
-**CI:** `ci.yml` — fmt + clippy + coverage, per changed component.
+**CI:** `ci.yml` — fmt + clippy + coverage, per changed component. A changed backend crate also runs fmt, clippy and tests for each crate that depends on it. A change to `Cargo.lock`, `Cargo.toml` or `clippy.toml` in `src/backend` runs fmt, clippy and tests for every backend crate. Coverage stays on the changed crates only.
 
 ---
 
@@ -117,6 +122,30 @@ metric-coverage gate still run. Use one pytest process per stand. Add the `share
 marker only to read-only person-metric scenarios; new fixture fields or configuration tables
 require an isolation review.
 
+A seed-and-read module marked `own_tenant` seeds and reads under a lead tenant of its own.
+The minimal stand seeds 16 lead tenants, each with one lead who signs in. Up to 16 marked
+modules share one bronze-to-gold preparation, and each module reads through its own lead.
+Each module asserts exact totals, so a row of another module in its tenant fails the module.
+Do not mark a module that carries bindings, a `NEIGHBOUR`, a full refresh, or dbt test
+assertions across tenants.
+
+**Bronze DDL cache.** The destination creates bronze from every connector's `discover`. This takes minutes and
+gives the same tables for the same tree. The first run dumps the DDL of every `bronze_*` database. Later runs
+replay that dump. The key is a hash of the inputs that shape bronze:
+
+- every file under `src/ingestion/connectors/` and `src/ingestion/scripts/bootstrap-db/` (pins, connector config,
+  catalogue scripts)
+- `src/ingestion/reconcile-connectors/python/compose_destination_config.py`
+- `tests/lib/insight_datapath/bronze.py` and `bronze_cache.py`
+- the ClickHouse image of `docker-compose.yml`
+- `CLICKHOUSE_CLUSTER_MODE` and `CLICKHOUSE_CLUSTER_NAME`
+
+The dump also records the ClickHouse version. A dump for another version is not used. Local dumps go to
+`~/.cache/insight/bronze-ddl/`. Set `INSIGHT_BRONZE_DDL_CACHE` to another directory, or to `off` to run the
+connectors each time. CI keeps the dumps on S3 (`.github/actions/ci-cache`); only a push to `main` writes them.
+When an input that shapes bronze is not in the key, the cache gives a stale shape. Add the input to `KEY_PATHS`
+in `bronze_cache.py` and to `tests/datapath/meta/test_bronze_ddl_key.py`.
+
 **CI:** `e2e-bronze-to-api.yml` — one shard per metric class plus one for identity, each on a minimal stand of
 its own, and a blocking metric-coverage gate (`tests/lib/insight_datapath/metric_coverage.py`: every builtin
 metric the catalogue serves is asserted by some spec). OpenAPI drift is a unit test in each service crate (`ci.yml`);
@@ -124,8 +153,8 @@ the HTTP contract lanes live on the deployed stand (`e2e-stand.yml`) with the en
 
 **CI:** `cluster-mode.yml` — the cluster rig (`src/ingestion/tests/cluster-rig`): the deploy hook, a connector's
 bronze, its dbt build and the two warehouse-writing services on a two-replica ClickHouse and on a single node, plus
-a warm upgrade and a standalone-to-cluster conversion. Merge queue only; the umbrella check "Cluster rig" is
-required and skips on pull requests.
+a warm upgrade and a standalone-to-cluster conversion. Merge queue only. The umbrella check "Cluster rig" is not
+required: a red result does not stop a merge.
 
 **CI:** `warm-upgrade.yml` — **non-required**: the base commit's deploy and last sync on a single node, then this
 branch's `apply-ch-migrations.sh` and whole dbt graph, proving a contract change ships its heal (AGENTS.md,
@@ -151,9 +180,10 @@ branch's `apply-ch-migrations.sh` and whole dbt graph, proving a contract change
 Today it deploys published images and asserts the edge answers; a real smoke must also assert `/health` + a few
 golden metrics.
 
-**CI:** `e2e-stand.yml` — two **non-required** checks against the compose-stand suite: `api-smoke` (the HTTP
+**CI:** `e2e-stand.yml` — two **required** checks against the compose-stand suite: `api-smoke` (the HTTP
 contract tests, no browser) and `ui-journeys` (the browser journeys, run host-side from the checkout).
-Neither blocks merge — both stand up a full stack against a live IdP and their flake rate is still unmeasured.
+Their jobs run only on a schedule or a manual dispatch. On pull requests and in the merge queue they are
+skipped, and a skipped check passes.
 
 ---
 

@@ -22,4 +22,4 @@ cainjector:
     limits:   { cpu: 100m, memory: 128Mi }
 
 prometheus:
-  enabled: false   # local — no Prometheus
+  enabled: false

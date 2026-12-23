@@ -28,7 +28,9 @@
 #   .identityResolution.databaseName (defaults to "identity")
 #   .insightV3Core.existingSecret (optional; when set and
 #                                  .global.insightV3Core.deploy is true, compose
-#                                  that Secret)
+#                                  that Secret. With .global.insightV3Core.inAnalytics,
+#                                  .analytics.v3.existingSecret and
+#                                  .analytics.v3.serviceKey.secret instead)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -41,7 +43,7 @@
 #                                 login-bootstrap resolve
 #                                 (GET /internal/persons/by-external-id /
 #                                 by-email-override) only exists on
-#                                 identity-resolution (constructorfabric/insight#1960).
+#                                 identity-resolution.
 #                                 The authenticator is ALWAYS pointed at
 #                                 `http://<release>-identity-resolution:8082`,
 #                                 unlike analytics (overridable via
@@ -79,7 +81,6 @@ VALUES="$ROOT/environments/$ENV/values.yaml"
 command -v yq      >/dev/null || { echo "ERROR: yq is required" >&2; exit 1; }
 command -v kubectl >/dev/null || { echo "ERROR: kubectl is required" >&2; exit 1; }
 
-# ── L2 connection coordinates (per-env, from values.yaml) ──
 MDB_HOST=$(yq -r '.mariadb.host'             "$VALUES")
 MDB_PORT=$(yq -r '.mariadb.port    // 3306'  "$VALUES")
 MDB_USER=$(yq -r '.mariadb.username'         "$VALUES")
@@ -87,18 +88,23 @@ MDB_DB=$(  yq -r '.mariadb.database'         "$VALUES")
 CH_HOST=$( yq -r '.clickhouse.host'          "$VALUES")
 CH_PORT=$( yq -r '.clickhouse.port  // 8123' "$VALUES")
 CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
-# Topology of the warehouse (epic #2010). The chart renders these into the
+# Topology of the warehouse. The chart renders these into the
 # service Secrets under credentials.autoGenerate; in gitops mode this script is
 # the only place they come from, and a service without them refuses to start
 # against a Replicated database (assert_database_topology).
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
-CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
+# INVARIANT: the chart reads the v3 settings from analytics.v3 when v3 runs in the analytics pod.
+V3_SETTINGS=.insightV3Core
+if [ "$(yq -r '.global.insightV3Core.inAnalytics // false' "$VALUES")" = "true" ]; then
+  V3_SETTINGS=.analytics.v3
+fi
+CORE_CONFIG_SECRET=$(yq -r "${V3_SETTINGS}.existingSecret // \"\"" "$VALUES")
 # A Secret name left behind after the service is turned off composes nothing.
 if [ "$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")" != "true" ]; then
   CORE_CONFIG_SECRET=""
 fi
-CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
+CORE_SERVICE_KEY_SECRET=$(yq -r "${V3_SETTINGS}.serviceKey.secret // \"\"" "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
 TENANT_ID=$(yq -r '.authenticator.oidc.defaultTenantId // ""' "$VALUES")
@@ -120,19 +126,18 @@ IDENTITY_RESOLUTION_DB=$(yq -r '.identityResolution.databaseName // "identity"' 
 CORE_DB=$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")
 AUTHENTICATOR_DB=$(yq -r '.authenticator.databaseName // "authenticator"' "$VALUES")
 CORE_CH_READER=$(yq -r '.insightV3Core.clickhouseReaderUsername // "insight_v3_reader"' "$VALUES")
-# The identity URL ANALYTICS calls. Empty = the identity-resolution Service
-# (constructorfabric/insight#1602). The AUTHENTICATOR does NOT use this —
-# see AUTHENTICATOR_IDENTITY_URL below.
+# The identity URL ANALYTICS calls. Empty = the identity-resolution Service.
+# The AUTHENTICATOR does NOT use this — see AUTHENTICATOR_IDENTITY_URL below.
 IDENTITY_URL=$(yq -r '.identityUrl // ""' "$VALUES")
 AUDIT_BROKERS=$(yq -r '.redpanda.brokers // ""' "$VALUES")
-AUDIT_RETENTION_MS=$(yq -r '.audit.topicRetentionMs // 86400000' "$VALUES")
+AUDIT_RETENTION_MS=$(yq -r '.audit.topicRetentionMs // 604800000' "$VALUES")
 AUDIT_REPLICATION_FACTOR=$(yq -r '.audit.topicReplicationFactor // 1' "$VALUES")
 [ -n "$IDENTITY_URL" ] && [ "$IDENTITY_URL" != "null" ] || IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
 ANALYTICS_URL="http://${RELEASE}-analytics:8081"
 
 # The authenticator's login-bootstrap resolve
 # (GET /internal/persons/by-external-id / by-email-override) only exists on
-# identity-resolution (constructorfabric/insight#1960) — so, unlike analytics
+# identity-resolution — so, unlike analytics
 # above, the authenticator is ALWAYS pointed at identity-resolution,
 # regardless of .identityUrl. Refuse to compose a config that would point it
 # at a service that was never deployed (helm's own render-time check —
@@ -147,7 +152,6 @@ if [ "$IDENTITY_RESOLUTION_DEPLOY" != "true" ]; then
 fi
 AUTHENTICATOR_IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
 
-# ── Authenticator OIDC (NGINX_BFF). ──
 AUTH_CLIENT_ID=$(          yq -r '.authenticator.oidc.clientId     // "insight-authenticator"' "$VALUES")
 # Confidential-client secret: prefer the sealed `insight-oidc` Secret (Passbolt →
 # seal-secret; never committed) and fall back to values.yaml (local/dev IdPs whose
@@ -223,9 +227,9 @@ AUTH_LOCAL_LOGIN_YAML=${AUTH_LOCAL_LOGIN//\'/\'\'}
 # Off unless a values file says otherwise: it widens who may enter, and the
 # chart-rendered path defaults it the same way.
 AUTH_PROVISION_ON_LOGIN=$(yq -r '.authenticator.oidc.provisionOnLogin // false' "$VALUES")
-# `__override` view-as login (insight#1941/#1944) — dev/demo stands ONLY.
+# `__override` view-as login — dev/demo stands ONLY.
 AUTH_OVERRIDE_ENABLED=$(yq -r '.authenticator.overrideEnabled // false' "$VALUES")
-# `POST /auth/token-login` for stand smoke tests (insight#4461).
+# `POST /auth/token-login` for stand smoke tests.
 AUTH_TOKEN_LOGIN_ENABLED=$(yq -r '.authenticator.tokenLoginEnabled // false' "$VALUES")
 # The authn-tls discovery FQDN — the minted token `iss` and downstream issuer.
 GATEWAY_ISSUER="https://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8443"
@@ -288,7 +292,6 @@ for v in MDB_HOST MDB_USER MDB_DB CH_HOST CH_DB RD_HOST; do
   }
 done
 
-# ── Passwords (from the controller-materialised insight-db-creds) ──
 if ! kubectl -n "$NS_APP" get secret insight-db-creds >/dev/null 2>&1; then
   echo "ERROR: Secret $NS_APP/insight-db-creds not found." >&2
   echo "       Apply the L3 sealed manifests first:" >&2
@@ -400,7 +403,6 @@ else
   REDIS_URL="redis://${RD_HOST}:${RD_PORT}"
 fi
 
-# ── Compose + apply ──
 # put_secret <name> reads the manifest from stdin; the YAML never lands on disk.
 # It replaces the whole object instead of `kubectl apply`: apply does not delete
 # a key dropped from stringData, so a removed config field stays in the live
@@ -455,7 +457,7 @@ EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 
-# The scoring credential is set only with insightV3Core.serviceKey.secret: a
+# The scoring credential is set only with serviceKey.secret of the v3 settings: a
 # token endpoint without the mounted key stops the pod at start.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
@@ -472,9 +474,9 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}" \
+    --from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}" \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
-    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
     --dry-run=client -o yaml \
     | kubectl annotate --local -f - helm.sh/resource-policy=keep -o yaml \
     | put_secret "$CORE_CONFIG_SECRET"
@@ -565,5 +567,4 @@ EOF
 } | put_secret insight-identity-resolution-config
 echo "composed → $NS_APP/insight-identity-resolution-config"
 
-# Don't echo any of the passwords; clear the shell env explicitly.
 unset MDB_PW RD_PW REDIS_URL CORE_CH_PW CORE_CH_READER_PW

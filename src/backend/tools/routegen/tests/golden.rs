@@ -159,6 +159,38 @@ fn a_v3_route_with_api_tokens_also_takes_a_personal_token() {
 }
 
 #[test]
+fn a_rewrite_prefix_replaces_the_route_prefix_upstream() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://analytics:8081\n    rewrite_prefix: /v3\n    api_tokens: true\n";
+    let conf = generate(routes, &Settings::default()).unwrap();
+
+    assert!(conf.contains("rewrite ^/api/v3(/.*)?$ /v3$1 break;"));
+    assert!(!conf.contains("rewrite ^/api/v3/?(.*)$ /$1 break;"));
+}
+
+#[test]
+fn a_rewrite_prefix_must_be_one_safe_path_segment_and_excludes_strip_prefix() {
+    let cases = [
+        ("/v3", "    strip_prefix: true\n", "not both"),
+        ("v3", "", "one path segment"),
+        ("/", "", "one path segment"),
+        ("/v3/x", "", "one path segment"),
+        ("/v3$1", "", "one path segment"),
+        ("/v3 break", "", "one path segment"),
+    ];
+    for (prefix, extra, expected) in cases {
+        let routes = format!(
+            "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://analytics:8081\n    rewrite_prefix: \"{prefix}\"\n{extra}"
+        );
+        let err = generate(&routes, &Settings::default())
+            .expect_err(&format!(
+                "should reject rewrite_prefix {prefix:?} with {extra:?}"
+            ))
+            .to_string();
+        assert!(err.contains(expected), "{prefix:?}: {err}");
+    }
+}
+
+#[test]
 fn api_tokens_are_refused_on_routes_outside_the_allowlist() {
     let cases = [
         ("/api/analytics", "session"),
@@ -212,6 +244,23 @@ fn real_ip_emitted_only_when_trusted_cidrs_configured() {
     assert!(with_trust.contains("real_ip_header X-Forwarded-For;"));
     assert!(with_trust.contains("set_real_ip_from 10.0.0.0/8;"));
     assert!(with_trust.contains("set_real_ip_from 192.168.0.0/16;"));
+}
+
+#[test]
+fn generate_rejects_set_real_ip_from_that_is_not_an_ip_or_cidr() {
+    let yaml = fixture("full.routes.yaml");
+    let err = generate(
+        &yaml,
+        &Settings {
+            set_real_ip_from: vec!["*".into()],
+            ..Settings::default()
+        },
+    )
+    .expect_err("star is not a trusted CIDR");
+    assert!(
+        err.to_string().contains("expected an IP address or CIDR"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -431,4 +480,48 @@ fn reports_all_violations_at_once() {
     );
     assert!(e.contains("must start with '/api/'"), "{e}");
     assert!(e.contains("invalid upstream"), "{e}");
+}
+
+#[test]
+fn a_body_limit_raises_the_cap_on_its_exact_path_only() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://analytics:8081\n    rewrite_prefix: /v3\n    api_tokens: true\n    body_limits:\n      - path: /v1/raw-data/batch\n        max_bytes: 8388608\n";
+    let conf = generate(routes, &Settings::default()).unwrap();
+
+    let exact = conf
+        .split("        location = /api/v3/v1/raw-data/batch {\n")
+        .nth(1)
+        .and_then(|rest| rest.split("        }\n").next())
+        .unwrap_or_else(|| panic!("an exact location for the batch path: {conf}"));
+    assert!(exact.contains("client_max_body_size 8388608;"), "{exact}");
+    assert!(exact.contains("session_or_api_token()"), "{exact}");
+    assert!(
+        exact.contains("rewrite ^/api/v3(/.*)?$ /v3$1 break;"),
+        "{exact}"
+    );
+    assert_eq!(
+        conf.matches("client_max_body_size").count(),
+        1,
+        "no other location raises the cap: {conf}"
+    );
+}
+
+#[test]
+fn a_body_limit_names_a_plain_path_and_a_bounded_size() {
+    let cases = [
+        ("v1/raw-data/batch", 8, "must start with /"),
+        ("/", 8, "must start with /"),
+        ("/v1/raw data", 8, "must start with /"),
+        ("/v1/(.*)", 8, "must start with /"),
+        ("/v1/raw-data/batch", 0, "max_bytes"),
+        ("/v1/raw-data/batch", 64 * 1024 * 1024 + 1, "max_bytes"),
+    ];
+    for (path, bytes, expected) in cases {
+        let routes = format!(
+            "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://core:8086\n    strip_prefix: true\n    body_limits:\n      - path: \"{path}\"\n        max_bytes: {bytes}\n"
+        );
+        let err = generate(&routes, &Settings::default())
+            .expect_err(&format!("should reject {path:?} with {bytes}"))
+            .to_string();
+        assert!(err.contains(expected), "{path:?} {bytes}: {err}");
+    }
 }

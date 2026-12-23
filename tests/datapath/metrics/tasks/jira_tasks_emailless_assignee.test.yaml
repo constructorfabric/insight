@@ -29,7 +29,6 @@ bronze:
     - $ref: ../templates/people.yaml#/templates/erin
 
   bronze_jira.jira_user:
-    # No email: before #1776 every issue on this account left every task measure.
     - {$ref: ../templates/jira_task.yaml#/templates/jira_user, unique_key: jira-test-dave-old-acct, account_id: dave-old-acct, email: null, display_name: Dave Delta}
     - {$ref: ../templates/jira_task.yaml#/templates/jira_user, unique_key: jira-test-app-bot-acct, account_id: app-bot-acct, email: erin@example.com, display_name: Automation, account_type: app}
 

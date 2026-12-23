@@ -128,11 +128,11 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     "[overflow-wrap:anywhere]"
   );
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, newest on the right",
+    name: "Recorded sync statuses, first table row on the right",
   });
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({
-    gridTemplateColumns: "repeat(50, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(50, 1fr)",
   });
   expect(strip.parentElement).toHaveClass("flex-wrap", "max-w-full", "min-w-0");
   expect(history.querySelector("thead")).toHaveClass(

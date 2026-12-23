@@ -20,7 +20,6 @@ from typing import Any
 import pytest
 from insight_stand import coverage
 
-# Two catalogued operations, standing in for the real catalogue.
 METRICS = coverage.Operation(method="GET", path="/api/analytics/v1/metrics")
 SUBCHART = coverage.Operation(method="GET", path="/api/identity/v1/subchart")
 CATALOGUE = [METRICS, SUBCHART]
@@ -303,14 +302,16 @@ def test_403_is_subtracted_only_where_no_handler_can_produce_it() -> None:
     `_NO_AUTHORIZATION_PATH` in `coverage.py`.
     """
     assert 403 not in coverage.UNIVERSAL_BOILERPLATE, "must stay a per-route judgement"
-    assert 403 in coverage.BLOCKED["GET /v1/metrics"], "no gate on the custom-metric listing"
+    assert 403 in coverage.BLOCKED["POST /v1/metric-drilldown/export"], "no gate on the export"
     assert "POST /v1/metric-results" not in coverage.BLOCKED
 
-    spec_ops = coverage.spec_operations(_spec({"/v1/metrics": {"get": [200, 401, 403, 404]}}))
-    report = coverage.SpecReport(
-        spec_ops=spec_ops, validated={"GET /v1/metrics": {200}}, unmatched=[]
+    spec_ops = coverage.spec_operations(
+        _spec({"/v1/metric-drilldown/export": {"post": [200, 401, 403, 404]}})
     )
-    assert report.required["GET /v1/metrics"] == {200, 401, 404}, (
+    report = coverage.SpecReport(
+        spec_ops=spec_ops, validated={"POST /v1/metric-drilldown/export": {200}}, unmatched=[]
+    )
+    assert report.required["POST /v1/metric-drilldown/export"] == {200, 401, 404}, (
         "403 subtracted; a code this list says nothing about is untouched"
     )
 

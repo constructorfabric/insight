@@ -9,7 +9,7 @@ date: 2026-11-10
 
 An instance admin changes how often each connector instance syncs and checks the live schedule on the Connectors page.
 The admin uses the API to change the resource settings of each instance.
-The `connectors` service provides connector health, sync history, and ingestion intensity.
+The `connectors` service provides connector health and sync history.
 
 ## 2. Users
 
@@ -36,7 +36,7 @@ request gets 401.
 ### 4.1 The Connectors page and the connectors service
 
 1. The admin page that lists connector instances is called Connectors, in the menu and in its heading.
-2. The page, an instance's sync history and ingestion intensity read from the `connectors` service.
+2. The page and an instance's sync history read from the `connectors` service.
 3. The table keeps its columns and sort order.
 
 ### 4.2 Viewing a schedule
@@ -114,19 +114,33 @@ request gets 401.
      records), which expands to show the rest.
    The row shows **Ready** after a successful load when run history is absent.
 3. For workflows that connectors observes, the row shows the current run and the last successful run.
-   Each shows elapsed time waiting, loading and transforming. Select a bar to open its timeline.
+   Each shows the wait time, load time and transformation time.
+   The **Recent syncs** strip shows the table order from right to left, so the first table row is the rightmost bar.
+   In the table, active syncs without a connection wait come first, with running syncs first in that group.
+   Syncs that wait for the connection come next. Finished syncs follow, newest first.
+   The page selects the first sync by default. Select a row or a bar to open its timeline.
+   The page keeps the selection during a refresh if the sync stays in the list.
+   Only a sync in progress has the progress indicator in its row and bar.
+   The indicator stays still when the user requests less motion.
+
+   Before the first stage starts, the table shows **Queued** with the wait time.
+   **Selected run** shows the wait time once in **Run steps**.
+   The run duration starts when the first stage starts.
+   For a connection lock, the page shows the earlier sync's UTC start time when available.
+   The tooltip includes the date and time in UTC.
    Reports become available when the final transformation succeeds. The row shows **Ready**.
 4. The strip includes older loads and multiple runs on the same day, up to 50 in total.
    A load associated with a managed run by Airbyte Job ID appears once. Selecting an older
    load shows the measurements that Airbyte recorded.
 5. For instances with only legacy loads, the heading states how many loads the table shows,
    for example "Latest 10 of 50 recorded".
-6. The timeline shows Bronze, Silver, Identity, and Gold. It distinguishes two wait reasons.
-   These are a writer lock and cluster capacity.
+6. The timeline shows Bronze, Silver, Identity, and Gold.
+   It distinguishes a connection lock, a writer lock and a wait for cluster capacity.
    The timeline counts capacity waits before and between Airbyte submissions as queued time.
    The page shows the scheduler reason when available. It uses a generic label when another sync holds capacity.
    The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
    For a writer lock, the warning starts after three hours of waiting.
+   A connection lock has no warning or timeout.
 7. Before Gold succeeds, the service stops a workflow after more than six hours of waiting for a writer lock.
    Post-sync checks run without Argo synchronization.
    A wait for cluster capacity stops the load at the configured limit. The default is six hours.
@@ -141,8 +155,9 @@ request gets 401.
    It names the shared sync memory limit when ClickHouse reports that limit.
 10. If matching nodes exist, Bronze fails before submission when the estimated Airbyte pod cannot fit on any eligible node.
     If the scheduler cannot place the first replication attempt for the configured interval, Bronze cancels the job and waits for capacity to send again.
-    The Bronze step shows one line for each withdrawn job. The line shows whether the sync waits to send again or has a new job.
-    If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+    The Bronze step shows one summary for all withdrawn jobs, with their count. It shows whether the sync waits to send again or has a new job.
+    Open the summary to read the scheduler reasons.
+    If the last wait closes without a new job, the summary shows only the cancellation for lack of capacity.
     In run history, a withdrawn job is part of its run and does not count as a failure.
     The size check accounts for scheduled workloads that stay on each node and excludes pods marked for deletion.
     The page shows this failure as a separate reason.
@@ -165,13 +180,24 @@ request gets 401.
    The service includes the other Airbyte container requests when those sizes are known.
    If the node list is unreadable, the service logs it and applies the standard field validation.
 
+### 4.8 Connector instances
+
+1. A tenant admin lists, adds, changes and deletes the connector instances of the tenant.
+   An admin of another tenant cannot read or change them.
+2. A form offers only the fields of the connector in the catalog.
+   The service refuses a form with a problem and names each field with the problem.
+3. A response shows a secret field only as set or not set. It never shows the value.
+4. After a save, the instance shows Checking until reconcile checks the saved settings.
+   Then it shows Working, Failing with a reason, or Paused.
+5. A delete removes the Airbyte source, the connection and the sync job. The loaded data stays.
+6. The instances that an operator configured show as read-only.
+
 ## 5. Constraints
 
 1. Schedules are stored and applied in UTC, and every time on the page is shown in UTC.
 2. The service changes only the schedule, the timezone and its own marker on a sync job; it changes no
    other field.
-3. The service runs as one replica and uses the install's existing database credentials; it adds no
-   new secret.
+3. The service runs as one replica and uses the install's existing database credentials.
 4. The reconcile loop reads saved schedules through a read-only database account.
 5. Each change the service makes to a sync job is logged, and Kubernetes records the service as the
    writer.

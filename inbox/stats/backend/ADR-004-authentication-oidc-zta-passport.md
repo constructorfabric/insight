@@ -1,10 +1,9 @@
 # ADR-004: Authentication System Selection - OIDC with ZTA Passport
 
-**Status**: Accepted  
+**Status**: Superseded by [docs/components/backend/authenticator/DESIGN.md](../../../docs/components/backend/authenticator/DESIGN.md)  
 **Date**: 2024-03-13  
 **Decision Makers**: Engineering Team  
 **Related PRD**: `docs/backend/PRD.md`  
-**Related ADR**: `ADR-001-backend-framework-django.md`
 
 ## Context
 
@@ -379,4 +378,3 @@ class OIDCAuthenticationTest(TestCase):
 - [Django Authentication](https://docs.djangoproject.com/en/4.2/topics/auth/)
 - [OAuth 2.0 and OIDC Best Practices](https://oauth.net/2/)
 - Backend PRD: `docs/backend/PRD.md`
-- Related ADR: `ADR-001-backend-framework-django.md`

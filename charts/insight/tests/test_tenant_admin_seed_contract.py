@@ -128,7 +128,7 @@ def test_the_job_runs_the_seed_after_every_install_and_upgrade(chart_dependencie
         "-c", "/app/config/insight.yaml",
         "seed-admins", "--file", "/app/tenant-admins/tenant-admins.json",
     ]  # fmt: skip
-    assert container["image"].startswith("ghcr.io/hello1101n/insight-identity-resolution:"), container["image"]
+    assert container["image"].startswith("ghcr.io/constructorfabric/insight-identity-resolution:"), container["image"]
     mounted = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert mounted["tenant-admins"] == "/app/tenant-admins"

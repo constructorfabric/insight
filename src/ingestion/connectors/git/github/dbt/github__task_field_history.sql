@@ -17,8 +17,7 @@
 --
 -- Materialized as a table, not incrementally: an initial row depends on the
 -- whole event set of its issue, so an incremental build has to reprocess whole
--- issues rather than new events. Worth doing, but not before the model is
--- proven — and when it is done, key `delete+insert` on the issue.
+-- issues rather than new events.
 --
 -- INVARIANT: `field_id` is the vendor's own identifier, never a role. Gold
 -- resolves a role through `config.task_field_roles`; putting a role here would
@@ -175,7 +174,6 @@ scoped_events AS (
     WHERE ev.field_id != '' AND ev.event_at IS NOT NULL
 ),
 
--- ── the order of the events that share a second ─────────────────────────────
 -- GitHub dates a timeline event to the second and records no position within
 -- it. INVARIANT: the from→to chain of one field's events of one second orders
 -- them (`task_instant_order`); the event id decides only what no chain does.
@@ -487,7 +485,7 @@ every_row AS (
 SELECT
     -- INVARIANT: keyed on `issue_id`, never on `id_readable` — a renamed repository
     -- changes the readable key, and a key built from it would store the issue's
-    -- history a second time with nothing for RMT to collapse (#2741).
+    -- history a second time with nothing for RMT to collapse.
     CAST(concat(insight_tenant_id, '-', insight_source_id, '-github-', issue_id, '-', field_id, '-', event_id) AS String) AS unique_key,
     insight_tenant_id,
     CAST(insight_source_id AS String)                                   AS insight_source_id,

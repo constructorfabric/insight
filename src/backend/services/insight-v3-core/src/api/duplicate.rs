@@ -11,7 +11,6 @@ use toolkit_canonical_errors::CanonicalError;
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::{DefinitionApiError, custom_error};
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel};
@@ -43,7 +42,8 @@ pub(crate) fn register_routes(
     let duplicate = OperationBuilder::post("/v1/dashboards/{id}/duplicate")
         .operation_id("insight_v3_core.dashboards.duplicate")
         .summary("Copy a dashboard under a fresh id as the caller's own, with the caller's folder for it and its tags")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(ParamSpec::path("id").description("The id of the dashboard to copy"))
         .json_request::<DuplicateRequest>(openapi, "The copy's name")
@@ -65,10 +65,10 @@ pub(crate) fn register_routes(
 async fn duplicate_dashboard(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<DuplicateRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
     let Json(request) = body.map_err(|error| DefinitionApiError::unreadable_body(&error))?;
 
     let from = DefinitionId::parse(&id)
@@ -76,6 +76,7 @@ async fn duplicate_dashboard(
     let name =
         DefinitionLabel::parse(&request.name).map_err(DefinitionApiError::definition_error)?;
     let to = state
+        .of(caller.tenant)
         .surfaces(caller)
         .duplicate(&from, &name)
         .await

@@ -1,15 +1,19 @@
 name: Security scans
 
 # Repository scanning (#2020): dependencies and misconfiguration (Trivy), SAST
-# (Semgrep) and secrets (TruffleHog). Two blocking jobs on a pull request, one
+# (Semgrep) and secrets (TruffleHog). Two jobs can fail a pull request, one
 # report job on main and nightly, two nightly secret sweeps.
 #
-#   secrets (diff)   — the PR's own commits, TruffleHog. BLOCKING, also in the
-#                      merge queue (#2025).
+#   secrets (diff)   — TruffleHog on the PR squashed onto the base tip, on each
+#                      PR push. BLOCKING. In the merge queue it reports success
+#                      without a scan: it is a required check, and the PR run
+#                      already scanned each entry of the group.
 #   security scan    — Trivy CRITICAL (the one pass that also scans secrets, so
 #                      its output stays in the log and never reaches a SARIF
 #                      upload) plus, on a pull request, Semgrep findings added
-#                      by the PR against `--baseline-commit`. BLOCKING.
+#                      by the PR against `--baseline-commit`. Fails the
+#                      check, but the ruleset does not require it. No run in
+#                      the merge queue.
 #   report           — every Trivy severity with generated Python locks and
 #                      rendered Helm charts (`trivy-fs`, `trivy-helm`), and the
 #                      Semgrep full-tree baseline (`semgrep`), uploaded to Code
@@ -53,7 +57,6 @@ on:
     # between a merge and the next morning.
     branches: [main]
   schedule:
-    # Nightly, 03:13 UTC.
     - cron: "13 3 * * *"
   workflow_dispatch:
 
@@ -75,45 +78,50 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 15
     steps:
+      - name: Report without a scan (merge queue)
+        # INVARIANT: the PR scan below covers the full squash of the PR onto the current
+        # base tip, and `synchronize` re-runs it on each push. A merge group adds only
+        # entries whose own PR passed that scan, so a scan here finds nothing new.
+        if: github.event_name == 'merge_group'
+        run: echo "The pull_request run of this check scanned each PR in this group."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
         with:
-          # Full history so --since-commit can reach the merge base.
+          # Full history so the scan can reach the base tip.
           fetch-depth: 0
           persist-credentials: false
 
       - name: Install TruffleHog
+        if: github.event_name == 'pull_request'
         uses: ./.github/actions/install-scanners
         with:
           trufflehog: "true"
 
-      - name: TruffleHog scan (commits added by this PR)
-        # `pull_request.base.sha` lags main, so it pulls unrelated commits into range (#2025).
-        # The merge ref's first parent is the current base tip — that is the PR's own range.
-        # `--since-commit` alone only prunes what the base can reach: with fetch-depth 0 the
-        # checkout carries every branch, and commits on unmerged ones are scanned too, so an
-        # unrelated branch fails this PR. `--branch` confines the walk to the merge ref.
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      - name: TruffleHog scan (the squash of this PR)
+        if: github.event_name == 'pull_request'
+        # WORKAROUND: `--since-commit` stops a date-ordered `git log` at the base commit, so
+        # a PR commit older than the base tip is never scanned. One new commit with the
+        # merge ref's tree on top of the base tip holds what the squash lands. It needs a
+        # branch ref: TruffleHog clones the repository, and a clone drops an unreferenced commit.
         run: |
           set -euo pipefail
-          if [ "${GITHUB_EVENT_NAME}" = "merge_group" ]; then
-            SINCE="$BASE_SHA"
-          else
-            SINCE="$(git rev-parse 'HEAD^1' 2>/dev/null || echo "$BASE_SHA")"
-          fi
-          HEAD_SHA="$(git rev-parse HEAD)"
-          echo "Scanning ${SINCE}..HEAD"
+          BASE="$(git rev-parse 'HEAD^1')"
+          SQUASH="$(git log --format=%B 'HEAD^1..HEAD^2' \
+            | git -c user.name=ci -c user.email=ci@invalid commit-tree 'HEAD^{tree}' -p "$BASE" -F -)"
+          git update-ref refs/heads/trufflehog-squash "$SQUASH"
+          echo "Scanning ${BASE}..${SQUASH} (the merge ref as one squashed commit)"
           trufflehog git "file://${GITHUB_WORKSPACE}" \
             --json \
             --no-update \
             --exclude-detectors=lob \
-            --since-commit "$SINCE" \
-            --branch "$HEAD_SHA" \
+            --since-commit "$BASE" \
+            --branch "$SQUASH" \
             --results=verified,unknown,unverified,filtered_unverified \
             > trufflehog-findings.jsonl
 
       - name: Summarize (redacted)
-        if: always()
+        if: always() && github.event_name == 'pull_request'
         # Blocks on findings whose fingerprint is not in the allowlist. Known false
         # positives live there with a reason, so adding one is reviewed like any diff.
         run: |
@@ -123,7 +131,7 @@ jobs:
             "${GITHUB_STEP_SUMMARY:-/dev/null}" \
             .github/trufflehog-allowlist.txt \
             block \
-            "commits added by this PR"
+            "the squash of this PR"
 
 
   scan:
@@ -143,7 +151,7 @@ jobs:
         with:
           trivy: "true"
 
-      - name: Trivy fs scan — CRITICAL only (blocking)
+      - name: Trivy fs scan — CRITICAL only
         # Waivers: `.trivyignore.yaml` at the repo root, passed explicitly — the YAML form is not auto-detected.
         run: |
           trivy fs \
@@ -157,7 +165,7 @@ jobs:
             .
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         with:
           # INVARIANT: only a version the pinned action already ships a checksum for —
@@ -165,7 +173,7 @@ jobs:
           # uv is pinned in this lane alone: its toolchain must be reproducible end to end.
           version: "0.12.17"
 
-      - name: Semgrep scan — findings added by this pull request (BLOCKING)
+      - name: Semgrep scan — findings added by this pull request
         # Scoped to the PR's own findings; plain `--error` would fail on the existing baseline.
         # No SARIF from this pass — a baseline-scoped report would mark the baseline fixed.
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -185,11 +193,11 @@ jobs:
 
       - name: Install Helm
         if: ${{ !cancelled() }}
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: "4.3.2"
 
-      - name: Render Helm charts (blocking)
+      - name: Render Helm charts
         if: ${{ !cancelled() }}
         run: .github/workflows/scripts/render-scan-charts.sh "$RUNNER_TEMP/helm-rendered"
 
@@ -213,12 +221,12 @@ jobs:
           trivy: "true"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.17"
 
       - name: Install Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           # The version `publish-chart` packages with and `deploy-test-stand` installs
           # with, so what this scans is what ships.
@@ -312,7 +320,7 @@ jobs:
         # The hashFiles guard keeps a failed scan from producing a second, misleading error that
         # points at Code Scanning rather than at the scan that actually broke.
         if: ${{ always() && hashFiles('trivy-fs.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
@@ -388,7 +396,7 @@ jobs:
       - name: Upload rendered-chart SARIF
         # Own category: `.helm-rendered/*` paths do not exist in the tree.
         if: ${{ always() && steps.render.outcome == 'success' && hashFiles('trivy-helm.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy-helm.sarif
           category: trivy-helm
@@ -448,7 +456,7 @@ jobs:
 
       - name: Upload SARIF to GitHub Code Scanning
         if: ${{ always() && hashFiles('semgrep.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: semgrep.sarif
           category: semgrep
@@ -521,8 +529,7 @@ jobs:
   # The git scan above only reaches commits that some ref still points at. Two classes of leak
   # sit outside it, and only the GitHub API can see them: objects orphaned by a force push or a
   # deleted branch, which remain fetchable by SHA, and secrets pasted into pull request or issue
-  # comments, where they arrive more often than in code. On this repository the API source reads
-  # ~8600 chunks against the git scan's ~6900, and takes about ten seconds.
+  # comments, where they arrive more often than in code.
   #
   # Off pull requests because it depends on API availability and rate limits, and a transient
   # outage should not colour a pull request at all.

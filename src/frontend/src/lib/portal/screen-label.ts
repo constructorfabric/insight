@@ -121,7 +121,6 @@ export function screenLabel(path: string): string {
     case "manage": {
       const item = second && itemLabel("manage", manageItem(second) ?? second);
       if (second === "identities") return under(under(zone("manage"), item), third && scopeLabel(third));
-      if (second === "ingestion") return under(under(zone("manage"), item), third);
       return under(zone("manage"), item);
     }
     case "dashboards":

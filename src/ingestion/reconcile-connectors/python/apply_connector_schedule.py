@@ -14,7 +14,7 @@ import yaml
 from instance_resources import AIRBYTE_MANAGED, InstanceResources, render_resources
 from read_connector_schedules import ScheduleReadError, validate_response
 from schedule_database import connect, install_tenant
-from schedule_lock import LOCK_TIMEOUT_SECS, PARENT_SESSION_ENV, cutover_lock, instance_lock
+from schedule_lock import PARENT_SESSION_ENV, cutover_lock, instance_lock, lock_timeout_secs
 
 if TYPE_CHECKING:
     import pymysql
@@ -138,10 +138,11 @@ def locked_apply(
     connection_id: str | None,
     catalog_generation: str | None = None,
     parent_session: str | None = None,
+    timeout_secs: int,
 ) -> bool:
     with (
-        instance_lock(connection, tenant, connector, source_id, parent_session),
-        cutover_lock(connection),
+        instance_lock(connection, tenant, connector, source_id, parent_session, timeout_secs=timeout_secs),
+        cutover_lock(connection, timeout_secs=timeout_secs),
         connection.cursor() as cursor,
     ):
         if submit and suspension.read(connection, tenant, connector, source_id).blocks_runs:
@@ -184,7 +185,8 @@ def run(
         deploy(manifest, InstanceResources(), defaults, submit=submit, connection_id=connection_id)
         return True
     tenant = install_tenant(env)
-    with connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection:
+    timeout_secs = lock_timeout_secs(env)
+    with connect(env, lock_timeout_secs=timeout_secs) as connection:
         return locked_apply(
             connection,
             tenant,
@@ -196,6 +198,7 @@ def run(
             connection_id=connection_id,
             catalog_generation=catalog_generation,
             parent_session=env.get(PARENT_SESSION_ENV),
+            timeout_secs=timeout_secs,
         )
 
 

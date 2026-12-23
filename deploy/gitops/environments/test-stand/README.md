@@ -36,7 +36,6 @@ This tree owns the umbrella release and its application configuration.
 | L2 | Generate-once Secrets (`insight-db-creds`, `insight-oidc`, `insight-keycloak-*`, `insight-authenticator-signing-keys`, `insight-v3-service-key`, `insight-mcp-creds`) | the deployment repo | a human |
 | L2 | `Secret/insight-seed-persona` (the persona password) | the deploy workflow | CI, each deploy, from `TEST_STAND_PERSONA_PASSWORD` |
 | **L3** | **The umbrella release `insight`, including the edge routes, ingestion RBAC, and Workflow admission policy** | **this directory** | **CI, every merge to `main`** |
-| L3 | The `argo-workflow` SA + Role + RoleBinding the chart's WorkflowTemplates pin | the deployment repo | a human |
 
 - **Nothing here creates or rotates a credential** — every Secret already
   exists and is referenced by name (hence `inventory.yaml` lists them
@@ -53,7 +52,7 @@ Follow the [credentials runbook](credentials-runbook.md#22-apply) for the admini
 
 ### What it depends on but does not own
 
-Five things live outside the release; if any disappears the release still
+Four things live outside the release; if any disappears the release still
 reports `deployed` and the stand is broken anyway:
 
 | Object | Symptom if missing |
@@ -61,7 +60,6 @@ reports `deployed` and the stand is broken anyway:
 | `Gateway/insight` (what both routes `parentRef`) | routes never attach (`Accepted` false), public URL answers nothing, every smoke check fails at the first request |
 | `ClusterIssuer/insight-ca` (`authenticator.tlsDiscovery.issuerRef`) | the authn-TLS cert never issues; analytics + identity-resolution sit `ContainerCreating` until `--wait` times out, naming no issuer |
 | `Secret/insight-seed-persona` | the keycloak-config hook Job does not start, and the upgrade fails |
-| `ServiceAccount/argo-workflow` (+ RBAC) | every scheduled transform fails `serviceaccount "argo-workflow" not found`; app pods stay healthy, nothing surfaces until a scheduled run |
 | The generate-once Secrets | services fail to start, or start blank-configured |
 
 The routes used to be committed here; the umbrella now renders and owns them.
@@ -103,7 +101,7 @@ make diff ENV=test-stand INSIGHT_VERSION=<chart-version>
 
 ```bash
 helm upgrade --install insight \
-  oci://ghcr.io/hello1101n/charts/insight \
+  oci://ghcr.io/constructorfabric/charts/insight \
   --version "<chart-version>" --namespace insight \
   --values deploy/gitops/environments/test-stand/values.yaml \
   --set-string authenticator.oidc.clientSecret="$(kubectl -n insight \

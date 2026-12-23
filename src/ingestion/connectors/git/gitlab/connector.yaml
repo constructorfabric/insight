@@ -2,34 +2,9 @@ version: 7.0.4
 
 type: DeclarativeSource
 
-# GitLab connector built on the git-cli-proxy.
-#
-# Two upstreams in ONE manifest: project discovery, merge requests, CI and
-# deployments talk to the GitLab API (REST v4, GraphQL where REST has no
-# answer), while commit-level extraction talks to the proxy, which serves it
-# from a bare blobless clone instead of one API call per commit. `url_base` is
-# a per-requester property, so mixing them needs no special machinery.
-#
 # The manifest is FULLY INLINED (no $ref, no definitions.linked): the Builder
 # strict validator resolves no $ref, so shared pieces are YAML anchors, which
 # the loader expands before the validator sees them.
-#
-#   repositories               -> GitLab projects listing        incremental (last_activity_at)
-#   commits                    -> proxy /v1/commits              incremental (committed_date), per project
-#   file_changes               -> proxy /v1/file-changes         incremental (committed_date), per project
-#   branches                   -> proxy /v1/branches             full refresh, per project
-#   pull_requests              -> GitLab merge requests           incremental (updated_at), monthly steps
-#   pull_request_diff_stats    -> GraphQL diffStatsSummary        incremental (updatedAfter), per project
-#   pull_request_notes         -> /merge_requests/{iid}/notes     windowed MR parent
-#   pull_request_commits       -> /merge_requests/{iid}/commits   windowed MR parent
-#   pull_request_state_events  -> /merge_requests/{iid}/resource_state_events
-#   pull_request_label_events  -> /merge_requests/{iid}/resource_label_events
-#   group_members              -> /groups/{g}/members/all         full refresh, per configured scope
-#   pipelines                  -> GraphQL project.pipelines       incremental (updatedAfter), per project
-#   jobs                       -> GraphQL pipeline.jobs           pipeline parent (updatedAt)
-#   deployments                -> /projects/{id}/deployments      incremental (updated_at), per project
-#   users                      -> /users (keyset)                 full refresh, opt-in, instance-wide
-#   commit_authors             -> GitLab /users?search=<e-mail>  per distinct author the proxy enumerates
 #
 # Scope. Every vendor stream partitions over the configured scopes: each
 # `gitlab_groups` entry (subgroups included), each `gitlab_projects` entry,
@@ -43,7 +18,6 @@ type: DeclarativeSource
 # for a null, so '' is the only safe sentinel.
 
 definitions:
-  # ── Error handling ───────────────────────────────────────────────────────
   proxy_error_handler: &proxy_error_handler
     type: DefaultErrorHandler
     # The proxy holds a cold request in-connection while it clones, so a 429
@@ -262,7 +236,6 @@ definitions:
         http_codes: [500, 502, 503, 504]
         error_message: Transient GitLab error
 
-  # ── Requesters ───────────────────────────────────────────────────────────
   # PRIVATE-TOKEN is accepted for personal, group and project access tokens
   # alike, so one header serves every token kind an operator may supply.
   vendor_authenticator: &vendor_authenticator
@@ -345,7 +318,6 @@ definitions:
       value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
       value_type: string
 
-  # ── Scopes ───────────────────────────────────────────────────────────────
   # One partition per configured group or project; `*` when nothing is
   # configured, meaning every project the token can see.
   scope_router: &scope_router
@@ -581,7 +553,7 @@ definitions:
           repo_path: {type: [string, "null"]}
           updated_at: {type: [string, "null"]}
         additionalProperties: true
-    retriever:
+    retriever: &pipeline_window_retriever
       type: SimpleRetriever
       requester:
         <<: *graphql_requester
@@ -656,6 +628,26 @@ definitions:
             value: "{{ record['updatedAt'] }}"
             value_type: string
 
+  child_pipelines_window_parent: &child_pipelines_window_parent
+    <<: *pipelines_window_parent
+    name: child_pipelines_window
+    retriever:
+      <<: *pipeline_window_retriever
+      requester:
+        <<: *graphql_requester
+        request_body_json:
+          query: |
+            query($project: ID!, $updatedAfter: Time, $cursor: String) {
+              project(fullPath: $project) {
+                pipelines(source: "parent_pipeline", updatedAfter: $updatedAfter, first: 100, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { id iid updatedAt }
+                }
+              }
+            }
+          variables:
+            project: "{{ stream_partition.project_path }}"
+
 check:
   type: CheckStream
   # branches is the cheapest proxy-backed stream; checking it makes a wrong
@@ -665,7 +657,6 @@ check:
     - branches
 
 streams:
-  # ── Project discovery (GitLab API) ──────────────────────────────────────
   # The full project record per scope; incremental on last_activity_at so a
   # sync re-emits only projects touched since the last one. The slim parents
   # above walk the same listing for the substreams.
@@ -769,7 +760,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [namespace]
           - [forked_from_project]
@@ -783,7 +773,6 @@ streams:
           - [runners_token]
           - [import_url]
 
-  # ── Commits (git-cli-proxy) ─────────────────────────────────────────────
   # Every commit reachable from any branch, ascending by (committed_date, sha),
   # with default-branch membership decided by the proxy from the clone.
   - type: DeclarativeStream
@@ -917,7 +906,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['id'] }}:{{ record['sha'] }}
 
-  # ── Per-file changes (git-cli-proxy) ────────────────────────────────────
   - type: DeclarativeStream
     name: file_changes
     primary_key:
@@ -1027,7 +1015,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['id'] }}:{{ record['sha'] }}:{{ record['filename'] | replace(':', '%3A') }}
 
-  # ── Branches (git-cli-proxy) ────────────────────────────────────────────
   # Full refresh — bronze keeps the latest head per branch. No head_sha in the
   # key: the key identifies the BRANCH, so the ReplacingMergeTree collapses to
   # current state and a head move is a tracked-column change.
@@ -1105,7 +1092,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['id'] }}:{{ record['name'] | replace(':', '%3A') }}
 
-  # ── Merge requests (GitLab API) ─────────────────────────────────────────
   # One listing per scope, all states, ascending by updated_at with the stored
   # cursor as `updated_after`. Monthly steps keep each listing's offset
   # pagination well under the 50k-row cap a large group would otherwise hit
@@ -1283,7 +1269,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ record['project_id'] }}:{{ record['iid'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [author]
           - [assignee]
@@ -1301,7 +1286,6 @@ streams:
           - [user]
           - [work_in_progress]
 
-  # ── Merge-request size (GitLab GraphQL) ─────────────────────────────────
   # REST exposes no line counts on a merge request — only `changes_count`, a
   # capped string ("1000+") — so the size comes from GraphQL, one paged query
   # per project filtered server-side by updatedAfter. A merge request whose
@@ -1433,7 +1417,6 @@ streams:
           - [updatedAt]
           - [diffStatsSummary]
 
-  # ── Merge-request notes (GitLab API) ────────────────────────────────────
   # Every note on a merge request, system notes included: GitLab records the
   # review verdicts — approved, unapproved, requested changes, review
   # requested — as system notes with the actor and a timestamp, which the
@@ -1597,7 +1580,6 @@ streams:
           - [imported]
           - [imported_from]
 
-  # ── Merge-request commits (GitLab API) ──────────────────────────────────
   # MR<->commit membership is vendor metadata: it does not exist in git, and
   # a squash-merged request leaves its original commits unreachable from
   # every ref the proxy clones. Fork-sourced and force-pushed commits reach
@@ -1724,7 +1706,6 @@ streams:
           - [trailers]
           - [extended_trailers]
 
-  # ── Merge-request state events (GitLab API) ─────────────────────────────
   # closed / reopened / merged, each with the actor and the instant. The
   # merge request row carries only the final merged_at / closed_at; a request
   # closed and reopened twice is one row there and four events here.
@@ -1829,7 +1810,6 @@ streams:
           - [source_commit]
           - [source_merge_request]
 
-  # ── Merge-request label events (GitLab API) ─────────────────────────────
   - type: DeclarativeStream
     name: pull_request_label_events
     primary_key:
@@ -1939,7 +1919,6 @@ streams:
           - [resource_type]
           - [resource_id]
 
-  # ── Members (GitLab API) ────────────────────────────────────────────────
   # Everyone with access to a configured group (inherited and direct, the
   # `/all` form) or project. This is the roster the identity layer resolves
   # usernames against on instances where `/users` is not open to the token.
@@ -2018,22 +1997,22 @@ streams:
           - [group_saml_identity]
           - [locked]
 
-  # ── Pipelines (GitLab GraphQL) ──────────────────────────────────────────
   # REST `/pipelines` filters by `updated_after` too, but gives no source,
   # no queued duration and no merge-request link without a second call per
   # pipeline; GraphQL returns the whole row in one paged query per project.
   # GraphQL ids are global (`gid://gitlab/Ci::Pipeline/N`); the numeric tail
   # is what the REST API and the UI show, so both are kept.
-  - type: DeclarativeStream
+  - &pipeline_stream
+    type: DeclarativeStream
     name: pipelines
     primary_key:
       - unique_key
     schema_loader:
       type: InlineSchemaLoader
-      schema:
+      schema: &pipeline_schema
         type: object
         $schema: http://json-schema.org/schema#
-        properties:
+        properties: &pipeline_properties
           unique_key: {type: string}
           insight_tenant_id: {type: [string, "null"]}
           insight_source_id: {type: [string, "null"]}
@@ -2061,7 +2040,7 @@ streams:
         required:
           - unique_key
         additionalProperties: true
-    retriever:
+    retriever: &pipeline_retriever
       type: SimpleRetriever
       requester:
         <<: *graphql_requester
@@ -2136,7 +2115,8 @@ streams:
     transformations:
       - type: AddFields
         fields: *standard_fields
-      - type: AddFields
+      - &pipeline_fields
+        type: AddFields
         fields:
           - type: AddedFieldDefinition
             path: [project_id]
@@ -2206,7 +2186,8 @@ streams:
             path: [unique_key]
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['id'] }}:{{ record['id'] }}
-      - type: RemoveFields
+      - &pipeline_remove_fields
+        type: RemoveFields
         field_pointers:
           - [user]
           - [mergeRequest]
@@ -2216,13 +2197,69 @@ streams:
           - [finishedAt]
           - [queuedDuration]
 
-  # ── Pipeline jobs (GitLab GraphQL) ──────────────────────────────────────
+  - <<: *pipeline_stream
+    name: child_pipelines
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        <<: *pipeline_schema
+        properties:
+          <<: *pipeline_properties
+          parent_pipeline_id: {type: [integer, "null"]}
+    retriever:
+      <<: *pipeline_retriever
+      requester:
+        <<: *graphql_requester
+        request_body_json:
+          query: |
+            query($project: ID!, $updatedAfter: Time, $cursor: String) {
+              project(fullPath: $project) {
+                pipelines(source: "parent_pipeline", updatedAfter: $updatedAfter, first: 100, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    id
+                    iid
+                    sha
+                    ref
+                    status
+                    source
+                    createdAt
+                    updatedAt
+                    startedAt
+                    finishedAt
+                    duration
+                    queuedDuration
+                    retryable
+                    user { id username name }
+                    mergeRequest { iid }
+                    upstream { id }
+                  }
+                }
+              }
+            }
+          variables:
+            project: "{{ stream_partition.project_path }}"
+    transformations:
+      - type: AddFields
+        fields: *standard_fields
+      - *pipeline_fields
+      - *pipeline_remove_fields
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [parent_pipeline_id]
+            value: "{{ (((record.get('upstream') or {}).get('id') or '') | string).rsplit('/', 1)[-1] or none }}"
+      - type: RemoveFields
+        field_pointers:
+          - [upstream]
+
   # Every job of a pipeline, retried attempts included: build jobs, trigger
   # (bridge) jobs, and statuses posted by external CI (`kind` = external).
   # INVARIANT: every job transition reprocesses its pipeline, and each
   # terminal or re-opening pipeline transition stamps its updatedAt, so a
   # pipeline is re-read after its last job change.
-  - type: DeclarativeStream
+  - &jobs_stream
+    type: DeclarativeStream
     name: jobs
     primary_key:
       - unique_key
@@ -2260,7 +2297,7 @@ streams:
         required:
           - unique_key
         additionalProperties: true
-    retriever:
+    retriever: &jobs_retriever
       type: SimpleRetriever
       requester:
         <<: *graphql_requester
@@ -2313,7 +2350,8 @@ streams:
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
-          - type: ParentStreamConfig
+          - &jobs_parent
+            type: ParentStreamConfig
             parent_key: id
             partition_field: pipeline_id
             extra_fields:
@@ -2432,7 +2470,16 @@ streams:
           - [finishedAt]
           - [queuedDuration]
 
-  # ── Environments (GitLab API) ───────────────────────────────────────────
+  - <<: *jobs_stream
+    name: child_pipeline_jobs
+    retriever:
+      <<: *jobs_retriever
+      partition_router:
+        type: SubstreamPartitionRouter
+        parent_stream_configs:
+          - <<: *jobs_parent
+            stream: *child_pipelines_window_parent
+
   # The deployment listing embeds its environment without the tier; the
   # environment listing carries it. Full refresh: a tier or name can change,
   # and the listing is a page or two per project.
@@ -2516,7 +2563,6 @@ streams:
           - [project]
           - [last_deployment]
 
-  # ── Deployments (GitLab API) ────────────────────────────────────────────
   # One row per deployment PER STATUS: a deployment moves created -> running
   # -> success/failed/canceled, and `updated_at` advances with each. Keeping
   # the status in the key turns the successive reads into the status history
@@ -2658,7 +2704,6 @@ streams:
           - [deployable]
           - [user]
 
-  # ── Users (GitLab API) ──────────────────────────────────────────────────
   # The instance directory, keyset-paged so an instance past the offset cap
   # still lists fully. On by default; a token that may not read it leaves it
   # empty rather than failing the sync. `email` is returned only to
@@ -2785,7 +2830,6 @@ streams:
           - [enterprise_group_id]
           - [enterprise_group_associated_at]
 
-  # ── Commit authors (git-cli-proxy + GitLab API) ─────────────────────────
   # A commit names an e-mail and no account, so it reaches a person only once
   # something claims that e-mail for one. GitLab has no commit-to-account
   # endpoint at all. The proxy enumerates a project's distinct authors from
@@ -3008,7 +3052,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['project_id'] }}:{{ stream_partition.author_email | lower | replace(':', '%3A') }}
       - type: RemoveFields
-        # The search returns whole user profiles; only the pairing is kept.
         field_pointers:
           - [id]
           - [username]
@@ -3261,6 +3304,8 @@ metadata:
     pull_request_label_events: false
     pipelines: false
     jobs: false
+    child_pipelines: false
+    child_pipeline_jobs: false
     environments: false
     deployments: false
     group_members: false

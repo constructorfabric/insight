@@ -66,10 +66,10 @@ from .generators.snapshots import existing_snapshots, prune_seeded_snapshots, so
 from .profiles import (
     TENANT_OTHER,
     Person,
+    activity_tenants,
     build_other_tenant_org,
     build_seeded_roster,
     get_dev_user_email,
-    seeded_tenants,
 )
 
 LOG = logging.getLogger("seed.silver")
@@ -242,7 +242,6 @@ AI_CHAIN_SELECT = (
 # forever. `tag:jira+` is what a connector sync itself selects.
 TASK_CHAIN_SELECT = ("tag:jira+",)
 
-# The bronze-derived CRM chain.
 CRM_CHAIN_SELECT = (
     "hubspot__crm_users+",
     "hubspot__crm_deals+",
@@ -252,7 +251,6 @@ CRM_CHAIN_SELECT = (
     "hubspot__crm_tickets",
 )
 
-# The bronze-derived git chain.
 GIT_CHAIN_SELECT = (
     "github__account_emails+",
     "github__commits+",
@@ -350,7 +348,7 @@ def reset_seeded_snapshots(client: clickhouse_connect.driver.client.Client) -> N
     sources = sources_to_rebuild(present)
     if sources:
         build_gold(dbt_select=" ".join(f"+{model}" for model in sources), full_refresh=True)
-    for tenant in seeded_tenants(os.environ):
+    for tenant in activity_tenants(os.environ):
         prune_seeded_snapshots(client, tenant, present)
 
 

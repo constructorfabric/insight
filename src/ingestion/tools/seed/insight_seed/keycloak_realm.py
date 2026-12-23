@@ -35,6 +35,7 @@ from . import config
 from .profiles import (
     TENANT_OTHER,
     Person,
+    build_lead_tenant_roster,
     build_other_tenant_roster,
     build_seeded_roster,
     get_dev_user_email,
@@ -385,6 +386,7 @@ def build_realm(
         "users": [
             *(_user(person, tenant_id) for person in roster),
             *(_user(person, TENANT_OTHER) for person in other_roster),
+            *(_user(person, tenant) for tenant, person in build_lead_tenant_roster()),
         ],
         "clients": [
             _client_insight(tenant_id),
@@ -435,8 +437,6 @@ def main() -> None:
     if args.out is None and args.values_out is None:
         parser.error("give --out, --values-out, or both")
 
-    # Explicit --dev-email wins; otherwise fall back to DEV_USER_EMAIL via
-    # get_dev_user_email() (which fail-fasts if that is also unset).
     dev_user_email = args.dev_email if args.dev_email else get_dev_user_email()
     # Required, exactly as the seeder requires it — and read through the same
     # parser. A default here could mint realm users whose tenant claim matches

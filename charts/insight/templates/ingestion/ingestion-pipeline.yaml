@@ -7,27 +7,20 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
-  # Loki labels every line of the pods with this tenant (#4392).
+  # Loki labels every line of the pods with this tenant.
   podMetadata:
     labels:
       insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
   securityContext:
     seccompProfile:
       type: RuntimeDefault
-  serviceAccountName: argo-workflow
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
   entrypoint: pipeline
   templates:
     - name: pipeline
       synchronization:
         mutexes:
           - name: {{ `"{{inputs.parameters.connection_name}}"` }}
-      # Connection-specific inputs (connection_name, insight_source_id,
-      # data_source, dbt_select, dbt_select_staging) are supplied by the
-      # invoker. Image tags and infrastructure coordinates default from
-      # umbrella chart values — single source of truth, baked into the
-      # rendered WorkflowTemplate at `helm install` time. Submitters can
-      # still override per-call (e.g. for testing a different toolbox tag).
-      #
       # connection_name (per ADR-0005): pattern {connector}-{source_id}-{tenant}-conn.
       # The airbyte-sync template's resolve-connection-by-name init-step
       # resolves the UUID at submit time.
@@ -135,7 +128,6 @@ spec:
             default: {{ include "insight.clickhouse.syncUser" . | quote }}
       dag:
         tasks:
-          # ------ Jira: dbt(tag:staging,tag:jira) → dbt(tag:silver,tag:jira+) ------
           - name: transform-jira-staging
             when: {{ `"'{{inputs.parameters.data_source}}' == 'jira'"` }}
             templateRef:
@@ -165,7 +157,6 @@ spec:
                 - name: clickhouse_user
                   value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
 
-          # ------ Non-Jira: connector staging + identity_inputs before the seed ------
           - name: transform-staging
             when: {{ `"'{{inputs.parameters.data_source}}' != 'jira'"` }}
             templateRef:
@@ -193,7 +184,6 @@ spec:
                 - name: clickhouse_user
                   value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
 
-          # ------ Both paths: resolve + publish identity before gold ------
           # INVARIANT: gold must not resolve against a snapshot older than the
           # data it is building over. `.Succeeded` is load-bearing: a bare task
           # name also satisfies on Skipped, and the staging task the `when`
@@ -241,7 +231,6 @@ spec:
                 - name: clickhouse_user
                   value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
 
-          # ------ Both paths: this connector's own checks, after transform ------
           # `connector_quality` checks read a connector's bronze/staging, which
           # exist here precisely because this connector's pipeline is running —
           # the scheduled `data_quality` catalog cannot host them for that
@@ -280,7 +269,6 @@ spec:
                 - name: clickhouse_user
                   value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
 
-          # ------ Non-Jira: single-dbt path, scoped to this connector ------
           # Selector is derived from the connector slug as `tag:<connector>+`:
           # this connector's staging models plus everything downstream
           # (silver class_*, fct_*, mtr_*) reachable via dbt-graph edges.

@@ -11,7 +11,6 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use super::tags::tags_in;
 use super::{AppState, data_write};
@@ -23,6 +22,7 @@ use crate::domain::kinds::dataset::state::DatasetState;
 use crate::domain::tags::TagError;
 use crate::domain::violation::Violation;
 use crate::store::dataset_tables::Record;
+use crate::store::dataset_tables::Tenant;
 
 #[resource_error("gts.cf.insight.insight_v3_core.datasets.v1~")]
 struct DatasetApiError;
@@ -160,7 +160,8 @@ pub(crate) fn register_routes(
     let put = OperationBuilder::put("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.put")
         .summary("Declare a dataset, or replace its declaration")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(name_param.clone())
         .json_request::<serde_json::Value>(openapi, "The declaration")
@@ -179,7 +180,8 @@ pub(crate) fn register_routes(
     let get = OperationBuilder::get("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.get")
         .summary("Read a dataset's declaration")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(name_param.clone())
         .json_response(StatusCode::OK, "The stored declaration")
@@ -196,7 +198,8 @@ pub(crate) fn register_routes(
     let delete = OperationBuilder::delete("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.delete")
         .summary("Take a dataset away, with the records it holds")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(name_param)
         .no_content_response(StatusCode::NO_CONTENT, "The dataset is gone")
@@ -214,7 +217,8 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/datasets")
         .operation_id("insight_v3_core.datasets.list")
         .summary("List the datasets a reader may open, or the ones matching ?q=")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(query_param(
             "q",
@@ -250,15 +254,16 @@ pub(crate) fn register_routes(
 async fn put_dataset(
     Extension(state): Extension<Arc<AppState>>,
     Path(name): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = data_writer(&state, &headers).await?;
+    let caller = data_writer(&state, &auth).await?;
     let Json(body) = body.map_err(|error| DatasetApiError::unreadable_body(&error))?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
-    tracing::info!(%caller, dataset = name.as_str(), "declaring a dataset");
+    tracing::info!(caller = %caller.person, dataset = name.as_str(), "declaring a dataset");
 
     let stored = state
+        .of(caller.tenant)
         .dataset_lifecycle()
         .declare(&name, &body)
         .await
@@ -274,12 +279,13 @@ async fn put_dataset(
 async fn get_dataset(
     Extension(state): Extension<Arc<AppState>>,
     Path(name): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &headers).await?;
+    let caller = admin_only(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
 
     let held = state
+        .of(caller.tenant)
         .datasets()
         .get(&name)
         .await
@@ -300,13 +306,14 @@ async fn get_dataset(
 async fn delete_dataset(
     Extension(state): Extension<Arc<AppState>>,
     Path(name): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = data_writer(&state, &headers).await?;
+    let caller = data_writer(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
-    tracing::info!(%caller, dataset = name.as_str(), "removing a dataset");
+    tracing::info!(caller = %caller.person, dataset = name.as_str(), "removing a dataset");
 
     match state
+        .of(caller.tenant)
         .dataset_lifecycle()
         .remove(&name)
         .await
@@ -318,11 +325,11 @@ async fn delete_dataset(
 
 async fn list_datasets(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     Query(search): Query<Search>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &headers).await?;
+    let caller = admin_only(&state, &auth).await?;
     if !tags_in(query.as_deref()).is_empty() {
         return Err(DatasetApiError::invalid_field(
             "tag",
@@ -334,6 +341,7 @@ async fn list_datasets(
         .map_err(|error| DatasetApiError::invalid_field("limit", error.to_string()))?;
 
     let found = state
+        .of(caller.tenant)
         .datasets()
         .page(search.q.trim(), page)
         .await
@@ -356,7 +364,8 @@ fn register_reads(router: Router, openapi: &dyn OpenApiRegistry, state: &Arc<App
     let records = OperationBuilder::get("/v1/datasets/{name}/records")
         .operation_id("insight_v3_core.datasets.records")
         .summary("One page of the records a dataset holds")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(name_param.clone())
         .param(query_param(
@@ -392,7 +401,8 @@ fn register_reads(router: Router, openapi: &dyn OpenApiRegistry, state: &Arc<App
     let dependents = OperationBuilder::get("/v1/datasets/{name}/dependents")
         .operation_id("insight_v3_core.datasets.dependents")
         .summary("Every metric that reads this dataset")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(name_param)
         .json_response(StatusCode::OK, "The metric names")
@@ -412,14 +422,16 @@ async fn dataset_records(
     Extension(state): Extension<Arc<AppState>>,
     Path(name): Path<String>,
     Query(look): Query<LookQuery>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &headers).await?;
+    let caller = admin_only(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
 
     let preview = state
+        .of(caller.tenant)
         .dataset_records()
         .page(
+            Tenant::from(caller.tenant),
             &name,
             &crate::domain::dataset_records::Look {
                 limit: look.limit,
@@ -442,12 +454,12 @@ async fn dataset_records(
 async fn dataset_dependents(
     Extension(state): Extension<Arc<AppState>>,
     Path(name): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &headers).await?;
+    let caller = admin_only(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
 
-    if crate::domain::datasets::ready(state.datasets(), name.as_str())
+    if crate::domain::datasets::ready(state.of(caller.tenant).datasets(), name.as_str())
         .await
         .map_err(DatasetApiError::dataset_store_error)?
         .is_none()
@@ -456,6 +468,7 @@ async fn dataset_dependents(
     }
 
     let metrics = state
+        .of(caller.tenant)
         .dataset_lifecycle()
         .dependents(&name)
         .await
@@ -494,20 +507,18 @@ fn preview_error(error: PreviewError) -> CanonicalError {
 
 async fn data_writer(
     state: &AppState,
-    headers: &axum::http::HeaderMap,
-) -> Result<crate::domain::access::PersonId, CanonicalError> {
-    let admitted = data_write::admit_administrator(state, headers, not_admin).await?;
+    auth: &crate::api::Authenticated,
+) -> Result<crate::domain::access::Caller, CanonicalError> {
+    let admitted = data_write::admit_administrator(state, auth, not_admin).await?;
 
     data_write::require_data_write(&admitted, refused)
 }
 
 async fn admin_only(
     state: &AppState,
-    headers: &axum::http::HeaderMap,
-) -> Result<crate::domain::access::PersonId, CanonicalError> {
-    crate::api::require_admin(state, headers, not_admin)
-        .await
-        .map(|caller| caller.person)
+    auth: &crate::api::Authenticated,
+) -> Result<crate::domain::access::Caller, CanonicalError> {
+    crate::api::require_admin(state, auth, not_admin).await
 }
 
 fn not_admin() -> CanonicalError {

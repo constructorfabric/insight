@@ -16,7 +16,7 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::definition::DefinitionKind;
-use crate::domain::folders::DefinitionStore;
+use crate::domain::definition::Definitions as _;
 use crate::domain::query::metric_query::{MetricRunner, carried_column};
 use crate::domain::record_link::RecordLinks;
 use crate::store::definitions::memory::MemoryDefinitions;
@@ -26,7 +26,7 @@ type Seen = Arc<Mutex<Vec<String>>>;
 
 struct TestHarness {
     router: Router,
-    definitions: Arc<dyn DefinitionStore>,
+    definitions: Arc<MemoryDefinitions>,
 }
 
 impl TestHarness {
@@ -40,7 +40,7 @@ impl TestHarness {
             metrics_url,
             "insight",
         ));
-        let definitions: Arc<dyn DefinitionStore> = Arc::new(MemoryDefinitions::new());
+        let definitions = Arc::new(MemoryDefinitions::new());
         let datasets = crate::api::Datasets::holding(
             metrics_url,
             &[(

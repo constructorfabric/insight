@@ -3,6 +3,7 @@ import i18n from "@/i18n";
 
 import { summarizeRun, type RunTiming } from "./connector-run-timing";
 import {
+  connectionWait,
   describeRun,
   isTerminalRunStatus,
   queueReason,
@@ -42,6 +43,7 @@ export function describeRunState(
     label,
     tone: queue?.tone ?? view.tone,
     failure,
+    connectionWait: view.kind === "queued" ? connectionWait(run) : undefined,
     queueReasons:
       fallbackReasons.length > 0 ? fallbackReasons : (queue?.reasons ?? []),
   };

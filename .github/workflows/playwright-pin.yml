@@ -1,0 +1,53 @@
+name: Playwright pin
+
+# The stand suite needs one Playwright version in the ui-tests base image,
+# tests/uv.lock, and UI_TESTS_IMAGE. Dependabot cannot see the workflow pins.
+# This check fails a pull request when those pins disagree.
+
+on:
+  # Not a required status check, so a `paths:` filter is safe: a PR outside it
+  # gets no run and no pending check.
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/compose/ui-tests.Dockerfile"
+      - "tests/pyproject.toml"
+      - "tests/uv.lock"
+      - ".github/workflows/deploy-test-stand.yml"
+      - ".github/workflows/e2e-stand.yml"
+      - ".github/workflows/run-stand-suite.yml"
+      - ".github/workflows/scripts/check-playwright-pin.py"
+      - ".github/workflows/playwright-pin.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/compose/ui-tests.Dockerfile"
+      - "tests/pyproject.toml"
+      - "tests/uv.lock"
+      - ".github/workflows/deploy-test-stand.yml"
+      - ".github/workflows/e2e-stand.yml"
+      - ".github/workflows/run-stand-suite.yml"
+      - ".github/workflows/scripts/check-playwright-pin.py"
+      - ".github/workflows/playwright-pin.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Routing: .github/runners/README.md.
+jobs:
+  playwright-pin:
+    name: Playwright pin
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the Playwright pins
+        run: python3 .github/workflows/scripts/check-playwright-pin.py

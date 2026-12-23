@@ -62,7 +62,7 @@ class TestState:
         assert deals_stream._state is None
         deals_stream._advance_state(t2)
         assert deals_stream._state == t2
-        deals_stream._advance_state(t1)  # older — must not regress
+        deals_stream._advance_state(t1)
         assert deals_stream._state == t2
 
 
@@ -104,7 +104,6 @@ class TestSchema:
         ):
             assert field in props, f"missing envelope column: {field}"
         assert "custom_fields" not in props
-        # deals registry declares [companies, contacts]
         assert props["associations_companies"]["type"] == ["array", "null"]
         assert props["associations_contacts"]["items"] == {"type": "string"}
 
@@ -112,7 +111,7 @@ class TestSchema:
         source = deals_stream._hubspot.generate_schema("deals")
         before = dict(source["properties"])
         deals_stream.get_json_schema()
-        assert source["properties"] == before  # deepcopy keeps mutations local
+        assert source["properties"] == before
 
     def test_no_association_columns_without_associations(self, companies_stream):
         props = companies_stream.get_json_schema()["properties"]
@@ -139,14 +138,10 @@ class TestHelpers:
         threshold = pendulum.datetime(2024, 1, 1, tz="UTC")
         rec_at = {"archivedAt": "2024-01-01T00:00:00Z", "id": "1"}
         rec_after = {"archivedAt": "2024-02-01T00:00:00Z", "id": "2"}
-        # exclusive (default): boundary record dropped
         assert _record_cursor_passes(rec_at, "archivedAt", threshold) is False
         assert _record_cursor_passes(rec_after, "archivedAt", threshold) is True
-        # inclusive: boundary record kept
         assert _record_cursor_passes(rec_at, "archivedAt", threshold, inclusive=True) is True
-        # no threshold: everything with a parseable cursor passes
         assert _record_cursor_passes(rec_at, "archivedAt", None) is True
-        # missing/unparseable cursor: dropped with a warning
         with caplog.at_level(logging.WARNING, logger="airbyte"):
             assert _record_cursor_passes({"id": "3"}, "archivedAt", None) is False
         assert "no parseable" in caplog.text
@@ -154,7 +149,6 @@ class TestHelpers:
 
 class TestReadRecordsBatching:
     def test_flushes_in_page_limit_batches(self, companies_stream, monkeypatch):
-        # Shrink the flush threshold so three records force two batches.
         monkeypatch.setattr(streams_mod, "SEARCH_PAGE_LIMIT", 2)
         flushed: list[int] = []
         original = companies_stream._finalize_batch
@@ -169,7 +163,6 @@ class TestReadRecordsBatching:
         out = list(companies_stream.read_records(sync_mode=None))
         assert [r["id"] for r in out] == ["1", "2", "3"]
         assert flushed == [2, 1]
-        # State advanced to the max cursor seen.
         assert companies_stream.state == {"updatedAt": "2024-06-03T00:00:00Z"}
 
     def test_incoming_stream_state_mirrored(self, companies_stream, monkeypatch):

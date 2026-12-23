@@ -1,6 +1,5 @@
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
-# System tools
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
     curl gettext-base jq gnupg lsb-release && \
@@ -17,10 +16,10 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && \
 # INVARIANT: change the version and both sha256 values together.
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
-    ver="v4.54.3"; \
+    ver="v4.55.1"; \
     case "${arch}" in \
-      amd64) YQ_SHA256=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973 ;; \
-      arm64) YQ_SHA256=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67 ;; \
+      amd64) YQ_SHA256=6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9 ;; \
+      arm64) YQ_SHA256=69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9 ;; \
       *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL -o /tmp/yq "https://github.com/mikefarah/yq/releases/download/${ver}/yq_linux_${arch}"; \
@@ -31,10 +30,10 @@ RUN set -eux; \
 # INVARIANT: change the version and both sha256 values together.
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
-    ver="v1.37.4"; \
+    ver="v1.38.0"; \
     case "${arch}" in \
-      amd64) KUBECTL_SHA256=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8 ;; \
-      arm64) KUBECTL_SHA256=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871 ;; \
+      amd64) KUBECTL_SHA256=1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd ;; \
+      arm64) KUBECTL_SHA256=221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0 ;; \
       *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/${ver}/bin/linux/${arch}/kubectl"; \

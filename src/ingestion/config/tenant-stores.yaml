@@ -85,7 +85,6 @@ mariadb:
   exceptions:
     - {database: "*", table: seaql_migrations, class: install, note: The sea-orm migration ledger.}
 
-    # identity-resolution
     - database: identity
       table: roles
       class: builtin
@@ -93,7 +92,6 @@ mariadb:
       types: [binary(16) NULL]
       note: NULL marks the built-in admin role. The nil UUID marks a custom role with no owner.
 
-    # analytics
     - {database: analytics, table: metric_sources, class: builtin, column: insight_tenant_id, types: [binary(16) NULL]}
     - {database: analytics, table: metric_definitions, class: builtin, column: insight_tenant_id, types: [binary(16) NULL]}
     - {database: analytics, table: metric_source_measures, class: child, parent: analytics.metric_sources}
@@ -110,35 +108,10 @@ mariadb:
       note: Also RESTRICT to metric_source_dimensions. Delete definitions before sources.
     - {database: analytics, table: metric_definition_tags, class: child, parent: analytics.metric_definitions}
 
-    # connectors
     - {database: connectors, table: connector_schedule_requests_v1, class: child, parent: connectors.connector_schedules, note: A view.}
     - {database: connectors, table: connector_schedule_requests_v2, class: child, parent: connectors.connector_schedules, note: A view.}
     - {database: connectors, table: ingestion_stage_attempts, class: child, parent: connectors.ingestion_runs}
     - {database: connectors, table: connector_cutover_pause, class: install, note: A singleton row.}
-
-    # insight-v3-core: no tenant model yet.
-    - {database: insight_v3, table: metrics, class: blocker, issue: 4379}
-    - {database: insight_v3, table: widgets, class: blocker, issue: 4379}
-    - {database: insight_v3, table: dashboards, class: blocker, issue: 4379}
-    - {database: insight_v3, table: datasets, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folders, class: blocker, issue: 4379}
-    - {database: insight_v3, table: tags, class: blocker, issue: 4379}
-    - {database: insight_v3, table: dashboard_tags, class: blocker, issue: 4379}
-    - {database: insight_v3, table: tags_lock, class: install, note: A singleton lock row.}
-    - {database: insight_v3, table: dashboard_pins, class: blocker, issue: 4379}
-    - {database: insight_v3, table: pins_lock, class: install, note: A singleton lock row.}
-    - {database: insight_v3, table: alert_rules, class: blocker, issue: 4379}
-    - {database: insight_v3, table: alert_notifications, class: blocker, issue: 4379}
-    - {database: insight_v3, table: dashboard_grants, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folder_grants, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folder_entries, class: blocker, issue: 4379}
-    - {database: insight_v3, table: folders_lock, class: install, note: A singleton lock row.}
-    - {database: insight_v3, table: metric_grants, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_role, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_formula_version, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_person_role, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_main_role_rule, class: blocker, issue: 4379}
-    - {database: insight_v3, table: scoring_role_run, class: blocker, issue: 4379}
 
     - database: keycloak
       table: "*"

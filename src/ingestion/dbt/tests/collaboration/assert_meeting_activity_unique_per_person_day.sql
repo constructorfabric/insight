@@ -15,9 +15,7 @@
 -- regardless of how many `data_source` / `insight_source_id` values exist.
 --
 -- Multiple rows for the same person on the same date almost always mean
--- a parallel/duplicate stream slipped through — see issue #283 for the
--- canonical case (a tenant with two Airbyte Zoom sources, `main` and
--- `zoom-main`, both ingesting the same Zoom tenant). They can also
+-- a parallel/duplicate stream slipped through. They can also
 -- legitimately exist if the tenant runs both Zoom AND Teams and the
 -- person attended meetings on both — in that case the join key
 -- (tenant, person_key, date) is the same but `data_source` differs.

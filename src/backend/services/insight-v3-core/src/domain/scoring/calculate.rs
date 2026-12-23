@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::scale::{Scale, WINSOR_HIGH, WINSOR_LOW, floor_i32, round_i32};
-use super::{Better, Formula, InputPerson, MetricSource, NoValue};
+use super::{Better, Formula, InputPerson, MetricEntry, MetricSource, NoValue};
+
+pub(crate) const ENGINE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum ScoreError {
@@ -191,14 +193,14 @@ pub(crate) fn score(
     let prior_people = prior_by_id(prior);
     let mut prior_scored_peer_ids = Vec::new();
     for person in prior {
-        let body = score_person(formula, &person.values, &earlier, rules)?;
+        let body = score_person(formula, person, &earlier, rules)?;
         if !body.no_data {
             prior_scored_peer_ids.push(person.id.clone());
         }
     }
     let mut people = Vec::with_capacity(now.len());
     for person in now {
-        let body = score_person(formula, &person.values, &current, rules)?;
+        let body = score_person(formula, person, &current, rules)?;
         let no_data = body.no_data;
         let change = if no_data || fresh.contains(&person.id) {
             None
@@ -283,7 +285,7 @@ fn scales_of(
             let rule = rule_of(rules, &metric.id)?;
             let values: Vec<f64> = people
                 .iter()
-                .filter_map(|person| reading(&person.values, &metric.id, rule))
+                .filter_map(|person| reading(person, metric, rule))
                 .collect();
             if let Some(scale) = Scale::new(&values, WINSOR_LOW, WINSOR_HIGH) {
                 scales.insert(metric.id.clone(), scale);
@@ -305,28 +307,28 @@ struct PillarDraft {
 
 fn score_person(
     formula: &Formula,
-    values: &std::collections::BTreeMap<String, f64>,
+    person: &InputPerson,
     prepared: &Prepared,
     rules: &HashMap<String, NoValue>,
 ) -> Result<Scored, ScoreError> {
     let drafts = formula
         .pillars
         .iter()
-        .map(|pillar| pillar_draft(pillar, values, prepared, rules))
+        .map(|pillar| pillar_draft(pillar, person, prepared, rules))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(finish_person(formula, drafts))
 }
 
 fn pillar_draft(
     pillar: &super::Pillar,
-    values: &std::collections::BTreeMap<String, f64>,
+    person: &InputPerson,
     prepared: &Prepared,
     rules: &HashMap<String, NoValue>,
 ) -> Result<PillarDraft, ScoreError> {
     let rows: Vec<MetricScore> = pillar
         .metrics
         .iter()
-        .map(|metric| metric_row(metric, values, prepared, rules))
+        .map(|metric| metric_row(metric, person, prepared, rules))
         .collect::<Result<Vec<_>, _>>()?;
     let scoring_weight = rows
         .iter()
@@ -362,18 +364,15 @@ fn pillar_draft(
 }
 
 fn metric_row(
-    metric: &super::MetricEntry,
-    values: &std::collections::BTreeMap<String, f64>,
+    metric: &MetricEntry,
+    person: &InputPerson,
     prepared: &Prepared,
     rules: &HashMap<String, NoValue>,
 ) -> Result<MetricScore, ScoreError> {
     let rule = rule_of(rules, &metric.id)?;
-    let raw = reading(values, &metric.id, rule);
+    let raw = reading(person, metric, rule);
     let scale = prepared.scales.get(&metric.id);
-    let applicable = match rule {
-        NoValue::Zero => raw.is_some(),
-        NoValue::NotApplicable => raw.is_some() && scale.is_some(),
-    };
+    let applicable = raw.is_some() && scale.is_some();
     let percentile = raw.filter(|_| applicable).map_or(0.0, |value| {
         percentile_of(rule, metric.better, value, scale, prepared.cohort)
     });
@@ -468,19 +467,20 @@ fn scored_pillar(
     }
 }
 
-fn reading(
-    values: &std::collections::BTreeMap<String, f64>,
-    metric_id: &str,
-    rule: NoValue,
-) -> Option<f64> {
-    let raw = values
-        .get(metric_id)
+fn reading(person: &InputPerson, metric: &MetricEntry, rule: NoValue) -> Option<f64> {
+    let raw = person
+        .values
+        .get(&metric.id)
         .copied()
         .filter(|value| value.is_finite());
-    match (raw, rule) {
-        (None, NoValue::Zero) => Some(0.0),
-        (None, NoValue::NotApplicable) => None,
-        (Some(value), NoValue::Zero | NoValue::NotApplicable) => Some(value),
+    let no_source_rows = metric.no_value.is_none() && person.no_source_rows.contains(&metric.id);
+    match (raw, rule, metric.better) {
+        (Some(value), NoValue::Zero | NoValue::NotApplicable, Better::More | Better::Less) => {
+            Some(value)
+        }
+        (None, NoValue::NotApplicable, Better::More | Better::Less) => None,
+        (None, NoValue::Zero, Better::Less) if no_source_rows => None,
+        (None, NoValue::Zero, Better::More | Better::Less) => Some(0.0),
     }
 }
 
@@ -585,12 +585,12 @@ fn change_of(
     let Some(prior_person) = prior_person else {
         return Ok(None);
     };
-    let was = score_person(formula, &prior_person.values, earlier, rules)?;
+    let was = score_person(formula, prior_person, earlier, rules)?;
     if was.no_data {
         return Ok(None);
     }
-    let on_prior_scales = score_person(formula, &person.values, earlier, rules)?;
-    let on_current_scales = score_person(formula, &prior_person.values, current, rules)?;
+    let on_prior_scales = score_person(formula, person, earlier, rules)?;
+    let on_current_scales = score_person(formula, prior_person, current, rules)?;
     if on_prior_scales.no_data || on_current_scales.no_data {
         return Ok(None);
     }

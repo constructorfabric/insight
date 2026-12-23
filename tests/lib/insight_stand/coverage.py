@@ -66,8 +66,7 @@ REFUSALS = frozenset({401, 403})
 #:
 #: NOT 401 and NOT 403. See the module docstring: they are the two codes a
 #: deployed stand is uniquely able to prove, so excluding them here would
-#: discard the reason this suite exists. The rig now agrees on 401 and still
-#: blocks 403 per-route.
+#: discard the reason this suite exists.
 UNIVERSAL_BOILERPLATE = frozenset({429})
 
 #: Per-operation declared codes this suite cannot reach, with the reason. The
@@ -79,8 +78,6 @@ UNIVERSAL_BOILERPLATE = frozenset({429})
 #: Self-cleaning: an entry is reported when it becomes observed, when its
 #: operation leaves the spec, and when the spec stops declaring the code it
 #: subtracts — the last of which is what every #1669 fidelity fix produces.
-#:
-#: Two codes are subtracted here, each for a reason read out of the service.
 #:
 #: 403 — analytics has three places that can produce one, and most of its
 #: operations reach none of them.
@@ -101,16 +98,7 @@ UNIVERSAL_BOILERPLATE = frozenset({429})
 #:
 #: Nothing else in the service gates on anything: `is_tenant_admin`,
 #: `authorize_*` and `require_admin` appear nowhere in `handlers.rs`,
-#: `catalog.rs`, `metric_definitions.rs` or `metric_drilldown.rs`. The spec declared 403 on every route anyway, because
-#: `.standard_errors` stamped the same seven codes on all of them (#1669); the
-#: fidelity fixes are correcting that route by route, and each one that lands
-#: retires an entry below.
-#:
-#: This does NOT retract the module docstring's point. 403 stays out of
-#: UNIVERSAL_BOILERPLATE — where a handler HAS the path, this suite is the only
-#: one that can prove it, and it does. What is subtracted here is
-#: per-route and sourced, which is also how the entries expire: when the real
-#: authorization wiring lands, these become observable and the gate says so.
+#: `catalog.rs`, `metric_definitions.rs` or `metric_drilldown.rs`.
 _NO_AUTHORIZATION_PATH = frozenset({403})
 
 #: 409 is declared on every route and NO route can send one: `already_exists`,
@@ -121,22 +109,7 @@ _NO_CONFLICT_PATH = frozenset({409})
 _NO_AUTHZ_OR_CONFLICT = _NO_AUTHORIZATION_PATH | _NO_CONFLICT_PATH
 
 BLOCKED: dict[str, frozenset[int]] = {
-    # `POST /v1/metric-drilldown` and `GET /v1/metric-definitions` used to sit
-    # here. #2134 corrected their declarations, so there is no longer a 403 to
-    # subtract — the gate reported both as stale and they came out.
-    # `/export` still carries the old boilerplate and the same absent gate.
     "POST /v1/metric-drilldown/export": _NO_AUTHZ_OR_CONFLICT,
-    # `POST /v1/metric-results` needs no entry at all: #2134 already removed
-    # 409 from its declaration, and this gate said so when it was added here.
-    # Custom metrics — tenant-scoped. The reads have no role gate, so no 403
-    # path. The writes need the admin role, and `test_metrics.py` covers that
-    # 403. Create and replace have a real 409: a duplicate `metric_key` on
-    # create, a `source_key` of another metric on replace. Tests cover both.
-    "GET /v1/metrics": _NO_AUTHZ_OR_CONFLICT,
-    "GET /v1/metrics/export": _NO_AUTHZ_OR_CONFLICT,
-    "POST /v1/metrics/import": _NO_CONFLICT_PATH,
-    "GET /v1/metrics/{metric_key}": _NO_AUTHZ_OR_CONFLICT,
-    "DELETE /v1/metrics/{metric_key}": _NO_CONFLICT_PATH,
     # Usage monitoring. No read model addresses a row, so none has a not-found
     # or a conflict path. `/config` subtracts two more: it takes no input and
     # holds no gate, so 400 and 403 are unreachable there. The summary and the

@@ -1,30 +1,18 @@
 name: active-directory
 title: "Active Directory"
 type: cdk
-# 1.15.0: connections carry destinationSyncMode append_dedup with
-#   primaryKey unique_key, so the Airbyte destination owns the bronze table
-#   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
-#   reconcile must republish this connector so the connection catalog is
-#   refreshed; nothing already stored changes meaning.
-# 1.27.0: every stream stamps its source as `insight_source_id`, not `source_id`.
-# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog.
-version: "1.33.0"
-# On-prem Active Directory user directory via LDAP/LDAPS (ldap3).
-# Sibling of ms-entra (cloud Entra ID): same class_people / identity_inputs
-# Silver contract, different transport (LDAP, not Microsoft Graph).
+version: "1.37.0"
 schedule: 0 5 * * *
 workflow: sync
 dbt_select: tag:active-directory+
-# CI build metadata + runtime image ref (ADR-0016). bump-descriptors keeps
-# images.cdk.image pinned to the tag built by each main run; reconcile
-# WARN+skips this connector whenever the ref is empty.
+# bump-descriptors keeps images.cdk.image pinned to the tag built by each
+# main run; reconcile WARN+skips this connector whenever the ref is empty.
 images:
   cdk:
     name: source-active-directory-insight
     dockerfile: ./Dockerfile
     context: .
-    image: ghcr.io/hello1101n/source-active-directory-insight:2026.12.15.10.46-1ac040e
+    image: ghcr.io/constructorfabric/source-active-directory-insight:2026.12.23.07.20-933dae9
 connection:
   namespace: bronze_active_directory
 secret:
@@ -35,5 +23,9 @@ secret:
     - ad_search_base
 egress_fields:
   ad_server_host: host
+credential_route_fields:
+  - ad_port
+  - ad_use_ssl
+  - ad_bind_dn
 operator_fields:
   - ad_ca_cert_path

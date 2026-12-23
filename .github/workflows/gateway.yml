@@ -59,7 +59,6 @@ permissions:
 
 # Routing: .github/runners/README.md.
 jobs:
-  # routegen unit/golden tests + committed-config up-to-date assertion + nginx -t.
   config:
     name: routegen + nginx -t
     if: github.event_name != 'merge_group' || inputs.gateway_checks
@@ -75,7 +74,7 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: src/backend -> target
           key: routegen
@@ -106,10 +105,13 @@ jobs:
           policy=unchanged
           if [ "$REQUIRED" = "true" ]; then policy=required; fi
           python3 scripts/ci/prebuilt_images.py \
-            --run-id "$RUN_ID" --registry ghcr.io/hello1101n \
+            --run-id "$RUN_ID" --registry ghcr.io/constructorfabric \
             --destination "$RUNNER_TEMP/e2e-prebuilt" \
             --image "insight-gateway:${policy}"
           docker tag insight-gateway:e2e-prebuilt insight-gateway:ci
+
+      - name: Test entrypoint real-IP CIDR splitting
+        run: sh src/backend/services/gateway/tests/test-entrypoint-real-ip.sh
 
       - name: Generate + nginx -t via the container's own startup path
         run: |
@@ -132,7 +134,7 @@ jobs:
             insight-gateway:ci
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: '4.3.2'
 
@@ -178,7 +180,7 @@ jobs:
       # conftest.py generates the Keycloak import realm through
       # `uv run --project`: the generator is a console script of the seed
       # package, and uv resolves and installs it on first use.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           save-cache: ${{ github.event_name == 'push' }}
 
@@ -195,7 +197,7 @@ jobs:
           if [ "$GATEWAY_REQUIRED" = "true" ]; then gateway_policy=required; fi
           if [ "$AUTHENTICATOR_REQUIRED" = "true" ]; then authenticator_policy=required; fi
           python3 scripts/ci/prebuilt_images.py \
-            --run-id "$RUN_ID" --registry ghcr.io/hello1101n \
+            --run-id "$RUN_ID" --registry ghcr.io/constructorfabric \
             --destination "$RUNNER_TEMP/e2e-prebuilt" \
             --image "insight-gateway:${gateway_policy}" \
             --image "insight-authenticator:${authenticator_policy}"
@@ -225,7 +227,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           save-cache: ${{ github.event_name == 'push' }}
 

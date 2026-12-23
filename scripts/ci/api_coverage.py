@@ -119,7 +119,6 @@ class CoverageReport:
         self.covered = sorted(op for op in ops if op in self.validated)
         self.skipped = sorted(op for op in ops if op not in self.validated and op in self.skips)
         self.missing = sorted(op for op in ops if op not in self.validated and op not in self.skips)
-        # Hygiene: skips that are actually exercised, or no longer in the spec.
         self.redundant_skips = sorted(op for op in self.skips if op in self.validated)
         self.stale_skips = sorted(op for op in self.skips if op not in ops)
         self.required: dict[str, set[int]] = {op: self.required_codes(op) for op in ops}
@@ -250,7 +249,6 @@ def render_markdown(r: CoverageReport) -> str:
             label = f"`{op}`"
         cov = "—" if not coverable else f"{len(coverable & observed)}/{len(coverable)}"
         lines.append(f"| {label} | " + " | ".join(row) + f" | {cov} |")
-    # Auditability: the `·` columns — declared codes excluded from the coverage %.
     if BLOCKED:
         lines += ["", "## Excluded from coverage (`·` — declared but not coverable)", ""]
         lines += [

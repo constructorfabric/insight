@@ -4,16 +4,13 @@ import i18n from "@/i18n";
 import { resolveText } from "@/i18n/localized-text";
 
 import {
-  dashboardBrowsePlanned,
   defaultZoneItem,
-  MANAGE_ITEMS,
   manageGroupsFor,
   manageLandingItem,
   orderByReadiness,
   partitionByReadiness,
   peopleItemsFor,
   resolveZoneItem,
-  starterDashboards,
   teamViewItem,
   ZONES,
   zoneItems,
@@ -22,11 +19,7 @@ import { EMPTY_NAV_PATHS, EMPTY_NAV_POLICY, parseNavPaths, parseNavPolicy } from
 
 const defaults = ZONES.map((z) => [z.id, defaultZoneItem(z.id)] as const);
 
-const openable = (zone: string) =>
-  partitionByReadiness(
-    zoneItems(zone).filter((i) => !i.unbuilt),
-    false,
-  ).live;
+const openable = (zone: string) => partitionByReadiness(zoneItems(zone), false).live;
 
 describe("zone item defaults", () => {
   it("open each zone on its first catalog entry", () => {
@@ -38,7 +31,7 @@ describe("zone item defaults", () => {
       aicost: "overview",
       reports: "report-builder",
       custom: null,
-      manage: "ai-assistant",
+      manage: "whats-new",
     });
   });
 
@@ -64,28 +57,13 @@ describe("zone item defaults", () => {
 
 describe("readiness", () => {
   const rows = [
-    { id: "live" },
-    { id: "unbuilt", unbuilt: true },
     { id: "install-planned", readiness: "planned" as const },
+    { id: "live" },
   ];
   const ids = (items: readonly { id: string }[]) => items.map((i) => i.id);
 
-  it("keeps an unbuilt row in place, and only while planned sections are shown", () => {
-    const shown = partitionByReadiness(rows, true);
-    const hidden = partitionByReadiness(rows, false);
-
-    expect(ids(shown.live)).toEqual(["live", "unbuilt"]);
-    expect(ids(shown.planned)).toEqual(["install-planned"]);
-    expect(ids(hidden.live)).toEqual(["live"]);
-    expect(ids(hidden.planned)).toEqual([]);
-  });
-
   it("orders live rows before install-planned ones", () => {
-    expect(ids(orderByReadiness(rows, true))).toEqual([
-      "live",
-      "unbuilt",
-      "install-planned",
-    ]);
+    expect(ids(orderByReadiness(rows, true))).toEqual(["live", "install-planned"]);
     expect(ids(orderByReadiness(rows, false))).toEqual(["live"]);
   });
 });
@@ -119,36 +97,11 @@ describe("resolveZoneItem", () => {
 
   it("keeps a Manage item the URL names, and falls back for one it does not", () => {
     expect(resolveZoneItem("manage", "connector-health")).toBe("connector-health");
-    expect(resolveZoneItem("manage", "by-direction")).toBe("ai-assistant");
+    expect(resolveZoneItem("manage", "by-direction")).toBe("whats-new");
   });
 
   it("stays null for a zone with no catalog items", () => {
     expect(resolveZoneItem("person", null)).toBeNull();
-  });
-
-  it("never opens a row that has nothing behind it yet", () => {
-    expect(resolveZoneItem("reports", "snapshots")).toBe("report-builder");
-    expect(resolveZoneItem("manage", "exclusions")).toBe("ai-assistant");
-  });
-});
-
-describe("the ingestion lens", () => {
-  it("is admin-only: bronze rows carry no tenant to scope it by", () => {
-    const item = MANAGE_ITEMS.find((i) => i.id === "ingestion");
-    expect(item?.adminOnly).toBe(true);
-    const shows = (isAdmin: boolean) =>
-      manageGroupsFor({ isAdmin })
-        .flatMap((g) => g.items)
-        .some((i) => i.id === "ingestion");
-    expect(shows(false)).toBe(false);
-    expect(shows(true)).toBe(true);
-  });
-
-  it("is its own lens, beside connector health rather than inside it", () => {
-    const ids = MANAGE_ITEMS.map((i) => i.id);
-    expect(ids).toContain("connector-health");
-    expect(ids).toContain("ingestion");
-    expect(ids.indexOf("ingestion")).not.toBe(ids.indexOf("connector-health"));
   });
 });
 
@@ -163,42 +116,16 @@ describe("manageGroupsFor", () => {
 
   it("groups an admin's pane into Data, People & access and Platform", () => {
     expect(labelsOf(true)).toEqual({
-      Data: ["Connectors", "Data exclusions", "Org snapshots"],
-      "People & access": [
-        "Identities · roles & taxonomy",
-        "API tokens",
-        "Access",
-        "Group management",
-      ],
-      Platform: [
-        "Ingestion",
-        "AI assistant config",
-        "What's new",
-        "Platform usage",
-        "MCP servers",
-        "Config & setup",
-        "Scorecard management",
-      ],
+      Data: ["Connectors"],
+      "People & access": ["Identities · roles & taxonomy", "API tokens"],
+      Platform: ["What's new", "Platform usage"],
     });
   });
 
   it("drops exactly the gated surfaces for everyone else", () => {
     expect(labelsOf(false)).toEqual({
-      Data: ["Data exclusions", "Org snapshots"],
-      "People & access": ["Access", "Group management"],
-      Platform: [
-        "AI assistant config",
-        "What's new",
-        "MCP servers",
-        "Config & setup",
-        "Scorecard management",
-      ],
+      Platform: ["What's new"],
     });
-  });
-
-  it("marks Access as a row with nothing behind it yet", () => {
-    const access = MANAGE_ITEMS.find((i) => i.id === "access");
-    expect(access?.unbuilt).toBe(true);
   });
 });
 
@@ -217,23 +144,23 @@ describe("manageLandingItem", () => {
   it("opens the first surface a non-admin can see", () => {
     expect(
       manageLandingItem({ isAdmin: false }, EMPTY_NAV_POLICY),
-    ).toBe("ai-assistant");
+    ).toBe("whats-new");
   });
 
   it("skips a surface the instance marks planned, as the pane does", () => {
     expect(
       manageLandingItem(
-        { isAdmin: false },
-        plannedOnly("zone:manage/item:ai-assistant"),
+        { isAdmin: true },
+        plannedOnly("zone:manage/item:connector-health"),
       ),
-    ).toBe("whats-new");
+    ).toBe("identities");
   });
 
   it("is null when the viewer's pane lists nothing to open", () => {
     expect(
       manageLandingItem(
         { isAdmin: false },
-        plannedOnly("zone:manage/item:ai-assistant", "zone:manage/item:whats-new"),
+        plannedOnly("zone:manage/item:whats-new"),
       ),
     ).toBeNull();
   });
@@ -301,32 +228,5 @@ describe("teamViewItem", () => {
 
   it("keeps a live team view the URL names", () => {
     expect(teamViewItem("metrics", false, myTeamPlanned)).toBe("metrics");
-  });
-});
-
-describe("dashboardBrowsePlanned", () => {
-  it("lists starred and starter with no policy", () => {
-    expect(dashboardBrowsePlanned(EMPTY_NAV_POLICY).map((i) => i.id)).toEqual([
-      "starred",
-      "starter",
-    ]);
-  });
-
-  it("drops an entry under nav.hide", () => {
-    const policy = parseNavPolicy({ hide: ["zone:custom/item:starred"] });
-
-    expect(dashboardBrowsePlanned(policy).map((i) => i.id)).toEqual(["starter"]);
-  });
-});
-
-describe("starterDashboards", () => {
-  it("is shown with no policy", () => {
-    expect(starterDashboards(EMPTY_NAV_POLICY)?.id).toBe("starter-dashboards");
-  });
-
-  it("is null under nav.hide", () => {
-    const policy = parseNavPolicy({ hide: ["zone:overview/item:starter-dashboards"] });
-
-    expect(starterDashboards(policy)).toBeNull();
   });
 });

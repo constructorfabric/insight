@@ -3,8 +3,12 @@ use serde_json::json;
 
 use super::*;
 
+const INSTALL_TENANT: &str = "00000000-0000-4000-8000-000000000001";
+
 fn valid_config() -> GearConfig {
     GearConfig {
+        enabled: true,
+        route_prefix: String::new(),
         dataset_preview_rows: 50,
         dataset_lease_secs: 60,
         clickhouse_url: "http://clickhouse.example.test:8123".to_owned(),
@@ -29,7 +33,7 @@ fn valid_config() -> GearConfig {
         service_name: "insight-v3".to_owned(),
         service_token_endpoint: String::new(),
         service_private_key_path: String::new(),
-        tenant_id: String::new(),
+        tenant_id: INSTALL_TENANT.to_owned(),
         alerts: AlertsConfig::default(),
         scoring_nightly: ScoringNightlyConfig::default(),
         scoring: ScoringConfig::default(),
@@ -604,6 +608,10 @@ fn the_configured_query_bounds_reach_every_clickhouse_client() -> Result<(), ser
     }
     Ok(())
 }
+fn mcp_on() -> McpConfig {
+    mcp(true, "0.0.0.0:8087", "https://insight.example.test")
+}
+
 fn mcp(enabled: bool, bind_addr: &str, public_url: &str) -> McpConfig {
     McpConfig {
         enabled,
@@ -850,7 +858,7 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
     complete.service_token_endpoint =
         "http://authenticator.example.test:8093/internal/token".to_owned();
     complete.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
-    complete.tenant_id = "00000000-0000-4000-8000-000000000001".to_owned();
+    complete.scoring_nightly.tenants = "00000000-0000-4000-8000-000000000001".to_owned();
     let Ok(validated) = complete.validate() else {
         panic!("a complete credential validates");
     };
@@ -858,11 +866,149 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
         panic!("credential is present");
     };
     assert_eq!(credential.name, "insight-v3");
-    assert_eq!(credential.tenant_id, "00000000-0000-4000-8000-000000000001");
     let Ok(absent) = valid_config().validate() else {
         panic!("an empty credential validates");
     };
     assert!(absent.service_credential().is_none());
+}
+
+#[test]
+fn a_service_credential_needs_no_install_tenant() {
+    let mut keyed = keyed_for_nightly();
+    keyed.tenant_id = String::new();
+    keyed.scoring_nightly.tenants = "00000000-0000-4000-8000-000000000001".to_owned();
+
+    assert!(keyed.validate().is_ok());
+}
+
+fn keyed_for_nightly() -> GearConfig {
+    let mut keyed = valid_config();
+    keyed.service_token_endpoint =
+        "http://authenticator.example.test:8093/internal/token".to_owned();
+    keyed.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
+    keyed.alerts = alerts_on();
+    keyed
+}
+
+#[test]
+fn the_nightly_job_without_tenants_to_score_is_refused() {
+    let keyed = keyed_for_nightly();
+
+    assert!(matches!(
+        keyed.validate(),
+        Err(ConfigError::NoScoringTenants)
+    ));
+}
+
+#[test]
+fn no_tenant_list_is_needed_when_the_nightly_job_cannot_run() {
+    let mut off = keyed_for_nightly();
+    off.scoring_nightly.enabled = false;
+    let mut keyless = keyed_for_nightly();
+    keyless.service_token_endpoint = String::new();
+    keyless.service_private_key_path = String::new();
+    let mut no_redis = keyed_for_nightly();
+    no_redis.alerts = AlertsConfig::default();
+
+    for (case, config) in [("off", off), ("keyless", keyless), ("no redis", no_redis)] {
+        assert!(config.validate().is_ok(), "should validate: {case}");
+    }
+}
+
+#[test]
+fn the_nightly_tenants_are_kept_once_each_in_order() -> Result<(), ConfigError> {
+    let first = "00000000-0000-4000-8000-000000000001";
+    let second = "00000000-0000-4000-8000-000000000002";
+    let mut keyed = keyed_for_nightly();
+    keyed.scoring_nightly.tenants = format!(" {first},{second} ,{first},");
+
+    let validated = keyed.validate()?;
+
+    let kept: Vec<String> = validated
+        .scoring_tenants()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(kept, [first, second]);
+    Ok(())
+}
+
+#[test]
+fn a_nightly_tenant_that_is_not_a_usable_uuid_is_refused() {
+    for tenant in ["not-a-uuid", "00000000-0000-0000-0000-000000000000"] {
+        let mut config = valid_config();
+        config.scoring_nightly.tenants = tenant.to_owned();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::ScoringTenant)),
+            "should refuse: {tenant:?}"
+        );
+    }
+}
+
+#[test]
+fn the_install_tenant_is_kept_without_a_service_credential() {
+    let tenant = "00000000-0000-4000-8000-000000000001";
+    let mut alone = valid_config();
+    alone.tenant_id = tenant.to_owned();
+    let Ok(validated) = alone.validate() else {
+        panic!("an install tenant alone validates");
+    };
+    assert!(validated.service_credential().is_none());
+
+    let mut stores = valid_config();
+    stores.tenant_id = tenant.to_owned();
+    let Ok(store) = stores.validate_stores() else {
+        panic!("the stores validate with an install tenant");
+    };
+    assert_eq!(
+        store.install_tenant().map(|id| id.to_string()),
+        Some(tenant.to_owned())
+    );
+}
+
+#[test]
+fn mcp_without_the_install_tenant_is_refused_and_alerts_need_none() {
+    let mut mcp = valid_config();
+    mcp.tenant_id = String::new();
+    mcp.mcp = mcp_on();
+    let mut alerts = valid_config();
+    alerts.tenant_id = String::new();
+    alerts.alerts = alerts_on();
+
+    assert!(matches!(mcp.validate(), Err(ConfigError::NoTenantForWork)));
+    assert!(
+        alerts.validate().is_ok(),
+        "alerts run as each rule's tenant"
+    );
+}
+
+#[test]
+fn an_empty_tenant_id_means_no_install_tenant() {
+    let mut config = valid_config();
+    config.tenant_id = String::new();
+    let Ok(store) = config.validate_stores() else {
+        panic!("the stores validate without an install tenant");
+    };
+    assert!(store.install_tenant().is_none());
+}
+
+#[test]
+fn a_tenant_id_that_is_not_a_usable_uuid_is_refused() {
+    for tenant in ["not-a-uuid", "00000000-0000-0000-0000-000000000000", " "] {
+        let mut config = valid_config();
+        config.tenant_id = tenant.to_owned();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::InstallTenant)),
+            "should refuse: {tenant:?}"
+        );
+
+        let mut stores = valid_config();
+        stores.tenant_id = tenant.to_owned();
+        assert!(
+            matches!(stores.validate_stores(), Err(ConfigError::InstallTenant)),
+            "the stores should refuse: {tenant:?}"
+        );
+    }
 }
 
 #[test]
@@ -1134,4 +1280,72 @@ fn a_disabled_nightly_job_keeps_a_redis_it_can_remove_its_schedule_from() {
         .unwrap_or_else(|error| panic!("the client should read the URL: {error}"));
 
     assert_eq!(info.redis_settings().password(), Some("apart"));
+}
+
+fn decide(section: Option<&serde_json::Value>, host: Host) -> Result<Decision, ConfigLoadError> {
+    GearConfig::decide(section, host)
+}
+
+#[test]
+fn the_section_decides_on_off_or_error_per_host() {
+    let cases = [
+        (Host::Standalone, None, "error"),
+        (Host::SecondGear, None, "off"),
+        (Host::Standalone, Some(json!({ "enabled": false })), "off"),
+        (Host::SecondGear, Some(json!({ "enabled": false })), "off"),
+        (Host::Standalone, Some(json!({})), "on"),
+        (
+            Host::SecondGear,
+            Some(json!({ "route_prefix": "/v3" })),
+            "on",
+        ),
+        (Host::SecondGear, Some(json!({})), "error"),
+        (
+            Host::SecondGear,
+            Some(json!({ "route_prefix": "" })),
+            "error",
+        ),
+    ];
+
+    for (host, section, expected) in cases {
+        let outcome = match decide(section.as_ref(), host) {
+            Ok(Decision::On(_)) => "on",
+            Ok(Decision::Off) => "off",
+            Err(_) => "error",
+        };
+        assert_eq!(outcome, expected, "{host:?} with {section:?}");
+    }
+}
+
+#[test]
+fn a_second_gear_without_a_prefix_is_refused_by_name() {
+    let refused = decide(Some(&json!({})), Host::SecondGear);
+
+    assert!(
+        matches!(
+            refused,
+            Err(ConfigLoadError::Invalid(ConfigError::RoutePrefixRequired))
+        ),
+        "got {refused:?}"
+    );
+}
+
+#[test]
+fn the_route_prefix_is_empty_or_one_path_segment() {
+    for good in ["", "/v3", "/insight_v3", "/v-3"] {
+        let mut config = valid_config();
+        config.route_prefix = good.to_owned();
+        let validated = config
+            .validate()
+            .unwrap_or_else(|error| panic!("{good:?} should be accepted: {error}"));
+        assert_eq!(validated.route_prefix(), good);
+    }
+    for bad in ["/", "v3", "/v3/", "/v3/api", "/v 3", "/{id}"] {
+        let mut config = valid_config();
+        config.route_prefix = bad.to_owned();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::RoutePrefix)),
+            "{bad:?} should be refused"
+        );
+    }
 }

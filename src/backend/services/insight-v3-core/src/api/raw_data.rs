@@ -10,11 +10,12 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::admission::{self, IngestAdmission};
 use crate::domain::dataset_ingest::IngestError;
 use crate::domain::definition::DefinitionId;
+use crate::store::dataset_tables::Tenant;
 
+const READ_ONLY_RETRY_AFTER_SECS: u64 = 1;
 #[resource_error("gts.cf.insight.insight_v3_core.raw_data.v1~")]
 struct RawDataApiError;
 
@@ -37,7 +38,8 @@ pub(crate) fn register_routes(
     let api = OperationBuilder::post("/v1/raw-data")
         .operation_id("insight_v3_core.raw_data.ingest")
         .summary("Store raw JSON data")
-        .authenticated_by_admission()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<RawDataRequest>(openapi, "The dataset name and the record")
         .no_content_response(StatusCode::NO_CONTENT, "Raw data stored")
@@ -49,24 +51,31 @@ pub(crate) fn register_routes(
         .error_415(openapi)
         .error_429(openapi)
         .error_500(openapi)
+        .error_503(openapi)
         .error_504(openapi)
         .handler(ingest_raw_data)
         .register(Router::new(), openapi)
         .layer(Extension(state.clone()));
 
-    host_router.merge(admission::protect(api, admission, state))
+    let batch = batch::register_route(openapi, state.clone(), admission.clone());
+
+    host_router
+        .merge(admission::protect(api, admission, state))
+        .merge(batch)
 }
 
 async fn ingest_raw_data(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(caller): Extension<crate::domain::access::Caller>,
     body: Result<Json<RawDataRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     let Json(request) = body.map_err(|error| request_rejection(&error))?;
     let dataset = DefinitionId::parse(&request.dataset).map_err(|_| not_ready(&request.dataset))?;
 
     state
+        .of(caller.tenant)
         .dataset_ingest()
-        .receive(&dataset, &request.raw_data)
+        .receive(Tenant::from(caller.tenant), &dataset, &request.raw_data)
         .await
         .map_err(|error| ingest_error(&dataset, error))?;
 
@@ -105,10 +114,17 @@ fn not_ready(named: &str) -> CanonicalError {
 }
 
 fn ingest_error(dataset: &DefinitionId, error: IngestError) -> CanonicalError {
+    if let Some(quota) = error.spent_quota() {
+        return insight_http_retry_after::quota_refusal("dataset_ingest", quota.retry_after());
+    }
+
     match error {
         IngestError::NotReady => not_ready(dataset.as_str()),
         IngestError::Table(crate::store::dataset_tables::DatasetTableError::Timeout) => {
             RawDataApiError::deadline_exceeded("the record could not be stored in time").create()
+        }
+        IngestError::Table(crate::store::dataset_tables::DatasetTableError::ReadOnly) => {
+            read_only_replica()
         }
         IngestError::Unreadable(source) => {
             tracing::error!(error = ?source, "a record could not be read");
@@ -122,12 +138,39 @@ fn ingest_error(dataset: &DefinitionId, error: IngestError) -> CanonicalError {
             tracing::error!(error = ?source, "the dataset store did not answer");
             internal_error()
         }
+
+        IngestError::Batch(refused) => invalid_records(&refused.to_string()),
+
+        IngestError::Interrupted => {
+            tracing::error!("the preparation of a batch stopped before its end");
+            internal_error()
+        }
     }
+}
+
+fn read_only_replica() -> CanonicalError {
+    tracing::warn!(
+        "Insert into a dataset table failed: the replica holds the table read-only. The caller retries in 1 s."
+    );
+    CanonicalError::service_unavailable()
+        .with_retry_after_seconds(READ_ONLY_RETRY_AFTER_SECS)
+        .with_detail(
+            "the dataset table does not take records yet; send the same request again in 1 s",
+        )
+        .create()
+}
+
+fn invalid_records(why: &str) -> CanonicalError {
+    RawDataApiError::invalid_argument()
+        .with_field_violation("records", why, "INVALID")
+        .create()
 }
 
 fn internal_error() -> CanonicalError {
     CanonicalError::internal("the record could not be stored").create()
 }
+
+mod batch;
 
 #[cfg(test)]
 mod tests;

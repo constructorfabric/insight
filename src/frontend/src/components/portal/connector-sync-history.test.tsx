@@ -67,16 +67,16 @@ it("labels every status cell and summarizes only finished outcomes", () => {
   );
 
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, newest on the right",
+    name: "Recorded sync statuses, first table row on the right",
   });
   const cells = within(strip).getAllByRole("listitem");
   const labels = [
+    "syncing",
+    "queued",
     "Ready",
     "sync failed",
     "sync incomplete",
     "sync cancelled",
-    "queued",
-    "syncing",
     "state unknown",
     "state unknown",
   ];
@@ -88,11 +88,15 @@ it("labels every status cell and summarizes only finished outcomes", () => {
       )
     );
     expect(cell).toHaveAttribute("tabindex", "-1");
-    expect(cell).toBeEmptyDOMElement();
+    if (index === statuses.length - 1)
+      expect(
+        cell.querySelector('[data-slot="running-sync-indicator"]')
+      ).toBeVisible();
+    else expect(cell).toBeEmptyDOMElement();
   }
-  expect(cells[7]).toHaveClass("bg-success");
-  expect(cells[6]).toHaveClass("bg-destructive");
-  expect(cells[3]).toHaveClass("bg-primary");
+  expect(cells[5]).toHaveClass("bg-success");
+  expect(cells[4]).toHaveClass("bg-destructive");
+  expect(cells[7]).toHaveClass("bg-primary");
   expect(cells[1]).toHaveClass("bg-warning");
   expect(screen.getByText("25% succeeded")).toBeInTheDocument();
 });
@@ -157,7 +161,7 @@ it("selects a run from the status strip and shows its page", async () => {
   );
 
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, newest on the right",
+    name: "Recorded sync statuses, first table row on the right",
   });
   const older = within(strip).getByRole("button", { name: /11:49:00/ });
   await userEvent.click(older);
@@ -241,7 +245,7 @@ it("keeps the status strip on one line and lets the heading and totals wrap", ()
   expect(header).toHaveClass("flex", "flex-wrap", "min-w-0", "items-center");
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({
-    gridTemplateColumns: "repeat(50, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(50, 1fr)",
   });
   expect(within(strip).getAllByRole("listitem")).toHaveLength(11);
   for (const bar of within(strip).getAllByRole("listitem")) {
@@ -268,6 +272,7 @@ it("places the newest run on the right with status and UTC start in each label a
   syncs[0].status = "failed";
   history(syncs);
   const bars = within(screen.getByRole("list")).getAllByRole("listitem");
+  expect(bars[0]).toHaveStyle({ gridColumnStart: "48" });
   const labels = [
     "Run 3: Ready, started 15 Jan 2026 · 11:58:00",
     "Run 2: Ready, started 15 Jan 2026 · 11:59:00",

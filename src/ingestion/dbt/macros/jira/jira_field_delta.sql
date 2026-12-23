@@ -19,8 +19,7 @@
 -#}
 
 
-{#- ---------- separator helpers ----------
-
+{#-
   Each kind's separator is fixed by how Jira renders that kind, not by what the
   value happens to contain:
 
@@ -50,8 +49,7 @@
 {% endmacro %}
 
 
-{#- ---------- self-describing kinds ----------
-
+{#-
   Returns Tuple(before_ids, before_displays, after_ids, after_displays).
 
   `scalar`: the id and display sides are not reliably both present. Numeric
@@ -80,7 +78,7 @@
 {%- set f_listed = "arrayFilter(x -> x != '[]', " ~ f_disp ~ ")" -%}
 {%- set t_listed = "arrayFilter(x -> x != '[]', " ~ t_disp ~ ")" -%}
     multiIf(
-        {{ kind }} = 'scalar',
+        {{ kind }} IN ('scalar', 'archive_flag'),
         (
             if(COALESCE({{ from_id }}, {{ from_str }}, '') = '', [], [CAST(COALESCE({{ from_id }}, {{ from_str }}) AS String)]),
             if(COALESCE({{ from_id }}, {{ from_str }}, '') = '', [], [CAST(COALESCE({{ from_id }}, {{ from_str }}) AS String)]),
@@ -204,8 +202,7 @@
 {% endmacro %}
 
 
-{#- ---------- element-wise kinds ----------
-
+{#-
   `obj_array` emits one item per element changed: the element is in the `to`
   side when added and in the `from` side when removed. An item with neither side
   carries no information and is skipped — that is the only genuinely degenerate
@@ -213,9 +210,6 @@
 -#}
 {% macro jira_delta_action(kind, from_id, from_str, to_id, to_str) %}
     multiIf(
-        -- All four sides empty: the item carries no information whatsoever. This
-        -- is the ONLY degenerate case, and it is not the same as clearing a
-        -- field to empty, where the `from` side still names what was removed.
         COALESCE({{ from_id }}, {{ from_str }}, '') = ''
             AND COALESCE({{ to_id }}, {{ to_str }}, '') = '',            'none',
         {{ kind }} NOT IN {{ jira_element_wise_kinds() }},                'set',
@@ -248,7 +242,6 @@
 {% endmacro %}
 
 
-{#- The (id, display) of the element an `obj_array` item adds or removes. -#}
 {% macro jira_delta_element(from_id, from_str, to_id, to_str) %}
     if(COALESCE({{ to_id }}, {{ to_str }}, '') != '',
        (CAST(COALESCE({{ to_id }},   {{ to_str }},   '') AS String),
@@ -271,8 +264,7 @@
 {% endmacro %}
 
 
-{#- ---------- reconstructing an element-wise field's history ----------
-
+{#-
   Elements are carried as one `id \x1f display` string so the ids and displays
   cannot drift apart, and every rule keys on the ELEMENT ID, never on the whole
   pair: a component or a version renamed after the event that touched it arrives
@@ -303,8 +295,7 @@
 {% endmacro %}
 
 
-{#- ---------- one event per entry and self-describing field (§5) ----------
-
+{#-
   An entry can carry several items of one self-describing field, each stating
   the field's whole value, and the entry is still one event. The journal and
   `jira__changelog_entry_ranks` both collapse it through these two macros, so

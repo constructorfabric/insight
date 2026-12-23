@@ -76,7 +76,7 @@ The parent [separate-service ADR](../ADR/0001-separate-service.md) still applies
 | `cpt-insightspec-v3-nfr-efficiency` | Worker | Bounded concurrency; notifications kept per rule capped | Compare synthetic resource use against the parent baseline |
 | `cpt-insightspec-v3-nfr-reliability` | Service lifecycle | Worker stops on the gear's cancellation token; unfinished checks are recovered by the next worker | Existing service availability evidence plus the live tests |
 | `cpt-insightspec-v3-nfr-performance` | Metric execution | Checks share the metric runner's timeouts and result bounds | Parent dashboard latency measurements under alert load |
-| `cpt-insightspec-v3-nfr-security` | Dependencies | BullMQ is scanned like any dependency | No critical findings in required scans |
+| `cpt-insightspec-v3-nfr-security` | Dependencies | BullMQ is scanned like any dependency | No critical findings in the dependency scan (`security scan`, a pull request check that does not block the merge) |
 | `cpt-insightspec-v3-nfr-versatility` | Rule administration | Data-defined rules | Create another rule without code changes |
 
 ### 1.3 Architecture Layers

@@ -106,8 +106,6 @@ def test_transformations_flatten_deployment_properties(http_mocker: HttpMocker):
     rec = read_stream(_CONNECTOR, _STREAM, config).records[0].record.data
 
     assert rec["state"] == "SUCCESSFUL"
-    # Release metrics must key on this column — a DEPLOYMENT event with a
-    # non-production category is build or pre-production activity, not a release.
     assert rec["environment_category"] == "PRODUCTION"
     assert rec["environment_id"] == "prod"
     assert rec["started_at"] == "2026-06-15T10:15:00.000Z"

@@ -249,7 +249,7 @@ fn claims_for(
         return Ok(GatewayClaims {
             sub: holder.person_id.to_string(),
             tenant_id: holder.tenant_id,
-            roles: vec![SQL_API_ROLE.to_owned()],
+            roles: gateway_roles(holder),
             sub_type: SUB_TYPE.to_owned(),
             sid: holder.token_id.to_string(),
             iss: cfg.gateway_issuer.clone(),
@@ -293,6 +293,14 @@ fn claims_for(
         expires_at,
     )
     .ok_or(Refusal::Unauthenticated)
+}
+
+// INVARIANT: services read `token_scopes` from `roles`, so the token scopes ride there too.
+fn gateway_roles(holder: &TokenHolder) -> Vec<String> {
+    std::iter::once(SQL_API_ROLE)
+        .chain(holder.scopes.names())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn mcp_scope(resource: &McpResource, holder: &TokenHolder) -> String {

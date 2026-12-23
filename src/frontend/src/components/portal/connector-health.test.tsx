@@ -1353,7 +1353,9 @@ describe("a row expands to its recent syncs", () => {
       "brings a connector opened by %s to the top of the screen",
       async (gesture) => {
         mocks.summary.data = summary({
-          connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+          connectors: [
+            { connector: "alpha", configured: true, last_sync: null },
+          ],
         });
         render(<ConnectorHealthPane />);
 
@@ -1811,8 +1813,11 @@ describe("connector workflow runs", () => {
 
       const bronze = runSteps().getByText("Bronze").closest("li")!;
       expect(within(bronze).getByText(/Load cancelled/).textContent).toBe(
-        `${message} • Insufficient memory`
+        message
       );
+      expect(within(bronze).getByText("Insufficient memory")).not.toBeVisible();
+      await userEvent.click(within(bronze).getByText(message));
+      expect(within(bronze).getByText("Insufficient memory")).toBeVisible();
       expect(
         within(bronze).queryByRole("img", { name: /failed/i })
       ).not.toBeInTheDocument();
@@ -1840,7 +1845,7 @@ describe("connector workflow runs", () => {
     }
   );
 
-  it("shows a separate Bronze line for each withdrawal in the same execution", async () => {
+  it("sums up the withdrawals of one execution in a single Bronze line", async () => {
     const started_at = stamp(-600);
     await openRun({
       ...run(1),
@@ -1875,12 +1880,11 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Bronze").closest("li")!;
     const lines = within(bronze).getAllByText(/Load cancelled/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
-      "Load cancelled: no room on a node. Sent again.",
+      "Load cancelled 2 times: no room on a node. Sent again.",
     ]);
   });
 
-  it("remembers the first resend while the second withdrawal waits", async () => {
+  it("shows the wait of the last withdrawal after an earlier resend", async () => {
     const started_at = stamp(-600);
     await openRun({
       ...run(1),
@@ -1915,8 +1919,7 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Bronze").closest("li")!;
     const lines = within(bronze).getAllByText(/Load cancelled/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
-      "Load cancelled: no room on a node. Waiting to send again.",
+      "Load cancelled 2 times: no room on a node. Waiting to send again.",
     ]);
   });
 
@@ -2689,7 +2692,7 @@ describe("connector workflow runs", () => {
     const row = rowFor("jira");
     expect(within(row).getByText("Queued")).toBeVisible();
     expect(within(row).getByText("0")).toBeVisible();
-    expect(within(row).getByText("1m 0s so far")).toBeVisible();
+    expect(within(row).getByText("Queued 1m 0s")).toBeVisible();
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     await userEvent.click(row);
     const card = (heading: string) =>

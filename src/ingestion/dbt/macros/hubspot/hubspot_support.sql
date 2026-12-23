@@ -1,5 +1,3 @@
-{#- Shared expressions for the HubSpot arms of the class_support_* contract. -#}
-
 {%- macro hubspot_support_key(parts) -%}
 concat(insight_tenant_id, '-', insight_source_id{% for part in parts %}, '-', coalesce(toString({{ part }}), ''){% endfor %})
 {%- endmacro -%}

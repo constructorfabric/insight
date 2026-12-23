@@ -285,9 +285,6 @@ def test_resume_enumerates_parent_from_saved_cursor(http_mocker: HttpMocker) -> 
         assert final_state.get("parent_state") == {"_meetings": {"end_time": "2026-06-20"}}
 
 
-# The meeting uuid Cloudflare's WAF started blocking on dev-vhc on 2026-07-23,
-# and a trimmed-down copy of the HTML page it answers with (matched by the
-# manifest's error_message_contains filter on "Sorry, you have been blocked").
 _CF_BLOCKED_UUID = "9XG9hLVrTtWhAK2A7TFO6w=="
 _CF_BLOCKED_HTML = """<!DOCTYPE html>
 <html lang="en-US">

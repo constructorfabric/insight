@@ -88,8 +88,7 @@ def test_connectors_may_create_a_reconcile_run_only_in_its_approved_shape(chart:
         "request.operation != 'CREATE' || variables.template != {'name': 'reconcile-instance'} || ("
     )
     for clause in (
-        "object.spec.all(field, field in ['workflowTemplateRef', 'serviceAccountName', 'ttlStrategy', 'arguments'])",
-        'object.spec.serviceAccountName == "contract-reconcile"',
+        "object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments'])",
         "object.spec.ttlStrategy == {'secondsAfterCompletion': 86400}",
         "object.spec.arguments == {'parameters': variables.parameters}",
         "object.?status.orValue({}) == {}",
@@ -139,6 +138,22 @@ def test_every_workflow_that_is_not_a_reconcile_run_keeps_the_ingestion_rules(
     assert "object.spec.workflowTemplateRef == {'name': 'ingestion-pipeline'}" in ingestion[0]
     policy = chart["ValidatingAdmissionPolicy", "contract-connectors-workflows.default"]["spec"]
     assert {"name": "template", "expression": "object.spec.?workflowTemplateRef.orValue({})"} in policy["variables"]
+
+
+def test_connectors_may_delete_only_a_reconcile_run(chart: dict[tuple[str, str], dict]) -> None:
+    policy = chart["ValidatingAdmissionPolicy", "contract-connectors-workflows.default"]["spec"]
+    rules = [" ".join(rule["expression"].split()) for rule in policy["validations"]]
+    others = [rule for rule in rules if not rule.startswith("request.operation != 'DELETE' || ")]
+
+    assert "DELETE" in policy["matchConstraints"]["resourceRules"][0]["operations"]
+    assert (
+        "request.operation != 'DELETE' || "
+        "oldObject.spec.?workflowTemplateRef.orValue({}) == {'name': 'reconcile-instance'}"
+    ) in rules
+    for rule in others:
+        assert rule.startswith(("request.operation != 'CREATE' || ", "request.operation != 'UPDATE' || ")), (
+            f"should pass a DELETE before it reads the absent object: {rule}"
+        )
 
 
 def test_every_reconcile_pod_reads_the_connector_secrets_namespace(chart: dict[tuple[str, str], dict]) -> None:

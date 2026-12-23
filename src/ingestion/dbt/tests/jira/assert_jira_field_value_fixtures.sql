@@ -2,9 +2,7 @@
 
 -- Unit test for the `jira_norm_*` value normalizers.
 --
--- The JSON *shapes* are Jira's; the content is synthetic. Every case is a shape
--- that occurs in a real field catalogue, including the ones that broke earlier
--- assumptions:
+-- The JSON *shapes* are Jira's; the content is synthetic. The cases include:
 --   * a sprint element whose `id` is an unquoted number, not a string;
 --   * a project object carrying both `name` and `key`, where the changelog
 --     renders the name;
@@ -24,10 +22,13 @@ WITH fixtures AS (
         t.5 AS expected_displays
     FROM (
         SELECT arrayJoin([
-            -- scalar
             ('scalar string',      'scalar',       '"Example summary"',        ['Example summary'],   ['Example summary']),
             ('scalar number',      'scalar',       '8100',                     ['8100'],              ['8100']),
             ('scalar bool',        'scalar',       'true',                     ['true'],              ['true']),
+            ('archived',           'archive_flag', '{"isArchived":true}',      ['true'],              ['true']),
+            ('active',             'archive_flag', '{"isArchived":false}',     ['false'],             ['false']),
+            ('absent flag',        'archive_flag', '{}',                      CAST([] AS Array(String)), CAST([] AS Array(String))),
+            ('null flag',          'archive_flag', '{"isArchived":null}',      CAST([] AS Array(String)), CAST([] AS Array(String))),
             ('scalar null',        'scalar',       'null',                     CAST([] AS Array(String)), CAST([] AS Array(String))),
             ('scalar absent',      'scalar',       '',                         CAST([] AS Array(String)), CAST([] AS Array(String))),
 
@@ -68,7 +69,6 @@ WITH fixtures AS (
                                                                               ['20005'],             ['PROJ-5']),
             ('link empty',        'link_array',   '[]',                       CAST([] AS Array(String)), CAST([] AS Array(String))),
 
-            -- single objects
             ('option',             'option',       '{"id":"1001","self":"https://example.invalid/o/1001","value":"Manual Testing"}',
                                                                               ['1001'],              ['Manual Testing']),
             ('user',              'user',          '{"accountId":"acct-0001","active":true,"displayName":"Alice Alpha","emailAddress":"alice@example.com"}',
@@ -87,7 +87,6 @@ WITH fixtures AS (
             -- changelog's numeric id has no counterpart in the issue JSON
             ('issue_ref',         'issue_ref',     '"PROJ-42"',                ['PROJ-42'],           ['PROJ-42']),
 
-            -- string arrays
             ('string_array',      'string_array',  '["build-0001","build-0002"]',
                                                                               ['build-0001','build-0002'], ['build-0001','build-0002']),
             ('string_array empty','string_array',  '[]',                       CAST([] AS Array(String)), CAST([] AS Array(String))),

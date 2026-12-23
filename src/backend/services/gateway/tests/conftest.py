@@ -75,7 +75,9 @@ class GatewayClient:
     def request(self, url, headers=None, method="GET", data=None, jar=None):
         body = None
         hdrs = dict(headers or {})
-        if data is not None:
+        if isinstance(data, bytes):
+            body = data
+        elif data is not None:
             body = urllib.parse.urlencode(data).encode()
             hdrs["Content-Type"] = "application/x-www-form-urlencoded"
         req = urllib.request.Request(url, headers=hdrs, method=method, data=body)

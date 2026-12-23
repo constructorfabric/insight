@@ -5,21 +5,17 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { ConnectorHealthPane } from "@/components/portal/connector-health";
 import { Workbench } from "@/components/portal/identities/workbench";
-import { IngestionView } from "@/components/portal/ingestion-view";
 import { PlatformUsage } from "@/components/portal/platform-usage";
 import { ApiTokensView } from "@/components/portal/api-tokens-view";
 import { useIsAdmin } from "@/queries/identity-me";
-import { AiAssistantBody } from "@/screens/ai-assistant";
 import { WhatsNewBody } from "@/screens/whats-new";
 
 export function ManageView({
   item,
   mode,
-  connector,
 }: {
   item: string | null;
   mode?: string;
-  connector?: string;
 }) {
   if (item === "connector-health")
     return (
@@ -45,13 +41,6 @@ export function ManageView({
         <ApiTokensView />
       </AdminGate>
     );
-  if (item === "ingestion")
-    return (
-      <AdminGate>
-        <IngestionView connector={connector} />
-      </AdminGate>
-    );
-  if (item === "ai-assistant") return <AiAssistantBody />;
   if (item === "whats-new") return <WhatsNewBody />;
   return (
     <div className="mx-auto w-full max-w-md p-8">

@@ -29,8 +29,8 @@ spec:
   privateKey:
     algorithm: ECDSA
     size: 256
-  duration: 87600h        # 10 years — local dev root
-  renewBefore: 720h       # 30 days
+  duration: 87600h
+  renewBefore: 720h
   issuerRef:
     name: selfsigned-cluster-issuer
     kind: ClusterIssuer

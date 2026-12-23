@@ -1,4 +1,4 @@
--- Grant-less `presentation` user analytics connects as (#1964). Local dev
+-- Grant-less `presentation` user analytics connects as. Local dev
 -- password; prod seals clickhouse-presentation-password. Runs after
 -- 01-presentation-role.sql (the role it carries).
 CREATE USER IF NOT EXISTS presentation IDENTIFIED BY 'presentation-local';

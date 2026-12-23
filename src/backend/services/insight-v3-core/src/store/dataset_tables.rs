@@ -3,23 +3,27 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use clickhouse::sql::Identifier;
-use insight_clickhouse::{Ddl, MissingRelation, TableSpec, Unfinished};
+use insight_clickhouse::{Ddl, MissingRelation, ReadOnlyReplica, TableSpec, Unfinished};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-const COLUMNS: [(&str, &str); 4] = [
+pub(crate) const TENANT_COLUMN: &str = "insight_tenant_id";
+const COLUMNS: [(&str, &str); 5] = [
+    (TENANT_COLUMN, "UUID"),
     ("id", "UUID"),
     ("table_name", "String"),
     ("raw_data", "String"),
     ("received_at", "DateTime64(3, 'UTC')"),
 ];
-const SORT_KEY: [&str; 3] = ["table_name", "received_at", "id"];
-const INGEST_SORTING_KEY: &str = "table_name, received_at, id";
+const SORT_KEY: [&str; 4] = [TENANT_COLUMN, "table_name", "received_at", "id"];
+const INGEST_SORTING_KEY: &str = "insight_tenant_id, table_name, received_at, id";
+const LEGACY_SORTING_KEY: &str = "table_name, received_at, id";
 const READ_PAGE: &str = "SELECT id, received_at, raw_data FROM ?
+WHERE insight_tenant_id = ?
 ORDER BY {order}, received_at DESC, id DESC
 LIMIT ? OFFSET ?";
-const COUNT_ROWS: &str = "SELECT count() AS total FROM ?";
+const COUNT_ROWS: &str = "SELECT count() AS total FROM ? WHERE insight_tenant_id = ?";
 const READ_SHAPE: &str = "SELECT sorting_key FROM system.tables
 WHERE database = currentDatabase() AND name = ?";
 const DDL_TIMEOUT: Duration =
@@ -33,6 +37,7 @@ const INSERT_TOTAL_TIMEOUT_SECS: u64 = 35;
 pub(crate) enum Shape {
     Absent,
     Ingest,
+    Legacy,
     Foreign,
 }
 
@@ -41,6 +46,7 @@ pub(crate) struct DatasetTables {
     ddl_timeout: Duration,
     read_timeout: Duration,
     insert: InsertTimeouts,
+    heal_range_rows: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +67,7 @@ impl DatasetTables {
                 end: Duration::from_secs(INSERT_END_TIMEOUT_SECS),
                 total: Duration::from_secs(INSERT_TOTAL_TIMEOUT_SECS),
             },
+            heal_range_rows: heal::RANGE_ROWS,
         }
     }
 
@@ -70,13 +77,21 @@ impl DatasetTables {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_heal_range_rows(mut self, rows: u64) -> Self {
+        self.heal_range_rows = rows;
+        self
+    }
+
     pub(crate) async fn insert(
         &self,
         table: &str,
+        tenant: Tenant,
         dataset: &str,
         raw_data: &str,
     ) -> Result<(), DatasetTableError> {
         let row = RecordRow {
+            insight_tenant_id: tenant.uuid(),
             id: Uuid::now_v7(),
             table_name: dataset.to_owned(),
             raw_data: raw_data.to_owned(),
@@ -110,13 +125,15 @@ impl DatasetTables {
     pub(crate) async fn page(
         &self,
         table: &str,
+        tenant: Tenant,
         page: Page<'_>,
     ) -> Result<Vec<Record>, DatasetTableError> {
         let statement = READ_PAGE.replace("{order}", page.order);
         let rows = self
             .client
-            .system_query(&statement)
+            .tenant_query(tenant.uuid(), &statement)?
             .bind(Identifier(table))
+            .bind(tenant.uuid())
             .bind(page.limit)
             .bind(page.offset)
             .fetch_all::<PreviewRow>();
@@ -127,11 +144,16 @@ impl DatasetTables {
         Ok(found.into_iter().map(PreviewRow::into_record).collect())
     }
 
-    pub(crate) async fn count(&self, table: &str) -> Result<u64, DatasetTableError> {
+    pub(crate) async fn count(
+        &self,
+        table: &str,
+        tenant: Tenant,
+    ) -> Result<u64, DatasetTableError> {
         let rows = self
             .client
-            .system_query(COUNT_ROWS)
+            .tenant_query(tenant.uuid(), COUNT_ROWS)?
             .bind(Identifier(table))
+            .bind(tenant.uuid())
             .fetch_all::<CountRow>();
         let found = tokio::time::timeout(self.read_timeout, rows)
             .await
@@ -155,11 +177,11 @@ impl DatasetTables {
             return Ok(Shape::Absent);
         };
 
-        if row.sorting_key == INGEST_SORTING_KEY {
-            Ok(Shape::Ingest)
-        } else {
-            Ok(Shape::Foreign)
-        }
+        Ok(match row.sorting_key.as_str() {
+            INGEST_SORTING_KEY => Shape::Ingest,
+            LEGACY_SORTING_KEY => Shape::Legacy,
+            _ => Shape::Foreign,
+        })
     }
 
     pub(crate) async fn provision(&self, table: &str) -> Result<(), DatasetTableError> {
@@ -173,6 +195,7 @@ impl DatasetTables {
 
         match self.shape_of(table).await? {
             Shape::Foreign => return Err(DatasetTableError::NotOurs(table.to_owned())),
+            Shape::Legacy => return Err(DatasetTableError::Unhealed(table.to_owned())),
             Shape::Absent | Shape::Ingest => {}
         }
 
@@ -185,10 +208,17 @@ impl DatasetTables {
     }
 
     fn ingest_spec(&self, table: &str) -> Ddl {
-        Ddl::create_table(
-            TableSpec::merge_tree(&self.client.config().database, table, &COLUMNS, &SORT_KEY)
-                .keep_existing(),
-        )
+        let config = self.client.config();
+        let spec =
+            TableSpec::merge_tree(&config.database, table, &COLUMNS, &SORT_KEY).keep_existing();
+        if config.topology.is_replicated() {
+            return Ddl::create_table(spec);
+        }
+
+        Ddl::create_table(spec.setting(
+            dedup::DEDUPLICATION_WINDOW_SETTING,
+            dedup::DEDUPLICATION_WINDOW_BLOCKS,
+        ))
     }
 
     pub(crate) async fn drop_table(&self, table: &str) -> Result<(), DatasetTableError> {
@@ -215,10 +245,14 @@ impl fmt::Debug for DatasetTables {
 pub(crate) enum DatasetTableError {
     #[error("`{0}` is held by a table this service does not own")]
     NotOurs(String),
+    #[error("`{0}` has no tenant column yet; run the migration")]
+    Unhealed(String),
     #[error("the table a record was to land in is gone")]
     Vanished,
     #[error("the datasets database did not answer in time")]
     Timeout,
+    #[error("the replica holds the dataset table read-only for now")]
+    ReadOnly,
     #[error("the datasets database did not answer")]
     ClickHouse(clickhouse::error::Error),
     #[error("the dataset's table was aimed at a database this service does not own")]
@@ -242,11 +276,34 @@ pub(crate) struct Record {
 #[derive(Debug, Serialize, Deserialize, clickhouse::Row)]
 struct RecordRow {
     #[serde(with = "clickhouse::serde::uuid")]
+    insight_tenant_id: Uuid,
+    #[serde(with = "clickhouse::serde::uuid")]
     id: Uuid,
     table_name: String,
     raw_data: String,
     #[serde(with = "clickhouse::serde::chrono::datetime64::millis")]
     received_at: DateTime<Utc>,
+}
+
+/// The tenant a dataset record belongs to. Never the nil UUID: a row stamped
+/// with it is read by no tenant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tenant(Uuid);
+
+impl Tenant {
+    pub(crate) fn new(tenant: Uuid) -> Option<Self> {
+        (!tenant.is_nil()).then_some(Self(tenant))
+    }
+
+    pub(crate) fn uuid(self) -> Uuid {
+        self.0
+    }
+}
+
+impl From<crate::domain::access::TenantId> for Tenant {
+    fn from(tenant: crate::domain::access::TenantId) -> Self {
+        Self(tenant.uuid())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, clickhouse::Row)]
@@ -289,6 +346,7 @@ impl From<clickhouse::error::Error> for DatasetTableError {
             clickhouse::error::Error::TimedOut => Self::Timeout,
             ref reported if Unfinished::from_error(reported).is_some() => Self::Timeout,
             ref reported if MissingRelation::from_error(reported).is_some() => Self::Vanished,
+            ref reported if ReadOnlyReplica::from_error(reported).is_some() => Self::ReadOnly,
             error => Self::ClickHouse(error),
         }
     }
@@ -304,6 +362,14 @@ impl From<insight_clickhouse::Error> for DatasetTableError {
         }
     }
 }
+
+mod batch;
+mod dedup;
+mod heal;
+
+pub(crate) use batch::Keyed;
+
+pub(crate) use heal::{HealError, Healed};
 
 #[cfg(test)]
 mod tests;

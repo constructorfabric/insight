@@ -17,8 +17,11 @@ routes:
     strip_prefix: true
   - prefix: /api/v3
     upstream: http://echo:9090
-    strip_prefix: true
+    rewrite_prefix: /v3
     api_tokens: true
+    body_limits:
+      - path: /v1/raw-data/batch
+        max_bytes: 9437184
   - prefix: /mcp/v3
     upstream: http://echo:9090
     auth: bearer

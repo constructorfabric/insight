@@ -106,10 +106,9 @@ pub enum Action {
     ScheduleResourcesSaved,
     SyncStarted,
     SyncCancelled,
-    MetricCreated,
-    MetricReplaced,
-    MetricsImported,
-    MetricDeleted,
+    ConnectorInstanceCreated,
+    ConnectorInstanceUpdated,
+    ConnectorInstanceDeleted,
     AiSettingsSaved,
     AiSettingsDeleted,
     AiContextCreated,
@@ -149,10 +148,9 @@ impl Action {
             Self::ScheduleResourcesSaved => "schedule_resources_saved",
             Self::SyncStarted => "sync_started",
             Self::SyncCancelled => "sync_cancelled",
-            Self::MetricCreated => "metric_created",
-            Self::MetricReplaced => "metric_replaced",
-            Self::MetricsImported => "metrics_imported",
-            Self::MetricDeleted => "metric_deleted",
+            Self::ConnectorInstanceCreated => "connector_instance_created",
+            Self::ConnectorInstanceUpdated => "connector_instance_updated",
+            Self::ConnectorInstanceDeleted => "connector_instance_deleted",
             Self::AiSettingsSaved => "ai_settings_saved",
             Self::AiSettingsDeleted => "ai_settings_deleted",
             Self::AiContextCreated => "ai_context_created",
@@ -192,10 +190,9 @@ impl Action {
             | Self::ScheduleResourcesSaved
             | Self::SyncStarted
             | Self::SyncCancelled
-            | Self::MetricCreated
-            | Self::MetricReplaced
-            | Self::MetricsImported
-            | Self::MetricDeleted
+            | Self::ConnectorInstanceCreated
+            | Self::ConnectorInstanceUpdated
+            | Self::ConnectorInstanceDeleted
             | Self::AiSettingsSaved
             | Self::AiSettingsDeleted
             | Self::AiContextCreated
@@ -235,7 +232,6 @@ pub enum SubjectType {
     Anonymous,
 }
 
-/// Who did the action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {
     #[serde(rename = "type")]

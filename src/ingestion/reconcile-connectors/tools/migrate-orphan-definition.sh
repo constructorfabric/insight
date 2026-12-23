@@ -51,6 +51,14 @@ if [[ $# -ne 1 || -z "${1:-}" ]]; then
 fi
 CONNECTOR_NAME="$1"
 
+if ! command -v timeout >/dev/null; then
+  if ! command -v gtimeout >/dev/null; then
+    printf 'Migration requires timeout or gtimeout. Install GNU coreutils (brew install coreutils on macOS).\n' >&2
+    exit 1
+  fi
+  timeout() { gtimeout "$@"; }
+fi
+
 SCRIPT_DIR="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )"
 LIB_DIR="$( cd "${SCRIPT_DIR}/../lib" && pwd )"
 PY_DIR="$( cd "${SCRIPT_DIR}/../python" && pwd )"
@@ -130,7 +138,6 @@ SRC_COUNT="$(wc -l < "${WORKDIR}/old_sources.ndjson" | tr -d ' ')"
 printf 'migrating connector=%s old_def=%s sources=%s\n' \
   "${CONNECTOR_NAME}" "${OLD_DEF_ID}" "${SRC_COUNT}" >&2
 
-# Snapshot per-source connections + state.
 : > "${WORKDIR}/conn_states.ndjson"
 while IFS= read -r src_line; do
   [[ -n "${src_line}" ]] || continue
@@ -319,7 +326,6 @@ done
 ab_delete_source_definition "${OLD_DEF_ID}" >/dev/null
 printf 'deleted old orphan definition: %s\n' "${OLD_DEF_ID}" >&2
 
-# 8. Summary.
 printf 'migration done: connector=%s sources_migrated=%s connections_migrated=%s state_restored=%s\n' \
   "${CONNECTOR_NAME}" "${SRC_MIGRATED}" "${CONN_MIGRATED}" "${STATE_RESTORED}"
 printf 'next: run reconcile; it moves the definition from %s to %s (bump_kind=%s)\n' \

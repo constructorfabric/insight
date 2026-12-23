@@ -1,0 +1,23 @@
+name: sonarqube
+title: "SonarQube Server"
+type: cdk
+version: "0.6.0"
+schedule: "0 * * * *"
+workflow: sync
+images:
+  cdk:
+    name: source-sonarqube-insight
+    dockerfile: ./Dockerfile
+    context: .
+    image: "ghcr.io/constructorfabric/source-sonarqube-insight:2026.12.23.07.20-933dae9"
+dbt_select: "tag:sonarqube+"
+connection:
+  namespace: bronze_sonarqube
+secret:
+  required_fields:
+    - sonarqube_url
+    - sonarqube_token
+  optional_fields:
+    - max_requests_per_second
+egress_fields:
+  sonarqube_url: url

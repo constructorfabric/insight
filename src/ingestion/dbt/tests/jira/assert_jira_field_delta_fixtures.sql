@@ -1,14 +1,11 @@
 {{ config(tags=['ci_only']) }}
 
 -- Unit test for `jira_delta_sides`: the before/after state a single changelog
--- item describes, per field_kind.
---
--- Every case is a shape observed in a real changelog. The ones that matter most
--- are the shapes the current pipeline gets wrong:
+-- item describes, per field_kind. The shapes that matter most:
 --   * a labels-type item, whose id sides are both NULL and whose whole list sits
---     space-separated in the display sides — currently discarded entirely;
---   * a bracketed-id item, currently collapsed into one element whose id is the
---     literal string `[a, b]`;
+--     space-separated in the display sides;
+--   * a bracketed-id item, which must not collapse into one element whose id is
+--     the literal string `[a, b]`;
 --   * a label that itself contains a comma, which must stay one element;
 --   * the four shapes Sprint mixes, all of which reduce to a full-list snapshot.
 --
@@ -29,7 +26,8 @@ WITH fixtures AS (
         t.10 AS exp_after_displays
     FROM (
         SELECT arrayJoin([
-            -- scalar, id side present and equal to the display (durations)
+            ('archive flag', 'archive_flag', 'false','','','true',
+                 ['false'], ['false'], ['true'], ['true']),
             ('scalar duration',   'scalar', '3600','3600','7200','7200',
                  ['3600'], ['3600'], ['7200'], ['7200']),
             -- scalar date: id side is the machine value, display side is rendered.
@@ -61,7 +59,6 @@ WITH fixtures AS (
                  ['2026-01-05 07:00:00.000'], ['2026-01-05 07:00:00.000'],
                  CAST([] AS Array(String)), CAST([] AS Array(String))),
 
-            -- single objects: id and display are separate and both present
             ('obj status',        'obj',    '1','To Do','3','Done',
                  ['1'], ['To Do'], ['3'], ['Done']),
             ('option first set',  'option', '','','1001','Manual Testing',

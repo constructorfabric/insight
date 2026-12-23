@@ -28,9 +28,9 @@ bronze:
     - $ref: ../templates/people.yaml#/templates/erin
 
   bronze_m365.onedrive_activity:
-    - { $ref: ../templates/m365_onedrive.yaml#/templates/alice_onedrive, reportRefreshDate: "2026-12-25", unique_key: eng-alice-20261225, viewedOrEditedFileCount: 10 }   # r=10
+    - { $ref: ../templates/m365_onedrive.yaml#/templates/alice_onedrive, reportRefreshDate: "2026-12-25", unique_key: eng-alice-20261225, viewedOrEditedFileCount: 10 }
     - { $ref: ../templates/m365_onedrive.yaml#/templates/alice_onedrive, reportRefreshDate: "2026-12-25", unique_key: eng-alice-20261225, viewedOrEditedFileCount: 10 }   # duplicate → dedup to 10, not 20
-    - { $ref: ../templates/m365_onedrive.yaml#/templates/bob_onedrive,   reportRefreshDate: "2026-12-25", unique_key: eng-bob-20261225,   viewedOrEditedFileCount: 20 }   # r=20
-    - { $ref: ../templates/m365_onedrive.yaml#/templates/carol_onedrive, reportRefreshDate: "2026-12-25", unique_key: eng-carol-20261225, viewedOrEditedFileCount: 30 }   # r=30
-    - { $ref: ../templates/m365_onedrive.yaml#/templates/m365_onedrive, userPrincipalName: dave@example.com, reportRefreshDate: "2026-12-25", unique_key: eng-dave-20261225, viewedOrEditedFileCount: 40 }   # r=40 (inline base + UPN override)
+    - { $ref: ../templates/m365_onedrive.yaml#/templates/bob_onedrive,   reportRefreshDate: "2026-12-25", unique_key: eng-bob-20261225,   viewedOrEditedFileCount: 20 }
+    - { $ref: ../templates/m365_onedrive.yaml#/templates/carol_onedrive, reportRefreshDate: "2026-12-25", unique_key: eng-carol-20261225, viewedOrEditedFileCount: 30 }
+    - { $ref: ../templates/m365_onedrive.yaml#/templates/m365_onedrive, userPrincipalName: dave@example.com, reportRefreshDate: "2026-12-25", unique_key: eng-dave-20261225, viewedOrEditedFileCount: 40 }
     - { $ref: ../templates/m365_onedrive.yaml#/templates/m365_onedrive, userPrincipalName: erin@example.com, reportRefreshDate: "2026-12-25", unique_key: eng-erin-20261225, viewedOrEditedFileCount: 50 }   # r=50 (the requested IC member; inline base + UPN override)

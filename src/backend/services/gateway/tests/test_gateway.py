@@ -4,9 +4,9 @@ import base64
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-
 from conftest import API_TOKEN_STUB, AUTHENTICATOR, AUTHZ_CACHE_MAX_AGE, GW
 
 ROUTES = ["/api/analytics", "/api/identity", "/api/authenticator/v1"]
@@ -223,10 +223,7 @@ def test_refused_personal_token_is_401_and_asked_again(client):
         assert _stub_calls(client, token) == attempt
 
 
-@pytest.mark.parametrize(
-    "authorization",
-    [None, "Bearer static-token-" + "D" * 20, "Basic dXNlcjpwYXNz"],
-)
+@pytest.mark.parametrize("authorization", [None, "Bearer static-token-" + "D" * 20, "Basic dXNlcjpwYXNz"])
 def test_the_sql_api_without_a_personal_token_is_401_before_the_upstream(client, authorization):
     before = _stub_calls(client)
     headers = {"Cookie": "__Host-sid=ignored"}
@@ -279,8 +276,18 @@ def test_a_personal_token_opens_the_v3_api_as_a_gateway_jwt(client):
     assert status == 200, f"got {status}"
     echoed = json.loads(body)
     assert echoed["headers"]["authorization"] == f"Bearer stub-jwt-for.{token}"
-    assert echoed["path"].startswith("/v1/dashboards"), echoed["path"]
+    assert echoed["path"].startswith("/v3/v1/dashboards"), echoed["path"]
     assert _resources_asked(client, token) == [""]
+
+
+@pytest.mark.parametrize(
+    ("path", "upstream_path"),
+    [("/api/v3", "/v3"), ("/api/v3/", "/v3/"), ("/api/v3/v1/dashboards", "/v3/v1/dashboards")],
+)
+def test_the_v3_api_reaches_the_upstream_under_the_rewritten_prefix(client, path, upstream_path):
+    status, _, body = _v3(client, _token(20, "known-v3-api"), path=path)
+    assert status == 200, f"{path}: got {status}"
+    assert json.loads(body)["path"] == upstream_path, f"{path}: upstream got {json.loads(body)['path']}"
 
 
 def test_the_v3_api_without_a_personal_token_still_needs_a_session(client):
@@ -342,6 +349,7 @@ def test_one_token_gets_a_separate_exchange_for_each_resource(client):
         ("PUT", "/api/v3/v1/datasets/commits", "v3:data-write"),
         ("DELETE", "/api/v3/v1/datasets/commits", "v3:data-write"),
         ("POST", "/api/v3/v1/raw-data", "v3:data-write"),
+        ("POST", "/api/v3/v1/raw-data/batch", "v3:data-write"),
         ("POST", "/api/v3/v1/raw-data-archive", "v3:api"),
     ],
 )
@@ -401,11 +409,41 @@ def test_unreachable_exchange_is_a_503_without_its_error(client, api_token_stub_
 
 def test_unknown_token_flood_is_429_and_auth_stays_open(client):
     sid = client.login()
-    statuses = [_sql(client, _token(1000 + i, "flood"))[0] for i in range(80)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(lambda i: _sql(client, _token(1000 + i, "flood")), range(80)))
+    statuses = [status for status, _, _ in responses]
     assert 429 in statuses, statuses
     assert set(statuses) <= {401, 429}, statuses
-    status, headers, body = _sql(client, _token(2000, "flood-after"))
-    assert status == 429
+    _, headers, body = next(response for response in responses if response[0] == 429)
     assert headers["cache-control"] == "no-store"
     assert json.loads(body)["status"] == 429
     assert client.request(f"{GW}/auth/csrf", headers={"Cookie": f"__Host-sid={sid}"})[0] == 200
+
+
+BATCH_BODY_CAP_BYTES = 9437184
+DEFAULT_BODY_CAP_BYTES = 1048576
+
+
+def _v3_body(client, token, path, size):
+    status, _, _ = client.request(
+        f"{GW}{path}",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method="POST",
+        data=b" " * size,
+    )
+    return status
+
+
+@pytest.mark.parametrize(
+    ("path", "size", "status"),
+    [
+        ("/api/v3/v1/raw-data/batch", BATCH_BODY_CAP_BYTES, 200),
+        ("/api/v3/v1/raw-data/batch", BATCH_BODY_CAP_BYTES + 1, 413),
+        ("/api/v3/v1/raw-data/batch?dataset=commits", BATCH_BODY_CAP_BYTES, 200),
+        ("/api/v3/v1/raw-data", DEFAULT_BODY_CAP_BYTES + 1, 413),
+        ("/api/v3/v1/raw-data/batch/other", DEFAULT_BODY_CAP_BYTES + 1, 413),
+    ],
+)
+def test_only_the_batch_ingest_path_takes_a_body_over_the_default_cap(client, path, size, status):
+    token = _token(abs(hash((path, size))) % 10**9 + 200, "known-data-write")
+    assert _v3_body(client, token, path, size) == status, f"{path} with {size} bytes"

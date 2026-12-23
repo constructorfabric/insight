@@ -52,7 +52,6 @@ const EXCLUDED_PERSON_ID: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 /// `quantileExactInclusive` interpolates to the textbook definition and stays
 /// exact, so nothing is approximated by a sketch. A percentile keeps
 /// `quantileExact`: unlike the median it has no second definition to match.
-/// #3362
 const MEDIAN_AGGREGATE: &str = "quantileExactInclusiveIf";
 
 const MEDIAN_AGGREGATE_OR_NULL: &str = "quantileExactInclusiveIfOrNull";
@@ -125,6 +124,11 @@ pub struct BreakdownQueryRow {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct SourcePresenceQueryRow {
+    pub entity_id: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UnattributedQueryRow {
     pub value: Option<f64>,
 }
@@ -194,6 +198,39 @@ pub(crate) fn compile_period_batch_query(
         "
     );
     let sql = transformed_batch(defs, inner, req.compare_to.is_some());
+    CompiledQuery { sql, params }
+}
+
+pub(crate) fn compile_source_presence_query(
+    def: &MetricDefinition,
+    req: &ValidatedMetricResultsRequest,
+) -> CompiledQuery {
+    let mut params = Vec::new();
+    let read = resolved_observation_from(
+        def.observation_source(),
+        &PersonScope::Requested(req),
+        &[],
+        ScanScope::PrimaryOnly,
+        &mut params,
+    );
+    params.push(req.tenant_id().to_string());
+    params.push(def.source_key().to_owned());
+    params.push(req.entity.entity_type().to_owned());
+    let scan = scan_window_predicate(req, "metric_date", " ", ScanScope::PrimaryOnly, &mut params);
+    let entity_scope = read.entity_scope(req, &mut params);
+    let observation_table = &read.from;
+    let tenant = TENANT_PREDICATE;
+    let limit = query_row_limit();
+    let sql = format!(
+        r"
+        SELECT
+            entity_id
+        FROM {observation_table}
+        WHERE {tenant} AND source_key = ? AND entity_type = ? AND {scan}{entity_scope}
+        GROUP BY entity_id
+        LIMIT {limit}
+        "
+    );
     CompiledQuery { sql, params }
 }
 
@@ -1822,10 +1859,11 @@ enum EntityResolution {
 impl EntityResolution {
     fn of(source: &ObservationSource, entity: &ValidatedEntitySelection) -> Self {
         match (source, entity) {
-            (ObservationSource::Custom(_), _)
-            | (ObservationSource::Managed(_), ValidatedEntitySelection::Tenant { .. }) => {
+            (ObservationSource::Managed(_), ValidatedEntitySelection::Tenant { .. }) => {
                 Self::Canonical
             }
+            #[cfg(test)]
+            (ObservationSource::Fixture(_), _) => Self::Canonical,
             (ObservationSource::Managed(_), ValidatedEntitySelection::Person { .. }) => {
                 Self::QueryTime
             }
@@ -2204,8 +2242,8 @@ mod tests {
     use chrono::NaiveDate;
 
     use crate::domain::metric_definitions::definition::{
-        AliasCollapse, CustomObservationSql, MetricBase, MetricDirection, MetricFormat,
-        MetricInput, MetricInputRole, ObservationRelation, ObservationSource,
+        AliasCollapse, MetricBase, MetricDirection, MetricFormat, MetricInput, MetricInputRole,
+        ObservationRelation, ObservationSource,
     };
 
     fn base(dimensions: Vec<&str>) -> MetricBase {
@@ -2676,11 +2714,7 @@ mod tests {
             spec: ComputationSpec::Sum {
                 value: MetricInput {
                     role: MetricInputRole::Value,
-                    observation: ObservationSource::Custom(
-                        CustomObservationSql::new(CUSTOM_SQL.to_owned()).unwrap_or_else(|reason| {
-                            panic!("fixture SQL must pass the gate: {reason}")
-                        }),
-                    ),
+                    observation: ObservationSource::Fixture(CUSTOM_SQL.to_owned()),
                     source_key: "custom_ai_usage".to_owned(),
                     measure_key: "accepted_lines".to_owned(),
                     alias_collapse: AliasCollapse::Sum,
@@ -3029,6 +3063,39 @@ mod tests {
                 .any(|param| param.ends_with("00000000000a")),
             "the requested people do not scope the reading"
         );
+        assert_eq!(tenant_binds(&query), 1);
+        assert_eq!(query.sql.matches('?').count(), query.params.len());
+    }
+
+    #[test]
+    fn source_presence_reads_any_measure_of_the_source_in_the_primary_window_only() {
+        let mut req = request();
+        req.compare_to = Some(DateWindow {
+            from: NaiveDate::from_ymd_opt(2025, 12, 1).unwrap_or_default(),
+            to: NaiveDate::from_ymd_opt(2025, 12, 31).unwrap_or_default(),
+        });
+
+        let query = compile_source_presence_query(&ratio_metric(), &req);
+
+        assert_eq!(
+            values_bound_by(&query.sql, &query.params, "source_key = ?"),
+            vec!["ai_usage"]
+        );
+        for measure in ["accepted_edit_actions", "tool_use_offered"] {
+            assert!(
+                !query.params.iter().any(|param| param == measure),
+                "a measure scopes the read: {measure}"
+            );
+        }
+        assert!(
+            !query
+                .params
+                .iter()
+                .any(|param| param.starts_with("2025-12")),
+            "the comparison window scopes the read"
+        );
+        assert!(query.sql.contains("WHERE resolved_person_id IN (?, ?)"));
+        assert!(query.sql.contains("GROUP BY entity_id"));
         assert_eq!(tenant_binds(&query), 1);
         assert_eq!(query.sql.matches('?').count(), query.params.len());
     }

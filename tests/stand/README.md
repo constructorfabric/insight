@@ -69,8 +69,9 @@ image below runs its bundled tests directly against a deployed stand. See
 
 ## Running from the published image
 
-`ghcr.io/hello1101n/insight-ui-tests:<tag>` includes the suite, its
-locked Python dependencies and browsers for `linux/amd64` and `linux/arm64`.
+`ghcr.io/constructorfabric/insight-ui-tests:<tag>` includes the suite, its
+locked Python dependencies and browsers for `linux/amd64` only. On an arm64 host,
+add `--platform linux/amd64` to run it under emulation.
 Use the build tag reported by the image workflow, or `latest` for the most
 recent image published from main. No checkout or Python installation is needed.
 
@@ -81,13 +82,13 @@ password. Save the seed manifest as `stand-manifest.json` (see below), then run:
 ```bash
 mkdir -p test-results
 chmod a+rwx test-results
-docker run --rm --init --ipc=host \
+docker run --rm --init --ipc=host --platform linux/amd64 \
   -e INSIGHT_STAND_BASE_URL \
   -e INSIGHT_STAND_PERSONA_PASSWORD \
   -e INSIGHT_STAND_ARTIFACT_DIR=/results \
   -v "$PWD/stand-manifest.json:/stand/manifest.json:ro" \
   -v "$PWD/test-results:/results" \
-  ghcr.io/hello1101n/insight-ui-tests:<tag> \
+  ghcr.io/constructorfabric/insight-ui-tests:<tag> \
   /tests/stand -m stand_smoke --stand-manifest /stand/manifest.json \
   --junitxml=/results/junit.xml \
   --tracing retain-on-failure --screenshot only-on-failure \
@@ -239,12 +240,11 @@ To collect without a stand, supply a synthetic manifest and
 
 ## CI required gate
 
-`.github/workflows/e2e-stand.yml` runs the suite in the merge queue. It
-starts on every pull request too, with every job skipped, so the required
-`api-smoke` and `ui-journeys` contexts exist there and pass as skipped. In the
-queue its `changes` job decides whether the diff can affect this suite:
-relevant changes run both lanes, irrelevant changes skip them and the lane
-checks report success.
+`.github/workflows/e2e-stand.yml` runs the suite only on a schedule or on a
+manual dispatch. The workflow also starts on every pull request and in the
+merge queue, so the required `api-smoke` and `ui-journeys` contexts exist
+there. On those events both lanes are skipped, and a skipped check passes.
+A green lane check on a pull request or in the queue does not prove this suite.
 
 ## Reading PROFILE.md before writing a test
 
@@ -304,6 +304,10 @@ They call the SQL API with a personal API token that the admin operator creates.
 These markers are registered in `tests/pyproject.toml`
 (`[tool.pytest.ini_options] markers`, with `--strict-markers`) — that is the
 one place to look if a new capability marker needs adding.
+
+`connector_secrets` states that the connectors service has a Kubernetes Secret
+store. `.github/workflows/scripts/stand-suite-in-image.sh` sets it from the
+deployed connectors config. A compose manifest does not declare it.
 
 ## UI vs API: the governing rule
 

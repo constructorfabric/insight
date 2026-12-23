@@ -93,7 +93,7 @@ impl Fixture {
             &self.datasets,
             "insight_datasets",
             self.metrics.people(),
-            Caller::administrator(person),
+            Caller::admin(person),
         )
     }
 }
@@ -1038,7 +1038,7 @@ mod duplicating_a_dashboard {
     }
 
     fn admin(person: PersonId) -> Caller {
-        Caller::administrator(person)
+        Caller::admin(person)
     }
 
     async fn filed_tagged_and_pinned(

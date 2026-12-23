@@ -104,3 +104,26 @@ fn fails_on_missing_routes_file() {
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("read routes file"));
 }
+
+#[test]
+fn rejects_set_real_ip_from_that_is_not_an_ip_or_cidr() {
+    let routes = fixtures().join("full.routes.yaml");
+    for value in ["*", "10.0.0.0/8;", "ingress.example", "10.0.0.0/33"] {
+        let o = routegen(&[
+            "--routes",
+            routes.to_str().unwrap(),
+            "--set-real-ip-from",
+            value,
+        ]);
+        assert!(
+            !o.status.success(),
+            "should reject: {value:?}; stderr: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            stderr.contains("expected an IP address or CIDR"),
+            "should reject: {value:?}; stderr: {stderr}"
+        );
+    }
+}

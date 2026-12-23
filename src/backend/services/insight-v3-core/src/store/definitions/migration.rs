@@ -1,11 +1,16 @@
 use sea_orm::{DatabaseConnection, Statement};
 use sea_orm_migration::prelude::*;
+use uuid::Uuid;
 
 const UNNAMED: &str = "migration";
 
 const FIRST: &str = "m20260907_000001_definitions";
 
 const LEDGER: &str = "seaql_migrations";
+
+tokio::task_local! {
+    static INSTALL_TENANT: Option<Uuid>;
+}
 
 pub struct Migrator;
 
@@ -29,8 +34,26 @@ impl MigratorTrait for Migrator {
             Box::new(m20261128_000014_scoring::Migration),
             Box::new(m20261209_000015_scoring_roles::Migration),
             Box::new(m20261210_000016_scoring_open_rows::Migration),
+            Box::new(m20261221_000017_insight_tenant_id::Migration),
         ]
     }
+}
+
+/// Apply every pending migration. A migration that stamps rows with the
+/// install tenant reads it from here.
+pub(crate) async fn migrate(
+    db: &DatabaseConnection,
+    install_tenant: Option<Uuid>,
+) -> Result<(), DbErr> {
+    name_the_first_migration(db).await?;
+
+    INSTALL_TENANT
+        .scope(install_tenant, Migrator::up(db, None))
+        .await
+}
+
+fn install_tenant() -> Option<Uuid> {
+    INSTALL_TENANT.try_with(|tenant| *tenant).ok().flatten()
 }
 
 /// SAFETY: an installation that ran the build before the migrations named
@@ -313,6 +336,7 @@ mod m20261124_000013_personal_metrics;
 mod m20261128_000014_scoring;
 mod m20261209_000015_scoring_roles;
 mod m20261210_000016_scoring_open_rows;
+mod m20261221_000017_insight_tenant_id;
 
 mod m20261015_000008_alert_context_columns {
     use super::{DbErr, MigrationName, MigrationTrait, SchemaManager, apply_sql};
@@ -389,6 +413,7 @@ mod tests {
                 "m20261128_000014_scoring",
                 "m20261209_000015_scoring_roles",
                 "m20261210_000016_scoring_open_rows",
+                "m20261221_000017_insight_tenant_id",
             ],
             "a migration's name is the ledger's key, so it is written down here"
         );

@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::maria::{RuleSql, catalog_of};
 use super::{EncodedRun, MemoryScoring, ScoringStore, StoreError};
+use crate::domain::access::TenantId;
 
 fn encoded(document: &serde_json::Value) -> EncodedRun {
     EncodedRun::encode(document).unwrap_or_else(|error| panic!("{error}"))
@@ -158,7 +159,8 @@ async fn a_role_links_only_a_formula_stored_for_it_in_mariadb() {
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
 
-    a_role_links_only_a_formula_stored_for_it(&super::MariaScoring::new(db, 90)).await;
+    a_role_links_only_a_formula_stored_for_it(&super::MariaScoring::new(db, 90, TenantId::TEST))
+        .await;
 }
 
 #[tokio::test]
@@ -168,8 +170,12 @@ async fn the_linked_config_is_the_latest_version_of_that_formula_in_mariadb() {
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
 
-    the_linked_config_is_the_latest_version_of_that_formula(&super::MariaScoring::new(db, 90))
-        .await;
+    the_linked_config_is_the_latest_version_of_that_formula(&super::MariaScoring::new(
+        db,
+        90,
+        TenantId::TEST,
+    ))
+    .await;
 }
 
 #[tokio::test]
@@ -245,7 +251,7 @@ async fn a_new_run_does_not_replace_the_previous_one() {
 
 #[tokio::test]
 async fn insert_run_keeps_the_newest_runs() {
-    let store = MemoryScoring::keeping(2);
+    let store = MemoryScoring::keeping(2, TenantId::TEST);
 
     for id in ["run-1", "run-2", "run-3"] {
         store
@@ -456,7 +462,7 @@ async fn deleting_a_role_commits_the_close_and_the_rule_together() {
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = super::MariaScoring::new(db, 90);
+    let store = super::MariaScoring::new(db, 90, TenantId::TEST);
     let created = store
         .create_role("Probe role")
         .await
@@ -513,7 +519,7 @@ async fn insert_run_keeps_the_newest_runs_in_mariadb() {
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = super::MariaScoring::new(db.clone(), 2);
+    let store = super::MariaScoring::new(db.clone(), 2, TenantId::TEST);
     let ids: Vec<String> = (0..3).map(|_| crate::live_mariadb::unique("run")).collect();
 
     for id in &ids {
@@ -525,9 +531,12 @@ async fn insert_run_keeps_the_newest_runs_in_mariadb() {
 
     let rows = sea_orm::ConnectionTrait::query_all_raw(
         &db,
-        sea_orm::Statement::from_string(
-            sea_orm::DbBackend::MySql,
-            "SELECT id FROM scoring_role_run".to_owned(),
+        crate::store::bound(
+            TenantId::TEST,
+            sea_orm::Statement::from_string(
+                sea_orm::DbBackend::MySql,
+                "SELECT id FROM scoring_role_run WHERE insight_tenant_id = {tenant}".to_owned(),
+            ),
         ),
     )
     .await
@@ -553,7 +562,7 @@ async fn a_main_role_set_after_a_stored_run_starts_on_its_date() {
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = super::MariaScoring::new(db, 90);
+    let store = super::MariaScoring::new(db, 90, TenantId::TEST);
     let role = store
         .create_role(&crate::live_mariadb::unique("Role"))
         .await
@@ -591,7 +600,7 @@ async fn a_stored_config_links_its_role_and_a_conflict_leaves_the_link() {
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = super::MariaScoring::new(db, 90);
+    let store = super::MariaScoring::new(db, 90, TenantId::TEST);
     let role = store
         .create_role(&crate::live_mariadb::unique("Role"))
         .await

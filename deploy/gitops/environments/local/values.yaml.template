@@ -32,7 +32,6 @@ gitCliProxy:
 global:
   storageClass: local-path
 
-# ─── L2 cross-namespace wiring ─────────────────────────────────────────────
 # Each subchart's `deploy: false` flips the umbrella from
 # "render the bundled subchart" to "the app will dial the host below".
 # Passwords default to insight-db-creds.<key> per chart values.yaml.
@@ -78,8 +77,6 @@ ingestion:
   reconcile:
     argoInstanceId: argo-workflows-insight-infra
 
-# ─── App services ──────────────────────────────────────────────────────────
-#
 # LOCAL IMAGES: the sandbox runs locally-built `:dev` images, not ghcr. OrbStack
 # (and k3d/kind with a loaded image) share the Docker image store with the
 # cluster, so `IfNotPresent` finds them without a registry. Build them first:
@@ -90,7 +87,7 @@ insightV3Core:
   replicaCount: 1
   existingSecret: insight-v3-core-config
 
-# Full auth (NGINX_BFF EPIC #1583) — no auth_disabled anywhere. The nginx
+# Full auth — no auth_disabled anywhere. The nginx
 # `gateway` is the single edge: auth_request -> authenticator, ES256 gateway-JWT
 # injection, fan-out to the app services + SPA. The in-stack Keycloak is the
 # local OIDC provider the authenticator logs in against; every downstream
@@ -136,7 +133,6 @@ authenticator:
     - ip: "__INGRESS_LB_IP__"
       hostnames: ["insight.localhost"]
 
-# ─── Local IdP topology ──────────────────────────────────────────────────────
 # The in-cluster `keycloak` is served through the edge at `/kc` (Keycloak uses
 # --http-relative-path, so no rewrite occurs). The one tenant below has the
 # host `insight.localhost`, so the issuer and the callback use the same host.
@@ -144,7 +140,6 @@ authenticator:
 # keycloak/local-login-users.generated.yaml. Each helm call of this env reads
 # that file.
 
-# keycloak — the in-stack Keycloak (the local IdP).
 keycloak:
   deploy: true
   hostname: 'http://insight.localhost/kc'
@@ -199,7 +194,7 @@ analytics:
     requests: { cpu: 50m, memory: 128Mi }
     limits:   { cpu: 500m, memory: 512Mi }
 
-# Identity Resolution (epic #1602). Owns the MariaDB `identity` database
+# Identity Resolution. Owns the MariaDB `identity` database
 # (its pre-install/pre-upgrade migrate hook Job applies the schema). The database
 # itself must already exist with the `insight` user granted ALL on it.
 # When `mariadb.deploy=false` (as here), the engineer runs the one-time
@@ -217,7 +212,7 @@ identityResolution:
     limits:   { cpu: 500m, memory: 512Mi }
 
 frontend:
-  # The SPA image is pulled from ghcr (ghcr.io/hello1101n/insight-frontend,
+  # The SPA image is pulled from ghcr (ghcr.io/constructorfabric/insight-frontend,
   # chart appVersion tag) — no local build needed. It deploys but may not fully
   # work against the current backend yet.
   deploy: true

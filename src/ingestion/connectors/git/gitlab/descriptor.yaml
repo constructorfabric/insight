@@ -1,35 +1,12 @@
-# Strict semver per ADR-0015. 4.0.0: declarative connector on the git-cli-proxy
-# replaces the CDK source. Every stream, column and key changes shape, so the
-# major bump dispatches the scoped `dbt --full-refresh` that rebuilds the
-# staging models; bronze tables the CDK connector wrote carry a different
-# contract and are dropped before the first sync.
 name: gitlab
 title: "GitLab"
-# 4.1.0: connections carry destinationSyncMode append_dedup with
-#   primaryKey unique_key, so the Airbyte destination owns the bronze table
-#   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
-#   reconcile must republish this connector so the connection catalog is
-#   refreshed; nothing already stored changes meaning.
-# 4.2.0: new `jobs` stream — every build and trigger job of each pipeline.
-#   MINOR per ADR-0015: additive bronze table; reconcile must republish
-#   this connector so the connection catalog includes the stream.
-# 4.3.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
-# MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog.
-# 4.4.0: every stream stamps its source as `insight_source_id`, not `source_id`.
-# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog.
-# 4.4.1: the manifest no longer sends `X-Tenant-Id` or `X-Source-Id`. The
-#   git-cli-proxy takes the tenant and the source from `git_proxy_token`. PATCH per ADR-0015: reconcile republishes the manifest.
-# 4.4.2: a 502 the git-cli-proxy marks `ORIGIN_UNREACHABLE` fails the sync with
-#   a message naming the likely causes; a bare 502 keeps the generic one.
-#   PATCH per ADR-0015: reconcile republishes the manifest.
-version: "4.4.2"
+# Strict semver per ADR-0015.
+version: "4.5.0"
 schedule: "0 2 * * *"
 workflow: sync
 
-# Silver routing via dbt tags on the staging models. The connector slug is
-# the dbt tag, and the pipeline's silver step hardcodes `tag:<slug>+`.
+# The connector slug is the dbt tag, and the pipeline's silver step hardcodes
+# `tag:<slug>+`.
 dbt_select: "tag:gitlab+"
 
 platform_config:

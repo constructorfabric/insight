@@ -12,7 +12,6 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::alerts::condition::{ConditionShape, Witness};
 use crate::domain::alerts::rule::{AlertRule, AlertSummary, Notification};
@@ -347,7 +346,8 @@ fn list_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alerts")
         .operation_id("insight_v3_core.alerts.list")
         .summary("List alerts, or the ones matching ?q=")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(query_param(
             "q",
@@ -374,7 +374,8 @@ fn create_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts")
         .operation_id("insight_v3_core.alerts.create")
         .summary("Create an alert")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<RuleDraft>(openapi, "The rule")
         .json_response_with_schema::<RuleResponse>(
@@ -396,7 +397,8 @@ fn put_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::put("/v1/alerts/{id}")
         .operation_id("insight_v3_core.alerts.replace")
         .summary("Replace an alert at its expected revision")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .json_request::<RuleDraft>(openapi, "The rule")
@@ -416,7 +418,8 @@ fn get_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alerts/{id}")
         .operation_id("insight_v3_core.alerts.get")
         .summary("Read an alert and what its latest check found")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .json_response_with_schema::<RuleResponse>(
@@ -438,7 +441,8 @@ fn delete_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::delete("/v1/alerts/{id}")
         .operation_id("insight_v3_core.alerts.delete")
         .summary("Remove an alert, its schedule and its notifications")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Alert removed")
@@ -456,7 +460,8 @@ fn enable_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts/{id}/enable")
         .operation_id("insight_v3_core.alerts.enable")
         .summary("Turn an alert's checks on")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
@@ -476,7 +481,8 @@ fn disable_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts/{id}/disable")
         .operation_id("insight_v3_core.alerts.disable")
         .summary("Turn an alert's checks off and withdraw what it has not sent")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
@@ -498,7 +504,8 @@ fn notifications_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alerts/{id}/notifications")
         .operation_id("insight_v3_core.alerts.notifications")
         .summary("The notifications an alert's checks have owed, newest first")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param())
         .param(limit)
@@ -522,7 +529,8 @@ fn destinations_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alert-destinations")
         .operation_id("insight_v3_core.alerts.destinations")
         .summary("The destinations an alert may send to")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_response_with_schema::<DestinationsResponse>(
             openapi,
@@ -540,7 +548,8 @@ fn preview_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts/preview")
         .operation_id("insight_v3_core.alerts.preview")
         .summary("What a check of a metric, window and condition would find now")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<PreviewDraft>(openapi, "The metric, window and condition")
         .json_response_with_schema::<PreviewResponse>(
@@ -564,10 +573,10 @@ fn denied() -> CanonicalError {
         .create()
 }
 
-fn alerts(
-    state: &AppState,
-) -> Result<crate::domain::alerts::rules::AlertRules<'_>, CanonicalError> {
-    state.alerts().ok_or_else(|| {
+fn alerts<'a>(
+    view: &'a crate::api::TenantState<'_>,
+) -> Result<crate::domain::alerts::rules::AlertRules<'a>, CanonicalError> {
+    view.alerts().ok_or_else(|| {
         AlertApiError::failed_precondition()
             .with_precondition_violation(
                 "alerts",
@@ -652,11 +661,12 @@ fn parse_id(raw: &str) -> Result<uuid::Uuid, CanonicalError> {
 
 async fn list_alerts(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     Query(search): Query<Search>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let page = Page::parse(search.limit, search.offset).map_err(page_error)?;
     let found = alerts.page(&search.q, page).await.map_err(alerts_error)?;
@@ -672,13 +682,13 @@ async fn list_alerts(
 
 async fn create_alert(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let actor = crate::api::require_admin(&state, &headers, denied)
-        .await?
-        .person;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let actor = caller.person;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(body) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let draft: RuleDraft = serde_json::from_value(body)
@@ -695,13 +705,13 @@ async fn create_alert(
 async fn put_alert(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let actor = crate::api::require_admin(&state, &headers, denied)
-        .await?
-        .person;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let actor = caller.person;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(body) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let id = parse_id(&id)?;
@@ -718,11 +728,12 @@ async fn put_alert(
 
 async fn preview_alert(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(body) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let draft: PreviewDraft = serde_json::from_value(body)
@@ -769,10 +780,11 @@ async fn preview_slot(
 async fn get_alert(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let id = parse_id(&id)?;
     let rule = alerts.get(id).await.map_err(alerts_error)?;
@@ -783,10 +795,11 @@ async fn get_alert(
 async fn delete_alert(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let id = parse_id(&id)?;
     alerts.delete(id).await.map_err(alerts_error)?;
@@ -797,30 +810,31 @@ async fn delete_alert(
 async fn enable_alert(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<EnabledRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    set_enabled(&state, &id, &headers, body, true).await
+    set_enabled(&state, &id, &auth, body, true).await
 }
 
 async fn disable_alert(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<EnabledRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    set_enabled(&state, &id, &headers, body, false).await
+    set_enabled(&state, &id, &auth, body, false).await
 }
 
 async fn set_enabled(
     state: &AppState,
     id: &str,
-    headers: &axum::http::HeaderMap,
+    auth: &crate::api::Authenticated,
     body: Result<Json<EnabledRequest>, JsonRejection>,
     enabled: bool,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(state, headers, denied).await?;
-    let alerts = alerts(state)?;
+    let caller = crate::api::require_admin(state, auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(request) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let id = parse_id(id)?;
@@ -835,11 +849,12 @@ async fn set_enabled(
 async fn list_notifications(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     Query(paged): Query<Paged>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let page = Page::parse(paged.limit, paged.offset).map_err(page_error)?;
     let id = parse_id(&id)?;
@@ -858,10 +873,11 @@ async fn list_notifications(
 
 async fn list_destinations(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let destinations: Vec<DestinationResponse> = alerts
         .destinations()

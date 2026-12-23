@@ -30,7 +30,7 @@ pub struct HostIdpConfig {
     #[serde(deserialize_with = "empty_as_none")]
     pub redirect_uri: Option<String>,
     pub tenant_id: Option<uuid::Uuid>,
-    /// The tenant is suspended (#4390): no sign-in and no token of it is accepted.
+    /// The tenant is suspended: no sign-in and no token of it is accepted.
     pub suspended: bool,
     #[serde(deserialize_with = "empty_as_none")]
     pub display_name: Option<String>,
@@ -128,7 +128,6 @@ impl IdpConfig {
         }
     }
 
-    /// Tenants of hosts with `suspended: true`.
     pub fn suspended_tenants(&self) -> Vec<uuid::Uuid> {
         let mut tenants: Vec<uuid::Uuid> = self
             .hosts

@@ -15,10 +15,10 @@
 -- keeps its row for ever. The parent's update stamp is the only thing saying
 -- which rows belong to the diff the request has NOW, so the newest stamp's rows
 -- are taken WHOLE. Resolving each file to its own newest row keeps the dropped
--- file instead, because nothing newer exists to displace it. #3362
+-- file instead, because nothing newer exists to displace it.
 --
 -- A row with no usable stamp sorts to the epoch, so a request whose rows all
--- predate the stamp is summed entire, as it was before this rule. #3362
+-- predate the stamp is summed entire.
 WITH diffstat_rows AS (
     SELECT
         {{ bronze_tenant() }} AS insight_tenant_id,
@@ -101,7 +101,7 @@ non_terminal_activity AS (
 -- head changes the state with no merge ACTION, so the activity holds no
 -- terminal entry to date it by — and a merged request with no close time is
 -- dropped by every measure that dates by the close. The commit the request
--- names as its merge is the corroboration that the merge happened. #3051
+-- names as its merge is the corroboration that the merge happened.
 --
 -- INVARIANT: Bitbucket answers `merge_commit.hash` with exactly 12 characters
 -- where the commit stream carries the full 40, so the join matches on 12 and
@@ -141,7 +141,6 @@ merge_commit_times AS (
             _airbyte_extracted_at
         FROM {{ source('bronze_bitbucket_cloud', 'commits') }} FINAL
         WHERE COALESCE(sha, '') != ''
-          -- Bound the scan to hashes some merged request actually names.
           AND substring(COALESCE(sha, ''), 1, 12) IN (
               SELECT substring(COALESCE(merge_commit_sha, ''), 1, 12)
               FROM {{ source('bronze_bitbucket_cloud', 'pull_requests') }} FINAL
@@ -185,7 +184,7 @@ SELECT
     -- that, a MERGED request the collected commits corroborate takes its own
     -- last update when nothing in its activity accounts for that update, and
     -- the merge commit's timestamp when something does; a request nothing
-    -- corroborates gets no close time at all. #3051
+    -- corroborates gets no close time at all.
     --
     -- INVARIANT: the RECOVERED candidates are taken only from the creation
     -- onwards, and none is invented — where no candidate qualifies the answer
@@ -194,7 +193,7 @@ SELECT
     multiIf(
         COALESCE(pr.state, '') NOT IN ('MERGED', 'DECLINED', 'SUPERSEDED'), CAST(NULL AS Nullable(DateTime)),
         -- The PARSE, not the string: an unparseable event date must fall
-        -- through to the recovery rather than answer with nothing. #3153
+        -- through to the recovery rather than answer with nothing.
         parseDateTimeBestEffortOrNull(activity.closed_on) IS NOT NULL,
             parseDateTimeBestEffortOrNull(activity.closed_on),
         COALESCE(pr.state, '') != 'MERGED', CAST(NULL AS Nullable(DateTime)),
@@ -221,7 +220,6 @@ SELECT
     -- corroborates WHICH DAY a merge landed on, which is what a count needs; a
     -- duration measured to it would report an interval nobody observed, so the
     -- duration measures read this column and drop the request when it is null.
-    -- #3362
     if(
         COALESCE(pr.state, '') IN ('MERGED', 'DECLINED', 'SUPERSEDED'),
         parseDateTimeBestEffortOrNull(activity.closed_on),

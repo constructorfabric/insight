@@ -49,7 +49,7 @@ fn surfaces() -> tools::CustomSurfaces {
         crate::store::catalog::Catalog::fixed(Vec::new()),
     ));
 
-    tools::CustomSurfaces::new(state)
+    tools::CustomSurfaces::new(state, crate::domain::access::TenantId::TEST)
 }
 
 fn enabled() -> McpConfig {
@@ -306,6 +306,7 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
             "put_dashboard",
             "put_dataset",
             "put_metric",
+            "put_records",
             "put_widget",
             "recalculate_scores",
             "remove_from_folder",
@@ -400,6 +401,46 @@ async fn a_token_for_the_read_only_server_does_not_open_this_one_over_http() -> 
         .await?;
 
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    issuer.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_of_another_tenant_is_refused_over_http() -> R {
+    let issuer = Issuer::start().await;
+    let config = McpConfig {
+        enabled: true,
+        bind_addr: "127.0.0.1:0".to_owned(),
+        public_url: issuer.origin.clone(),
+        jwks_url: String::new(),
+        allow_insecure_private_network: true,
+    };
+
+    for tenant in [
+        uuid::Uuid::now_v7().to_string(),
+        uuid::Uuid::nil().to_string(),
+        "not-a-tenant".to_owned(),
+    ] {
+        let router = router(&config, surfaces(), CancellationToken::new())?;
+        let mut claims = issuer.claims();
+        claims["tenant_id"] = serde_json::json!(tenant);
+        let token = issuer.sign(&claims);
+
+        let response = router
+            .oneshot(mcp_request(
+                &token,
+                None,
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            )?)
+            .await?;
+
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "should refuse: {tenant}"
+        );
+    }
 
     issuer.stop();
     Ok(())

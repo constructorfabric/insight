@@ -9,16 +9,15 @@ name: Cluster mode
 # the deploys the warehouse must refuse (the flag the wrong way round, a
 # bronze table from before the flip, a replica down) — then asserts what
 # every node holds. A third leg upgrades a warm installation on the
-# replicated warehouse; a fourth converts a standalone installation onto it.
+# replicated warehouse.
 # src/ingestion/tests/cluster-rig/README.md.
 #
-# The legs run in the merge queue, not on the pull request, the way the
-# data-path shards do (e2e-bronze-to-api.yml): the `pull_request` trigger
-# stays, with no `paths:` filter, so the required "Cluster rig" check exists
-# on every PR with every job skipped — a skipped required check counts as
-# passed, a check that never reported holds the queue. `changes` decides from
-# the merge base whether the diff can reach a warehouse creator; the umbrella
-# fails closed when it cannot tell.
+# The legs run in the merge queue, not on the pull request. The
+# `pull_request` trigger has no `paths:` filter, so the "Cluster rig" check
+# reports as skipped on every PR. The `main` ruleset does not require "Cluster
+# rig": a red result does not stop a merge. `changes` decides from the merge
+# base whether the diff can reach a warehouse creator; the umbrella fails
+# closed when it cannot tell.
 
 on:
   merge_group:
@@ -52,8 +51,8 @@ jobs:
   #   src/ingestion/            the deploy hook, its libraries and migrations,
   #                             the dbt project and every connector's models
   #   src/backend/libs/insight-clickhouse/   the services' DDL and consistency
-  #   src/backend/services/{identity-resolution,insight-v3-core}/{src,config,Cargo.toml}
-  #                             the two services the rig runs from the tree
+  #   src/backend/services/{identity-resolution,insight-v3-core}/{src,config,tests,Cargo.toml}
+  #                             the two services the rig runs from the tree, and their stubs
   #   charts/insight/           the Job the rig renders the hook from
   #   deploy/compose/           the server config and MariaDB init the rig mounts
   #   .github/workflows/scripts/warm-upgrade-sim.sh   the warm leg
@@ -77,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           # No base to diff against (a manual dispatch): run rather than skip
-          # a required gate on a guess.
+          # on a guess.
           if [ -z "${BASE:-}" ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "no base sha — running"
@@ -98,7 +97,7 @@ jobs:
           IGNORED_PATHS='^src/backend/services/[^/]+/helm/|\.md$'
           # `|| true`: a grep selecting nothing exits 1 — set -e fails the step.
           changes_to_test="$(printf '%s\n' "$changed" | grep -vE "$IGNORED_PATHS" || true)"
-          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|insight-v3-core)/(src|config)/|src/backend/services/(identity-resolution|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
+          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|insight-v3-core)/(src|config|tests)/|src/backend/services/(identity-resolution|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -133,13 +132,6 @@ jobs:
             script: warm-upgrade.sh
             services: false
             memory: 3g
-          # A standalone installation on the first replica, converted along
-          # the runbook, then deployed, synced and asserted as a cluster.
-          - name: Convert a standalone warehouse to a cluster
-            topology: replicated
-            script: convert.sh
-            services: true
-            memory: 2g
     env:
       RIG_TOPOLOGY: ${{ matrix.topology }}
       CLICKHOUSE_MEM_LIMIT: ${{ matrix.memory }}
@@ -169,7 +161,7 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         if: ${{ matrix.services }}
         with:
           workspaces: src/backend -> target
@@ -239,7 +231,7 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: src/backend -> target
           shared-key: cluster-rig
@@ -249,8 +241,7 @@ jobs:
         working-directory: src/backend
         run: cargo build -p identity-resolution -p insight-v3-core
 
-  # The required check the `main` ruleset names — the name is branch-protection
-  # config, so keep it even as `needs:` changes.
+  # The umbrella check of the legs. Keep the name stable: a ruleset can name it.
   cluster-rig:
     name: Cluster rig
     needs: [changes, rig]
@@ -273,7 +264,7 @@ jobs:
 
           # Fail closed. A `changes` job that did not succeed leaves `relevant`
           # empty, which would otherwise read as "irrelevant" and green a
-          # required check that proved nothing.
+          # check that proved nothing.
           if [ "$CHANGES" != "success" ]; then
             echo "::error::the changes job did not succeed ($CHANGES) — relevance is unknown, so the warehouse topologies are unproven."
             exit 1

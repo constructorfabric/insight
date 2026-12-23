@@ -1,5 +1,3 @@
--- Field-level change log for cursor team members
--- One row per changed field per version transition
 {{ config(
     materialized='incremental',
     schema='staging',

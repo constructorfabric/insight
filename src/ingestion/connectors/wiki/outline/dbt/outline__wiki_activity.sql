@@ -1,10 +1,3 @@
--- Bronze → Silver step 1: Outline revisions → class_wiki_activity
---
--- Per-user per-day edit activity rolled up from wiki_page_versions. One row
--- per (tenant, source, author, day) with counts of pages edited, total edits
--- (sessions, see below), pages created.
---
--- Edit-session collapse (same policy as confluence__wiki_activity, #259):
 -- Outline creates a new revision on every autosave debounce, so counting raw
 -- revisions overstates editing activity. Consecutive revisions of the same
 -- (tenant, source, page, author) are grouped into sessions: a new session
@@ -12,25 +5,18 @@
 -- (default 30 min). `total_edits` counts distinct (page, session) pairs.
 --
 -- Revision ordinals: the Outline API has no per-revision version number
--- (revisions are UUIDs). The ordinal is derived via row_number() over
--- created_at per document; `pages_created` counts revisions with ordinal 1
--- (the document's first revision), mirroring Confluence's version_number = 1.
--- The ordinal is computed BEFORE the author filter so an authorless first
--- revision does not promote the second revision's author to "creator".
+-- (revisions are UUIDs). The ordinal is computed BEFORE the author filter so
+-- an authorless first revision does not promote the second revision's author
+-- to "creator".
 --
 -- Identity resolution: emails come from the connector's own wiki_users
 -- stream — revisions.list embeds a `createdBy` user object but WITHOUT the
--- email field (verified on wiki.constr.dev 2026-06-12), so the bronze
--- author_email is normally empty and the wiki_users JOIN is the real
--- resolver (COALESCE keeps the embedded value first in case a cloud
--- instance provides it). No cross-connector JOIN needed.
+-- email field, so the bronze author_email is normally empty and the wiki_users
+-- JOIN is the real resolver (COALESCE keeps the embedded value first in case a
+-- cloud instance provides it).
 --
 -- Column order MUST match confluence__wiki_activity exactly (positional
 -- UNION ALL in union_by_tag).
---
--- Scaling note: materialized as view. Fine for MVP (tens of thousands of
--- revisions). Promote to materialized='incremental' keyed on
--- (author_id, day) once wiki_page_versions grows past ~1M rows.
 {{ config(
     materialized='view',
     schema='staging',
@@ -58,8 +44,6 @@ WITH revisions AS (
 ),
 
 revisions_with_ordinal AS (
-    -- Per-document revision ordinal (1 = the revision that created the
-    -- document). Computed before the author filter — see header comment.
     SELECT
         *,
         row_number() OVER (
@@ -107,16 +91,12 @@ agg AS (
         insight_tenant_id,
         insight_source_id,
         author_id,
-        -- Embedded email per (author, day): latest revision wins. Normally
-        -- empty (see header) — the wiki_users JOIN below is the resolver.
         argMax(author_email, created_at_ts)                                 AS embedded_email,
         day,
         -- uniqExact (not uniq): uniq is HyperLogLog and can miscount by a
         -- full unit for small per-day page counts, directly skewing the
         -- pages_edited metric. uniqExact is correct at this scale.
         uniqExact(page_id)                                                  AS pages_edited,
-        -- One logical edit per (page, session) pair — collapses autosave
-        -- bursts into a single counted edit. See header comment for rationale.
         uniqExact((page_id, session_id))                                    AS total_edits,
         countIf(revision_ordinal = 1)                                       AS pages_created,
         max(collected_at)                                                   AS collected_at_max,

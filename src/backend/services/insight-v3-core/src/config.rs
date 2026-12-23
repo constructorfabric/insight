@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use thiserror::Error;
+use uuid::Uuid;
 
 use insight_external_sources::{
     ExternalSourceConfig, ExternalSourceRegistry, ExternalSourceRegistryError,
@@ -194,6 +195,7 @@ pub(crate) struct ScoringNightlyConfig {
     pub(crate) lock_secs: u64,
     pub(crate) attempts: u32,
     pub(crate) backoff_secs: u64,
+    pub(crate) tenants: String,
 }
 
 impl Default for ScoringNightlyConfig {
@@ -206,6 +208,7 @@ impl Default for ScoringNightlyConfig {
             lock_secs: 1800,
             attempts: 3,
             backoff_secs: 600,
+            tenants: String::new(),
         }
     }
 }
@@ -288,9 +291,23 @@ impl AlertsConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Host {
+    Standalone,
+    SecondGear,
+}
+
+#[derive(Debug)]
+pub(crate) enum Decision {
+    Off,
+    On(Box<GearConfig>),
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub(crate) struct GearConfig {
+    pub(crate) enabled: bool,
+    pub(crate) route_prefix: String,
     pub(crate) clickhouse_url: String,
     pub(crate) clickhouse_database: String,
     pub(crate) identity_database: String,
@@ -323,6 +340,8 @@ pub(crate) struct GearConfig {
 impl Default for GearConfig {
     fn default() -> Self {
         Self {
+            enabled: true,
+            route_prefix: String::new(),
             clickhouse_url: String::new(),
             clickhouse_database: DEFAULT_CLICKHOUSE_DATABASE.to_owned(),
             identity_database: DEFAULT_IDENTITY_DATABASE.to_owned(),
@@ -358,6 +377,7 @@ pub(crate) struct StoreConfig {
     clickhouse: insight_clickhouse::Client,
     datasets_database: String,
     database_url: SecretString,
+    install_tenant: Option<Uuid>,
 }
 
 impl StoreConfig {
@@ -372,17 +392,21 @@ impl StoreConfig {
     pub(crate) fn database_url(&self) -> &SecretString {
         &self.database_url
     }
+
+    pub(crate) fn install_tenant(&self) -> Option<Uuid> {
+        self.install_tenant
+    }
 }
 
 pub(crate) struct ServiceCredential<'a> {
     pub(crate) name: &'a str,
     pub(crate) endpoint: &'a str,
     pub(crate) key_path: &'a str,
-    pub(crate) tenant_id: &'a str,
 }
 
 #[derive(Debug)]
 pub(crate) struct ValidatedConfig {
+    route_prefix: String,
     clickhouse_url: String,
     clickhouse_database: String,
     identity_database: String,
@@ -401,26 +425,26 @@ pub(crate) struct ValidatedConfig {
     service_name: String,
     service_token_endpoint: String,
     service_private_key_path: String,
-    tenant_id: String,
+    install_tenant: Option<crate::domain::access::TenantId>,
     mcp: McpConfig,
     alerts: AlertsConfig,
     scoring_nightly: ScoringNightlyConfig,
+    scoring_tenants: Vec<crate::domain::access::TenantId>,
     scoring: ScoringConfig,
     external_sources: ExternalSourceRegistry,
 }
 
 impl ValidatedConfig {
-    pub(crate) fn stores_from_app_config(
-        app: &toolkit::bootstrap::AppConfig,
-    ) -> Result<StoreConfig, ConfigLoadError> {
-        let raw = app
-            .gears
-            .get("insight-v3-core")
-            .and_then(|gear| gear.get("config"))
-            .ok_or(ConfigLoadError::MissingSection)?;
-        let config = serde_json::from_value::<GearConfig>(raw.clone())?;
+    pub(crate) fn scoring_tenants(&self) -> &[crate::domain::access::TenantId] {
+        &self.scoring_tenants
+    }
 
-        config.validate_stores().map_err(ConfigLoadError::Invalid)
+    pub(crate) fn install_tenant(&self) -> Option<crate::domain::access::TenantId> {
+        self.install_tenant
+    }
+
+    pub(crate) fn route_prefix(&self) -> &str {
+        &self.route_prefix
     }
 
     pub(crate) fn clickhouse_query_client(&self) -> insight_clickhouse::Client {
@@ -484,7 +508,6 @@ impl ValidatedConfig {
             name: &self.service_name,
             endpoint: &self.service_token_endpoint,
             key_path: &self.service_private_key_path,
-            tenant_id: &self.tenant_id,
         })
     }
 
@@ -522,6 +545,33 @@ impl ValidatedConfig {
 }
 
 impl GearConfig {
+    pub(crate) fn decide(
+        section: Option<&serde_json::Value>,
+        host: Host,
+    ) -> Result<Decision, ConfigLoadError> {
+        let Some(raw) = section else {
+            return match host {
+                Host::Standalone => Err(ConfigLoadError::MissingSection),
+                Host::SecondGear => Ok(Decision::Off),
+            };
+        };
+        let config = serde_json::from_value::<Self>(raw.clone())?;
+        if !config.enabled {
+            return Ok(Decision::Off);
+        }
+        if host == Host::SecondGear && config.route_prefix.is_empty() {
+            return Err(ConfigLoadError::Invalid(ConfigError::RoutePrefixRequired));
+        }
+
+        Ok(Decision::On(Box::new(config)))
+    }
+
+    pub(crate) fn section(app: &toolkit::bootstrap::AppConfig) -> Option<&serde_json::Value> {
+        app.gears
+            .get("insight-v3-core")
+            .and_then(|gear| gear.get("config"))
+    }
+
     fn topology(&self) -> insight_clickhouse::Topology {
         insight_clickhouse::Topology::new(
             self.clickhouse_cluster_mode,
@@ -534,6 +584,7 @@ impl GearConfig {
         require_non_empty("clickhouse_database", &self.clickhouse_database)?;
         validate_datasets_database(&self.datasets_database, &self.clickhouse_database)?;
         require_non_empty("database_url", self.database_url.expose_secret())?;
+        let install_tenant = parse_install_tenant(&self.tenant_id)?;
         let topology = self.topology();
         let writer = Credentials::parse(
             self.clickhouse_user,
@@ -550,10 +601,12 @@ impl GearConfig {
             clickhouse: insight_clickhouse::Client::new(clickhouse),
             datasets_database: self.datasets_database,
             database_url: self.database_url,
+            install_tenant,
         })
     }
 
     pub(crate) fn validate(self) -> Result<ValidatedConfig, ConfigError> {
+        validate_route_prefix(&self.route_prefix)?;
         require_non_empty("clickhouse_url", &self.clickhouse_url)?;
         require_non_empty("clickhouse_database", &self.clickhouse_database)?;
         require_non_empty("identity_database", &self.identity_database)?;
@@ -579,18 +632,26 @@ impl GearConfig {
             ConfigError::MissingQueryCredentials,
         )?;
         validate_mcp(&self.mcp)?;
-        validate_service_credential(
-            &self.service_token_endpoint,
-            &self.service_private_key_path,
-            &self.tenant_id,
-        )?;
+        let install_tenant = parse_install_tenant(&self.tenant_id)?;
+        validate_service_credential(&self.service_token_endpoint, &self.service_private_key_path)?;
+        if install_tenant.is_none() && self.mcp.enabled {
+            return Err(ConfigError::NoTenantForWork);
+        }
         let alerts = validate_alerts(self.alerts)?;
         let scoring_nightly = validate_scoring_nightly(self.scoring_nightly, &alerts)?;
+        let scoring_tenants = parse_scoring_tenants(&scoring_nightly.tenants)?;
+        let scores_nightly = scoring_nightly.enabled
+            && !scoring_nightly.redis_url.expose_secret().is_empty()
+            && !self.service_token_endpoint.is_empty();
+        if scores_nightly && scoring_tenants.is_empty() {
+            return Err(ConfigError::NoScoringTenants);
+        }
         let scoring = validate_scoring(self.scoring)?;
         let external_sources = ExternalSourceRegistry::new(&self.external_sources)
             .map_err(ConfigError::ExternalSources)?;
 
         Ok(ValidatedConfig {
+            route_prefix: self.route_prefix,
             clickhouse_url: self.clickhouse_url,
             clickhouse_database: self.clickhouse_database,
             identity_database: self.identity_database,
@@ -609,14 +670,34 @@ impl GearConfig {
             service_name: self.service_name,
             service_token_endpoint: self.service_token_endpoint,
             service_private_key_path: self.service_private_key_path,
-            tenant_id: self.tenant_id,
+            install_tenant: install_tenant.and_then(crate::domain::access::TenantId::new),
             mcp: self.mcp,
             alerts,
             scoring_nightly,
+            scoring_tenants,
             scoring,
             external_sources,
         })
     }
+}
+
+fn parse_scoring_tenants(raw: &str) -> Result<Vec<crate::domain::access::TenantId>, ConfigError> {
+    let mut tenants = Vec::new();
+    for item in raw
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
+        let tenant = Uuid::parse_str(item)
+            .ok()
+            .and_then(crate::domain::access::TenantId::new)
+            .ok_or(ConfigError::ScoringTenant)?;
+        if !tenants.contains(&tenant) {
+            tenants.push(tenant);
+        }
+    }
+
+    Ok(tenants)
 }
 
 fn validate_datasets_database(datasets: &str, warehouse: &str) -> Result<(), ConfigError> {
@@ -634,6 +715,25 @@ fn validate_datasets_database(datasets: &str, warehouse: &str) -> Result<(), Con
     Ok(())
 }
 
+fn validate_route_prefix(prefix: &str) -> Result<(), ConfigError> {
+    let Some(segment) = prefix.strip_prefix('/') else {
+        return if prefix.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::RoutePrefix)
+        };
+    };
+    let is_segment = !segment.is_empty()
+        && segment.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == '-'
+        });
+    if !is_segment {
+        return Err(ConfigError::RoutePrefix);
+    }
+
+    Ok(())
+}
+
 fn require_non_empty(field: &'static str, value: &str) -> Result<(), ConfigError> {
     if value.trim().is_empty() {
         return Err(ConfigError::Empty(field));
@@ -642,13 +742,18 @@ fn require_non_empty(field: &'static str, value: &str) -> Result<(), ConfigError
     Ok(())
 }
 
-fn validate_service_credential(
-    endpoint: &str,
-    key_path: &str,
-    tenant_id: &str,
-) -> Result<(), ConfigError> {
-    let any = !endpoint.is_empty() || !key_path.is_empty() || !tenant_id.is_empty();
-    if any && (endpoint.is_empty() || key_path.is_empty() || tenant_id.is_empty()) {
+fn parse_install_tenant(tenant_id: &str) -> Result<Option<Uuid>, ConfigError> {
+    if tenant_id.is_empty() {
+        return Ok(None);
+    }
+    match Uuid::parse_str(tenant_id) {
+        Ok(tenant) if !tenant.is_nil() => Ok(Some(tenant)),
+        Ok(_) | Err(_) => Err(ConfigError::InstallTenant),
+    }
+}
+
+fn validate_service_credential(endpoint: &str, key_path: &str) -> Result<(), ConfigError> {
+    if endpoint.is_empty() != key_path.is_empty() {
         return Err(ConfigError::IncompleteServiceCredential);
     }
     Ok(())
@@ -824,6 +929,14 @@ pub(crate) enum ConfigError {
     #[error("gears.insight-v3-core.config.{0} must not be empty")]
     Empty(&'static str),
     #[error(
+        "gears.insight-v3-core.config.route_prefix must be empty or one path segment such as /v3"
+    )]
+    RoutePrefix,
+    #[error(
+        "gears.insight-v3-core.config.route_prefix must be set when the gear runs beside another gear"
+    )]
+    RoutePrefixRequired,
+    #[error(
         "clickhouse_user and clickhouse_password are required. The service writes datasets only as this user"
     )]
     MissingCredentials,
@@ -831,10 +944,22 @@ pub(crate) enum ConfigError {
         "clickhouse_query_user and clickhouse_query_password are required. The service runs metric queries only as this reader"
     )]
     MissingQueryCredentials,
-    #[error(
-        "service_token_endpoint, service_private_key_path and tenant_id must all be set or all empty"
-    )]
+    #[error("service_token_endpoint and service_private_key_path must both be set or both empty")]
     IncompleteServiceCredential,
+    #[error("gears.insight-v3-core.config.tenant_id must be empty or a UUID that is not nil")]
+    InstallTenant,
+    #[error(
+        "gears.insight-v3-core.config.tenant_id is required when MCP is on. MCP works in the install tenant"
+    )]
+    NoTenantForWork,
+    #[error(
+        "gears.insight-v3-core.config.scoring_nightly.tenants is required when the nightly scoring job is on. List every tenant of the install, comma-separated"
+    )]
+    NoScoringTenants,
+    #[error(
+        "gears.insight-v3-core.config.scoring_nightly.tenants must be UUIDs that are not nil, comma-separated"
+    )]
+    ScoringTenant,
     #[error("gears.insight-v3-core.config.mcp.bind_addr is not a socket address")]
     McpBindAddr,
     #[error("gears.insight-v3-core.config.dataset_preview_rows must be 1 to {0}")]

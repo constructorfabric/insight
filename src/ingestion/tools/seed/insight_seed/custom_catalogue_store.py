@@ -64,40 +64,61 @@ DATASET_TABLE: Final = f"ds_{DATASET_NAME}_{_DATASET_TOKEN}"
 
 _OWNED: Final = f"{ID_PREFIX}%"
 
+# INVARIANT: every statement names the tenant first. It leads every key of
+# insight-v3-core's tables, and the default of its column is temporary.
 _CLEAR: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     # INVARIANT: the grants, pins, folder entries and tags of a board cascade with it.
-    ("DELETE FROM dashboards WHERE id LIKE %s", (_OWNED,)),
-    ("DELETE FROM widgets WHERE id LIKE %s", (_OWNED,)),
-    ("DELETE FROM metrics WHERE id LIKE %s", (_OWNED,)),
-    ("DELETE FROM folders WHERE id = %s", (FOLDER_ID,)),
-    ("DELETE FROM datasets WHERE name = %s", (DATASET_NAME,)),
+    ("DELETE FROM dashboards WHERE insight_tenant_id = %s AND id LIKE %s", (_OWNED,)),
+    ("DELETE FROM widgets WHERE insight_tenant_id = %s AND id LIKE %s", (_OWNED,)),
+    ("DELETE FROM metrics WHERE insight_tenant_id = %s AND id LIKE %s", (_OWNED,)),
+    ("DELETE FROM folders WHERE insight_tenant_id = %s AND id = %s", (FOLDER_ID,)),
+    ("DELETE FROM datasets WHERE insight_tenant_id = %s AND name = %s", (DATASET_NAME,)),
 )
 
-_INSERT_METRIC: Final = "INSERT INTO metrics (id, name, body, updated_at) VALUES (%s, %s, %s, %s)"
-_INSERT_WIDGET: Final = "INSERT INTO widgets (id, name, body, updated_at) VALUES (%s, %s, %s, %s)"
-_INSERT_DASHBOARD: Final = (
-    "INSERT INTO dashboards (id, name, body, updated_at, folder_id, owner_person_id) "
-    "VALUES (%s, %s, %s, %s, NULL, %s)"
-)
-_INSERT_FOLDER: Final = (
-    "INSERT INTO folders (id, name, created_at, updated_at, owner_person_id) "
+_INSERT_METRIC: Final = (
+    "INSERT INTO metrics (insight_tenant_id, id, name, body, updated_at) "
     "VALUES (%s, %s, %s, %s, %s)"
 )
+_INSERT_WIDGET: Final = (
+    "INSERT INTO widgets (insight_tenant_id, id, name, body, updated_at) "
+    "VALUES (%s, %s, %s, %s, %s)"
+)
+_INSERT_DASHBOARD: Final = (
+    "INSERT INTO dashboards "
+    "(insight_tenant_id, id, name, body, updated_at, folder_id, owner_person_id) "
+    "VALUES (%s, %s, %s, %s, %s, NULL, %s)"
+)
+_INSERT_FOLDER: Final = (
+    "INSERT INTO folders (insight_tenant_id, id, name, created_at, updated_at, owner_person_id) "
+    "VALUES (%s, %s, %s, %s, %s, %s)"
+)
 _INSERT_FOLDER_ENTRY: Final = (
-    "INSERT INTO folder_entries (folder_id, dashboard, placed_by, carries, created_at) "
-    "VALUES (%s, %s, %s, TRUE, %s)"
+    "INSERT INTO folder_entries "
+    "(insight_tenant_id, folder_id, dashboard, placed_by, carries, created_at) "
+    "VALUES (%s, %s, %s, %s, TRUE, %s)"
 )
 _INSERT_GRANT: Final = (
-    "INSERT INTO dashboard_grants (dashboard, grantee, level, granted_by, created_at) "
-    "VALUES (%s, %s, 'viewer', %s, %s)"
+    "INSERT INTO dashboard_grants "
+    "(insight_tenant_id, dashboard, grantee, level, granted_by, created_at) "
+    "VALUES (%s, %s, %s, 'viewer', %s, %s)"
 )
-_INSERT_PIN: Final = "INSERT INTO dashboard_pins (person, dashboard, pinned_at) VALUES (%s, %s, %s)"
+_INSERT_PIN: Final = (
+    "INSERT INTO dashboard_pins (insight_tenant_id, person, dashboard, pinned_at) "
+    "VALUES (%s, %s, %s, %s)"
+)
 _INSERT_DATASET: Final = (
-    "INSERT INTO datasets (name, body, state, physical_table, updated_at) "
-    "VALUES (%s, %s, 'ready', %s, %s)"
+    "INSERT INTO datasets (insight_tenant_id, name, body, state, physical_table, updated_at) "
+    "VALUES (%s, %s, %s, 'ready', %s, %s)"
 )
 
-_DATASET_COLUMNS: Final = ["id", "table_name", "raw_data", "received_at"]
+# INVARIANT: insight-v3-core's ingest shape (store/dataset_tables.rs, COLUMNS and SORT_KEY).
+# The seed writes after the migration, so the heal never sees this table.
+_DATASET_COLUMNS: Final = ["insight_tenant_id", "id", "table_name", "raw_data", "received_at"]
+_CREATE_DATASET_TABLE: Final = (
+    "CREATE TABLE {table} (`insight_tenant_id` UUID, `id` UUID, `table_name` String, "
+    "`raw_data` String, `received_at` DateTime64(3, 'UTC')) "
+    "ENGINE = MergeTree ORDER BY (insight_tenant_id, table_name, received_at, id)"
+)
 
 
 def _json(body: Any) -> str:
@@ -109,8 +130,11 @@ def seeded_at(anchor: _dt.date) -> _dt.datetime:
     return _dt.datetime.combine(anchor, _dt.time(12, 0))
 
 
-def mariadb_rows(anchor: _dt.date) -> list[tuple[str, tuple[Any, ...]]]:
-    """Every statement the MariaDB half runs, in order. Pure, so a test reads it."""
+def mariadb_rows(anchor: _dt.date, tenant: uuid_mod.UUID) -> list[tuple[str, tuple[Any, ...]]]:
+    """Every statement the MariaDB half runs, in order, each in `tenant`.
+
+    Pure, so a test reads it. The tenant is the first value of each statement.
+    """
     at = seeded_at(anchor)
     owner = profiles.ADMIN_OPERATOR_UUID
     statements: list[tuple[str, tuple[Any, ...]]] = list(_CLEAR)
@@ -132,7 +156,7 @@ def mariadb_rows(anchor: _dt.date) -> list[tuple[str, tuple[Any, ...]]]:
         if board.starred:
             statements.append((_INSERT_PIN, (owner, board.id, at)))
 
-    return statements
+    return [(statement, (tenant.bytes, *values)) for statement, values in statements]
 
 
 @contextmanager
@@ -157,7 +181,7 @@ def _mariadb(database: str) -> Iterator[pymysql.connections.Connection]:
         conn.close()
 
 
-def _write_dataset_table(anchor: _dt.date) -> int:
+def _write_dataset_table(anchor: _dt.date, tenant: uuid_mod.UUID) -> int:
     """Recreate the dataset's table with its records. Returns the record count."""
     target = config.parse_clickhouse(os.environ)
     client = clickhouse_connect.get_client(
@@ -165,15 +189,12 @@ def _write_dataset_table(anchor: _dt.date) -> int:
     )
     qualified = f"`{DATASETS_DATABASE}`.`{DATASET_TABLE}`"
     client.command(f"DROP TABLE IF EXISTS {qualified}")
-    client.command(
-        f"CREATE TABLE {qualified} (`id` UUID, `table_name` String, `raw_data` String, "
-        "`received_at` DateTime64(3, 'UTC')) "
-        "ENGINE = MergeTree ORDER BY (table_name, received_at, id)"
-    )
+    client.command(_CREATE_DATASET_TABLE.format(table=qualified))
 
     received = seeded_at(anchor).replace(tzinfo=_dt.UTC)
     rows = [
         [
+            tenant,
             uuid_mod.uuid5(uuid_mod.NAMESPACE_URL, f"insight-seed:{DATASET_NAME}:{index}"),
             DATASET_NAME,
             record.raw_data(),
@@ -190,10 +211,11 @@ def run(database: str) -> None:
     anchor = config.parse_anchor_date(os.environ)
     LOG.info("custom catalogue seed (database %s)", database)
 
-    records = _write_dataset_table(anchor)
+    tenant = uuid_mod.UUID(config.parse_tenant_id(os.environ))
+    records = _write_dataset_table(anchor, tenant)
     with _mariadb(database) as conn:
         cur = conn.cursor()
-        for statement, values in mariadb_rows(anchor):
+        for statement, values in mariadb_rows(anchor, tenant):
             cur.execute(statement, values)
 
     LOG.info(

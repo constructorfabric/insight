@@ -70,12 +70,12 @@ multiIf(
         same way on both sides (`2026-01-05`), so canonicalizing it would turn a
         value that already reconciles into a datetime and break it. -#}
     {{ styp }} = 'datetime',                                                 'datetime',
+    {{ styp }} = 'softArchived',                                             'archive_flag',
 
     {#- The time-tracking estimates, where `0` and "absent" are the same state.
         Structure cannot separate them from a story-point estimate — all three
         are plain numbers — so they are named, which is what naming a Jira
-        SYSTEM field is for. The equivalence was measured, not assumed: see
-        FIELD-HISTORY-IN-DBT.md §3.5. -#}
+        SYSTEM field is for. See FIELD-HISTORY-IN-DBT.md §3.5. -#}
     {{ fid }} IN ('timeestimate', 'timeoriginalestimate'),                   'duration',
 
     {{ styp }} IN ('string', 'number', 'date'),                              'scalar',

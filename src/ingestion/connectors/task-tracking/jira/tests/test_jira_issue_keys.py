@@ -115,7 +115,6 @@ def test_cursor_hoist_and_stamping(http_mocker: HttpMocker) -> None:
     # CDK interpolation literal-evals the rendered value: numeric-string id -> int.
     assert rec["jira_id"] == 10001
     assert rec["id_readable"] == "PROJ1-1"
-    # The immutable id, not the renameable key — see test_jira_issue.
     assert rec["unique_key"] == (f"{config['insight_tenant_id']}-{config['insight_source_id']}-10001")
 
 

@@ -11,8 +11,6 @@
     }
 ) }}
 
--- Single-value field rows must have at most one element in value_ids / value_displays.
-
 SELECT
     insight_tenant_id,
     insight_source_id,

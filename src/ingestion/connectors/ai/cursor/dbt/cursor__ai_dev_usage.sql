@@ -1,11 +1,3 @@
--- Bronze → Silver step 1: Cursor per-user per-day usage → class_ai_dev_usage
---
--- Source: bronze_cursor.cursor_daily_usage — daily aggregate stream from
--- POST /teams/daily-usage-data. One row per (userId, date) when the user was
--- active that day (isActive=true).
---
--- Filter: isActive=true AND email IS NOT NULL AND trim(email)!=''.
---
 -- session_count semantics: Cursor does not expose a per-day "session count" —
 -- it exposes chat/composer/agent request counters instead. For class_ai_dev_usage
 -- we set session_count=1 per active day, which matches the concept of
@@ -59,7 +51,7 @@ WITH daily AS (
       -- at the epoch) and emits a phantom 1970 row into Silver.
       AND date IS NOT NULL
     {% if is_incremental() %}
-      -- INVARIANT: the read-time arm admits an older day a backfill re-reads (#4243);
+      -- INVARIANT: the read-time arm admits an older day a backfill re-reads;
       -- the day window keeps re-deriving recent days whose joined streams arrive late.
       AND (
           toDate(fromUnixTimestamp64Milli(CAST(date AS Int64))) > {{ instance_incremental_watermark('day', ['insight_tenant_id', 'insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}
@@ -88,8 +80,6 @@ SELECT
     toNullable(toUInt32(coalesce(d.totalLinesDeleted, 0)))      AS total_lines_removed,
     toUInt32OrNull(toString(d.totalTabsShown))      AS tool_use_offered,
     toUInt32OrNull(toString(d.totalTabsAccepted))   AS tool_use_accepted,
-    -- #262: `completions_count` was numerically identical to tool_use_accepted
-    -- (both = totalTabsAccepted) and dropped from class_ai_dev_usage.
     toUInt32OrNull(toString(d.agentRequests))       AS agent_sessions,
     toNullable(toUInt32(coalesce(d.chatRequests, 0) + coalesce(d.composerRequests, 0)))
                                                     AS chat_requests,
@@ -105,7 +95,6 @@ SELECT
     CAST(NULL AS Nullable(UInt32))                  AS pull_requests_count,
     -- prs_with_cc_count / prs_total_count: Claude Team-only (Anthropic GitHub-app attribution).
     -- Cursor does not expose PR-level attribution at user grain.
-    -- Structural NULL per Silver NULL-policy (presence of column required for UNION ALL parity).
     CAST(NULL AS Nullable(UInt32))                  AS prs_with_cc_count,
     CAST(NULL AS Nullable(UInt32))                  AS prs_total_count,
     CAST(NULL AS Nullable(String))                  AS tool_action_breakdown_json,

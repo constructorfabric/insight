@@ -135,7 +135,7 @@ note "namespace : $NAMESPACE"
 note "release   : $RELEASE"
 note "env       : $ENV_NAME"
 
-namespace_assert "$NAMESPACE"   # from lib.sh
+namespace_assert "$NAMESPACE"
 
 EXPECT_CONFIRM="wipe-$ENV_NAME"
 if [ "$APPLY" = "1" ] && [ "$CONFIRM" != "$EXPECT_CONFIRM" ]; then
@@ -157,7 +157,7 @@ done
 # Presence is not enough: an empty client-secret leaves every pod Ready and
 # every login failing at the code exchange.
 if "${KUBECTL[@]}" -n "$NAMESPACE" get secret insight-oidc -o name >/dev/null 2>&1; then
-  oidc_secret_nonempty "$NAMESPACE" insight-oidc client-secret || missing=1   # from lib.sh
+  oidc_secret_nonempty "$NAMESPACE" insight-oidc client-secret || missing=1
 fi
 
 # A Helm-managed insight-db-creds gets the v3 passwords from the chart itself.

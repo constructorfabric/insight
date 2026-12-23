@@ -502,9 +502,6 @@ def test_pull_request_commits_store_only_the_edge(http_mocker: HttpMocker) -> No
     assert rec["pr_id"] == 9
     assert rec["repo_full_name"] == "acme/app"
     assert rec["unique_key"].endswith(f":acme/app:9:{'a' * 12}")
-    # The head commits of an unmerged or declined pull request are reachable
-    # from no branch the proxy clones, so the message has to survive here or
-    # it is captured nowhere.
     assert rec["message"] == "feat: x"
     assert "links" not in rec and "parents" not in rec and "rendered" not in rec
     _no_literal_none(output.records)
@@ -1134,8 +1131,6 @@ def test_pr_detail_state_advances_so_a_later_sync_resumes(http_mocker: HttpMocke
 
     assert not output.errors
     assert len(output.records) == 1
-    # The record has no date of its own; it carries the parent pull request's,
-    # which is what the cursor observes.
     assert output.records[0].record.data["pr_updated_on"] == updated
     assert output.state_messages, "an incremental child must emit state"
     state = output.state_messages[-1].state.stream.stream_state.__dict__

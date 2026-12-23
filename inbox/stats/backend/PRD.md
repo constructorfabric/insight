@@ -1,5 +1,7 @@
 # PRD — Git Stats Backend
 
+**Status**: Superseded by the backend specs in [docs/components/backend/](../../../docs/components/backend/)
+
 ## Table of Contents
 
 1. [Overview](#1-overview)

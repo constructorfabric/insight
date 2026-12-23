@@ -81,7 +81,7 @@ The parent [separate-service ADR](../ADR/0001-separate-service.md) still applies
 | `cpt-insightspec-v3-sharing-nfr-audit` | Sharing | `granted_by`, `placed_by`; info logs | Handler tests over log lines |
 | `cpt-insightspec-v3-sharing-nfr-upgrade-integrity` | Migrations | [Upgrade Procedure](#upgrade-procedure) | Live MariaDB upgrade tests |
 | `cpt-insightspec-v3-sharing-nfr-list-latency` | List queries | Predicate: an indexed `OR` of owner, null owner, `EXISTS` on grants to the caller or `everyone`, and `EXISTS` on carrying entries in folders the caller sees | `EXPLAIN`; synthetic load against the parent target |
-| `cpt-insightspec-v3-nfr-security` | Dependencies | No new dependency | Required scans |
+| `cpt-insightspec-v3-nfr-security` | Dependencies | No new dependency | `security scan` and `secrets (diff)` on the pull request |
 | `cpt-insightspec-v3-nfr-efficiency` | Store | Three small tables, four columns | Parent baseline comparison |
 
 ### 1.3 Architecture Layers

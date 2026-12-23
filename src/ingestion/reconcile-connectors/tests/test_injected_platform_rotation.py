@@ -71,7 +71,7 @@ def tick(tmp_path: Path, proxy_token: str, update_fails: bool = False) -> list[s
     export INSIGHT_NAMESPACE=insight INSIGHT_TENANT_ID={TENANT} CONNECTORS_DIR="{ROOT.parent / "connectors"}"
     export AIRBYTE_URL=http://127.0.0.1:1 GIT_PROXY_URL=https://proxy.example.com GIT_PROXY_TOKEN={proxy_token}
     export SOURCES="{tmp_path / "sources.json"}" CONNECTIONS="{tmp_path / "connections.json"}" CALLS="{calls}"
-    export APPLIED_YAML="{tmp_path / "applied.yaml"}" ARGO_SERVICE_ACCOUNT=example-account
+    export APPLIED_YAML="{tmp_path / "applied.yaml"}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
     {sync_user(tmp_path / "sync-user", DESTINATION)}

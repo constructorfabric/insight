@@ -9,7 +9,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JOB_TEMPLATE="$SCRIPT_DIR/seed-job.yaml.tpl"
 BRONZE_JOB_TEMPLATE="$SCRIPT_DIR/bronze-job.yaml.tpl"
-# tools/seed -> tools -> ingestion
 BOOTSTRAP_DIR="$(cd "$SCRIPT_DIR/../../scripts/bootstrap-db" && pwd)"
 CONNECTORS_DIR="$(cd "$SCRIPT_DIR/../../connectors" && pwd)"
 
@@ -261,8 +260,13 @@ CLICKHOUSE_CLUSTER_NAME="$(cm_value CLICKHOUSE_CLUSTER_NAME)"
 v3_core_deployments="$(kube -n "$NAMESPACE" get deployment \
   -l "app.kubernetes.io/name=insight-v3-core,app.kubernetes.io/instance=$RELEASE" -o name)" \
   || die "listing the insight-v3-core Deployment in namespace '$NAMESPACE' failed."
+# INVARIANT: the analytics gears ConfigMap has an insight-v3-core section only when analytics hosts the v3 gear.
+analytics_config="$(kube -n "$NAMESPACE" get configmap \
+  -l "app.kubernetes.io/name=analytics,app.kubernetes.io/instance=$RELEASE" \
+  -o jsonpath='{.items[*].data.analytics\.yaml}')" \
+  || die "listing the analytics ConfigMaps in namespace '$NAMESPACE' failed."
 V3_CORE="false"
-if [[ -n "$v3_core_deployments" ]]; then
+if [[ -n "$v3_core_deployments" ]] || grep -Eq '^[[:space:]]+insight-v3-core:[[:space:]]*$' <<<"$analytics_config"; then
   V3_CORE="true"
 fi
 
@@ -570,7 +574,6 @@ export SEED_ANCHOR_DATE="$ANCHOR_DATE"
 export SEED_ORG_HEADCOUNT="$ORG_HEADCOUNT"
 export SEED_PULL_SECRETS="$PULL_SECRETS"
 
-# Renders the Job manifest for the step in $SEED_STEP / name in $SEED_JOB_NAME.
 # Only the seed variables are substituted; a `$HOME`/`$PATH` stays literal.
 render_seed_manifest() {
   envsubst '
@@ -753,7 +756,6 @@ wait_for_job() {
   return 1
 }
 
-# run_seed_step STEP — apply one seeder Job for STEP and wait for its verdict.
 run_seed_step() {
   local step="$1" job_name
   # A name per run: a Job's pod spec is immutable.
@@ -799,7 +801,6 @@ project_identity() {
   }
 }
 
-# Renders the bronze Job for the connector in $BRONZE_CONNECTOR.
 render_bronze_manifest() {
   envsubst '
     ${BRONZE_JOB_NAME} ${BRONZE_CONNECTOR} ${BRONZE_CATALOG_CONFIGMAP}
@@ -890,7 +891,6 @@ create_bronze_tables() {
   echo "==> bronze tables ready (${#applied[@]} connectors)"
 }
 
-# --dry-run: print the requested step's manifest and exit, writing nothing.
 if [[ "$DRY_RUN" -eq 1 ]]; then
   dry_job_name="insight-seed-${STEP}-$(date -u +%Y%m%d%H%M%S)"
   export SEED_STEP="$STEP"
@@ -899,9 +899,8 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-# --no-follow: apply the requested step and return without waiting. The identity
-# projection and gold rebuild need the seed to finish first, so they are skipped
-# here — a no-follow caller has asked for the raw apply only.
+# The identity projection and gold rebuild need the seed to finish first, so
+# they are skipped here — a no-follow caller has asked for the raw apply only.
 if [[ "$FOLLOW" -eq 0 ]]; then
   nofollow_job_name="insight-seed-${STEP}-$(date -u +%Y%m%d%H%M%S)"
   export SEED_STEP="$STEP"
@@ -950,10 +949,10 @@ compute_local_manifest() {
 
 LOCAL_MANIFEST="$(compute_local_manifest)" || die "could not compute the seed manifest."
 
-# Run the requested step. For the steps that build gold (all, silver), refresh
-# the identity projection and rebuild gold, so the stand serves resolved metrics
-# instead of a null for every person — the k8s analogue of dev-compose.sh's
-# cmd_seed, which does the same for the compose stand.
+# For the steps that build gold (all, silver), refresh the identity projection
+# and rebuild gold, so the stand serves resolved metrics instead of a null for
+# every person — the k8s analogue of dev-compose.sh's cmd_seed, which does the
+# same for the compose stand.
 clear_manifest_configmap
 
 # Before the seed Job: the generators write bronze, so the tables have to be

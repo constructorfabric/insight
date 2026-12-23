@@ -51,7 +51,7 @@ permissions:
   contents: read
 
 env:
-  UI_TESTS_IMAGE: mcr.microsoft.com/playwright/python@sha256:330d401ae23c905896a0c26c66c36fc971b621519e7b11b435a8328d7bf6e031 # v1.64.1-noble
+  UI_TESTS_IMAGE: mcr.microsoft.com/playwright/python@sha256:3bf4f79ee1a783259b966e0b6f5ec2275c50090afdcb08b12bb4cc03d53396d0 # v1.66.0-noble
 
 # Always a GitHub-hosted runner: the job reads the stand credentials
 # (.github/runners/README.md, "Exceptions").
@@ -88,11 +88,11 @@ jobs:
       # Use the same Helm version as the deploy workflow.
       - name: Set up Helm
         if: ${{ inputs.reseed }}
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: '4.3.2'
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           cache-suffix: stand-suite-dispatch
 
@@ -103,8 +103,8 @@ jobs:
           RESEED: ${{ inputs.reseed }}
         run: |
           set -euo pipefail
-          tools="kubectl jq python3"
-          if [ "$RESEED" = "true" ]; then tools="$tools helm yq envsubst"; fi
+          tools="kubectl jq yq python3"
+          if [ "$RESEED" = "true" ]; then tools="$tools helm envsubst"; fi
           missing=""
           for tool in $tools; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
