@@ -9,10 +9,10 @@ use crate::domain::metric_definitions::error_code::{MetricSchemaErrorCode, Schem
 use crate::domain::metric_definitions::evidence_presentation::StoredPresentation;
 
 use crate::domain::metric_definitions::definition::{
-    AliasCollapse, ComputationSpec, CustomObservationSql, MetricBase, MetricComputation,
-    MetricDefinition, MetricDirection, MetricFormat, MetricInput, MetricInputRole,
-    MissingNumerator, ObservationRelation, ObservationSource, RatioDenominatorAggregation,
-    SourceKind, ValueTransform,
+    AliasCollapse, ComputationSpec, MetricBase, MetricComputation, MetricDefinition,
+    MetricDirection, MetricFormat, MetricInput, MetricInputRole, MissingNumerator,
+    ObservationRelation, ObservationSource, RatioDenominatorAggregation, SourceKind,
+    ValueTransform,
 };
 
 #[derive(Debug, FromQueryResult)]
@@ -52,7 +52,6 @@ struct InputRow {
     source_key: String,
     source_kind: String,
     source_ref: String,
-    observation_sql: Option<String>,
     source_enabled: bool,
     source_schema_status: String,
 }
@@ -274,7 +273,6 @@ async fn fetch_input_rows(
             s.source_key AS source_key, \
             s.source_kind AS source_kind, \
             s.source_ref AS source_ref, \
-            s.observation_sql AS observation_sql, \
             s.is_enabled AS source_enabled, \
             s.schema_status AS source_schema_status \
          FROM metric_definition_inputs i \
@@ -311,16 +309,6 @@ fn classify_inputs(rows: Vec<InputRow>) -> HashMap<Uuid, ClassifiedInputs> {
                 ObservationRelation::parse(&row.source_ref)
                     .map(|relation| (role, ObservationSource::Managed(relation)))
             }
-            (Some(role), Some(SourceKind::CustomObservationSql)) => row
-                .observation_sql
-                .clone()
-                .and_then(|sql| match CustomObservationSql::new(sql) {
-                    Ok(sql) => Some((role, ObservationSource::Custom(sql))),
-                    Err(reason) => {
-                        tracing::error!(%reason, "stored custom observation SQL fails the gate");
-                        None
-                    }
-                }),
             _ => None,
         };
         let Some((role, observation)) = observation else {
@@ -956,7 +944,6 @@ mod tests {
             source_key: "ai_usage".to_owned(),
             source_kind: "managed_observation".to_owned(),
             source_ref: "ai_metric_observations".to_owned(),
-            observation_sql: None,
             source_enabled: true,
             source_schema_status: "ok".to_owned(),
         }
@@ -1122,45 +1109,10 @@ mod tests {
     }
 
     #[test]
-    fn classify_corrupt_is_not_downgraded_by_later_custom_sql_row() {
-        let id = Uuid::now_v7();
-        let corrupt = InputRow {
-            input_role: "nonsense".to_owned(),
-            ..input_row(id, "value", true, "ok")
-        };
-        let mut custom = input_row(id, "value", true, "ok");
-        custom.source_kind = "custom_observation_sql".to_owned();
-        custom.observation_sql = Some("SELECT 1".to_owned());
-        let classified = classify_inputs(vec![corrupt, custom]);
-        assert!(matches!(
-            classified.get(&id),
-            Some(ClassifiedInputs::Corrupt)
-        ));
-    }
-
-    #[test]
-    fn classify_builds_custom_sql_source_from_observation_sql() {
+    fn classify_marks_a_retired_custom_sql_source_corrupt() {
         let id = Uuid::now_v7();
         let mut row = input_row(id, "value", true, "ok");
         row.source_kind = "custom_observation_sql".to_owned();
-        row.source_ref = "custom_ai_usage".to_owned();
-        row.observation_sql = Some("SELECT * FROM x".to_owned());
-        let classified = classify_inputs(vec![row]);
-        match classified.get(&id) {
-            Some(ClassifiedInputs::Available(inputs)) => match &inputs[0].observation {
-                ObservationSource::Custom(sql) => assert_eq!(sql.as_str(), "SELECT * FROM x"),
-                ObservationSource::Managed(_) => panic!("expected a custom observation source"),
-            },
-            other => panic!("expected available custom input, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn classify_marks_custom_sql_without_observation_sql_corrupt() {
-        let id = Uuid::now_v7();
-        let mut row = input_row(id, "value", true, "ok");
-        row.source_kind = "custom_observation_sql".to_owned();
-        row.observation_sql = None;
         let classified = classify_inputs(vec![row]);
         assert!(matches!(
             classified.get(&id),

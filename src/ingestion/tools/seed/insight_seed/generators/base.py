@@ -24,8 +24,6 @@ LOG = logging.getLogger("seed.generators")
 if TYPE_CHECKING:
     pass
 
-# ─── Calendar ────────────────────────────────────────────────────────────
-
 UTC = _dt.UTC
 
 # Env knobs are parsed by `config`, the one reader the manifest builder uses too
@@ -101,9 +99,6 @@ def weekday_multiplier(d: _dt.date) -> float:
     return 1.0 if d.weekday() < 5 else 0.2
 
 
-# ─── Deterministic RNG ───────────────────────────────────────────────────
-
-
 def seeded_rng(person_uuid: str, d: _dt.date, salt: str = "") -> random.Random:
     """Deterministic per-(person, day, salt) random.Random instance.
 
@@ -122,9 +117,6 @@ def persona_multiplier(person_uuid: str) -> float:
     digest = hashlib.blake2b(person_uuid.encode(), digest_size=8).digest()
     raw = int.from_bytes(digest, "big") / 2**64
     return 0.6 + raw * 0.8
-
-
-# ─── Cell pickers ────────────────────────────────────────────────────────
 
 
 def poisson(rng: random.Random, mean: float) -> int:

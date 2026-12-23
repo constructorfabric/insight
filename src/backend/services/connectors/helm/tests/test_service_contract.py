@@ -241,7 +241,7 @@ def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access
         {
             "apiGroups": ["argoproj.io"],
             "resources": ["workflows"],
-            "verbs": ["get", "list", "watch", "create", "patch"],
+            "verbs": ["get", "list", "watch", "create", "patch", "delete"],
         },
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
     ]
@@ -254,6 +254,29 @@ def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access
     assert binding["subjects"] == [
         {"kind": "ServiceAccount", "name": "contract-test-connectors", "namespace": "default"}
     ]
+
+
+@pytest.mark.parametrize("umbrella", [False, True], ids=["standalone", "umbrella"])
+def test_a_workflow_the_service_creates_takes_its_account_from_its_template(
+    connectors_umbrella: Path, umbrella: bool
+) -> None:
+    chart = connectors_umbrella if umbrella else CONNECTORS_CHART
+    extra = ["-f", str(connectors_umbrella / "tests/values.yaml")] if umbrella else []
+    (policy,) = (
+        doc
+        for doc in connectors_documents(chart, *extra)
+        if doc["kind"] == "ValidatingAdmissionPolicy"
+        and doc["metadata"]["name"] == "contract-test-connectors-workflows.default"
+    )
+    shapes = [
+        " ".join(rule["expression"].split())
+        for rule in policy["spec"]["validations"]
+        if "object.spec.all(field, field in ['workflowTemplateRef'" in rule["expression"]
+    ]
+
+    assert len(shapes) == 2, "an ingestion run and a reconcile run"
+    for shape in shapes:
+        assert "object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments'])" in shape
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -283,6 +306,16 @@ def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, 
         assert bool(roles) is enabled, kind
 
 
+def test_the_service_writes_connector_secrets_in_the_namespace_its_roles_grant() -> None:
+    documents = connectors_documents(CONNECTORS_CHART)
+    configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
+    config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
+    granted = {doc["metadata"]["namespace"] for doc in documents if doc["kind"] == "Role" and "namespace" in doc["metadata"]}
+
+    assert config["connector_secrets_namespace"] in granted
+    assert config["connector_secrets_namespace"].endswith("-connector-secrets")
+
+
 @pytest.mark.parametrize(("flags", "shown"), [((), False), (("--set", "showMockConnector=true"), True)])
 def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tuple[str, ...], shown: bool) -> None:
     documents = connectors_documents(CONNECTORS_CHART, *flags)
@@ -293,12 +326,45 @@ def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tu
     assert config["show_mock_connector"] is shown
 
 
+NON_CODE = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",
+    re.S,
+)
+
+
+def without_test_modules(source: str) -> str:
+    masked = NON_CODE.sub(lambda match: " " * len(match[0]), source)
+    kept = []
+    start = 0
+    for module in re.finditer(r"#\[cfg\(test\)\]\s*mod\s+\w+\s*\{", masked):
+        if module.start() < start:
+            continue
+        depth = 1
+        for brace in re.finditer(r"[{}]", masked[module.end() :]):
+            depth += 1 if brace[0] == "{" else -1
+            if depth == 0:
+                kept.append(source[start : module.start()])
+                start = module.end() + brace.end()
+                break
+    kept.append(source[start:])
+    return "".join(kept)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("fn run() { work(); }\n#[cfg(test)]\nmod tests { fn t() { spawn(x); } }", "fn run() { work(); }\n"),
+        ('#[cfg(test)]\nmod tests { const C: &str = "}"; fn t() { spawn(x); } }\nfn after() {}', "\nfn after() {}"),
+        ("#[cfg(test)]\nfn helper() { spawn(x); }", "#[cfg(test)]\nfn helper() { spawn(x); }"),
+        ("mod tests { fn t() { spawn(x); } }", "mod tests { fn t() { spawn(x); } }"),
+    ],
+)
+def test_contract_ignores_only_inline_test_modules(source: str, expected: str) -> None:
+    assert without_test_modules(source) == expected, f"should strip only #[cfg(test)] mod: {source!r}"
+
+
 def has_sleep_loop(source: str) -> bool:
-    non_code = re.compile(
-        r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",
-        re.S,
-    )
-    code = non_code.sub(" ", source)
+    code = NON_CODE.sub(" ", source)
     sleep_names = ["sleep", "sleep_until", *re.findall(r"\bsleep(?:_until)?\s+as\s+(\w+)", code)]
     sleep_call = re.compile(rf"\b(?:{'|'.join(sleep_names)})\s*\(")
     repetition = re.compile(
@@ -373,14 +439,14 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
 
     for path in source.rglob("*.rs"):
         relative = path.relative_to(source)
-        test_only = path == source / "infra/cluster_stub.rs"
+        test_only = path in (source / "infra/cluster_stub.rs", source / "test_support.rs")
         if (
             path.is_relative_to(schedules)
             or test_only
             or any(part.endswith("tests") for part in relative.with_suffix("").parts)
         ):
             continue
-        body = path.read_text()
+        body = without_test_modules(path.read_text())
         if path == source / "gear.rs":
             body = body.replace("tokio::spawn(crate::domain::run_history::observer::run(state, cancel));", "")
         if re.search(r"\bconnector_schedules\b", body):

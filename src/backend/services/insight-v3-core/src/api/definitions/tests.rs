@@ -12,7 +12,6 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::definition::Definitions as _;
-use crate::domain::folders::DefinitionStore;
 use crate::domain::query::metric_query::MetricRunner;
 use crate::store::definitions::memory::MemoryDefinitions;
 
@@ -64,10 +63,7 @@ impl TestHarness {
         reason = "the harness mirrors the async one"
     )]
     async fn with_a_store_that_is_down() -> Self {
-        Self::build(
-            true,
-            &(Arc::new(MemoryDefinitions::refusing()) as Arc<dyn DefinitionStore>),
-        )
+        Self::build(true, &Arc::new(MemoryDefinitions::refusing()))
     }
 
     #[expect(
@@ -76,13 +72,10 @@ impl TestHarness {
         reason = "the harness mirrors the async one"
     )]
     async fn with_caller(is_admin: bool) -> Self {
-        Self::build(
-            is_admin,
-            &(Arc::new(MemoryDefinitions::new()) as Arc<dyn DefinitionStore>),
-        )
+        Self::build(is_admin, &Arc::new(MemoryDefinitions::new()))
     }
 
-    fn build(is_admin: bool, definitions: &Arc<dyn DefinitionStore>) -> Self {
+    fn build(is_admin: bool, definitions: &Arc<MemoryDefinitions>) -> Self {
         let mut mock = Mock::new();
         mock.non_exhaustive();
         let openapi = OpenApiRegistryImpl::new();
@@ -616,7 +609,7 @@ async fn a_catalogue_item_carries_its_body_and_when_it_last_changed() {
 #[tokio::test]
 async fn a_widget_item_names_the_metric_it_draws_and_null_for_one_that_is_gone() {
     let definitions = Arc::new(MemoryDefinitions::new());
-    let store = Arc::clone(&definitions) as Arc<dyn DefinitionStore>;
+    let store = Arc::clone(&definitions);
     let harness = TestHarness::build(true, &store);
     let chain = harness.seed_chain().await;
     let orphan = DefinitionId::parse("orphan_widget")
@@ -789,10 +782,7 @@ async fn a_widget_a_dashboard_holds_is_kept_and_the_dashboard_named() {
 #[tokio::test]
 async fn a_board_stored_with_an_item_field_this_version_does_not_read_loads_saves_and_resizes() {
     let definitions = Arc::new(MemoryDefinitions::new());
-    let harness = TestHarness::build(
-        true,
-        &(Arc::clone(&definitions) as Arc<dyn DefinitionStore>),
-    );
+    let harness = TestHarness::build(true, &Arc::clone(&definitions));
     let chain = harness.seed_chain().await;
     let board = DefinitionId::parse("stored_board")
         .unwrap_or_else(|error| panic!("the fixture id parses: {error}"));
@@ -1068,7 +1058,7 @@ async fn a_replace_that_breaks_personal_settings_is_refused_with_its_reason() {
     };
 
     let store = Arc::new(MemoryDefinitions::new());
-    let harness = TestHarness::build(true, &(store.clone() as Arc<dyn DefinitionStore>));
+    let harness = TestHarness::build(true, &store.clone());
     let per_reviewer = json!({
         "table": "reviews",
         "fields": [

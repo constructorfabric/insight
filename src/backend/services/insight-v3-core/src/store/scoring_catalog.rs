@@ -6,7 +6,8 @@ use crate::domain::scoring::roles::{
     apply_main_resolution, apply_run_resolutions,
 };
 use crate::domain::scoring::{
-    IC_FORMULA_ID, IC_ROLE_ID, MANAGER_FORMULA_ID, MANAGER_ROLE_ID, SEED_RULE_ID,
+    Formula, IC_FORMULA_ID, IC_ROLE_ID, MANAGER_FORMULA_ID, MANAGER_ROLE_ID, SEED_RULE_ID,
+    default_formula, manager_formula,
 };
 use crate::store::scoring::StoreError;
 
@@ -60,6 +61,14 @@ pub(crate) fn builtin_roles() -> Vec<RoleRecord> {
             name: "Manager".to_owned(),
             formula_id: Some(MANAGER_FORMULA_ID),
         },
+    ]
+}
+
+/// The formula each built-in role starts with: (role, formula id, document).
+pub(crate) fn builtin_formulas() -> [(Uuid, Uuid, Formula); 2] {
+    [
+        (IC_ROLE_ID, IC_FORMULA_ID, default_formula()),
+        (MANAGER_ROLE_ID, MANAGER_FORMULA_ID, manager_formula()),
     ]
 }
 

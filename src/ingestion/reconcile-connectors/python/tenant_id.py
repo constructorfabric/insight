@@ -7,6 +7,8 @@ Exit:   0 on success; 1 when <value> is not a UUID, or is the nil UUID.
 
 INVARIANT: every tenant that reconcile reads goes through `canonical`. Two
 spellings of one UUID are otherwise two tenants, with two sets of objects.
+`Tenant::parse_label` in the connectors service reads a label with the same
+rule. Both read `testdata/tenant-labels.json`.
 """
 
 import sys

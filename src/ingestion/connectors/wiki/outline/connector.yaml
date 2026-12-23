@@ -2,30 +2,9 @@ version: 7.0.4
 
 type: DeclarativeSource
 
-# Outline (getoutline.com) knowledge-base connector.
-#
-# API shape: RPC style — every endpoint is POST {instance}/api/{method} with a
-# JSON body. Auth is a static Bearer API key. Pagination is offset/limit in the
-# request body; the response wraps records in a `data` array and echoes
-# pagination in a `pagination` key. Rate limiting returns 429 with a
-# Retry-After header (same handling as the Confluence connector: cap the
-# honoured wait at 600s so a pathological Retry-After fails fast instead of
-# silently hanging the sync).
-#
 # The manifest is fully inlined (no $ref, not even definitions.linked):
 # validate-strict currently rejects linked $refs repo-wide, and inlining
 # passes both the Builder strict validator and the CDK runtime validator.
-#
-# Stream parity with wiki/confluence:
-#   wiki_spaces        <- collections.list   (Confluence: spaces)
-#   wiki_pages         <- documents.list     (Confluence: pages)
-#   wiki_page_versions <- revisions.list     (Confluence: page versions)
-#   wiki_comments      <- comments.list      (Confluence: 4 comment streams;
-#                         Outline has a single threaded model — replies via
-#                         parentCommentId, inline-vs-footer via anchorText)
-#   wiki_users         <- users.list         (no Confluence equivalent — the
-#                         Outline API returns user emails directly, so author
-#                         identity is resolved without a Jira JOIN)
 
 check:
   type: CheckStream
@@ -434,10 +413,6 @@ streams:
               header: Retry-After
               max_waiting_time_in_seconds: 600
           response_filters:
-            # Substream child: a document deleted/made inaccessible between the
-            # documents.list enumeration and this revisions.list fetch returns
-            # 404 — skip that partition instead of failing the whole sync
-            # (Jira/Zendesk substream large-data lesson; mirrors confluence).
             - type: HttpResponseFilter
               action: IGNORE
               http_codes: [404]
@@ -757,9 +732,7 @@ streams:
 
 # default_concurrency MUST be > 1: with a single worker the concurrent CDK
 # self-deadlocks once a sync generates >= ~10k partitions (futures limit) —
-# wiki_page_versions partitions per document and this instance has 11k+ docs.
-# Same fix as jira/confluence (records counter frozen at exactly 10000 is the
-# fingerprint).
+# wiki_page_versions partitions per document.
 concurrency_level:
   type: ConcurrencyLevel
   default_concurrency: 4

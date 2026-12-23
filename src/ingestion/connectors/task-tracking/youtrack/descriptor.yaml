@@ -1,40 +1,5 @@
 name: youtrack
 title: "YouTrack"
-# 1.1.0: connections carry destinationSyncMode append_dedup with
-#   primaryKey unique_key, so the Airbyte destination owns the bronze table
-#   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
-#   reconcile must republish this connector so the connection catalog is
-#   refreshed; nothing already stored changes meaning.
-# 2.0.0: Silver transforms (class_task_* staging models) land for YouTrack.
-#   Bronze: activities drop AttachmentRecognizedTextCategory, whose events the
-#   server fails to resolve (HTTP 500 on every page that holds one), and
-#   youtrack_issue_sprints reads only issues changed in the incremental window
-#   — the updated: search plus the SprintCategory activity feed — instead of
-#   every accessible issue. MAJOR per ADR-0015: the staging models are new
-#   tables that the scoped full refresh a major dispatches builds from Bronze.
-# 2.0.1: activities drop ArticleCommentAttachmentsCategory and
-#   ArticleTagsCategory. The server can fail while serializing an article
-#   attachment after it has started a 200 response, so the page body is cut off;
-#   the paginator read the empty decode as the last page and the rest of the
-#   slice was skipped. Silver reads Issue targets only, so nothing it uses is
-#   lost. An activitiesPage response without `hasAfter` now fails the read.
-#   PATCH per ADR-0015: a manifest fix; already-synced slices need a re-read of
-#   youtrack_activities to recover the skipped events.
-# 3.0.0: the description and multi-line text custom fields are text references
-#   in class_task_field_history — `value_ids[1]` is the body's content hash,
-#   `value_displays[1]` its first characters, `value_id_type = 'text_ref'` —
-#   and the bodies reach silver.class_task_field_text (#3895). MAJOR per
-#   ADR-0015: the meaning of history rows already written changes.
-# 3.1.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
-# MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog.
-# 3.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
-# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog.
-# 3.3.0: the activity feed filter renders a bool. CDK 7.27 read a rendered None
-#   as true, so an issue target without idReadable added an empty term to the
-#   issue search. MINOR per ADR-0015: the manifest has to reach Airbyte, and no
-#   stored row changes meaning.
 version: "3.3.0"
 schedule: 0 2 * * *
 workflow: sync

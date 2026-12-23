@@ -10,7 +10,6 @@ sources:
     loaded_at_field: _airbyte_extracted_at
     schema: bronze_gitlab
     tables:
-      # Required streams inherit the source-level 72h freshness SLA above.
       - name: repositories
       - name: branches
       - name: commits

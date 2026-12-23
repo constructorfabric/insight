@@ -40,8 +40,6 @@ class TestPassOneList:
         assert client.calls[1]["params"]["after"] == "A1"
 
     def test_threshold_filter_applied_before_batch_read(self, companies_archived_stream):
-        # Only the record archived after start_date survives Pass 1, so
-        # Pass 2 must be called with exactly one id.
         client = wire(
             companies_archived_stream,
             [
@@ -60,7 +58,6 @@ class TestPassOneList:
 
     def test_stub_without_id_skipped(self, companies_archived_stream):
         wire(companies_archived_stream, [list_page([{"archivedAt": "2024-06-01T00:00:00Z"}])])
-        # No surviving ids → no batch_read call, no records.
         assert list(companies_archived_stream._generate_records(None, None, None)) == []
 
     def test_later_sync_excludes_state_boundary(self, companies_archived_stream):
@@ -79,9 +76,7 @@ class TestPassTwoBatchRead:
         assert len(out) == 1
         call = client.calls[1]
         assert call["method"] == "POST"
-        # archived=true rides on the URL so batch_read resolves archived ids.
         assert call["url"] == (f"{BASE_URL}/crm/v3/objects/companies/batch/read?archived=true")
-        # Full property list (standard + custom) goes in the body.
         assert call["json"]["properties"] == ["amount", "my_custom"]
 
     def test_pass_one_archived_at_overlays_batch_value(self, companies_archived_stream):
@@ -142,5 +137,4 @@ class TestArchivedReadRecords:
         # ``my_custom`` is outside the companies allowlist — raw_data only.
         assert "properties_my_custom" not in out[0]
         assert json.loads(out[0]["raw_data"])["properties"]["my_custom"] == "c"
-        # State advanced to max archivedAt (from the Pass-1 overlay).
         assert companies_archived_stream.state == {"archivedAt": "2024-06-07T00:00:00Z"}

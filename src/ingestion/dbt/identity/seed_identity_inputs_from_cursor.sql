@@ -1,5 +1,5 @@
--- Cursor members → identity_inputs. Raw values preserved; normalization is
--- applied at read time by downstream consumers.
+-- Raw values preserved; normalization is applied at read time by downstream
+-- consumers.
 --
 -- schema='staging' is intentional: identity_inputs is a multi-source union, so
 -- each source writes to staging.* and identity.identity_inputs aggregates them
@@ -13,9 +13,7 @@
     tags=['identity:seed', 'silver', 'silver:identity_inputs']
 ) }}
 
--- Each cursor member emits up to 3 observation rows: email, id, display_name.
--- `id` carries source_account_id as the ADR-0002 canonical binding observation
--- (replaces the former `platform_id`, which was always equal to source_account_id).
+-- `id` carries source_account_id as the ADR-0002 canonical binding observation.
 -- Column set matches identity_inputs_from_history macro output.
 
 WITH source AS (
@@ -34,7 +32,6 @@ WITH source AS (
 ),
 
 observations AS (
-    -- email
     SELECT
         {{ tenant_uuid('insight_tenant_id') }}        AS insight_tenant_id,
         toUUID('00000000-0000-0000-0000-000000000000')                      AS insight_source_id,
@@ -50,7 +47,6 @@ observations AS (
 
     UNION ALL
 
-    -- id (binding observation per ADR-0002; value = source_account_id)
     SELECT
         {{ tenant_uuid('insight_tenant_id') }},
         toUUID('00000000-0000-0000-0000-000000000000'),
@@ -66,7 +62,6 @@ observations AS (
 
     UNION ALL
 
-    -- display_name
     SELECT
         {{ tenant_uuid('insight_tenant_id') }},
         toUUID('00000000-0000-0000-0000-000000000000'),

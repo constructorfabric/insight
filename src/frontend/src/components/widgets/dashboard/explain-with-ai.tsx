@@ -101,8 +101,8 @@ function ExplanationBody({
   if (isError) {
     return (
       <p className="text-sm">
-        That did not work. Your key may have been rejected — check it in AI
-        assistant settings, or try again in a moment.
+        That did not work. Your key may have been rejected. Try again in a
+        moment.
       </p>
     );
   }

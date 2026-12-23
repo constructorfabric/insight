@@ -163,12 +163,7 @@ ordered_events AS (
     SELECT * FROM {{ jira_journal_stage('ordered_events') }}
 ),
 
--- ── fields the catalogue does not contain ───────────────────────────────────
--- A changelog item can name a field `bronze_jira.jira_fields` has never seen,
--- and until now those items produced NOTHING: the join to the classifier is an
--- inner one, so the field and all its history disappeared silently. That is the
--- same defect class this design exists to remove, on the one input the design
--- cannot classify even in principle (§3.2).
+-- A changelog item can name a field `bronze_jira.jira_fields` has never seen.
 --
 -- Bronze is append-only with dedup per field, so the catalogue never forgets a
 -- field it has seen once. Absence therefore means the field was deleted before
@@ -215,7 +210,6 @@ snapshot AS (
     WHERE {{ jira_journal_in_batch('s.insight_tenant_id', 's.insight_source_id', 's.issue_id') }}
 ),
 
--- ── fields the issue stopped carrying ───────────────────────────────────────
 -- Jira emits no changelog item when a field leaves an issue's field context —
 -- the project's or the issue type's configuration changed, or the field was
 -- deleted from the instance. The key simply stops appearing in the issue JSON.
@@ -277,7 +271,6 @@ element_wise_state AS (
 ),
 
 
--- ── the state the journal's own events arrive at ────────────────────────────
 -- Needed to tell a field the issue changed without recording it from one whose
 -- events reach its value. Both families contribute: a self-describing item
 -- carries the state after it, and an element-wise field's state after its last
@@ -323,7 +316,6 @@ newest_from_events AS (
     GROUP BY tnt, src, iss, fid
 ),
 
--- ── values the issue holds that its events never reach ──────────────────────
 -- Jira changes a value without an entry more often than it should: a link
 -- removed from the other side of the pair, an automation writing a read-only
 -- field, a list emptied by a bulk operation, history imported from another
@@ -481,11 +473,8 @@ snapshot_diff_pairs AS (
     WHERE ifNull(j.resolved_at > i.created_at, 0)
 ),
 
--- ── the value of every modelled field at issue creation ─────────────────────
 -- A field that changed is rolled back to before its earliest event; a field
--- that never changed keeps its snapshot value. The second case is the one the
--- current pipeline cannot produce for any field outside its hardcoded list, and
--- is why a field set at creation and never touched has no history at all.
+-- that never changed keeps its snapshot value.
 initial_state AS (
     SELECT
         insight_tenant_id, insight_source_id, issue_id, field_id, field_name, field_kind,
@@ -562,7 +551,6 @@ initial_seq AS (
 -- class types once.
 journal AS (
 
--- ── row 1: the creation marker ──────────────────────────────────────────────
 SELECT
     CAST({{ jira_history_key('insight_tenant_id', 'insight_source_id', 'issue_id', "'created'", "concat('initial:', issue_id)") }} AS String) AS unique_key,
     insight_tenant_id,
@@ -588,7 +576,6 @@ FROM issues
 
 UNION ALL
 
--- ── row 2: changelog rows for the self-describing kinds ─────────────────────
 -- The state after the event is the entry's `to` side; nothing accumulates.
 SELECT
     CAST({{ jira_history_key('e.insight_tenant_id', 'e.insight_source_id', 'e.issue_id', 'e.field_id', 'e.changelog_id') }} AS String) AS unique_key,
@@ -608,7 +595,7 @@ SELECT
     {{ jira_field_cardinality('e.field_kind') }}          AS field_cardinality,
     CAST('set' AS String)                                 AS delta_action,
     -- Deduplicated by id in ONE place (§5): Jira's own bracketed list can repeat
-    -- an id, and per-kind dedup missed that twice.
+    -- an id.
     CAST({{ jira_distinct_arrays_by_id('e.sides.3', 'e.sides.4', 'ids') }} AS Array(String))      AS value_ids,
     CAST({{ jira_distinct_arrays_by_id('e.sides.3', 'e.sides.4', 'displays') }} AS Array(String)) AS value_displays,
     {{ jira_field_id_type('e.field_kind') }}              AS value_id_type,
@@ -621,7 +608,6 @@ LEFT JOIN issues AS i
 
 UNION ALL
 
--- ── row 3: changelog rows for the element-wise kinds, with running state ────
 -- One row per changelog ENTRY, not per item. An entry that touches two elements
 -- of one field arrives as two items under the same changelog id; the entry is
 -- one user action, and the contract orders events by `event_id`, so two rows
@@ -648,7 +634,6 @@ SELECT
     -- An entry that only adds or only removes keeps that verb; one that does
     -- both replaced elements, and `set` is the contract's word for that.
     if(uniqExact(a.delta_action) = 1, any(a.delta_action), 'set')    AS delta_action,
-    -- state after the whole entry, as parallel arrays again
     CAST(arrayMap(x -> splitByChar('\x1f', x)[1],
                   argMax(a.state_pairs, a.ops_seq)) AS Array(String))  AS value_ids,
     CAST(arrayMap(x -> splitByChar('\x1f', x)[2],
@@ -665,7 +650,6 @@ GROUP BY a.insight_tenant_id, a.insight_source_id, a.issue_id, a.field_id, a.cha
 
 UNION ALL
 
--- ── row 4: one synthetic_initial per (issue, field) ─────────────────────────
 SELECT
     CAST({{ jira_history_key('s.insight_tenant_id', 's.insight_source_id', 's.issue_id', 's.field_id',
                              "concat('initial:', s.issue_id)") }} AS String)  AS unique_key,
@@ -696,7 +680,6 @@ INNER JOIN issues AS i
 
 UNION ALL
 
--- ── row 5: the withdrawal of a field the issue no longer carries ────────────
 -- Dated by the moment the absence was observed, which is the same stamp the
 -- round-trip invariant uses as the issue's own freshness — so the event is
 -- never newer than the state it is compared against.
@@ -742,7 +725,6 @@ LEFT JOIN issues AS i
 
 UNION ALL
 
--- ── the value the issue holds, with no event to explain it ──────────────────
 -- `event_id` is constant per (issue, field) so re-observing replaces the one row
 -- rather than growing a new one each sync — the journal must not accumulate a
 -- row per read.
@@ -793,7 +775,6 @@ WHERE length(c.snapshot_ids) = 0
 
 UNION ALL
 
--- ── row 6: the last known value of a field that cannot be classified ────────
 -- Values are stored as they arrived, with no list parsing: the field's shape is
 -- unknowable, so any parsing rule here would be a guess of exactly the kind
 -- this design replaces.

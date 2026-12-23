@@ -42,14 +42,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .analytics import (
-    CustomMetric,
-    CustomMetricInput,
-    CustomMetricListResponse,
-    CustomMetricSummary,
-    ExportCustomMetricsResponse,
     FeedbackListResponse,
-    ImportCustomMetricsRequest,
-    ImportCustomMetricsResponse,
     MetricDefinitionListResponse,
     MetricResultsResponse,
     NotReadyReason,
@@ -91,7 +84,6 @@ from .common import (
 from .connectors import (
     ConnectorCatalog,
     ConnectorHealthResponse,
-    IngestionIntensityResponse,
     SyncHistoryResponse,
 )
 from .identity import (
@@ -165,16 +157,8 @@ __all__: Sequence[str] = (
     "ConnectorHealthResponse",
     "CorrectionResponse",
     "CreatedApiToken",
-    "CustomMetric",
-    "CustomMetricInput",
-    "CustomMetricListResponse",
-    "CustomMetricSummary",
-    "ExportCustomMetricsResponse",
     "FeedbackListResponse",
     "IdentityValue",
-    "ImportCustomMetricsRequest",
-    "ImportCustomMetricsResponse",
-    "IngestionIntensityResponse",
     "ListResponse",
     "MeResponse",
     "MetricDefinitionListResponse",

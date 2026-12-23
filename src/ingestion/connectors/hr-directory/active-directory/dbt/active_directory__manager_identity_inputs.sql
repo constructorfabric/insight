@@ -21,9 +21,6 @@
    `CN=John Doe,OU=R\&D,...,DC=corp,DC=acronis,DC=com`. The seeder's org_chart
    rebuild joins `parent_email` against `email` observations, so we resolve the DN
    to the manager's email via a self-join on `distinguishedName`.
-
-   This mirrors how BambooHR emits `supervisorEmail` as `parent_email` and Workday
-   emits `Manager_Work_Email` as `parent_email`.
 #}
 
 WITH history AS (
@@ -42,7 +39,7 @@ WITH history AS (
 -- and a NULL one would otherwise just fail to match and drop out silently.
 current_users AS (
     SELECT * REPLACE ({{ bronze_tenant() }} AS insight_tenant_id)
-    FROM {{ source('bronze_active_directory', 'users') }}
+    FROM {{ source('bronze_active_directory', 'users') }} FINAL
 ),
 
 manager_changes AS (
@@ -52,7 +49,6 @@ manager_changes AS (
         h.entity_id,
         h.new_value AS manager_dn,
         h.updated_at,
-        -- Resolve the manager DN to their primary email
         coalesce(mgr.mail, mgr.userPrincipalName) AS manager_email,
         mgr.id AS manager_source_id
     FROM history h
@@ -117,7 +113,6 @@ manager_email_removed AS (
       AND coalesce(mgr.mail, mgr.userPrincipalName, '') = ''
 )
 
--- parent_email: resolved manager email for org_chart building
 SELECT
     CAST(concat(
         coalesce(insight_tenant_id, ''), '-',
@@ -143,7 +138,6 @@ WHERE manager_email IS NOT NULL AND manager_email != ''
 
 UNION ALL
 
--- parent_id: manager's source_person_id for direct parent_person_id resolution
 SELECT
     CAST(concat(
         coalesce(insight_tenant_id, ''), '-',
@@ -169,7 +163,6 @@ WHERE manager_source_id IS NOT NULL AND manager_source_id != ''
 
 UNION ALL
 
--- manager removed: DELETE the stale parent_email observation
 SELECT
     CAST(concat(
         coalesce(insight_tenant_id, ''), '-',
@@ -194,7 +187,6 @@ FROM manager_removed AS r
 
 UNION ALL
 
--- manager removed: DELETE the stale parent_id observation
 SELECT
     CAST(concat(
         coalesce(insight_tenant_id, ''), '-',
@@ -219,7 +211,6 @@ FROM manager_removed AS r
 
 UNION ALL
 
--- manager's own email changed: re-emit parent_email for every current direct report
 SELECT
     CAST(concat(
         coalesce(insight_tenant_id, ''), '-',
@@ -245,7 +236,6 @@ WHERE manager_email IS NOT NULL AND manager_email != ''
 
 UNION ALL
 
--- manager lost its last email signal: DELETE the stale parent_email for every current direct report
 SELECT
     CAST(concat(
         coalesce(insight_tenant_id, ''), '-',

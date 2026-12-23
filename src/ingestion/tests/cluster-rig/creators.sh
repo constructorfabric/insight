@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by run.sh and convert.sh: the creators of warehouse relations the
+# Sourced by run.sh: the creators of warehouse relations the
 # rig drives, each the way the installation runs it — the chart's
 # clickhouse-migrate Job, reduced to its command under its env; the pinned
 # destination-clickhouse, configured by reconcile's composer; dbt, with the

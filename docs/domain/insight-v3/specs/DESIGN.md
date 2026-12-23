@@ -53,7 +53,8 @@ Functional requirements and their IDs are in [PRD §5](./PRD.md#5-functional-req
 
 | ADR | Decision |
 |-----|----------|
-| `cpt-insightspec-v3-adr-separate-service` | A separate service rather than extending analytics |
+| `cpt-insightspec-v3-adr-separate-service` | Superseded by `cpt-insightspec-v3-adr-second-gear-in-analytics` |
+| `cpt-insightspec-v3-adr-second-gear-in-analytics` | `insight-v3-core` runs as a second gear in the analytics binary, under `/v3` |
 | `cpt-insightspec-v3-adr-frontend-left-untouched` | The existing frontend is left alone; the new pages sit beside it |
 | `cpt-insightspec-v3-adr-schema-driven-widgets` | Widgets are described by a schema, not written as code |
 | `cpt-insightspec-v3-adr-definitions-addressed-by-identity` | Definitions are keyed by a generated identity; names are labels ([sharing design](./sharing/DESIGN.md)) |
@@ -209,11 +210,13 @@ administrator through `PUT /v1/tables/{table}` — see
 
 Metric, widget, dashboard and dataset definitions, one table per kind. The scripts are in [src/backend/services/insight-v3-core/src/store/definitions/sql/](../../../../src/backend/services/insight-v3-core/src/store/definitions/sql/).
 
+Every table of the definitions store and of the scoring store starts with `insight_tenant_id` (`BINARY(16)`). Every primary, unique and secondary key starts with this column. Every foreign key is `(insight_tenant_id, x)`, so a row cannot point at a row of another tenant. Each store statement names the tenant of the caller. The migration is [m20261221_000017_insight_tenant_id.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261221_000017_insight_tenant_id.rs).
+
 #### Table: folders
 
 **ID**: `cpt-insightspec-v3-dbtable-folders`
 
-A folder is a row of its own, so an empty folder exists. A dashboard names its folder in a nullable `folder_id` column beside its body, not inside it: a whole-body write — the UI's `PUT` or the MCP `put_dashboard` — leaves the folder alone, and a rename carries it to the new name. Deleting a folder clears the column on its dashboards. Implements `cpt-insightspec-v3-fr-dashboard-folders`.
+A folder is a row of its own, so an empty folder exists. A dashboard names its folder in a nullable `folder_id` column beside its body, not inside it: a whole-body write — the UI's `PUT` or the MCP `put_dashboard` — leaves the folder alone, and a rename carries it to the new name. No foreign key links `folder_id` to `folders`, and the service reads the folders of a dashboard from `folder_entries`. Implements `cpt-insightspec-v3-fr-dashboard-folders`.
 
 #### Table: tags
 
@@ -233,19 +236,19 @@ A pin is a row of (person, dashboard name), so each person has their own list, i
 
 Roles, the role rows of each person, the main role rule, formulas and scoring runs. The schema is in two migrations: [m20261209_000015_scoring_roles.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261209_000015_scoring_roles.rs) and [m20261210_000016_scoring_open_rows.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261210_000016_scoring_open_rows.rs).
 
-Each write to these tables locks the one row of `scoring_main_role_rule` first. Thus the role changes and the run have one order.
+Each write to these tables locks the row of its tenant in `scoring_main_role_rule` first. Thus the role changes and the run of one tenant have one order.
 
 #### Table: scoring_role
 
 **ID**: `cpt-insightspec-v3-dbtable-scoring-role`
 
-A role is a row with an id and a unique name. `formula_id` names the formula that scores the role. A role with no `formula_id` is not scored. The migration adds the roles IC and Manager.
+A role is a row with an id and a name that is unique in its tenant. `formula_id` names the formula that scores the role. A role with no `formula_id` is not scored. The service adds the roles IC and Manager to each tenant.
 
 #### Table: scoring_formula_version
 
 **ID**: `cpt-insightspec-v3-dbtable-scoring-formula-version`
 
-Each save of a formula for a role adds one row. `(role_id, version)` is unique, and the first version of a role is 1. `document` holds the formula as JSON. The `id` in that document is the value that `scoring_role.formula_id` names. A run scores a role with the latest version whose document `id` equals the `formula_id` of the role. The service does not change or delete a row.
+Each save of a formula for a role adds one row. `(insight_tenant_id, role_id, version)` is unique, and the first version of a role is 1. `document` holds the formula as JSON. The `id` in that document is the value that `scoring_role.formula_id` names. A run scores a role with the latest version whose document `id` equals the `formula_id` of the role. The service does not change or delete a row.
 
 #### Table: scoring_person_role
 
@@ -261,9 +264,9 @@ Each read loads only the rows that it uses:
 
 | Read | Rows | Index |
 |------|------|-------|
-| The list view, a run, a role delete | The open rows | `scoring_person_role_open (valid_to)` |
-| The profile view | The open rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
-| `list_person_roles`, a role change of one person | All rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
+| The list view, a run, a role delete | The open rows | `scoring_person_role_open (insight_tenant_id, valid_to)` |
+| The profile view | The open rows of one person | `scoring_person_role_person (insight_tenant_id, person_id, kind, valid_to)` |
+| `list_person_roles`, a role change of one person | All rows of one person | `scoring_person_role_person (insight_tenant_id, person_id, kind, valid_to)` |
 
 The previous score and the peers of the comparison window use the open rows.
 
@@ -271,7 +274,7 @@ The previous score and the peers of the comparison window use the open rows.
 
 **ID**: `cpt-insightspec-v3-dbtable-scoring-main-role-rule`
 
-The table holds one row. `source` and `field_name` name the profile field that a run reads for each person. `cases` is a JSON list of a regex and a role. The first case that matches the field value gives the main role. `default_role_id` gives the main role when no case matches. An administrator main row has priority over the rule.
+The table holds one row for each tenant. `source` and `field_name` name the profile field that a run reads for each person. `cases` is a JSON list of a regex and a role. The first case that matches the field value gives the main role. `default_role_id` gives the main role when no case matches. An administrator main row has priority over the rule.
 
 #### Table: scoring_role_run
 

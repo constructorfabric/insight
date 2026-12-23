@@ -101,7 +101,6 @@ def test_tenant_source_stamping(http_mocker: HttpMocker) -> None:
     assert rec["jira_id"] == 20000
     assert rec["author_account_id"] == "acc-1"
     assert rec["updated"] == "2026-06-15T11:00:00.000+0000"
-    # Raw ADF body rides along as JSON; plaintext extraction is deferred to dbt.
     assert rec["body"] == _ADF_BODY
 
 

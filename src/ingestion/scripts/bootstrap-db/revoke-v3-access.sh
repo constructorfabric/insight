@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Strip the custom assistant's reader and dataset writer where the install no
-# longer deploys it (#3558). Gating provisioning only stops a role being
+# longer deploys it. Gating provisioning only stops a role being
 # created; an install that turns insight-v3-core off after running it would
 # keep credentials holding SELECT on every table and DDL in insight_datasets.
 #

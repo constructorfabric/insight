@@ -14,7 +14,6 @@
 #   ${INSIGHT_NAMESPACE}    — release namespace
 #   ${ARGO_INSTANCE_ID}     — controller-instanceid label (optional;
 #                              empty drops the label)
-#   ${ARGO_SERVICE_ACCOUNT} — SA the workflow pods run under
 #
 # Submits `ingestion-pipeline` (not bare `airbyte-sync`) so the
 # chained DAG fires sync → dbt-run after a data-affecting reconcile change.
@@ -33,7 +32,6 @@ metadata:
     insight.cyberfabric.com/trigger-reason: data-affecting-change
     workflows.argoproj.io/controller-instanceid: ${ARGO_INSTANCE_ID}
 spec:
-  serviceAccountName: ${ARGO_SERVICE_ACCOUNT}
   workflowTemplateRef:
     name: ingestion-pipeline
   arguments:

@@ -10,7 +10,7 @@
     tags=['jira', 'staging', 'silver:class_task_comments']
 ) }}
 
--- `body` is raw ADF JSON at Bronze level; plaintext extraction deferred.
+-- `body` is raw ADF JSON at Bronze level.
 -- State (including is_deleted — specs/DELETION-AND-VISIBILITY.md) is computed
 -- once in jira__comment_state; this is the class-contract projection.
 

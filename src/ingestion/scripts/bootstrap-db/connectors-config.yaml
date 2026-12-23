@@ -259,6 +259,17 @@ connectors:
         value: fake
       insight_tenant_id:
         value: fake
+  sonarqube:
+    path: quality/sonarqube
+    config:
+      insight_source_id:
+        value: fake
+      insight_tenant_id:
+        value: "10000000-0000-4000-8000-000000000001"
+      sonarqube_token:
+        value: fake
+      sonarqube_url:
+        value: https://sonar.example.test
   zendesk:
     path: support/zendesk
     config:

@@ -1209,6 +1209,9 @@ streams:
                       type: BearerAuthenticator
                       api_token: "{{ config['youtrack_token'] }}"
                     request_parameters:
+                      # WORKAROUND: AttachmentRecognizedTextCategory is left out: the server answers
+                      # HTTP 500 on each page that holds one. ArticleCommentAttachmentsCategory and
+                      # ArticleTagsCategory are left out: the server can cut off a 200 body mid-page.
                       categories: AttachmentRenameCategory,AttachmentVisibilityCategory,AttachmentsCategory,CommentAttachmentsCategory,CommentTextCategory,CommentVisibilityCategory,CommentsCategory,CustomFieldCategory,DescriptionCategory,IssueCreatedCategory,IssueResolvedCategory,IssueVisibilityCategory,LinksCategory,ProjectCategory,PullRequestChangeCategory,SprintCategory,SummaryCategory,TagsCategory,TotalVotesCategory,VcsChangeCategory,VcsChangeStateCategory,VotersCategory
                       fields: afterCursor,hasAfter,activities(id,timestamp,target(id,idReadable))
                       $top: "{{ config.get('youtrack_activities_page_size', 200) }}"
@@ -1391,6 +1394,9 @@ streams:
         request_headers:
           Accept: application/json
         request_parameters:
+          # WORKAROUND: AttachmentRecognizedTextCategory is left out: the server answers
+          # HTTP 500 on each page that holds one. ArticleCommentAttachmentsCategory and
+          # ArticleTagsCategory are left out: the server can cut off a 200 body mid-page.
           categories: AttachmentRenameCategory,AttachmentVisibilityCategory,AttachmentsCategory,CommentAttachmentsCategory,CommentTextCategory,CommentVisibilityCategory,CommentsCategory,CustomFieldCategory,DescriptionCategory,IssueCreatedCategory,IssueResolvedCategory,IssueVisibilityCategory,LinksCategory,ProjectCategory,PullRequestChangeCategory,SprintCategory,SummaryCategory,TagsCategory,TotalVotesCategory,VcsChangeCategory,VcsChangeStateCategory,VotersCategory
           fields: afterCursor,hasAfter,activities(id,$type,timestamp,targetMember,category(id),author(id,login,fullName,email),field(id,name,presentation,$type,customField(id)),added(id,name,login,fullName,text,markdownText,minutes,presentation,description,archived,ordinal,isResolved,released,releaseDate,project(id,name,shortName),numberInProject,$type),removed(id,name,login,fullName,text,markdownText,minutes,presentation,description,archived,ordinal,isResolved,released,releaseDate,project(id,name,shortName),numberInProject,$type),target(id,idReadable,name,text,summary,$type))
           $top: "{{ config.get('youtrack_activities_page_size', 200) }}"

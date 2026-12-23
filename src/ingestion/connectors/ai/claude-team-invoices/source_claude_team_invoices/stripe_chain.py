@@ -397,8 +397,6 @@ def build_records(
     invoiced = [inv for inv in invoices if not is_draft(inv)]
     skipped = len(invoices) - len(invoiced)
     if skipped:
-        # Said out loud: an operator comparing the vendor's list against ours
-        # should not have to guess why a count differs.
         logger.info("skipped %s draft invoice(s): not invoiced yet, so not on the ledger", skipped)
 
     parsed = [(inv, parse_hosted_invoice_url(inv.hosted_invoice_url)) for inv in invoiced]

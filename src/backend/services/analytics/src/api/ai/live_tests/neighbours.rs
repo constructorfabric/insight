@@ -1,6 +1,7 @@
+use insight_identity::ADMIN_ROLE_ID;
+
 use super::*;
 use crate::api::http_live_tests::spawn_identity_me;
-use crate::infra::identity::ADMIN_ROLE_ID;
 
 async fn admin_app(db: &DatabaseConnection, tenant: Uuid) -> TestResult<Router> {
     let identity = spawn_identity_me(&[ADMIN_ROLE_ID]).await?;

@@ -58,6 +58,8 @@ class TenantRefs(TypedDict):
     twins: dict[str, str]
     # The twins' own expected totals, keyed by the email they share. None without the fixture.
     twin_golden_metrics: GoldenMetricsDoc | None
+    # Fixture name -> tenant of each lead tenant's one lead. Empty without the fixture.
+    leads: dict[str, str]
 
 
 class Capabilities(TypedDict):
@@ -330,8 +332,17 @@ def build_manifest(
         )
         roster += profiles.build_other_tenant_roster()
 
+    # The leads stay out of the golden roster below: they own no seeded activity.
+    leads = profiles.build_lead_tenant_roster() if config.cross_tenant_fixture_enabled(env) else []
     personas = [_persona(p) for p in roster]
     fixtures = _fixtures(personas)
+    lead_tenants: dict[str, str] = {}
+    for index, (lead_tenant, lead) in enumerate(leads, start=1):
+        persona = _persona(lead)
+        personas.append(persona)
+        name = profiles.lead_tenant_fixture(index)
+        fixtures[name] = persona
+        lead_tenants[name] = lead_tenant
 
     # INVARIANT: the `analytics` step writes the catalogue whenever this names a
     # database, so the manifest declares it on the same condition.
@@ -358,6 +369,7 @@ def build_manifest(
                 if ref["uuid"] in twinned
             },
             "twin_golden_metrics": twin_golden,
+            "leads": lead_tenants,
         },
         "realm": {"name": REALM_NAME, "issuer": issuer},
         "personas": personas,

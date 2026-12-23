@@ -15,7 +15,6 @@ WITH fixtures AS (
         t.5 AS expected
     FROM (
         SELECT arrayJoin([
-            -- system single-value objects
             ('status',            'status',            '',           '',                                                                'obj'),
             ('priority',          'priority',          '',           '',                                                                'obj'),
             ('resolution',        'resolution',        '',           '',                                                                'obj'),
@@ -30,6 +29,7 @@ WITH fixtures AS (
             ('customfield_000003','option',            '',           'com.atlassian.jira.plugin.system.customfieldtypes:radiobuttons',   'option'),
 
             ('summary',           'string',            '',           '',                                                                'scalar'),
+            ('archiveFlag',       'softArchived',      '',           '',                                                                'archive_flag'),
             ('timespent',         'number',            '',           '',                                                                'scalar'),
             -- the two estimates, where zero and absent are the same state; a
             -- story-point estimate is the same structure and is NOT one of them
@@ -92,7 +92,6 @@ WITH fixtures AS (
             ('customfield_000018','sd-approvals',      '',           'com.atlassian.servicedesk.approvals-plugin:sd-approvals',          'ignored'),
             ('customfield_000020','sd-servicelevelagreement','',     'com.atlassian.servicedesk:sd-sla-field',                           'ignored'),
 
-            -- a structure nobody has classified
             ('customfield_000019','brand-new-type',    '',           '',                                                                'UNKNOWN')
         ]) AS t
     )

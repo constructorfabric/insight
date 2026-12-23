@@ -15,7 +15,6 @@ use toolkit_canonical_errors::{CanonicalError, Http};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::DefinitionApiError;
 use super::errors::ApiErrors;
 use crate::domain::access::{
@@ -75,7 +74,10 @@ impl Directory for ForwardedDirectory<'_> {
             .await
             .map_err(|error| match error {
                 IdentityError::Truncated => AdministratorsError::Truncated,
-                IdentityError::Transport(_) | IdentityError::Refused(_) => unavailable(&error),
+                IdentityError::Transport(_)
+                | IdentityError::Refused(_)
+                | IdentityError::TooLarge
+                | IdentityError::Malformed(_) => unavailable(&error),
             })
     }
 
@@ -296,7 +298,8 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
     let list = OperationBuilder::get(format!("/v1/{segment}/{{id}}/grants"))
         .operation_id(format!("insight_v3_core.{segment}.grants.list"))
         .summary(object.listing())
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id())
         .json_response(
@@ -319,7 +322,8 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
         .summary(format!(
             "Grant a {noun} to a person or to everyone; granting again sets the level"
         ))
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id())
         .param(grantee())
@@ -342,7 +346,8 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
         .summary(format!(
             "Withdraw a grant of a {noun}; pins and folder entries stay and show again if access returns"
         ))
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id())
         .param(grantee())
@@ -369,7 +374,8 @@ fn orphan_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router
         OperationBuilder::get(format!("/v1/orphaned-{segment}"))
             .operation_id(format!("insight_v3_core.orphaned_{segment}.list"))
             .summary(summary)
-            .authenticated_by_handler()
+            .authenticated()
+            .no_license_required()
             .exposed()
             .param(
                 ParamSpec::query("limit")
@@ -414,7 +420,8 @@ fn transfer_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Rout
             .summary(format!(
                 "Hand an orphaned {noun} to a current administrator"
             ))
-            .authenticated_by_handler()
+            .authenticated()
+            .no_license_required()
             .exposed()
             .param(path_param("id", &format!("The {noun}'s id")))
             .json_request::<TransferRequest>(openapi, "Who owns it from now on")
@@ -441,13 +448,13 @@ async fn list_grants(
     Extension(state): Extension<Arc<AppState>>,
     Extension(object): Extension<Object>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
-    let directory = forwarded(&state, &headers)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let directory = forwarded(&state, &auth)?;
 
     let named = Named::parse(object, &id)?;
-    let grants = Sharing::new(state.store(), &directory, caller)
+    let grants = Sharing::new(state.of(caller.tenant).store(), &directory, caller)
         .list(named.shared())
         .await
         .map_err(sharing_error)?;
@@ -460,17 +467,17 @@ async fn put_grant(
     Extension(state): Extension<Arc<AppState>>,
     Extension(object): Extension<Object>,
     Path((id, raw_grantee)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<GrantRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
     let Json(request) = body.map_err(|error| DefinitionApiError::unreadable_body(&error))?;
-    let directory = forwarded(&state, &headers)?;
+    let directory = forwarded(&state, &auth)?;
 
     let named = Named::parse(object, &id)?;
     let grantee = grantee(&raw_grantee)?;
     let level = level(&request.level)?;
-    Sharing::new(state.store(), &directory, caller)
+    Sharing::new(state.of(caller.tenant).store(), &directory, caller)
         .grant(named.shared(), grantee, level)
         .await
         .map_err(sharing_error)?;
@@ -482,14 +489,14 @@ async fn withdraw_grant(
     Extension(state): Extension<Arc<AppState>>,
     Extension(object): Extension<Object>,
     Path((id, raw_grantee)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
-    let directory = forwarded(&state, &headers)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let directory = forwarded(&state, &auth)?;
 
     let named = Named::parse(object, &id)?;
     let grantee = grantee(&raw_grantee)?;
-    Sharing::new(state.store(), &directory, caller)
+    Sharing::new(state.of(caller.tenant).store(), &directory, caller)
         .withdraw(named.shared(), grantee)
         .await
         .map_err(sharing_error)?;
@@ -500,15 +507,16 @@ async fn withdraw_grant(
 async fn list_orphaned(
     Extension(state): Extension<Arc<AppState>>,
     Extension(object): Extension<Object>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     Query(paging): Query<Paging>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
-    let directory = forwarded(&state, &headers)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let directory = forwarded(&state, &auth)?;
 
     let page = Page::parse(paging.limit, paging.offset)
         .map_err(|error| DefinitionApiError::invalid_field("limit", error.to_string()))?;
-    let sharing = Sharing::new(state.store(), &directory, caller);
+    let view = state.of(caller.tenant);
+    let sharing = Sharing::new(view.store(), &directory, caller);
     let found = match object {
         Object::Dashboard => sharing.orphaned(page).await,
         Object::Folder => sharing.orphaned_folders(page).await,
@@ -523,16 +531,17 @@ async fn transfer(
     Extension(state): Extension<Arc<AppState>>,
     Extension(object): Extension<Object>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<TransferRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
     let Json(request) = body.map_err(|error| DefinitionApiError::unreadable_body(&error))?;
-    let directory = forwarded(&state, &headers)?;
+    let directory = forwarded(&state, &auth)?;
 
     let named = Named::parse(object, &id)?;
     let to = person_id(&request.to, "to")?;
-    let sharing = Sharing::new(state.store(), &directory, caller);
+    let view = state.of(caller.tenant);
+    let sharing = Sharing::new(view.store(), &directory, caller);
     match &named {
         Named::Dashboard(dashboard) => sharing.transfer(dashboard, to).await,
         Named::Folder(folder) => sharing.transfer_folder(*folder, to).await,
@@ -545,11 +554,11 @@ async fn transfer(
 
 fn forwarded<'a>(
     state: &'a AppState,
-    headers: &axum::http::HeaderMap,
+    auth: &crate::api::Authenticated,
 ) -> Result<ForwardedDirectory<'a>, CanonicalError> {
     Ok(ForwardedDirectory {
         identity: state.identity(),
-        bearer: Bearer::forwarded(headers)?,
+        bearer: auth.bearer()?,
     })
 }
 

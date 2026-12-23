@@ -1,4 +1,4 @@
--- AC#4 from issue #285: every parent_comment_id in a reply stream must
+-- Every parent_comment_id in a reply stream must
 -- either be NULL (impossible by construction — these tables only get
 -- populated by the /children endpoint, which always sets it) OR resolve
 -- to an existing comment_id in the corresponding top-level stream.
@@ -16,9 +16,7 @@
 --
 -- The test is a sanity check; not a strict invariant — Confluence does
 -- expose the comment-deleted state, and a deleted parent with surviving
--- replies is theoretically possible. If observed in production, debug
--- against the live API; if confirmed legitimate, add a tolerance window
--- (e.g. allow orphan replies created within last 24h).
+-- replies is theoretically possible.
 
 SELECT
     'footer_reply' AS kind,

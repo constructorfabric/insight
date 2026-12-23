@@ -15,6 +15,12 @@ case "$*" in
   *"get sealedsecret"*) exit 1 ;;
   *"-o jsonpath="*) printf '%s' "$STUB_SECRET_VALUE" ;;
   *" get "*) exit 0 ;;
+  *"create secret generic"*)
+    printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\nstringData:\n' "$6"
+    for arg in "$@"; do
+      case "$arg" in --from-literal=*) kv="${arg#--from-literal=}"; printf "  %s: '%s'\n" "${kv%%=*}" "${kv#*=}" ;; esac
+    done ;;
+  *"annotate --local"*) cat ;;
   *"create -f -"*|*"replace -f -"*) { echo "---"; cat; } >> "$STUB_MANIFESTS" ;;
 esac
 """

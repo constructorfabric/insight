@@ -69,6 +69,5 @@ def test_schema_flattening_and_stamping(http_mocker: HttpMocker) -> None:
     assert sp["schema_custom"] == "com.pyxis.greenhopper.jira:jsw-story-points"
     # None-valued AddFields stamps are dropped from the record entirely.
     assert by_id["summary"].get("schema_custom") in (None, "")
-    # An array field carries the element type the flattened contract declares.
     assert by_id["customfield_10202"]["schema_type"] == "array"
     assert by_id["customfield_10202"]["schema_items"] == "string"

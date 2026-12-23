@@ -1,9 +1,8 @@
 {{- if .Values.ingestion.templates.enabled }}
 {{- /* Runs the data-quality check catalog — the dbt tests behind the
-       `data_quality` selector (selectors.yml). Purpose-specific on purpose:
-       no test selector to pass or forget, a bare submit is always a correct
-       DQ run. Each check emits one structured finding line through the
-       shared logger (stderr) for the central log store. */}}
+       `data_quality` selector (selectors.yml). Each check emits one
+       structured finding line through the shared logger (stderr) for the
+       central log store. */}}
 apiVersion: argoproj.io/v1alpha1
 kind: WorkflowTemplate
 metadata:
@@ -12,14 +11,14 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
-  # Loki labels every line of the pods with this tenant (#4392).
+  # Loki labels every line of the pods with this tenant.
   podMetadata:
     labels:
       insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
   securityContext:
     seccompProfile:
       type: RuntimeDefault
-  serviceAccountName: argo-workflow
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
   entrypoint: run
   templates:
     - name: run
@@ -53,7 +52,7 @@ spec:
             value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
           - name: CLICKHOUSE_USER
             value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
-          # Warehouse topology from the platform ConfigMap (epic #2010):
+          # Warehouse topology from the platform ConfigMap:
           # the profile's `cluster` key and the dbt project's cluster vars.
           - name: CLICKHOUSE_CLUSTER_MODE
             valueFrom:
@@ -65,16 +64,15 @@ spec:
               configMapKeyRef:
                 name: {{ .Release.Name }}-platform
                 key: CLICKHOUSE_CLUSTER_NAME
-          # Install-wide log level knob from the platform ConfigMap (#3191).
           - name: INSIGHT_LOG_LEVEL
             valueFrom:
               configMapKeyRef:
                 name: {{ .Release.Name }}-platform
                 key: INSIGHT_LOG_LEVEL
-          # The install tenant: every log line of the step names it (#4392).
+          # The install tenant: every log line of the step names it.
           - name: INSIGHT_TENANT_ID
             value: {{ include "insight.tenantId" . | quote }}
-          # Every tenant of the install: each gets a finding per check (#4392).
+          # Every tenant of the install: each gets a finding per check.
           - name: INSIGHT_TENANTS
             value: {{ include "insight.knownTenants" . | quote }}
         source: |

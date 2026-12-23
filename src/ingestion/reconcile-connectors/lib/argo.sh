@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-# argo.sh — Argo CronWorkflow + Workflow CRUD helpers.
-# Sourceable; NO top-level CLI.
-#
-# Public surface:
-#   argo_instance_key                    CONNECTOR TENANT SOURCE_ID
-#   argo_cron_workflow_name              CONNECTOR TENANT SOURCE_ID
-#   argo_assert_distinct_cron_names      CONNECTOR TENANT SOURCE_ID...
-#   argo_render_cronworkflow CONNECTOR CONNECTION_NAME SCHEDULE TENANT \
-#                            INSIGHT_SOURCE_ID DBT_SELECT SCHEDULE_ORIGIN
-#   argo_apply_cronworkflow  CONNECTOR CONNECTION_NAME SCHEDULE TENANT \
-#                            INSIGHT_SOURCE_ID DBT_SELECT SCHEDULE_ORIGIN
-#   argo_delete_cronworkflow CONNECTOR TENANT SOURCE_ID
-#   argo_applied_revision    CONNECTOR TENANT SOURCE_ID
-#   argo_label_revision      CONNECTOR TENANT SOURCE_ID [REVISION]
-#   argo_submit_sync_trigger CONNECTOR CONNECTION_NAME TENANT \
-#                            INSIGHT_SOURCE_ID DBT_SELECT [BUMP_KIND]
-#   argo_resolve_connection_id_by_name CONNECTION_NAME
-#
 # Depends on: lib/env.sh (env_load), lib/airbyte.sh (ab_workspace_id,
 # ab_list_connections), python/render_cronworkflow.py,
 # python/render_sync_trigger.py, python/filter_connection_by_name.py.

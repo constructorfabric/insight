@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: bronze_claude_team_invoices
-    # Source freshness (TAF #1322). Invoices are monthly, so sync-liveness on
+    # Invoices are monthly, so sync-liveness on
     # _airbyte_extracted_at is the right anchor: the connector re-reads the full
     # list daily and a stall means the proxy or the chain stopped working, not
     # that the vendor stopped invoicing.

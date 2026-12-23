@@ -138,7 +138,7 @@ def tick(tmp_path: Path, items: list[dict]) -> tuple[int, list[str]]:
     export INSIGHT_NAMESPACE=insight INSIGHT_TENANT_ID={TENANT} CONNECTORS_DIR="{ROOT.parent / "connectors"}"
     export AIRBYTE_URL=http://127.0.0.1:1 CONFIGMAPS="{tmp_path / "configmaps.json"}"
     export SOURCES="{tmp_path / "sources.json"}" CONNECTIONS="{tmp_path / "connections.json"}" CALLS="{calls}"
-    export APPLIED_YAML="{tmp_path / "applied.yaml"}" ARGO_SERVICE_ACCOUNT=example-account
+    export APPLIED_YAML="{tmp_path / "applied.yaml"}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
     {sync_user(tmp_path / "sync-user", DESTINATION)}

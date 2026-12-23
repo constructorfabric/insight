@@ -26,7 +26,6 @@ MAIN = ROOT / "main.sh"
 ENV = {
     "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
     "AIRBYTE_URL": "http://127.0.0.1:1",
-    "ARGO_SERVICE_ACCOUNT": "insight-reconcile",
     "INSIGHT_NAMESPACE": "insight",
     "CONNECTOR_SECRETS_NAMESPACE": "insight-connector-secrets",
     "CONNECTORS_DIR": str(ROOT.parent / "connectors"),

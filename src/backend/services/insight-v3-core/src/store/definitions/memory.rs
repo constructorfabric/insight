@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use crate::domain::access::{
-    Caller, DashboardStanding, Entry, FolderStanding, Grantee, Level, Owner, PersonId, access,
-    folder_access,
+    Caller, DashboardStanding, Entry, FolderStanding, Grantee, Level, Owner, PersonId, TenantId,
+    access, folder_access,
 };
 use crate::domain::definition::{
     Change, DefinitionId, DefinitionKind, DefinitionLabel, DefinitionStoreError, Definitions,
@@ -327,15 +327,62 @@ fn paged(matched: Vec<LibraryEntry>, page: Page) -> LibraryPage {
     LibraryPage { items, total }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct MemoryDefinitions {
-    stored: Mutex<Stored>,
+    stored: Arc<Mutex<BTreeMap<TenantId, Stored>>>,
+    tenant: TenantId,
     failing: bool,
+}
+
+impl Default for MemoryDefinitions {
+    fn default() -> Self {
+        Self {
+            stored: Arc::default(),
+            tenant: TenantId::TEST,
+            failing: false,
+        }
+    }
+}
+
+impl crate::store::Tenants<dyn crate::domain::folders::DefinitionStore> for MemoryDefinitions {
+    fn of(&self, tenant: TenantId) -> Arc<dyn crate::domain::folders::DefinitionStore> {
+        Arc::new(self.scoped(tenant))
+    }
+}
+
+struct TenantRows<'a> {
+    all: std::sync::MutexGuard<'a, BTreeMap<TenantId, Stored>>,
+    tenant: TenantId,
+}
+
+impl std::ops::Deref for TenantRows<'_> {
+    type Target = Stored;
+
+    fn deref(&self) -> &Stored {
+        self.all
+            .get(&self.tenant)
+            .unwrap_or_else(|| panic!("lock() inserts the tenant's rows"))
+    }
+}
+
+impl std::ops::DerefMut for TenantRows<'_> {
+    fn deref_mut(&mut self) -> &mut Stored {
+        self.all.entry(self.tenant).or_default()
+    }
 }
 
 impl MemoryDefinitions {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// The same rows, seen as `tenant`.
+    pub(crate) fn scoped(&self, tenant: TenantId) -> Self {
+        Self {
+            stored: Arc::clone(&self.stored),
+            tenant,
+            failing: self.failing,
+        }
     }
 
     pub(crate) fn refusing() -> Self {
@@ -434,10 +481,17 @@ impl MemoryDefinitions {
             .map(|entry| entry.carries)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Stored> {
-        self.stored
+    fn lock(&self) -> TenantRows<'_> {
+        let mut all = self
+            .stored
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        all.entry(self.tenant).or_default();
+
+        TenantRows {
+            all,
+            tenant: self.tenant,
+        }
     }
 
     fn refuse() -> DefinitionStoreError {

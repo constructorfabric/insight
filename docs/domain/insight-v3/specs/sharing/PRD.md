@@ -135,7 +135,7 @@ Today every administrator sees and changes every custom dashboard, nothing recor
 
 ### 3.1 Module-Specific Environment Constraints
 
-One installation holds one tenant's definitions. People and the administrator role come from the identity service; when identity stops granting a person the role, their dashboards, and their folders that carry a grant, become orphaned. Every signed-in person reaches the Custom zone; the role decides what they may do there.
+Each definition row belongs to one tenant. A person reads and changes only the definitions of their own tenant. People and the administrator role come from the identity service; when identity stops granting a person the role, their dashboards, and their folders that carry a grant, become orphaned. Every signed-in person reaches the Custom zone; the role decides what they may do there.
 
 ## 4. Scope
 

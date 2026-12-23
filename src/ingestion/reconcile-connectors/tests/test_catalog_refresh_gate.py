@@ -77,7 +77,7 @@ def tick(
     export INSIGHT_NAMESPACE=insight INSIGHT_TENANT_ID={TENANT} CONNECTORS_DIR="{ROOT.parent / "connectors"}"
     export AIRBYTE_URL=http://127.0.0.1:1
     export CONNECTIONS="{tmp_path / "connections.json"}" CALLS="{calls}"
-    export ARGO_SERVICE_ACCOUNT=example-account REFRESH={refresh} DEF_ACTION={def_action}
+    export REFRESH={refresh} DEF_ACTION={def_action}
     source "{ROOT}/lib/reconcile.sh"
     {stubs}
     {sync_user(tmp_path / "sync-user", DESTINATION)}

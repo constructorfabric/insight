@@ -54,7 +54,7 @@ IDENTITY_COLS = [
 ]
 
 #: Engagement kind -> the bronze stream HubSpot delivers it on. The cycle order
-#: is the generator's own and unchanged.
+#: is the generator's own.
 _CRM_ACTIVITY_STREAMS = ("engagements_calls", "engagements_emails", "engagements_meetings")
 
 

@@ -52,11 +52,6 @@ GATEWAY_PORT_KEY: Final[str] = "GATEWAY_PORT"
 #: root is: from a checkout it is the directory holding `tests/`, while the
 #: ui-tests image places the suite at `/tests` with nothing above it, so the
 #: same walk-upwards lands on `/`.
-#:
-#: That used to be silent. The image ran as root, `/.artifacts` was created
-#: without complaint, and the ledger was written somewhere nothing collected it
-#: from — a wrong answer that looked like no answer. Dropping root turned it
-#: into a PermissionError, which is how it was found.
 ARTIFACT_DIR_ENV: Final[str] = "INSIGHT_STAND_ARTIFACT_DIR"
 
 

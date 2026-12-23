@@ -14,7 +14,7 @@ podAnnotations: {}
 hostAliases: []
 
 image:
-  repository: ghcr.io/hello1101n/insight-authenticator
+  repository: ghcr.io/constructorfabric/insight-authenticator
   tag: "" # MUST be set by the operator. No `:latest` default.
   pullPolicy: IfNotPresent
 
@@ -69,7 +69,7 @@ audit:
   brokers: ""
   topic: "insight.audit.events"
   # Applied when the authenticator creates the topic. 0 = cluster default.
-  retentionMs: 86400000
+  retentionMs: 604800000
   replicationFactor: 1
 
 resources:
@@ -137,7 +137,7 @@ idp:
   extraCaCertSecretKey: ca-bundle.pem
   extraCaCertPath: /etc/ssl/authenticator-ca/ca-bundle.pem
 
-# TLS discovery front (NGINX_BFF R1). Downstream verifiers (analytics /
+# TLS discovery front. Downstream verifiers (analytics /
 # identity-resolution) run the oidc-authn-plugin, which resolves the JWKS via
 # OIDC discovery over HTTPS ONLY. When enabled, an `authn-tls` nginx sidecar
 # terminates TLS on `port` (cert issued by cert-manager from `issuerRef`) and

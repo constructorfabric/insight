@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -9,13 +10,16 @@ use serde::Deserialize;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
+use super::connector_instances::{Store, instance_rows};
 use super::error::ConnectorHealthError;
 use super::{ADMIN_ONLY, AppState, require_admin};
+use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{
-    ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
+    ConnectorHealth, ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
     SyncHistoryResponse, read_health, read_syncs,
 };
 use crate::domain::connector_schedules::Tenant;
+use crate::domain::connector_status::Decision;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
@@ -25,6 +29,8 @@ pub struct SyncScopeQuery {
 pub async fn get_connector_health(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(catalog): Extension<Arc<ConnectorCatalog>>,
+    Extension(store): Extension<Store>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
@@ -37,6 +43,13 @@ pub async fn get_connector_health(
         Err(error) => return Err(read_error(error)),
     };
 
+    let statuses = if ledger_error.is_none() {
+        instance_rows(&state, &catalog, store.as_deref(), &ctx, &facts.summaries)
+            .await
+            .ok()
+    } else {
+        None
+    };
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
     if let Err(error) = crate::domain::connector_health::schedules::enrich(
         &state.db,
@@ -67,7 +80,33 @@ pub async fn get_connector_health(
         response.schedule_read_error =
             Some("Current connector configuration and schedules could not be read.".into());
     }
+    if let Some(rows) = statuses {
+        let statuses = rows
+            .iter()
+            .map(|row| {
+                (
+                    (row.connector.as_str(), row.source_id.as_str()),
+                    &row.decision,
+                )
+            })
+            .collect();
+        attach_statuses(&mut response.connectors, &statuses);
+    }
     Ok(Json(response))
+}
+
+fn attach_statuses(
+    connectors: &mut [ConnectorHealth],
+    statuses: &HashMap<(&str, &str), &Decision>,
+) {
+    for row in connectors {
+        let decision = row
+            .source_id
+            .as_deref()
+            .and_then(|source_id| statuses.get(&(row.connector.as_str(), source_id)));
+        row.status = decision.map(|decision| decision.status.clone());
+        row.actions = decision.map(|decision| decision.actions.clone());
+    }
 }
 
 pub async fn get_connector_syncs(

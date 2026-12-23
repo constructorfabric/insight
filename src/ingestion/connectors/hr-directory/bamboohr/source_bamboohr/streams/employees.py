@@ -61,8 +61,6 @@ SCHEMA: Mapping[str, Any] = {
 
 FRAMEWORK_FIELDS = frozenset({"raw_data", "insight_tenant_id", "insight_source_id", "unique_key"})
 
-# Bronze columns projected out of the report row. Derived from the schema so the
-# projection and the declared column set cannot drift apart.
 BUSINESS_FIELDS = tuple(name for name in SCHEMA["properties"] if name not in FRAMEWORK_FIELDS)
 
 # Standard BambooHR fields never requested and never stored, whatever permission
@@ -74,19 +72,16 @@ BUSINESS_FIELDS = tuple(name for name in SCHEMA["properties"] if name not in FRA
 # does not define costs nothing; one missing from here is collected.
 SENSITIVE_FIELDS = frozenset(
     {
-        # National, tax and government identifiers
         "ssn",
         "sin",
         "nin",
         "nationalId",
-        # Protected demographics
         "dateOfBirth",
         "gender",
         "ethnicity",
         "maritalStatus",
         "veteranStatus",
         "disabilityStatus",
-        # Personal contact details
         "homeEmail",
         "homePhone",
         "mobilePhone",
@@ -99,7 +94,6 @@ SENSITIVE_FIELDS = frozenset(
         "zipcode",
         "state",
         "stateCode",
-        # Photos and social profiles
         "photoUrl",
         "photoUploaded",
         "linkedIn",
@@ -107,7 +101,6 @@ SENSITIVE_FIELDS = frozenset(
         "facebook",
         "instagram",
         "pinterest",
-        # Compensation amounts
         "payRate",
         "payRateEffectiveDate",
         "commissionRate",
@@ -178,8 +171,6 @@ def returned_fields(report: CustomReport, rows: Sequence[Row]) -> set[str] | Non
 
     answered = {column.id for column in report.fields if column is not None}
 
-    # A column the report declares but no row carries is still answered; a key a
-    # row carries that the declaration missed is answered too.
     for row in rows:
         answered.update(row.keys())
 

@@ -6,7 +6,7 @@ use crate::store::definitions::visibility::assert_bound;
 fn callers() -> [Caller; 2] {
     let person = PersonId::new(Uuid::from_u128(7));
 
-    [Caller::administrator(person), Caller::member(person)]
+    [Caller::admin(person), Caller::member(person)]
 }
 
 fn an_id() -> FolderId {
@@ -105,7 +105,7 @@ fn an_entry_carries_only_while_its_placer_owns_the_dashboard_or_holds_an_editor_
 #[test]
 fn the_folder_cap_counts_one_owners_folders_under_the_folders_lock() {
     assert!(
-        COUNT_FOLDERS.ends_with("WHERE owner_person_id = ?"),
+        COUNT_FOLDERS.ends_with("WHERE insight_tenant_id = {tenant} AND owner_person_id = ?"),
         "{COUNT_FOLDERS}"
     );
     assert!(LOCK_FOLDERS.ends_with("FOR UPDATE"), "{LOCK_FOLDERS}");

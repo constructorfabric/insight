@@ -72,7 +72,6 @@ issue_type_map AS (
     WHERE is_deleted = 0
       AND target_value IN ('bug', 'task', 'unknown')
 ),
--- Per (tenant, source) fallback for unmapped type ids; same shape, same guard.
 issue_type_default AS (
     SELECT
         insight_tenant_id,
@@ -149,7 +148,6 @@ task_users AS (
         if(email LIKE '%@%', {{ normalized_email('email') }}, '') AS email
     FROM {{ ref('class_task_users') }} FINAL
 ),
--- Per-issue scalar pivot; created = first synthetic_initial event.
 history AS (
     SELECT
         fh.insight_tenant_id                                                          AS insight_tenant_id,

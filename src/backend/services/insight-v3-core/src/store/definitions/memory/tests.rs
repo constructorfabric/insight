@@ -31,7 +31,7 @@ fn a_member() -> PersonId {
 }
 
 fn admin(person: PersonId) -> Caller {
-    Caller::administrator(person)
+    Caller::admin(person)
 }
 
 fn member(person: PersonId) -> Caller {

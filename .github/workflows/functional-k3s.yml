@@ -138,14 +138,14 @@ jobs:
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
 
       - name: Install Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: '4.3.2'
 
       # deploy-app's local-login-values target writes the roster users with the
       # seed package's insight-seed-realm entry point, which runs under uv.
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install gitops CLI tools
         run: |
@@ -386,24 +386,26 @@ jobs:
           echo "edge never answered (last status: ${code:-none})" >&2
           exit 1
 
-      - name: Verify Insight v3 Core health through the Service
+      # v3 runs in the analytics pod here (global.insightV3Core.inAnalytics).
+      # A request without a token gets 401 from a served v3 route and 404
+      # from a route the pod does not serve.
+      - name: Verify Insight v3 Core routes in the analytics Service
         run: |
           set -euo pipefail
-          response_body=$(mktemp)
-          trap 'rm -f "${response_body}"' EXIT
-          status=200
-          kubectl get --raw \
-            "/api/v1/namespaces/${INSIGHT_NAMESPACE}/services/insight-v3-core:8086/proxy/health" \
-            > "${response_body}" || status="kubectl proxy request failed"
+          kubectl -n "${INSIGHT_NAMESPACE}" port-forward svc/insight-analytics 18081:8081 >/dev/null 2>&1 &
+          forward=$!
+          trap 'kill "${forward}" 2>/dev/null || true' EXIT
 
-          if [[ "${status}" != "200" ]] || ! yq -p=json -e '
-            (tag == "!!map") and
-            (.status | tag == "!!str") and
-            (.timestamp | tag == "!!str") and
-            (.components | tag == "!!seq")
-          ' "${response_body}" >/dev/null; then
-            printf 'v3-core health: expected HTTP 200 with toolkit health JSON, got %s\n' "${status}" >&2
-            cat "${response_body}" >&2
+          code=""
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+              "http://localhost:18081/v3/v1/dashboards" || true)
+            [[ "${code}" != "000" ]] && break
+            sleep 2
+          done
+
+          if [[ "${code}" != "401" ]]; then
+            printf 'v3 in analytics: expected HTTP 401 from /v3/v1/dashboards without a token, got %s\n' "${code:-none}" >&2
             exit 1
           fi
 

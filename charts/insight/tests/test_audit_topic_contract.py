@@ -62,8 +62,8 @@ def audit_settings(*overrides: str) -> dict[str, tuple[str, str, str]]:
 @pytest.mark.parametrize(
     ("overrides", "retention", "replication"),
     [
-        ((), "86400000", "1"),
-        (("audit.topicRetentionMs=604800000", "audit.topicReplicationFactor=3"), "604800000", "3"),
+        ((), "604800000", "1"),
+        (("audit.topicRetentionMs=2592000000", "audit.topicReplicationFactor=3"), "2592000000", "3"),
         (("audit.topicRetentionMs=0",), "0", "1"),
     ],
 )
@@ -88,7 +88,7 @@ def test_the_schema_refuses_bad_audit_topic_settings(override: str) -> None:
 @pytest.mark.skipif(shutil.which("yq") is None, reason="compose-app-secrets.sh needs yq")
 @pytest.mark.parametrize(
     ("audit", "retention", "replication"),
-    [({}, "86400000", "1"), ({"topicRetentionMs": 604800000, "topicReplicationFactor": 3}, "604800000", "3")],
+    [({}, "604800000", "1"), ({"topicRetentionMs": 2592000000, "topicReplicationFactor": 3}, "2592000000", "3")],
 )
 def test_in_gitops_mode_every_emitter_gets_the_brokers_and_topic_settings(
     audit: dict, retention: str, replication: str, tmp_path: Path

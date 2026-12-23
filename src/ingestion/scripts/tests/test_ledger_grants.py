@@ -26,7 +26,7 @@ ROLE_SQL = BOOTSTRAP / "presentation-role.sql"
 
 #: Every role file whose grants can reach the ledger, including by wildcard.
 #: `insight_v3_ro` lives apart from the query-path role because it is gated on
-#: the assistant being deployed (#3558), and a wildcard is no less a wildcard
+#: the assistant being deployed, and a wildcard is no less a wildcard
 #: for being in another file.
 ROLE_SQL_FILES = (ROLE_SQL, BOOTSTRAP / "v3-role.sql")
 

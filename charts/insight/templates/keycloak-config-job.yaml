@@ -56,7 +56,7 @@ spec:
             - name: IMPORT_VARSUBSTITUTION_ENABLED
               value: "true"
             # Without this, unchanged files are checksum-skipped and drift
-            # survives (#2194 finding).
+            # survives.
             - name: IMPORT_CACHE_ENABLED
               value: "false"
             - name: KEYCLOAK_AVAILABILITYCHECK_ENABLED

@@ -86,7 +86,6 @@ CASES: dict[str, Case] = {
         "github__unowned_commit_emails",
         "insight_tenant_id",
     ),
-    # The INNER JOIN to the pull request used to drop a tenantless comment without a word.
     "github__pull_requests_comments": Case(
         "pull_request_comments",
         {

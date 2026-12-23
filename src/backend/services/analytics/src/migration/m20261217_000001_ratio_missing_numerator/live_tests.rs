@@ -33,7 +33,7 @@ async fn an_upgrade_adds_missing_numerator_with_default_null() -> R {
 }
 
 async fn upgrade(db: &DatabaseConnection) -> R {
-    let before = u32::try_from(Migrator::migrations().len() - 1)?;
+    let before = crate::migration::steps_before("m20261217_000001_ratio_missing_numerator");
     Migrator::up(db, Some(before)).await?;
     assert!(
         !SchemaManager::new(db)

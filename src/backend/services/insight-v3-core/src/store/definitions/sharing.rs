@@ -1,54 +1,61 @@
 use async_trait::async_trait;
 use chrono::NaiveDateTime;
 use sea_orm::{
-    ConnectionTrait as _, DatabaseTransaction, DbErr, FromQueryResult, Statement,
-    TransactionTrait as _, Value,
+    ConnectionTrait as _, DatabaseTransaction, DbErr, FromQueryResult, Statement, Value,
 };
 
 use super::dashboards::{level_of, owner_of};
 use super::folders::{folders_held, lock_folders, statement};
 use super::{MariaDefinitions, TotalRow, tags};
-use crate::domain::access::{Grantee, Level, Owner, PersonId};
+use crate::domain::access::{Grantee, Level, Owner, PersonId, TenantId};
 use crate::domain::definition::{DefinitionId, DefinitionStoreError, Page};
 use crate::domain::folders::{FolderId, MAX_FOLDERS};
 use crate::domain::sharing::{
     Grant, Granting, Grants, Handover, Orphan, OrphanPage, Shared, Withdrawal,
 };
+use crate::store::{bound, seed_lock_row};
 
 const GRANTS_OF: &str = "SELECT grantee, level, granted_by, created_at FROM {table}
-WHERE {key} = ?
+WHERE insight_tenant_id = {tenant} AND {key} = ?
 ORDER BY created_at, grantee";
 
-const GRANT: &str = "INSERT INTO {table} ({key}, grantee, level, granted_by, created_at)
-VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6))
+const GRANT: &str =
+    "INSERT INTO {table} (insight_tenant_id, {key}, grantee, level, granted_by, created_at)
+VALUES ({tenant}, ?, ?, ?, ?, UTC_TIMESTAMP(6))
 ON DUPLICATE KEY UPDATE level = ?";
 
-const WITHDRAW: &str = "DELETE FROM {table} WHERE {key} = ? AND grantee = ?";
+const WITHDRAW: &str =
+    "DELETE FROM {table} WHERE insight_tenant_id = {tenant} AND {key} = ? AND grantee = ?";
 
-const LOCK_SHARED: &str = "SELECT owner_person_id FROM {owned} WHERE id = ? FOR UPDATE";
+const LOCK_SHARED: &str = "SELECT owner_person_id FROM {owned}
+WHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE";
 
-const LOCK_METRIC: &str = "SELECT NULL AS owner_person_id FROM metrics WHERE id = ? FOR UPDATE";
+const LOCK_METRIC: &str = "SELECT NULL AS owner_person_id FROM metrics
+WHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE";
 
 /// INVARIANT: read right after [`LOCK_SHARED`], before any other read in the
 /// transaction, so its snapshot starts once every other grant change of it
 /// has committed; a locking read here would gap-lock other dashboards'
 /// grants and deadlock their inserts.
 const EDITOR_GRANTS: &str = "SELECT COUNT(*) AS total FROM {table}
-WHERE {key} = ? AND level = 'editor' AND grantee IN (?, 'everyone')";
+WHERE insight_tenant_id = {tenant} AND {key} = ? AND level = 'editor'
+AND grantee IN (?, 'everyone')";
 
 const DEMOTE_ENTRIES: &str = "UPDATE folder_entries
-JOIN dashboards placed ON placed.id = folder_entries.dashboard
+JOIN dashboards placed ON placed.insight_tenant_id = {tenant}
+AND placed.id = folder_entries.dashboard
 SET folder_entries.carries = FALSE
-WHERE folder_entries.dashboard = ? AND folder_entries.carries
+WHERE folder_entries.insight_tenant_id = {tenant} AND folder_entries.dashboard = ?
+AND folder_entries.carries
 AND placed.owner_person_id IS NOT NULL
 AND folder_entries.placed_by IS NOT NULL
 AND placed.owner_person_id <> folder_entries.placed_by
 AND NOT EXISTS (SELECT 1 FROM dashboard_grants editors
-WHERE editors.dashboard = folder_entries.dashboard AND editors.level = 'editor'
-AND editors.grantee IN (folder_entries.placed_by, 'everyone'))";
+WHERE editors.insight_tenant_id = {tenant} AND editors.dashboard = folder_entries.dashboard
+AND editors.level = 'editor' AND editors.grantee IN (folder_entries.placed_by, 'everyone'))";
 
-const HAND_OVER: &str =
-    "UPDATE {owned} SET owner_person_id = ? WHERE id = ? AND owner_person_id = ?";
+const HAND_OVER: &str = "UPDATE {owned} SET owner_person_id = ?
+WHERE insight_tenant_id = {tenant} AND id = ? AND owner_person_id = ?";
 
 const PAGE_ORPHANED: &str = "SELECT id, name, owner_person_id, updated_at FROM {owned}
 WHERE {orphaned}
@@ -57,8 +64,8 @@ LIMIT ? OFFSET ?";
 
 const COUNT_ORPHANED: &str = "SELECT COUNT(*) AS total FROM {owned} WHERE {orphaned}";
 
-const SHARED_FOLDER: &str =
-    "EXISTS (SELECT 1 FROM folder_grants WHERE folder_grants.folder_id = folders.id)";
+const SHARED_FOLDER: &str = "EXISTS (SELECT 1 FROM folder_grants
+WHERE folder_grants.insight_tenant_id = {tenant} AND folder_grants.folder_id = folders.id)";
 
 #[derive(Debug, FromQueryResult)]
 struct GrantRow {
@@ -149,17 +156,18 @@ fn editor_grants_statement(shared: Shared<'_>, by: PersonId) -> Statement {
 
 async fn locked_standing(
     transaction: &DatabaseTransaction,
+    tenant: TenantId,
     shared: Shared<'_>,
     by: PersonId,
 ) -> Result<Option<Standing>, DefinitionStoreError> {
-    let Some(row) = OwnerRow::find_by_statement(lock_statement(shared))
+    let Some(row) = OwnerRow::find_by_statement(bound(tenant, lock_statement(shared)))
         .one(transaction)
         .await?
     else {
         return Ok(None);
     };
     let owner = owner_of(row.owner_person_id.as_deref())?;
-    let editor = TotalRow::find_by_statement(editor_grants_statement(shared, by))
+    let editor = TotalRow::find_by_statement(bound(tenant, editor_grants_statement(shared, by)))
         .one(transaction)
         .await?
         .map_or(0, |row| row.total);
@@ -202,7 +210,10 @@ pub(super) fn demote_statement(dashboard: &DefinitionId) -> Statement {
 }
 
 pub(super) fn orphaned_clause(owned: Owned, administrators: &[PersonId]) -> (String, Vec<Value>) {
-    let mut clauses = vec!["owner_person_id IS NOT NULL".to_owned()];
+    let mut clauses = vec![
+        "insight_tenant_id = {tenant}".to_owned(),
+        "owner_person_id IS NOT NULL".to_owned(),
+    ];
     let values: Vec<Value> = administrators
         .iter()
         .map(|person| person.to_string().into())
@@ -241,26 +252,36 @@ fn orphaned_count_statement(owned: Owned, administrators: &[PersonId]) -> Statem
     statement(&sql, values)
 }
 
-async fn demote(transaction: &DatabaseTransaction, shared: Shared<'_>) -> Result<(), DbErr> {
+async fn demote(
+    transaction: &DatabaseTransaction,
+    tenant: TenantId,
+    shared: Shared<'_>,
+) -> Result<(), DbErr> {
     let Shared::Dashboard(dashboard) = shared else {
         return Ok(());
     };
-    transaction.execute_raw(demote_statement(dashboard)).await?;
+    transaction
+        .execute_raw(bound(tenant, demote_statement(dashboard)))
+        .await?;
 
     Ok(())
 }
 
 async fn hand_over(
     transaction: &DatabaseTransaction,
+    tenant: TenantId,
     owned: Owned,
     id: &str,
     from: PersonId,
     to: PersonId,
 ) -> Result<bool, DbErr> {
     let moved = transaction
-        .execute_raw(statement(
-            &HAND_OVER.replace("{owned}", owned.table()),
-            vec![to.to_string().into(), id.into(), from.to_string().into()],
+        .execute_raw(bound(
+            tenant,
+            statement(
+                &HAND_OVER.replace("{owned}", owned.table()),
+                vec![to.to_string().into(), id.into(), from.to_string().into()],
+            ),
         ))
         .await?;
 
@@ -274,14 +295,19 @@ impl MariaDefinitions {
         administrators: &[PersonId],
         page: Page,
     ) -> Result<OrphanPage, DefinitionStoreError> {
-        let rows =
-            OrphanRow::find_by_statement(orphaned_page_statement(owned, administrators, page))
-                .all(&self.db)
-                .await?;
-        let total = TotalRow::find_by_statement(orphaned_count_statement(owned, administrators))
-            .one(&self.db)
-            .await?
-            .map_or(0, |row| row.total);
+        let rows = OrphanRow::find_by_statement(self.bound(orphaned_page_statement(
+            owned,
+            administrators,
+            page,
+        )))
+        .all(&self.db)
+        .await?;
+        let total = TotalRow::find_by_statement(
+            self.bound(orphaned_count_statement(owned, administrators)),
+        )
+        .one(&self.db)
+        .await?
+        .map_or(0, |row| row.total);
 
         let items = rows
             .into_iter()
@@ -305,10 +331,11 @@ impl MariaDefinitions {
 #[async_trait]
 impl Grants for MariaDefinitions {
     async fn grants_of(&self, shared: Shared<'_>) -> Result<Vec<Grant>, DefinitionStoreError> {
-        let rows =
-            GrantRow::find_by_statement(statement(&on(GRANTS_OF, shared), vec![key(shared)]))
-                .all(&self.db)
-                .await?;
+        let rows = GrantRow::find_by_statement(
+            self.bound(statement(&on(GRANTS_OF, shared), vec![key(shared)])),
+        )
+        .all(&self.db)
+        .await?;
 
         rows.into_iter()
             .map(|row| {
@@ -330,8 +357,8 @@ impl Grants for MariaDefinitions {
         level: Level,
         by: PersonId,
     ) -> Result<Granting, DefinitionStoreError> {
-        let transaction = self.db.begin().await?;
-        let standing = locked_standing(&transaction, shared, by)
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
+        let standing = locked_standing(&transaction, self.tenant, shared, by)
             .await?
             .ok_or_else(|| missing(shared))?;
         if !standing.sharer {
@@ -344,9 +371,9 @@ impl Grants for MariaDefinitions {
         }
 
         transaction
-            .execute_raw(grant_statement(shared, grantee, level, by))
+            .execute_raw(self.bound(grant_statement(shared, grantee, level, by)))
             .await?;
-        demote(&transaction, shared).await?;
+        demote(&transaction, self.tenant, shared).await?;
         transaction.commit().await?;
 
         Ok(Granting::Done)
@@ -358,8 +385,8 @@ impl Grants for MariaDefinitions {
         grantee: Grantee,
         by: PersonId,
     ) -> Result<Withdrawal, DefinitionStoreError> {
-        let transaction = self.db.begin().await?;
-        let standing = locked_standing(&transaction, shared, by)
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
+        let standing = locked_standing(&transaction, self.tenant, shared, by)
             .await?
             .ok_or_else(|| missing(shared))?;
         if !standing.sharer {
@@ -367,12 +394,12 @@ impl Grants for MariaDefinitions {
         }
 
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 &on(WITHDRAW, shared),
                 vec![key(shared), grantee.to_string().into()],
-            ))
+            )))
             .await?;
-        demote(&transaction, shared).await?;
+        demote(&transaction, self.tenant, shared).await?;
         transaction.commit().await?;
 
         Ok(Withdrawal::Done)
@@ -385,10 +412,12 @@ impl Grants for MariaDefinitions {
         to: PersonId,
     ) -> Result<Handover, DefinitionStoreError> {
         let shared = Shared::Dashboard(dashboard);
-        let transaction = self.db.begin().await?;
-        tags::lock_tags(&transaction).await?;
+        seed_lock_row(&self.db, self.tenant, tags::LOCK_TABLE).await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
+        tags::lock_tags(&transaction, self.tenant).await?;
         if !hand_over(
             &transaction,
+            self.tenant,
             Owned::Dashboards,
             dashboard.as_str(),
             from,
@@ -400,13 +429,13 @@ impl Grants for MariaDefinitions {
         }
 
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 &on(WITHDRAW, shared),
                 vec![key(shared), to.to_string().into()],
-            ))
+            )))
             .await?;
-        demote(&transaction, shared).await?;
-        match tags::rescope_tags(&transaction, dashboard, Owner::Person(to)).await {
+        demote(&transaction, self.tenant, shared).await?;
+        match tags::rescope_tags(&transaction, self.tenant, dashboard, Owner::Person(to)).await {
             Ok(()) => {}
             Err(DefinitionStoreError::TagsFull) => return Ok(Handover::RecipientFull),
             Err(error) => return Err(error),
@@ -423,20 +452,22 @@ impl Grants for MariaDefinitions {
         to: PersonId,
     ) -> Result<Handover, DefinitionStoreError> {
         let shared = Shared::Folder(folder);
-        let transaction = self.db.begin().await?;
-        lock_folders(&transaction).await?;
-        if !hand_over(&transaction, Owned::Folders, &folder.to_string(), from, to).await? {
+        seed_lock_row(&self.db, self.tenant, super::folders::LOCK_TABLE).await?;
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
+        lock_folders(&transaction, self.tenant).await?;
+        let id = folder.to_string();
+        if !hand_over(&transaction, self.tenant, Owned::Folders, &id, from, to).await? {
             return Ok(Handover::OwnerChanged);
         }
-        if folders_held(&transaction, to).await? > MAX_FOLDERS {
+        if folders_held(&transaction, self.tenant, to).await? > MAX_FOLDERS {
             return Ok(Handover::RecipientFull);
         }
 
         transaction
-            .execute_raw(statement(
+            .execute_raw(self.bound(statement(
                 &on(WITHDRAW, shared),
                 vec![key(shared), to.to_string().into()],
-            ))
+            )))
             .await?;
         transaction.commit().await?;
 
@@ -498,15 +529,15 @@ mod tests {
     fn a_grant_change_holds_the_shared_row_and_reads_the_grants_without_gap_locks() {
         let id = board();
 
-        assert!(
-            lock_statement(Shared::Dashboard(&id))
-                .sql
-                .ends_with("FROM dashboards WHERE id = ? FOR UPDATE")
-        );
+        assert!(lock_statement(Shared::Dashboard(&id)).sql.ends_with(
+            "FROM dashboards\nWHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE"
+        ));
         assert!(
             lock_statement(Shared::Folder(FolderId::new()))
                 .sql
-                .ends_with("FROM folders WHERE id = ? FOR UPDATE")
+                .ends_with(
+                    "FROM folders\nWHERE insight_tenant_id = {tenant} AND id = ? FOR UPDATE"
+                )
         );
         assert!(
             !EDITOR_GRANTS.contains("LOCK IN SHARE MODE") && !EDITOR_GRANTS.contains("FOR UPDATE"),
@@ -518,7 +549,7 @@ mod tests {
     fn demotion_never_touches_an_ownerless_dashboard_s_entries() {
         assert!(
             DEMOTE_ENTRIES
-                .contains("JOIN dashboards placed ON placed.id = folder_entries.dashboard"),
+                .contains("JOIN dashboards placed ON placed.insight_tenant_id = {tenant}\nAND placed.id = folder_entries.dashboard"),
             "{DEMOTE_ENTRIES}"
         );
         assert!(

@@ -14,8 +14,6 @@ changelog_items AS (
 {{- jira_journal_changelog_items_sql() -}}
 ),
 
--- Every changelog item that belongs to a field we model, with its delta already
--- resolved by the field's kind.
 events AS (
     SELECT
         ci.insight_tenant_id                                      AS insight_tenant_id,
@@ -84,7 +82,6 @@ live_events AS (
     WHERE is_live
 ),
 
--- ── the order of the entries that share an instant (§5) ────────────────────
 -- An entry's rank among the issue's entries of its instant, shared by every
 -- field it changed (`jira__changelog_entry_ranks`). An entry sharing its
 -- instant with none has no row there and ranks 0.
@@ -113,7 +110,6 @@ ranked_events AS (
     SELECT * FROM {{ jira_journal_stage('ranked_events') }}
 ),
 
--- ── one event per entry and field for the self-describing kinds (§5) ───────
 -- INVARIANT: the items of one such field in one entry are one event, from the
 -- head of their from→to chain to its tail, or one item standing for all of
 -- them (`jira_entry_item_ends`). Kept apart they share every sort key and the

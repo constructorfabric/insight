@@ -11,9 +11,6 @@
     }
 ) }}
 
--- Every row must have parallel arrays — same number of ids and displays.
--- Failures indicate a bug in `core::emit_*_row` or snapshot accumulator.
-
 SELECT
     insight_tenant_id,
     insight_source_id,

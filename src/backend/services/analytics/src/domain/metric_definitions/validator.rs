@@ -60,7 +60,6 @@ impl MetricDefinitionValidator {
             self.validate_evidence(
                 source.id,
                 &source.source_key,
-                &source.source_kind,
                 &source.source_ref,
                 source.evidence_ref.as_deref(),
                 &source.config_revision,
@@ -110,14 +109,10 @@ impl MetricDefinitionValidator {
         &self,
         source_id: uuid::Uuid,
         source_key: &str,
-        source_kind: &str,
         source_ref: &str,
         evidence_ref: Option<&str>,
         config_revision: &str,
     ) {
-        if SourceKind::from_db(source_kind) == Some(SourceKind::CustomObservationSql) {
-            return;
-        }
         let configured_evidence = match evidence_ref {
             None => Ok(None),
             Some(reference) => EvidenceRelation::parse(reference)
@@ -208,7 +203,6 @@ impl MetricDefinitionValidator {
     async fn validate_source(&self, source_kind: &str, source_ref: &str) -> ProbeOutcome {
         match SourceKind::from_db(source_kind) {
             Some(SourceKind::ManagedObservation) => {}
-            Some(SourceKind::CustomObservationSql) => return ProbeOutcome::Inconclusive,
             None => {
                 return ProbeOutcome::Definitive(ValidationState::Error(
                     MetricSchemaErrorCode::Unknown,
@@ -1486,23 +1480,6 @@ mod tests {
             completed.is_ok(),
             "one-shot validation must return after its startup pass"
         );
-    }
-
-    #[tokio::test]
-    async fn custom_observation_sql_sources_are_never_probed() {
-        let validator = MetricDefinitionValidator::new(
-            sea_orm::DatabaseConnection::default(),
-            insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                "http://unused",
-                "silver",
-            )),
-        );
-
-        let outcome = validator
-            .validate_source(SourceKind::CustomObservationSql.as_db(), "unused")
-            .await;
-
-        assert!(matches!(outcome, ProbeOutcome::Inconclusive));
     }
 
     #[tokio::test]

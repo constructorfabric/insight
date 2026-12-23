@@ -561,6 +561,10 @@ ends a binding or a role. The same external ID in another tenant is
 another person. The pure rules live in `src/domain/tenant_admin_seed.rs`.
 The seeded admin signs in through the IdP with no connector data,
 because the by-external-id lookup finds the seeded binding.
+When a connector later reads an account with the source type and the
+external ID of the admin, the persons seed links that account to the
+seeded person with the reason `tenant-admin-seed-link`. The login and
+the next run of the admin seed then resolve to the same person.
 
 ### 3.7 Database schemas & tables
 
@@ -805,7 +809,7 @@ Configuration is the gears-rust host config: YAML section
 | `clickhouse_url`, `clickhouse_database`, `clickhouse_user`, `clickhouse_password` | `""` / `identity` / `""` / `""` | ClickHouse HTTP coordinates (port 8123) for reading `identity_inputs` (persons-seed input). |
 | `clickhouse_cluster_mode`, `clickhouse_cluster_name` | `false` / `""` | Warehouse topology: whether the relations the persons-sync creates must replicate (`Replicated*` engines, read-after-write settings on the publish). The name is the chart's shared contract; the service never emits `ON CLUSTER`. |
 | `tenant_default_id` | _empty_ | The install tenant. The chart sets it from `authenticator.oidc.defaultTenantId`. The persons-seed runner writes under it. Requests never use it, and `POST /internal/persons/provision` does not read it (ADR-0016). |
-| `audit.brokers`, `audit.topic`, `audit.retention_ms`, `audit.replication_factor` | `""` / `insight.audit.events` / `86400000` / `1` | Redpanda producer of the audit events. Empty `brokers` disables the producer. A value that is not valid stops the startup. |
+| `audit.brokers`, `audit.topic`, `audit.retention_ms`, `audit.replication_factor` | `""` / `insight.audit.events` / `604800000` / `1` | Redpanda producer of the audit events. Empty `brokers` disables the producer. A value that is not valid stops the startup. |
 
 Each successful admin write emits one audit event to the Redpanda topic `insight.audit.events`. The admin writes are the role, role assignment and visibility writes, and the four identity corrections (`bind`, `merge`, `detach`, `exclude`). The event names the tenant of the caller's token, the caller, and the real admin of a view-as session. A refused or failed request emits no event. A correction where no account is applied and at least one is refused emits one event with `outcome: failure`. A correction event names each account key with its outcome. Refer to [AUDIT-EVENTS.md](../../../audit/AUDIT-EVENTS.md) for the actions, the targets and the envelope.
 

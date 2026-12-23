@@ -22,6 +22,7 @@ insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 insight-print-config = { workspace = true }
 insight-migration = { workspace = true }
+insight-v3-core = { workspace = true }
 clickhouse = { workspace = true }
 
 sqlparser = { workspace = true, features = ["visitor"] }
@@ -47,6 +48,7 @@ service_discovery = { workspace = true }
 types_registry = { workspace = true }
 reqwest = { workspace = true }
 insight-http-client = { workspace = true }
+insight-identity = { workspace = true }
 jsonwebtoken = { workspace = true }
 
 serde = { workspace = true }
@@ -80,6 +82,7 @@ authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-audit = { workspace = true, features = ["test-support"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }
+insight-v3-core = { workspace = true, features = ["test-support"] }
 sea-orm = { workspace = true, features = ["mock"] }
 tower = { version = "0.5", features = ["util"] }
 clickhouse = { workspace = true, features = ["test-util"] }

@@ -63,7 +63,7 @@ fn a_member_is_not_shown_a_metric_granted_to_someone_else() {
 
 #[test]
 fn an_admin_is_shown_the_latest_grant() {
-    let admin = Caller::administrator(person(1));
+    let admin = Caller::admin(person(1));
     let grants = vec![
         granted(Grantee::Person(person(2)), 8, 30),
         granted(Grantee::Everyone, 9, 10),
@@ -79,7 +79,7 @@ fn an_admin_is_shown_the_latest_grant() {
 
 #[test]
 fn an_admin_is_shown_an_unshared_metric() {
-    let admin = Caller::administrator(person(1));
+    let admin = Caller::admin(person(1));
 
     let shown = shown(admin, personal_metric(), Vec::new()).map(|shown| shown.shared_by);
 

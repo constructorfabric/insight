@@ -214,27 +214,6 @@ class HistogramBinDto(BaseModel):
     lo: float
 
 
-class ImportCustomMetricsResponse(BaseModel):
-    """
-    `POST /v1/metrics/import` result — counts landed and the `metric_key`s
-    skipped because they already existed for the tenant.
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    imported: int = Field(..., ge=0)
-    skipped: list[str]
-
-
-class MetricComputation(StrEnum):
-    sum = 'sum'
-    ratio = 'ratio'
-    median = 'median'
-    percentile = 'percentile'
-    stddev = 'stddev'
-    distinct_count = 'distinct_count'
-
-
 class MetricDimensionDto(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -374,12 +353,6 @@ class MetricGroupLimitRequest(BaseModel):
     rank_by_metric: str | None = None
 
 
-class MetricInputRole(StrEnum):
-    value = 'value'
-    numerator = 'numerator'
-    denominator = 'denominator'
-
-
 class MetricOrigin(StrEnum):
     builtin = 'builtin'
     custom = 'custom'
@@ -497,6 +470,10 @@ class View8(StrEnum):
     not_ready = 'not_ready'
 
 
+class View9(StrEnum):
+    source_presence = 'source_presence'
+
+
 class Type3(StrEnum):
     person = 'person'
 
@@ -582,7 +559,7 @@ class MetricViewErrorCode(StrEnum):
     QUERY_FAILED = 'QUERY_FAILED'
 
 
-class View9(StrEnum):
+class View10(StrEnum):
     period = 'period'
 
 
@@ -590,10 +567,10 @@ class MetricViewRequest1(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    view: View9
+    view: View10
 
 
-class View10(StrEnum):
+class View11(StrEnum):
     peer = 'peer'
 
 
@@ -602,10 +579,10 @@ class MetricViewRequest2(BaseModel):
         extra='forbid',
     )
     cohort_key: str | None = None
-    view: View10
+    view: View11
 
 
-class View11(StrEnum):
+class View12(StrEnum):
     timeseries = 'timeseries'
 
 
@@ -616,10 +593,10 @@ class MetricViewRequest3(BaseModel):
     bucket: Bucket | None = None
     dimensions: list[str] | None = None
     group_limit: MetricGroupLimitRequest | None = None
-    view: View11
+    view: View12
 
 
-class View12(StrEnum):
+class View13(StrEnum):
     breakdown = 'breakdown'
 
 
@@ -628,10 +605,10 @@ class MetricViewRequest4(BaseModel):
         extra='forbid',
     )
     dimensions: list[str]
-    view: View12
+    view: View13
 
 
-class View13(StrEnum):
+class View14(StrEnum):
     rollup = 'rollup'
 
 
@@ -641,10 +618,10 @@ class MetricViewRequest5(BaseModel):
     )
     dimensions: list[str]
     group_limit: MetricGroupLimitRequest | None = None
-    view: View13
+    view: View14
 
 
-class View14(StrEnum):
+class View15(StrEnum):
     histogram = 'histogram'
 
 
@@ -653,10 +630,10 @@ class MetricViewRequest6(BaseModel):
         extra='forbid',
     )
     dimensions: list[str] | None = None
-    view: View14
+    view: View15
 
 
-class View15(StrEnum):
+class View16(StrEnum):
     unattributed = 'unattributed'
 
 
@@ -669,11 +646,22 @@ class MetricViewRequest7(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    view: View15
+    view: View16
 
 
-class MetricViewRequest(RootModel[MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7]):
-    root: MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7
+class View17(StrEnum):
+    source_presence = 'source_presence'
+
+
+class MetricViewRequest8(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    view: View17
+
+
+class MetricViewRequest(RootModel[MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7 | MetricViewRequest8]):
+    root: MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7 | MetricViewRequest8
 
 
 class NotReadyReason(StrEnum):
@@ -872,6 +860,14 @@ class SnapshotSeries(BaseModel):
     points: list[float | None] = Field(..., description='Readings per bucket, oldest first; a gap is null.')
 
 
+class SourcePresenceValueDto(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    entity_id: str
+    present: bool
+
+
 class TelemetryRecord(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -981,21 +977,6 @@ class UsageTotals(BaseModel):
     visits: int = Field(..., ge=0)
 
 
-class ValueTransform(BaseModel):
-    """
-    Affine + clamp shaping for a computed metric value:
-    `y = clamp(clamp_min, clamp_max, multiplier * x + offset)`.
-    Absent fields are identity (multiplier 1, offset 0, no bound).
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    clamp_max: float | None = None
-    clamp_min: float | None = None
-    multiplier: float | None = None
-    offset: float | None = None
-
-
 class BreakdownValueDto(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1032,31 +1013,6 @@ class CreateContextRequest(BaseModel):
     body: str
     scope: Scope
     title: str
-
-
-class CustomMetricInput(BaseModel):
-    """
-    One role→measure binding of a custom metric.
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    measure_key: str
-    role: MetricInputRole
-
-
-class CustomMetricSummary(BaseModel):
-    """
-    List item — display fields only, no SQL body.
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    computation: MetricComputation
-    entity_type: str
-    label: str
-    metric_key: str
-    subject: str | None = Field(None, description='Grouping subject, so the management list can partition custom metrics\nby topic like the definitions listing; absent when none is declared.')
 
 
 class HistogramValueDto(BaseModel):
@@ -1215,6 +1171,14 @@ class MetricResultViewDto9(BaseModel):
     view: View8
 
 
+class MetricResultViewDto10(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    values: list[SourcePresenceValueDto]
+    view: View9
+
+
 class MetricResultsRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1319,73 +1283,10 @@ class UsageSummaryResponse(BaseModel):
     until: str
 
 
-class CustomMetric(BaseModel):
-    """
-    A portable custom-metric graph — the create/update body, the export item,
-    and the get/list detail shape. `origin` is response-only: always `"custom"`
-    on output, omitted from exports, and ignored on input (writes force
-    `custom`).
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    computation: MetricComputation
-    description: str | None = None
-    dimensions: list[str]
-    direction: MetricDirection
-    entity_type: str
-    explanation: str | None = None
-    format: MetricFormat
-    inputs: list[CustomMetricInput]
-    label: str
-    measures: list[str]
-    metric_key: str
-    observation_sql: str
-    origin: str | None = None
-    peer_cohort_key: str | None = None
-    scale: float | None = None
-    short_label: str | None = None
-    source_key: str
-    subject: str | None = Field(None, description='The single topic this metric groups under within its family; a\nlowercase snake-case slug. Optional for custom metrics.')
-    tags: list[str] | None = Field(None, description='Cross-cutting filter labels; lowercase snake-case slugs, unique per\nmetric. Optional — defaults to empty.')
-    transform: ValueTransform | None = None
-    unit: str | None = None
-
-
-class CustomMetricListResponse(BaseModel):
-    """
-    `GET /v1/metrics` envelope.
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    items: list[CustomMetricSummary]
-
-
 class ExplainRequest(MetricSnapshot):
     model_config = ConfigDict(
         extra='forbid',
     )
-
-
-class ExportCustomMetricsResponse(BaseModel):
-    """
-    `GET /v1/metrics/export` envelope — the tenant's custom metric graphs.
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    metrics: list[CustomMetric]
-
-
-class ImportCustomMetricsRequest(BaseModel):
-    """
-    `POST /v1/metrics/import` body.
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    metrics: list[CustomMetric]
 
 
 class MetricDefinitionListResponse(BaseModel):
@@ -1451,8 +1352,8 @@ class MetricResultViewDto2(BaseModel):
     view: View1
 
 
-class MetricResultViewDto(RootModel[MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9]):
-    root: MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9
+class MetricResultViewDto(RootModel[MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9 | MetricResultViewDto10]):
+    root: MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9 | MetricResultViewDto10
 
 
 class MetricDrilldownResponse(BaseModel):

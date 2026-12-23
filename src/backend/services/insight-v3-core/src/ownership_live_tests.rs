@@ -57,7 +57,7 @@ async fn owned(store: &dyn DefinitionStore, id: &DefinitionId, owner: Owner) {
 }
 
 async fn owner_of(store: &dyn DefinitionStore, shared: Shared<'_>) -> PersonId {
-    let anyone = Caller::administrator(a_person());
+    let anyone = Caller::admin(a_person());
     let owner = match shared {
         Shared::Dashboard(id) => store
             .standing(id, anyone)
@@ -267,12 +267,12 @@ async fn the_listing_predicate_and_one_lookup_agree_for_every_caller() {
     )
     .await;
     store
-        .add_entry(team, carried, Caller::administrator(them), Entry::Carrying)
+        .add_entry(team, carried, Caller::admin(them), Entry::Carrying)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
     let callers = [
-        Caller::administrator(me),
+        Caller::admin(me),
         Caller::member(me),
         Caller::member(member),
     ];
@@ -336,7 +336,7 @@ async fn a_listing_reads_each_dashboards_visibility_from_its_own_grants() {
     };
     let page = Page::parse(None, None).unwrap_or_else(|error| panic!("{error}"));
     let listed = store
-        .page_dashboards(Caller::administrator(owner), &query, page)
+        .page_dashboards(Caller::admin(owner), &query, page)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     remove(&store, &boards.iter().collect::<Vec<_>>()).await;
@@ -419,8 +419,8 @@ pub(crate) async fn carrying_folders_count_in_visibility_and_the_last_change_lea
         Level::Viewer,
     )
     .await;
-    let as_owner = Caller::administrator(owner);
-    let as_other = Caller::administrator(other);
+    let as_owner = Caller::admin(owner);
+    let as_other = Caller::admin(other);
     for (folder, board, caller, entry) in [
         (team, to_people, as_owner, Entry::Carrying),
         (org, to_everyone, as_owner, Entry::Carrying),
@@ -486,7 +486,7 @@ async fn a_withdrawal_keeps_pins_and_entries_and_demotes_and_a_transfer_moves_on
     let shared = Shared::Dashboard(&board);
     granted(&store, shared, Grantee::Person(editor), Level::Viewer).await;
     granted(&store, shared, Grantee::Person(editor), Level::Editor).await;
-    let as_editor = Caller::administrator(editor);
+    let as_editor = Caller::admin(editor);
     store
         .pin(as_editor, &board)
         .await
@@ -498,7 +498,7 @@ async fn a_withdrawal_keeps_pins_and_entries_and_demotes_and_a_transfer_moves_on
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     store
-        .add_entry(mine, &board, Caller::administrator(owner), Entry::Carrying)
+        .add_entry(mine, &board, Caller::admin(owner), Entry::Carrying)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let grants_before = store
@@ -528,7 +528,7 @@ async fn a_withdrawal_keeps_pins_and_entries_and_demotes_and_a_transfer_moves_on
     let editor_entry = carries(&db, theirs, &board).await;
     let owner_entry = carries(&db, mine, &board).await;
     let still_filed = store
-        .remove_entry(theirs, &board, Caller::administrator(owner))
+        .remove_entry(theirs, &board, Caller::admin(owner))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let moved = store
@@ -541,7 +541,7 @@ async fn a_withdrawal_keeps_pins_and_entries_and_demotes_and_a_transfer_moves_on
         .unwrap_or_else(|error| panic!("{error}"));
     let owner_entry_after = carries(&db, mine, &board).await;
     let now = store
-        .standing(&board, Caller::administrator(other))
+        .standing(&board, Caller::admin(other))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -746,7 +746,7 @@ async fn an_entry_carries_only_while_its_placer_qualifies_and_answers_what_it_st
     let shared = Shared::Dashboard(&board);
     granted(&store, shared, Grantee::Person(viewer), Level::Viewer).await;
     let theirs = folder_of(&store, viewer).await;
-    let as_viewer = Caller::administrator(viewer);
+    let as_viewer = Caller::admin(viewer);
 
     let asked_to_carry = store
         .add_entry(theirs, &board, as_viewer, Entry::Carrying)
@@ -754,12 +754,7 @@ async fn an_entry_carries_only_while_its_placer_qualifies_and_answers_what_it_st
         .unwrap_or_else(|error| panic!("{error}"));
     let carries_before = carries(&db, theirs, &board).await;
     let by_owner = store
-        .add_entry(
-            theirs,
-            &board,
-            Caller::administrator(owner),
-            Entry::Carrying,
-        )
+        .add_entry(theirs, &board, Caller::admin(owner), Entry::Carrying)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let placed_by_owner = placer(&db, theirs, &board).await;

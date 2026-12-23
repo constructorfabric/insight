@@ -186,7 +186,7 @@ describe("AppSidebarFooter", () => {
   });
 
   it("marks nothing when Manage shows another surface", () => {
-    currentPath = "/manage/assistant";
+    currentPath = "/manage/usage";
     renderFooter(<AppSidebarFooter />);
 
     expect(entry("What's new")).toHaveAttribute("data-active", "false");

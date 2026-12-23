@@ -1,8 +1,4 @@
 {{/*
-==============================================================================
- ClickHouse schema migrations
-==============================================================================
-
 Helm Hook Job that applies the schema migrations
 (`src/ingestion/scripts/migrations/*.sql`) and the guarded heals of
 `apply-ch-migrations.sh` against the external ClickHouse: it runs the
@@ -21,23 +17,19 @@ executes same-phase hooks serially.)
 
 Failure behavior: a failed migration is NOT silently tolerated. Helm blocks
 on the hook Job, so a non-zero exit fails `helm upgrade` (and, under the
-gitops `--rollback-on-failure` default, rolls the release back). That is
-intentional — a broken migration must surface loudly. `backoffLimit` is low
-because migration SQL errors are deterministic, not transient: retrying a
-bad statement just delays the inevitable failure.
+gitops `--rollback-on-failure` default, rolls the release back). `backoffLimit`
+is low because migration SQL errors are deterministic, not transient:
+retrying a bad statement just delays the inevitable failure.
 
 Idempotent: migrations are re-run on every upgrade and are CREATE OR
 REPLACE / IF NOT EXISTS; the heals are guarded by `ch_table_exists`. No
 migration ledger.
 
-The script pre-creates no relation and builds no model (#3559, #3561): every
+The script pre-creates no relation and builds no model: every
 staging, silver and gold relation is dbt's, built by the connector sync that
 feeds it, because every descriptor's dbt selector ends in `+`. A relation no
 sync has built yet does not exist, and the analytics service answers it as
 not-ready rather than as a failure.
-
-Gated on `clickhouse.runMigrations` (default true) AND the availability of
-`ingestion.toolboxImage` (the image that ships the migration SQL).
 */}}
 {{- if and .Values.clickhouse.runMigrations .Values.ingestion.toolboxImage }}
 apiVersion: batch/v1
@@ -67,8 +59,6 @@ spec:
         app.kubernetes.io/name: {{ include "insight.fullname" . }}-clickhouse-migrate
         app.kubernetes.io/component: clickhouse-migrate
     spec:
-      # Suppress the legacy `<SVC>_SERVICE_HOST/PORT/…` Docker-link env-vars
-      # kubelet auto-injects for every Service in the namespace at pod-start.
       enableServiceLinks: false
       restartPolicy: Never
       {{- with .Values.global.imagePullSecrets }}

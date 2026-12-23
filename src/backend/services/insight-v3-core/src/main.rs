@@ -1,51 +1,3 @@
-mod api;
-mod chat;
-mod config;
-mod domain;
-mod gear;
-mod mcp;
-mod migration;
-mod store;
-
-#[cfg(test)]
-mod window_live_tests;
-
-#[cfg(test)]
-mod composite_live_tests;
-
-#[cfg(test)]
-mod top_live_tests;
-
-#[cfg(test)]
-mod live_mariadb;
-
-#[cfg(test)]
-mod folders_live_tests;
-
-#[cfg(test)]
-mod tags_live_tests;
-
-#[cfg(test)]
-mod pins_live_tests;
-
-#[cfg(test)]
-mod duplicate_live_tests;
-
-#[cfg(test)]
-mod updated_at_live_tests;
-
-#[cfg(test)]
-mod definition_ids_live_tests;
-
-#[cfg(test)]
-mod ownership_live_tests;
-
-#[cfg(test)]
-mod personal_metrics_live_tests;
-
-#[cfg(test)]
-mod personal_values_live_tests;
-
 use api_gateway as _;
 use authn_resolver as _;
 use authz_resolver as _;
@@ -80,7 +32,7 @@ enum Commands {
     Run,
     Migrate,
     /// Print the `OpenAPI` document and exit. Offline — see
-    /// [`api::openapi_document`].
+    /// [`insight_v3_core::openapi_document`].
     Openapi,
 }
 
@@ -100,10 +52,10 @@ async fn main() -> Result<()> {
         }
         Commands::Migrate => {
             init_subcommand_logging();
-            gear::run_migrate(&config).await
+            insight_v3_core::run_migrate(&config).await
         }
         Commands::Openapi => {
-            let document = api::openapi_document()?;
+            let document = insight_v3_core::openapi_document()?;
             print!("{}", insight_openapi::canonical_json(&document)?);
             Ok(())
         }
@@ -117,14 +69,4 @@ fn init_subcommand_logging() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .try_init();
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn committed_openapi_document_is_current() -> anyhow::Result<()> {
-        let doc = super::api::openapi_document()?;
-        insight_openapi::check_committed(&doc, env!("CARGO_MANIFEST_DIR"), env!("CARGO_PKG_NAME"))?;
-        Ok(())
-    }
 }

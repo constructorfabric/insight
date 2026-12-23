@@ -2,11 +2,10 @@ version: 2
 
 sources:
   - name: bronze_claude_team
-    # Source freshness (TAF #1322). Source-level default = _airbyte_extracted_at
+    # Source-level default = _airbyte_extracted_at
     # (sync-liveness) for the roster table; the WINDOWED daily metrics table
     # overrides below. Claude Team re-emits a fixed window every sync, so
-    # extracted_at is false-green for code_metrics — VERIFIED on live data
-    # (extracted_at ~8.6h fresh while metric_date 60.7h stale). Report tier
+    # extracted_at is false-green for code_metrics. Report tier
     # absorbs the vendor publish lag.
     freshness:
       warn_after: {count: 36, period: hour}
@@ -14,24 +13,24 @@ sources:
     loaded_at_field: _airbyte_extracted_at
     schema: bronze_claude_team
     tables:
-      - name: claude_team_members   # roster — sync-liveness default is correct
-      - name: claude_team_code_metrics   # VERIFIED windowed
+      - name: claude_team_members
+      - name: claude_team_code_metrics
         loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: claude_team_code_metrics_org   # per-read envelope; total_users is the completeness reference
+      - name: claude_team_code_metrics_org
         loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: claude_team_overage_spend   # per-seat spend snapshot — sync-liveness default
-      - name: claude_team_member_activity   # windowed per-member day activity
+      - name: claude_team_overage_spend
+      - name: claude_team_member_activity
         loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: claude_team_member_activity_org   # per-read envelope; total is the completeness reference
+      - name: claude_team_member_activity_org
         loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
         freshness:
           warn_after: {count: 72, period: hour}

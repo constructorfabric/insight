@@ -51,7 +51,11 @@ spec:
             - bash
             - -ec
             - |
+              {{- if include "insight-analytics.v3Enabled" . }}
+              printf 'server:\n  home_dir: /tmp/gears\ngears:\n  analytics:\n    config: {}\n  insight-v3-core:\n    config:\n      route_prefix: /v3\n' > /tmp/migrate.yaml
+              {{- else }}
               printf 'server:\n  home_dir: /tmp/gears\ngears:\n  analytics:\n    config: {}\n' > /tmp/migrate.yaml
+              {{- end }}
               exec /app/analytics -c /tmp/migrate.yaml migrate
           envFrom:
             # Provides the APP__gears__analytics__config__* leaf overrides
@@ -68,6 +72,16 @@ spec:
             - secretRef:
                 name: {{ . | quote }}
                 optional: true
+            {{- end }}
+            {{- if include "insight-analytics.v3Enabled" . }}
+            - secretRef:
+                name: {{ required "v3.existingSecret is required when insight-v3-core runs in analytics" .Values.v3.existingSecret | quote }}
+                optional: true
+            {{- with .Values.v3.migrateEnvSecret }}
+            - secretRef:
+                name: {{ . | quote }}
+                optional: true
+            {{- end }}
             {{- end }}
           volumeMounts:
             # INVARIANT: config load calls create_dir_all on server.home_dir

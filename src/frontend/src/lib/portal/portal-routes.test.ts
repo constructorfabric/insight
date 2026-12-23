@@ -8,11 +8,7 @@ import { locationOf, pathOf, type NavTarget } from "./portal-routes";
 function roundTrip(target: NavTarget) {
   const { to, params } = pathOf(target);
   const zone = target.zone;
-  const fixed = to.startsWith("/manage/identities")
-    ? "identities"
-    : to.startsWith("/manage/ingestion")
-      ? "ingestion"
-      : undefined;
+  const fixed = to.startsWith("/manage/identities") ? "identities" : undefined;
   return locationOf(zone, fixed, params);
 }
 
@@ -69,7 +65,6 @@ describe("paths use short names", () => {
     [{ zone: "overview", item: "by-direction" }, "/home/$view"],
     [{ zone: "aicost", item: "overview" }, "/explore/ai"],
     [{ zone: "manage", item: "identities" }, "/manage/identities"],
-    [{ zone: "manage", item: "ingestion" }, "/manage/ingestion"],
     [{ zone: "people", person: PERSON, item: "roster" }, "/people/$person/team"],
     [{ zone: "custom" }, "/dashboards"],
   ] as const)("%j lives at %s", (target, to) => {

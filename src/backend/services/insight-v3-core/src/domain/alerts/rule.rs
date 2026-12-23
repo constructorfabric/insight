@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::condition::{Condition, ConditionError, ConditionShape, Witness};
 use super::scalar::{Outcome, UnknownReason};
+use crate::domain::access::TenantId;
 use crate::domain::definition::{DefinitionId, Page};
 use crate::domain::metric_run::Columns;
 use crate::domain::query::time_window::{WindowError, WindowRequest};
@@ -364,6 +365,11 @@ pub(crate) struct AlertSummary {
 pub(crate) struct AlertPage {
     pub(crate) alerts: Vec<AlertSummary>,
     pub(crate) total: u64,
+}
+
+#[async_trait]
+pub(crate) trait AlertTenants: Send + Sync + fmt::Debug {
+    async fn tenants(&self) -> Result<Vec<TenantId>, AlertStoreError>;
 }
 
 #[async_trait]

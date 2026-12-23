@@ -25,7 +25,9 @@ fn a_create_inserts_and_never_upserts() {
     let statement = sql(INSERT_NEW, DefinitionKind::Dashboard);
 
     assert!(
-        statement.starts_with("INSERT INTO dashboards (id, name, body, updated_at)"),
+        statement.starts_with(
+            "INSERT INTO dashboards (insight_tenant_id, id, name, body, updated_at)\nVALUES ({tenant}, "
+        ),
         "{statement}"
     );
     assert!(!statement.contains("ON DUPLICATE KEY"), "{statement}");
@@ -39,7 +41,10 @@ fn a_replace_updates_by_id_and_never_inserts() {
         statement.starts_with("UPDATE widgets SET name = ?"),
         "{statement}"
     );
-    assert!(statement.ends_with("WHERE id = ?"), "{statement}");
+    assert!(
+        statement.ends_with("WHERE insight_tenant_id = {tenant} AND id = ?"),
+        "{statement}"
+    );
 }
 
 #[test]
@@ -48,7 +53,7 @@ fn names_are_read_in_one_statement_binding_every_id() {
 
     assert_eq!(
         statement.sql,
-        "SELECT id, name FROM metrics WHERE id IN (?, ?)"
+        "SELECT id, name FROM metrics WHERE insight_tenant_id = {tenant} AND id IN (?, ?)"
     );
     assert_eq!(bound(&statement), ["'first'", "'second'"]);
 }
@@ -72,7 +77,7 @@ fn a_catalogue_page_reads_each_body_and_its_last_change() {
 fn a_delete_is_by_id_in_the_kind_table() {
     assert_eq!(
         sql(DELETE_ONE, DefinitionKind::Dashboard),
-        "DELETE FROM dashboards WHERE id = ?"
+        "DELETE FROM dashboards WHERE insight_tenant_id = {tenant} AND id = ?"
     );
 }
 
@@ -81,8 +86,14 @@ fn reads_are_by_id_and_never_interpolate_it() {
     let one = sql(SELECT_BODY, DefinitionKind::Metric);
     let all = sql(SELECT_IDS, DefinitionKind::Widget);
 
-    assert_eq!(one, "SELECT body FROM metrics WHERE id = ?");
-    assert_eq!(all, "SELECT id FROM widgets ORDER BY id");
+    assert_eq!(
+        one,
+        "SELECT body FROM metrics WHERE insight_tenant_id = {tenant} AND id = ?"
+    );
+    assert_eq!(
+        all,
+        "SELECT id FROM widgets WHERE insight_tenant_id = {tenant} ORDER BY id"
+    );
 }
 
 #[test]

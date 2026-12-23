@@ -72,10 +72,9 @@ async fn an_instance_lock_makes_only_its_own_tenant_wait() -> R {
 #[tokio::test]
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
 async fn an_older_handler_delayed_before_the_lock_cannot_overwrite_a_newer_save() -> R {
-    use crate::infra::{
-        cluster_stub::{Scenario, Stub},
-        identity::IdentityClient,
-    };
+    use insight_identity::IdentityClient;
+
+    use crate::infra::cluster_stub::{Scenario, Stub};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -120,19 +119,18 @@ async fn an_older_handler_delayed_before_the_lock_cannot_overwrite_a_newer_save(
     for _ in 0..2 {
         history.add(handlers::provide([configured_instance_record()]));
     }
+    let ledger = crate::test_support::ledger_front(history.url(), &[]).await?;
     let state = Arc::new(crate::api::AppState {
         db: db.clone(),
-        ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-            history.url(),
-            "insight",
-        )),
+        ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(&ledger, "insight")),
         identity,
         cluster: stub.cluster.clone(),
         schedule_slots: tokio::sync::Semaphore::new(4),
-        ingestion_read_slots: tokio::sync::Semaphore::new(4),
+        status_slots: tokio::sync::Semaphore::new(4),
+        schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
         audit: insight_audit::Emitter::disabled("connectors"),
     });
-    let app = super::super::support::router(state, context("user", &[])?);
+    let app = super::super::support::router(state, context("user", &[])?)?;
     let old_request = request("PUT", &uri, Some("\"0\""), &json!({"crons":["0 3 * * *"]}))?;
     let older = tokio::spawn(app.clone().oneshot(old_request));
     entered.notified().await;

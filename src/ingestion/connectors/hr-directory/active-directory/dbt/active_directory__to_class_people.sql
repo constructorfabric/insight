@@ -1,5 +1,4 @@
--- Bronze → Silver step 1: Active Directory users → class_people
--- Full-refresh source. Maps directory records to the unified person registry.
+-- Full-refresh source.
 -- Current-state snapshot: exactly one row per user. `valid_from` records when the
 -- directory object was created; there is no version history here. Attribute
 -- history lives in active_directory__users_snapshot /
@@ -31,7 +30,6 @@ SELECT
     u.displayName                                   AS display_name,
     u.givenName                                     AS first_name,
     u.surname                                       AS last_name,
-    -- Prefer `mail` as canonical address; fall back to UPN when mail unset.
     coalesce(u.mail, u.userPrincipalName)           AS email,
     u.jobTitle                                      AS job_title,
     -- INVARIANT: the org cohort key; downstream `org_unit_id` (gold cohorts,

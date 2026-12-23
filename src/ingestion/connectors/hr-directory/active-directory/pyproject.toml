@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "source-active-directory"
-version = "0.1.0"
+version = "0.1.1"
 description = "Airbyte source connector for on-prem Active Directory user directory over LDAP (CDK)"
 requires-python = ">=3.12"
 dependencies = [

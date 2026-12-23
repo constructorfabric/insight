@@ -1,5 +1,4 @@
 {{- if .Values.ingestion.templates.enabled }}
-{{- /* Argo CronWorkflow that drives the connector reconcile loop on schedule. */}}
 apiVersion: argoproj.io/v1alpha1
 kind: CronWorkflow
 metadata:

@@ -20,9 +20,7 @@
 --
 -- Resolution is as of the build, not as of the event: the row in force now
 -- applies to all history. That is the correction semantics — an operator fixing
--- a wrong binding expects the fix to reach the numbers already published. The
--- validity axis is recorded and becomes effective when the class dimensions
--- gain a period grain; see the design's configuration section.
+-- a wrong binding expects the fix to reach the numbers already published.
 
 WITH
 observed_sources AS (

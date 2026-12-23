@@ -49,21 +49,15 @@ SOME_ACCOUNT_ID: Final[str] = "stand-in-account"
 SOME_CONNECTOR: Final[str] = "stand-in-connector"
 SOME_SOURCE_ID: Final[str] = "stand-in-source"
 
-#: Stand-in for `{metric_key}`, which is a dotted `family.name` string rather
-#: than a UUID. Kept a DOTTED key on purpose: the literal `export`/`import`
-#: segments of the sibling routes must not collide with it, so the template
-#: derives correctly and a literal path wins over this one.
-SOME_METRIC_KEY: Final[str] = "scratch.probe"
-
 #: Stand-in -> the parameter it stands in for. These values are synthetic and
 #: chosen for this purpose, so a path segment equal to one of them IS the
 #: parameter — which is what lets the template be derived rather than declared
 #: twice per row.
 _PARAMETERS: Final[dict[str, str]] = {
     SOME_ID: "{id}",
-    SOME_METRIC_KEY: "{metric_key}",
     SOME_ACCOUNT_ID: "{account_id}",
     SOME_CONNECTOR: "{connector}",
+    SOME_SOURCE_ID: "{source_id}",
 }
 
 
@@ -126,7 +120,6 @@ def _v(method: str, suffix: str) -> Operation:
     return Operation(method=method, path=v3_path(suffix), service="v3")
 
 
-#: analytics — 20 operations.
 ANALYTICS_OPERATIONS: Final[tuple[Operation, ...]] = (
     _a("GET", "/v1/metric-definitions"),
     _a("POST", "/v1/metric-results"),
@@ -138,16 +131,6 @@ ANALYTICS_OPERATIONS: Final[tuple[Operation, ...]] = (
     # before content negotiation happens, which is exactly what the sweep
     # asserts about every other one.
     _a("POST", "/v1/metric-drilldown/export"),
-    # Custom-metric CRUD + export/import. `export`/`import` stay literal paths;
-    # `{metric_key}` is a dotted string, so its stand-in is a dotted key and a
-    # literal sibling always wins the template match.
-    _a("GET", "/v1/metrics"),
-    _a("POST", "/v1/metrics"),
-    _a("GET", "/v1/metrics/export"),
-    _a("POST", "/v1/metrics/import"),
-    _a("GET", f"/v1/metrics/{SOME_METRIC_KEY}"),
-    _a("PUT", f"/v1/metrics/{SOME_METRIC_KEY}"),
-    _a("DELETE", f"/v1/metrics/{SOME_METRIC_KEY}"),
     # Usage monitoring. All are `.authenticated()` at the edge; the admin gate
     # on the reads lives inside the handler, so it is invisible here and
     # asserted in test_usage.py instead.
@@ -163,9 +146,8 @@ ANALYTICS_OPERATIONS: Final[tuple[Operation, ...]] = (
     _a("GET", "/v1/feedback"),
 )
 
-#: identity-resolution — 32 operations. `/health` and `/healthz` are the host
-#: router's, not the product API, and are deliberately absent: the real probes
-#: address the pod directly rather than passing the gateway.
+#: `/health` and `/healthz` are the host router's, not the product API. The
+#: probes address the pod directly.
 IDENTITY_OPERATIONS: Final[tuple[Operation, ...]] = (
     _i("POST", "/v1/profiles"),
     _i("POST", "/v1/profiles/batch"),
@@ -214,34 +196,45 @@ AUTHENTICATOR_OPERATIONS: Final[tuple[Operation, ...]] = (
     _t("POST", f"/v1/api-tokens/{SOME_ID}/revoke"),
 )
 
-CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(
-    Operation(method="GET", path=connectors_path(suffix), service="connectors")
-    for suffix in (
-        # Connector health. Both are `.authenticated()` at the edge with the
-        # operator gate inside the handler, so the refusal is invisible here and
-        # asserted in test_connector_health.py.
-        "/v1/connector-health",
-        f"/v1/connector-health/{SOME_CONNECTOR}/syncs",
-        # Ingestion intensity (ops). `.authenticated()` at the edge; the admin gate
-        # is inside the handler, so it is invisible here and asserted in
-        # test_ingestion.py.
-        "/v1/ingestion/intensity",
-        # Connector catalog. The same admin gate as ingestion intensity, asserted in
-        # test_connector_catalog.py.
-        "/v1/connector-catalog",
+CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = (
+    tuple(
+        Operation(method="GET", path=connectors_path(suffix), service="connectors")
+        for suffix in (
+            # Connector health. Both are `.authenticated()` at the edge with the
+            # operator gate inside the handler, so the refusal is invisible here and
+            # asserted in test_connector_health.py.
+            "/v1/connector-health",
+            f"/v1/connector-health/{SOME_CONNECTOR}/syncs",
+            # Connector catalog. The same admin gate as connector health, asserted in
+            # test_connector_catalog.py.
+            "/v1/connector-catalog",
+        )
     )
-) + tuple(
-    Operation(
-        method,
-        connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule{suffix}"),
-        "connectors",
+    + tuple(
+        # Connector instances. The admin gate is inside the handler, asserted in
+        # test_connector_instances.py.
+        Operation(method, connectors_path(suffix), "connectors")
+        for method, suffix in (
+            ("GET", "/v1/connectors"),
+            ("POST", "/v1/connectors"),
+            ("GET", f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}"),
+            ("PATCH", f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}"),
+            ("DELETE", f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}"),
+        )
     )
-    for method, suffix in (
-        ("GET", ""),
-        ("PUT", ""),
-        ("PATCH", ""),
-        ("DELETE", ""),
-        ("PUT", "/suspension"),
+    + tuple(
+        Operation(
+            method,
+            connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule{suffix}"),
+            "connectors",
+        )
+        for method, suffix in (
+            ("GET", ""),
+            ("PUT", ""),
+            ("PATCH", ""),
+            ("DELETE", ""),
+            ("PUT", "/suspension"),
+        )
     )
 )
 
@@ -295,7 +288,6 @@ _ADMIN_GATED_SUFFIXES: Final[tuple[str, ...]] = (
 #: from the gateway JWT and requires an active `admin` row in `person_roles` —
 #: it never reads the `insight-admin` REALM role. The seed grants that row to
 #: exactly one persona, the admin operator; every other persona is refused.
-#: See out/endpoint-coverage-preconditions.md.
 ADMIN_GATED: Final[frozenset[str]] = frozenset(
     op.label
     for op in IDENTITY_OPERATIONS

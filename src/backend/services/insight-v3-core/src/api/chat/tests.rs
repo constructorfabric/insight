@@ -588,10 +588,7 @@ async fn a_dashboard_the_assistant_creates_is_the_callers() {
         .unwrap_or_else(|error| panic!("the id must parse: {error}"));
     let standing = harness
         .definitions
-        .standing(
-            &parsed,
-            crate::domain::access::Caller::administrator(chatting()),
-        )
+        .standing(&parsed, crate::domain::access::Caller::admin(chatting()))
         .await
         .unwrap_or_else(|error| panic!("the store must answer: {error}"));
     assert_eq!(

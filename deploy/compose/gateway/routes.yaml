@@ -40,6 +40,9 @@ routes:
     strip_prefix: true
     timeout_ms: 40000
     api_tokens: true
+    body_limits:
+      - path: /v1/raw-data/batch
+        max_bytes: 9437184
   # The custom-surface MCP server, on its own listener with its own scope. Not
   # strip_prefix: the streamable-http endpoint answers on this exact path.
   - prefix: /mcp/v3

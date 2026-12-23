@@ -340,3 +340,42 @@ it("preserves the suspension ETag when health loads before the detail", async ()
   expect(paused.suspension.etag).not.toBe(initial.suspension.etag);
   expect(paused.live.suspension_etag).toBe(paused.suspension.etag);
 });
+
+it.each([
+  {
+    job: "an operator-suspended job",
+    manual: false,
+    live: true,
+    status: { state: "paused", cause: "operator" },
+    actions: ["pause"],
+  },
+  {
+    job: "a job with a saved admin pause",
+    manual: true,
+    live: true,
+    status: { state: "paused", cause: "admin" },
+    actions: ["resume"],
+  },
+  {
+    job: "a missing job",
+    manual: false,
+    live: false,
+    status: { state: "working" },
+    actions: [],
+  },
+])(
+  "$job gets the status and actions the server offers",
+  async ({ manual, live, status, actions }) => {
+    const state = mocks.read("example-tracker", "main");
+    state.suspension.manual = manual;
+    state.live = live ? { ...state.live!, suspended: true } : null;
+
+    const detail = await (await fetch(url)).json();
+    const summary = mocks.summary("example-tracker", "main", state.live, true);
+
+    expect(detail.instance_status).toEqual(status);
+    expect(detail.actions).toEqual(actions);
+    expect(summary.status).toEqual(status);
+    expect(summary.actions).toEqual(actions);
+  }
+);

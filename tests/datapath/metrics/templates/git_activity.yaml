@@ -19,7 +19,7 @@ templates:
     committer_email: null
     message: change
     # The metric day comes from the AUTHOR date; the committer date is carried
-    # so a case can set them apart (#3153).
+    # so a case can set them apart.
     authored_date: "2026-10-01T09:00:00Z"
     committed_date: "2026-10-01T09:00:00Z"
     changed_files: 1

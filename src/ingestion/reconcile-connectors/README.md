@@ -381,6 +381,8 @@ Configure `CONNECTOR_SCHEDULES_DB_HOST`, `CONNECTOR_SCHEDULES_DB_NAME`,
 `CONNECTOR_SCHEDULES_DB_USER` and `CONNECTOR_SCHEDULES_DB_PASSWORD` through the
 environment or each setting's `_FILE` variant. `CONNECTOR_SCHEDULES_DB_PORT`
 defaults to 3306. Credentials never enter process arguments or diagnostic messages.
+`RECONCILE_LOCK_TIMEOUT_SECS` makes the wait for a busy instance lock
+shorter than 60 seconds. The tests use it. Do not set it in a deployment.
 PyMySQL uses a five-second connection timeout, fifteen-second socket timeouts,
 a ten-second statement limit and a 10,000-row/four-MiB snapshot limit. Any bad
 row refuses the entire snapshot.

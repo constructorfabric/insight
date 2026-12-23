@@ -17,17 +17,26 @@ fi
 
 mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR" "$GITHUB_WORKSPACE/test-results"
 
-# The suite gets a copy of the manifest whose sql_api says what the deployed
-# release serves; the published manifest stays as the seed wrote it.
+# The suite gets a copy of the manifest whose sql_api and connector_secrets say
+# what the deployed release serves; the published manifest stays as the seed wrote it.
 if ! platform="$(kubectl get configmap "$STAND_RELEASE-platform" -n "$STAND_NAMESPACE" \
   -o json 2> >(python3 "$REDACT" >&2))"; then
   echo "::error::could not read configmap/$STAND_RELEASE-platform, so the suite cannot tell whether the SQL API is on." >&2
   exit 1
 fi
+if ! connectors="$(kubectl get configmap "$STAND_RELEASE-connectors-gears-config" -n "$STAND_NAMESPACE" \
+  -o json 2> >(python3 "$REDACT" >&2))"; then
+  echo "::error::could not read configmap/$STAND_RELEASE-connectors-gears-config, so the suite cannot tell whether connectors has a Secret store." >&2
+  exit 1
+fi
+connector_secrets="$(jq -r '.data["insight.yaml"]' <<<"$connectors" \
+  | yq '.gears.connectors.config.cluster.enabled')"
 suite_manifest="$(mktemp)"
 trap 'rm -f "$suite_manifest"' EXIT
 jq --argjson sql_api "$(jq '.data.SQL_API_ENABLED == "true"' <<<"$platform")" \
-  '.capabilities.sql_api = $sql_api' "$INSIGHT_STAND_MANIFEST" > "$suite_manifest"
+  --argjson connector_secrets "$connector_secrets" \
+  '.capabilities.sql_api = $sql_api | .capabilities.connector_secrets = $connector_secrets' \
+  "$INSIGHT_STAND_MANIFEST" > "$suite_manifest"
 
 run_args=(
   --pull never

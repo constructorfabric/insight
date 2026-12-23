@@ -43,8 +43,6 @@ async fn the_ci_catalogue_follows_the_settings_of_the_callers_tenant() -> TestRe
     let Some(db) = connect_or_skip().await? else {
         return Ok(());
     };
-    crate::domain::metric_definitions::reconcile_builtin_definitions(&db).await?;
-
     let on = tenant_metric_keys(&db, TENANT_A).await?;
     let off = tenant_metric_keys(&db, TENANT_B).await?;
 

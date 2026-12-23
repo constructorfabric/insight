@@ -6,7 +6,7 @@ use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Extension, Query};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,14 +15,15 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
-use crate::domain::access::{Caller, PersonId};
+use crate::domain::access::{Caller, PersonId, TenantId};
 use crate::domain::definition::DefinitionId;
 use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
-use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
+use crate::domain::scoring::assemble::{
+    NoSourceRows, RawValue, RosterPerson, assemble_by_role, roster_of,
+};
 use crate::domain::scoring::calculate::{
     PersonReport, Report, no_value_from_builtin, personal_no_value, view_for,
 };
@@ -32,7 +33,7 @@ use crate::domain::scoring::publish::{
 use crate::domain::scoring::roles::{MainRoleRule, PersonRole};
 use crate::domain::scoring::{
     ConfigError, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, MetricSource, NoValue,
-    default_formula, referenced_metrics,
+    default_formula, less_is_better_builtins, referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
@@ -42,18 +43,17 @@ use crate::store::scoring_catalog::RoleRecord;
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
 const PEOPLE_BATCH: usize = 1000;
 const METRICS_BATCH: usize = 50;
+const SOURCE_PRESENCE: &str = "source_presence";
 pub(crate) const MAX_CONCURRENT_RUNS: usize = 1;
 
 pub(crate) struct ScoringService {
     client: authenticator_sdk::ServiceTokenClient,
-    context: toolkit_security::SecurityContext,
 }
 
 impl std::fmt::Debug for ScoringService {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ScoringService")
-            .field("tenant_id", &self.context.subject_tenant_id())
             .finish_non_exhaustive()
     }
 }
@@ -63,24 +63,23 @@ impl ScoringService {
         name: &str,
         key_path: &std::path::Path,
         endpoint: &str,
-        tenant_id: &str,
     ) -> Result<Self, CanonicalError> {
         let client =
             authenticator_sdk::ServiceTokenClient::from_key_file(name, key_path, endpoint)?;
-        let tenant = Uuid::parse_str(tenant_id).map_err(|error| {
-            CanonicalError::internal(format!("the scoring tenant is not a UUID: {error}")).create()
-        })?;
+
+        Ok(Self { client })
+    }
+
+    // SAFETY: the token names the tenant the run scores, so the run reads that
+    // tenant's people and values only.
+    async fn bearer(&self, tenant: TenantId) -> Result<Bearer, CanonicalError> {
         let context = toolkit_security::SecurityContext::builder()
             .subject_id(Uuid::now_v7())
-            .subject_tenant_id(tenant)
+            .subject_tenant_id(tenant.uuid())
             .build()
             .map_err(|error| CanonicalError::internal(error.to_string()).create())?;
 
-        Ok(Self { client, context })
-    }
-
-    async fn bearer(&self) -> Result<Bearer, CanonicalError> {
-        Bearer::service(&self.client, &self.context).await
+        Bearer::service(&self.client, &context).await
     }
 }
 
@@ -145,7 +144,8 @@ pub(crate) fn register_routes(
     let read = OperationBuilder::get("/v1/scoring")
         .operation_id("insight_v3_core.scoring.read")
         .summary("Read the latest scoring run for the people the caller can see")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(
             ParamSpec::query("person")
@@ -157,7 +157,7 @@ pub(crate) fn register_routes(
         )
         .json_response(
             StatusCode::OK,
-            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null",
+            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null. `engine_version` is the version of the scoring logic that made the run. A run that does not store it answers null",
         )
         .error_400(openapi)
         .error_401(openapi)
@@ -171,7 +171,8 @@ pub(crate) fn register_routes(
     let config = OperationBuilder::get("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config")
         .summary("Read the latest scoring config, or the built-in default when none is saved")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(
             ParamSpec::query("role")
@@ -189,7 +190,8 @@ pub(crate) fn register_routes(
     let save = OperationBuilder::put("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config.put")
         .summary("Save a new scoring config version. Older versions stay as they were")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(
             ParamSpec::query("role")
@@ -216,7 +218,8 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/scoring/runs")
         .operation_id("insight_v3_core.scoring.runs")
         .summary("Calculate a new scoring run for a window. Earlier runs stay as they were")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<RecalculateRequest>(openapi, "The window and an optional config version")
         .json_response(
@@ -238,12 +241,13 @@ pub(crate) fn register_routes(
 
 async fn read_config(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Query(query): Query<SaveQuery>,
 ) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &headers).await?;
+    let caller = caller(&state, &auth).await?;
     let role_id = asked_role(query.role.as_deref())?;
     let stored = state
+        .of(caller.tenant)
         .scoring()
         .latest_config(role_id)
         .await
@@ -266,11 +270,11 @@ async fn read_config(
 
 async fn save_config(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Query(query): Query<SaveQuery>,
     Json(config): Json<Formula>,
 ) -> Result<Response, CanonicalError> {
-    let caller = admin(&state, &headers).await?;
+    let caller = admin(&state, &auth).await?;
     let role_id = asked_role(query.role.as_deref())?;
     let version = store_config(&state, &caller, role_id, config, query.expected_version).await?;
     Ok(Json(json!({ "version": version })).into_response())
@@ -295,6 +299,7 @@ pub(crate) async fn store_config(
         ScoringApiError::internal()
     })?;
     state
+        .of(caller.tenant)
         .scoring()
         .insert_config(
             role_id,
@@ -325,6 +330,7 @@ async fn require_shared_factors(
         })
         .collect::<Result<Vec<_>, _>>()?;
     state
+        .of(caller.tenant)
         .personal_metrics(*caller)
         .scoring_metrics(&ids)
         .await
@@ -334,10 +340,10 @@ async fn require_shared_factors(
 
 async fn recalculate(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Json(body): Json<Value>,
 ) -> Result<Response, CanonicalError> {
-    let caller = admin(&state, &headers).await?;
+    let caller = admin(&state, &auth).await?;
     if body.as_object().is_some_and(|object| !object.is_empty()) {
         return Err(ScoringApiError::invalid_field(
             "from",
@@ -375,7 +381,7 @@ pub(crate) async fn run_calculation_on(
         })?;
 
     let inputs = read_run(state, &caller, today).await?;
-    publish_run(state, inputs, by, today).await
+    publish_run(state, caller.tenant, inputs, by, today).await
 }
 
 #[derive(Debug)]
@@ -395,19 +401,22 @@ async fn read_run(
     today: chrono::NaiveDate,
 ) -> Result<RunInputs, CanonicalError> {
     let window = crate::api::scoring_nightly::scoring_window(today, state.scoring_window_days());
-    let roles = run_roles(state).await?;
+    let roles = run_roles(state, caller.tenant).await?;
     let readings = cohort(state, caller, &roles, &window).await?;
     let rule = state
+        .of(caller.tenant)
         .scoring()
         .rule()
         .await
         .map_err(|error| store_error(&error))?;
     let existing = state
+        .of(caller.tenant)
         .scoring()
         .open_assignments()
         .await
         .map_err(|error| store_error(&error))?;
     let run_published = state
+        .of(caller.tenant)
         .scoring()
         .has_run()
         .await
@@ -427,8 +436,10 @@ async fn read_run(
 
 async fn run_roles(
     state: &AppState,
+    tenant: TenantId,
 ) -> Result<Vec<crate::domain::scoring::publish::RoleInput>, CanonicalError> {
     let mut roles = state
+        .of(tenant)
         .scoring()
         .list_roles()
         .await
@@ -437,11 +448,12 @@ async fn run_roles(
         roles = crate::store::scoring_catalog::builtin_roles();
     }
 
-    formulas_for(state, &roles).await
+    formulas_for(state, tenant, &roles).await
 }
 
 async fn publish_run(
     state: &AppState,
+    tenant: TenantId,
     inputs: RunInputs,
     by: &str,
     today: chrono::NaiveDate,
@@ -465,6 +477,7 @@ async fn publish_run(
         by,
     };
     state
+        .of(tenant)
         .scoring()
         .publish_run(&planned.resolutions, today, run)
         .await
@@ -528,6 +541,7 @@ fn run_summary(prepared: &PreparedRun, id: &str) -> Value {
 
 async fn formulas_for(
     state: &AppState,
+    tenant: TenantId,
     roles: &[crate::store::scoring_catalog::RoleRecord],
 ) -> Result<Vec<crate::domain::scoring::publish::RoleInput>, CanonicalError> {
     let mut loaded = Vec::with_capacity(roles.len());
@@ -535,6 +549,7 @@ async fn formulas_for(
         let formula = match role.formula_id {
             None => None,
             Some(formula_id) => match state
+                .of(tenant)
                 .scoring()
                 .linked_config(role.id, formula_id)
                 .await
@@ -570,6 +585,7 @@ struct Cohort {
 struct FactorRead {
     values: Vec<RawValue>,
     rules: HashMap<String, NoValue>,
+    absent: Vec<NoSourceRows>,
 }
 
 impl FactorRead {
@@ -577,6 +593,7 @@ impl FactorRead {
         Self {
             values: Vec::new(),
             rules: HashMap::new(),
+            absent: Vec::new(),
         }
     }
 }
@@ -608,7 +625,7 @@ async fn cohort(
         });
     }
 
-    let bearer = service_bearer(state).await?;
+    let bearer = service_bearer(state, caller.tenant).await?;
     let listed = state
         .identity()
         .tenant_people(&bearer)
@@ -691,18 +708,23 @@ async fn read_cohort(
 ) -> Result<Cohort, CanonicalError> {
     let mut builtin = HashSet::new();
     let mut personal = HashSet::new();
+    let mut presence = HashSet::new();
     for (_, formula) in formulas {
         let (keys, ids) = referenced_metrics(formula);
         builtin.extend(keys);
         personal.extend(ids);
+        presence.extend(less_is_better_builtins(formula));
     }
     let builtin_keys: Vec<String> = builtin.into_iter().collect();
     let personal_ids: Vec<String> = personal.into_iter().collect();
     let builtin = read_builtin(
         state,
         bearer,
-        &builtin_keys,
-        &builtin_keys.iter().cloned().collect(),
+        &FactorKeys {
+            keys: &builtin_keys,
+            scored: &builtin_keys.iter().cloned().collect(),
+            presence: &presence,
+        },
         ids,
         from,
         to,
@@ -713,7 +735,7 @@ async fn read_cohort(
     values.extend(personal.values);
     Ok(Cohort {
         roster: roster.to_vec(),
-        now: assemble_by_role(formulas, roster, &values),
+        now: assemble_by_role(formulas, roster, &values, &builtin.absent),
         prior: HashMap::new(),
         rules: combine_rules(formulas, &builtin.rules, &personal.rules)?,
     })
@@ -728,7 +750,7 @@ async fn role_fields(
     let Some(field) = rule.field.as_deref() else {
         return Ok(HashMap::new());
     };
-    let bearer = service_bearer(state).await?;
+    let bearer = service_bearer(state, caller.tenant).await?;
     let ids: Vec<PersonId> = people
         .iter()
         .filter_map(|person| PersonId::parse(&person.id))
@@ -738,7 +760,6 @@ async fn role_fields(
         .profile_attribute(&bearer, &ids, field, rule.source.as_deref())
         .await
         .map_err(|error| identity_error(&error))?;
-    let _ = caller;
     Ok(values
         .into_iter()
         .map(|(person, value)| (person.to_string(), value))
@@ -758,16 +779,24 @@ struct ScoreView {
 
 async fn read_scores(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     Query(query): Query<PersonQuery>,
 ) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &headers).await?;
-    let (document, prepared) = published_run(&state).await?;
+    let caller = caller(&state, &auth).await?;
+    let (document, prepared) = published_run(&state, caller.tenant).await?;
     let selected = optional_role(query.role.as_deref())?;
 
     let asked = query.person.as_deref().map(asked_person).transpose()?;
 
-    let view = score_view(&state, &headers, document, prepared, asked.as_ref()).await?;
+    let view = score_view(
+        &state,
+        caller.tenant,
+        &auth,
+        document,
+        prepared,
+        asked.as_ref(),
+    )
+    .await?;
     let person = shown_person(asked.as_ref(), &view)?;
     let choice = select_report(
         &view.viewed,
@@ -788,8 +817,12 @@ async fn read_scores(
     Ok(Json(body).into_response())
 }
 
-async fn published_run(state: &AppState) -> Result<(Value, PreparedRun), CanonicalError> {
+async fn published_run(
+    state: &AppState,
+    tenant: TenantId,
+) -> Result<(Value, PreparedRun), CanonicalError> {
     let stored = state
+        .of(tenant)
         .scoring()
         .latest_run()
         .await
@@ -807,13 +840,14 @@ async fn published_run(state: &AppState) -> Result<(Value, PreparedRun), Canonic
 
 async fn score_view(
     state: &AppState,
-    headers: &HeaderMap,
+    tenant: TenantId,
+    auth: &crate::api::Authenticated,
     document: Value,
     prepared: PreparedRun,
     person: Option<&PersonId>,
 ) -> Result<ScoreView, CanonicalError> {
-    let has_reports = caller_reports(state, headers, &prepared).await?;
-    let (assignments, catalog) = roles_now(state, person).await?;
+    let has_reports = caller_reports(state, auth, &prepared).await?;
+    let (assignments, catalog) = roles_now(state, tenant, person).await?;
     let live = live_role_ids(&catalog, &prepared);
 
     let roster_ids: Vec<String> = prepared
@@ -821,7 +855,7 @@ async fn score_view(
         .iter()
         .map(|person| person.id.clone())
         .collect();
-    let visible = visible_people(state, headers, &roster_ids).await?;
+    let visible = visible_people(state, auth, &roster_ids).await?;
     let shown: HashSet<String> = visible.iter().map(ToString::to_string).collect();
     let viewed = prepared
         .reports
@@ -843,15 +877,18 @@ async fn score_view(
 
 async fn roles_now(
     state: &AppState,
+    tenant: TenantId,
     person: Option<&PersonId>,
 ) -> Result<(Vec<PersonRole>, Vec<RoleRecord>), CanonicalError> {
-    let scoring = state.scoring();
+    let view = state.of(tenant);
+    let scoring = view.scoring();
     let assignments = match person {
         Some(person) => scoring.open_assignments_of(&person.to_string()).await,
         None => scoring.open_assignments().await,
     }
     .map_err(|error| store_error(&error))?;
     let catalog = state
+        .of(tenant)
         .scoring()
         .list_roles()
         .await
@@ -910,11 +947,11 @@ fn role_has_no_score() -> CanonicalError {
 
 async fn caller_reports(
     state: &AppState,
-    headers: &HeaderMap,
+    auth: &crate::api::Authenticated,
     prepared: &crate::domain::scoring::publish::PreparedRun,
 ) -> Result<bool, CanonicalError> {
-    let caller = caller(state, headers).await?;
-    let bearer = Bearer::forwarded(headers)?;
+    let caller = caller(state, auth).await?;
+    let bearer = auth.bearer()?;
     let ids: Vec<PersonId> = prepared
         .roster
         .iter()
@@ -927,16 +964,21 @@ async fn caller_reports(
         .map_err(|error| identity_error(&error))
 }
 
+struct FactorKeys<'a> {
+    keys: &'a [String],
+    scored: &'a HashSet<String>,
+    presence: &'a HashSet<String>,
+}
+
 async fn read_builtin(
     state: &AppState,
     bearer: &Bearer,
-    keys: &[String],
-    scored: &HashSet<String>,
+    asked: &FactorKeys<'_>,
     people: &[PersonId],
     from: &str,
     to: &str,
 ) -> Result<FactorRead, CanonicalError> {
-    if keys.is_empty() || people.is_empty() {
+    if asked.keys.is_empty() || people.is_empty() {
         return Ok(FactorRead::empty());
     }
     let base = state.analytics_url();
@@ -962,12 +1004,14 @@ async fn read_builtin(
     };
     let mut values = Vec::new();
     let mut rules = HashMap::new();
+    let mut absent = Vec::new();
     let inclusive_to = inclusive_end(to)?;
-    for body in factor_requests(keys, people, from, &inclusive_to) {
+    for request in factor_requests(asked.keys, asked.presence, people, from, &inclusive_to) {
+        let body = &request.body;
         let response = http
             .post(format!("{base}/v1/metric-results"))
             .header(axum::http::header::AUTHORIZATION, bearer.header_value())
-            .json(&body)
+            .json(body)
             .send()
             .await
             .map_err(|error| {
@@ -989,21 +1033,13 @@ async fn read_builtin(
             tracing::error!(%error, "the analytics factor read was not json");
             ScoringApiError::internal()
         })?;
-        let rows = builtin_rows(&answer, scored).map_err(|failure| {
-            tracing::error!(
-                metric_key = failure.metric_key,
-                code = failure.code,
-                message = failure.message,
-                "analytics could not compute a built-in factor"
-            );
-            CanonicalError::internal(format!(
-                "analytics could not compute the built-in factor `{}`, so the run was not stored",
-                failure.metric_key
-            ))
-            .create()
-        })?;
+        let rows = builtin_rows(&answer, asked.scored).map_err(|failure| uncomputed(&failure))?;
         values.extend(rows);
-        let asked = requested_keys(&body);
+        absent.extend(
+            no_source_rows(&answer, body, request.people)
+                .map_err(|failure| uncomputed(&failure))?,
+        );
+        let asked = requested_keys(body);
         rules.extend(computations_of(&answer, &asked).map_err(|failure| {
             tracing::error!(
                 metric_key = failure.metric_key,
@@ -1012,7 +1048,25 @@ async fn read_builtin(
             unread_calculation(&failure.metric_key)
         })?);
     }
-    Ok(FactorRead { values, rules })
+    Ok(FactorRead {
+        values,
+        rules,
+        absent,
+    })
+}
+
+fn uncomputed(failure: &ViewFailure) -> CanonicalError {
+    tracing::error!(
+        metric_key = failure.metric_key,
+        code = failure.code,
+        message = failure.message,
+        "analytics could not compute a built-in factor"
+    );
+    CanonicalError::internal(format!(
+        "analytics could not compute the built-in factor `{}`, so the run was not stored",
+        failure.metric_key
+    ))
+    .create()
 }
 
 fn requested_keys(body: &Value) -> Vec<String> {
@@ -1141,22 +1195,154 @@ fn preset_tables(
     (builtin, personal)
 }
 
-fn factor_requests(keys: &[String], people: &[PersonId], from: &str, to: &str) -> Vec<Value> {
-    let mut bodies = Vec::new();
+#[derive(Debug)]
+struct FactorRequest<'a> {
+    people: &'a [PersonId],
+    body: Value,
+}
+
+fn factor_requests<'a>(
+    keys: &[String],
+    presence: &HashSet<String>,
+    people: &'a [PersonId],
+    from: &str,
+    to: &str,
+) -> Vec<FactorRequest<'a>> {
+    let mut requests = Vec::new();
     for batch in people.chunks(PEOPLE_BATCH) {
         let ids: Vec<String> = batch.iter().map(ToString::to_string).collect();
         for metrics in keys.chunks(METRICS_BATCH) {
-            bodies.push(json!({
+            let body = json!({
                 "entity": { "type": "person", "ids": ids },
                 "period": { "from": from, "to": to },
                 "metrics": metrics.iter().map(|key| json!({
                     "metric_key": key,
-                    "views": [{ "view": "period" }],
+                    "views": factor_views(presence.contains(key)),
                 })).collect::<Vec<_>>(),
-            }));
+            });
+
+            requests.push(FactorRequest {
+                people: batch,
+                body,
+            });
         }
     }
-    bodies
+    requests
+}
+
+fn factor_views(presence: bool) -> Value {
+    if presence {
+        json!([{ "view": "period" }, { "view": SOURCE_PRESENCE }])
+    } else {
+        json!([{ "view": "period" }])
+    }
+}
+
+fn no_source_rows(
+    answer: &Value,
+    body: &Value,
+    people: &[PersonId],
+) -> Result<Vec<NoSourceRows>, ViewFailure> {
+    let metrics = answer
+        .get("metrics")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut absent = Vec::new();
+    for key in presence_keys(body) {
+        let views: Vec<&Value> = metrics
+            .iter()
+            .filter(|metric| metric["metric_key"].as_str() == Some(key))
+            .filter_map(|metric| metric["views"].as_array())
+            .flatten()
+            .collect();
+        let without_rows = people_without_rows(&views, people, key)?;
+
+        absent.extend(without_rows.into_iter().map(|person| NoSourceRows {
+            person: person.to_string(),
+            key: format!("builtin:{key}"),
+        }));
+    }
+    Ok(absent)
+}
+
+#[derive(Debug, Deserialize)]
+struct PresenceRow {
+    entity_id: Uuid,
+    present: bool,
+}
+
+fn people_without_rows(
+    views: &[&Value],
+    people: &[PersonId],
+    key: &str,
+) -> Result<Vec<PersonId>, ViewFailure> {
+    let Some(presence) = views.iter().find(|view| view["view"] == SOURCE_PRESENCE) else {
+        if views.iter().any(|view| view["view"] == "not_ready") {
+            return Ok(people.to_vec());
+        }
+        return Err(missing_presence(key));
+    };
+    let rows = Vec::<PresenceRow>::deserialize(&presence["values"])
+        .map_err(|error| malformed_presence(key, &error))?;
+
+    let listed: HashSet<PersonId> = rows
+        .iter()
+        .map(|row| PersonId::new(row.entity_id))
+        .collect();
+    if people.iter().any(|person| !listed.contains(person)) {
+        return Err(incomplete_presence(key));
+    }
+
+    let with_rows: HashSet<PersonId> = rows
+        .iter()
+        .filter(|row| row.present)
+        .map(|row| PersonId::new(row.entity_id))
+        .collect();
+    Ok(people
+        .iter()
+        .copied()
+        .filter(|person| !with_rows.contains(person))
+        .collect())
+}
+
+fn presence_keys(body: &Value) -> Vec<&str> {
+    body["metrics"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|metric| {
+            metric["views"]
+                .as_array()
+                .is_some_and(|views| views.iter().any(|view| view["view"] == SOURCE_PRESENCE))
+        })
+        .filter_map(|metric| metric["metric_key"].as_str())
+        .collect()
+}
+
+fn missing_presence(key: &str) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "missing_source_presence".to_owned(),
+        message: "the source presence view is missing".to_owned(),
+    }
+}
+
+fn malformed_presence(key: &str, error: &serde_json::Error) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "malformed_source_presence".to_owned(),
+        message: format!("the rows of the source presence view do not parse: {error}"),
+    }
+}
+
+fn incomplete_presence(key: &str) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "incomplete_source_presence".to_owned(),
+        message: "the source presence view does not list each asked person".to_owned(),
+    }
 }
 
 #[derive(Debug)]
@@ -1254,7 +1440,8 @@ async fn read_personal(
         })
         .collect::<Result<_, _>>()?;
     let window = score_window(from, to)?;
-    let personal = state.personal_metrics(*caller);
+    let view = state.of(caller.tenant);
+    let personal = view.personal_metrics(*caller);
     let metrics = personal
         .scoring_metrics(&parsed)
         .await
@@ -1291,7 +1478,11 @@ async fn read_personal(
             });
         }
     }
-    Ok(FactorRead { values, rules })
+    Ok(FactorRead {
+        values,
+        rules,
+        absent: Vec::new(),
+    })
 }
 
 fn score_window(from: &str, to: &str) -> Result<Window, CanonicalError> {
@@ -1328,7 +1519,7 @@ fn inclusive_end(exclusive: &str) -> Result<String, CanonicalError> {
 
 async fn visible_people(
     state: &AppState,
-    headers: &HeaderMap,
+    auth: &crate::api::Authenticated,
     ids: &[String],
 ) -> Result<HashSet<PersonId>, CanonicalError> {
     let mut parsed = Vec::new();
@@ -1339,7 +1530,7 @@ async fn visible_people(
     }
     parsed.sort_unstable();
     parsed.dedup();
-    let bearer = Bearer::forwarded(headers)?;
+    let bearer = auth.bearer()?;
     state
         .identity()
         .visible(&bearer, &parsed)
@@ -1499,6 +1690,7 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": prepared.engine_version,
         "formula_version": report.formula_version,
         "show_ranks": ranks,
         "has_reports": has_reports,
@@ -1538,6 +1730,7 @@ fn no_report_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": view.prepared.engine_version,
         "formula_version": null,
         "show_ranks": false,
         "has_reports": view.has_reports,
@@ -1596,6 +1789,7 @@ fn detail_json(
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": prepared.engine_version,
         "formula_version": header.map(|report| &report.formula_version),
         "show_ranks": show_ranks,
         "has_reports": view.has_reports,
@@ -1906,7 +2100,7 @@ fn analytics_detail(status: u16, body: &str) -> String {
     }
 }
 
-async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
+async fn service_bearer(state: &AppState, tenant: TenantId) -> Result<Bearer, CanonicalError> {
     #[cfg(test)]
     if let Some(token) = state.test_bearer() {
         return Ok(Bearer::synthetic(token));
@@ -1918,21 +2112,27 @@ async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
         )
         .create());
     };
-    service.bearer().await.map_err(|error| {
-        tracing::error!(%error, "the scoring service token was not issued");
+    service.bearer(tenant).await.map_err(|error| {
+        tracing::error!(%tenant, %error, "the scoring service token was not issued");
         ScoringApiError::internal()
     })
 }
 
-async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, CanonicalError> {
-    super::caller(state, headers, || {
+async fn caller(
+    state: &AppState,
+    auth: &crate::api::Authenticated,
+) -> Result<Caller, CanonicalError> {
+    super::caller(state, auth, || {
         ScoringApiError::forbidden("the caller could not be identified")
     })
     .await
 }
 
-async fn admin(state: &AppState, headers: &HeaderMap) -> Result<Caller, CanonicalError> {
-    super::require_admin(state, headers, || {
+async fn admin(
+    state: &AppState,
+    auth: &crate::api::Authenticated,
+) -> Result<Caller, CanonicalError> {
+    super::require_admin(state, auth, || {
         ScoringApiError::forbidden("admin role required for this operation")
     })
     .await
@@ -2016,7 +2216,7 @@ impl Internal for ScoringApiError {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
     use std::sync::Arc;
 
     use axum::body::{Body, to_bytes};
@@ -2049,6 +2249,7 @@ mod tests {
             id: id.to_owned(),
             name: id.to_owned(),
             values: factors,
+            no_source_rows: BTreeSet::new(),
         }
     }
 
@@ -2287,7 +2488,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             current_config(app.clone()).await["config"]["version"],
-            "2.1"
+            "2.2"
         );
 
         let (status, _) = send(
@@ -2309,7 +2510,7 @@ mod tests {
 
         let read = current_config(app).await;
         assert_eq!(read["version"], 3, "{read}");
-        assert_eq!(read["config"]["version"], "2.1", "{read}");
+        assert_eq!(read["config"]["version"], "2.2", "{read}");
     }
 
     #[tokio::test]
@@ -2340,7 +2541,7 @@ mod tests {
         assert!(run["run_id"].is_string(), "{run}");
         let read = current_config(app.clone()).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.1", "{read}");
+        assert_eq!(read["config"]["version"], "2.2", "{read}");
         assert_eq!(
             read["config"]["pillars"][0]["id"], "00000000-0000-4000-8000-0000000000d1",
             "{read}"
@@ -2348,11 +2549,11 @@ mod tests {
 
         let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["formula_version"], "2.1", "{list}");
+        assert_eq!(list["formula_version"], "2.2", "{list}");
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        assert_eq!(detail["formula_version"], "2.1", "{detail}");
+        assert_eq!(detail["formula_version"], "2.2", "{detail}");
         assert_eq!(detail["winsor_low"], 5, "{detail}");
         assert_eq!(detail["winsor_high"], 95, "{detail}");
         let metric = &detail["person"]["pillars"][0]["metrics"][0];
@@ -2453,7 +2654,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{preview}");
         let read = current_config(app).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.1", "{read}");
+        assert_eq!(read["config"]["version"], "2.2", "{read}");
     }
 
     #[tokio::test]
@@ -2640,9 +2841,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_of_one_tenant_stores_its_run_in_that_tenant_only() {
+        use crate::domain::access::TenantId;
+
+        let state = state();
+        let person = PersonId::new(Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()));
+        let other = TenantId::new(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00b2))
+            .unwrap_or_else(|| panic!("the tenant is not nil"));
+
+        let of_b = super::run_calculation(&state, Caller::administrator(person, other)).await;
+
+        assert!(of_b.is_ok(), "{of_b:?}");
+        assert!(
+            super::published_run(&state, other).await.is_ok(),
+            "B's run is stored in B"
+        );
+        assert!(
+            super::published_run(&state, TenantId::TEST).await.is_err(),
+            "A has no run until A is scored"
+        );
+
+        let of_a = super::run_calculation(&state, Caller::admin(person)).await;
+
+        assert!(of_a.is_ok(), "{of_a:?}");
+        let run_id = |run: &Result<Value, toolkit_canonical_errors::CanonicalError>| {
+            run.as_ref()
+                .map_or(Value::Null, |run| run["run_id"].clone())
+        };
+        assert_ne!(run_id(&of_a), run_id(&of_b), "each tenant has its own run");
+        let (b_document, _) = super::published_run(&state, other)
+            .await
+            .unwrap_or_else(|error| panic!("B's run stays: {error:?}"));
+        assert_eq!(
+            b_document["run_id"],
+            run_id(&of_b),
+            "A's run leaves B's run as it was"
+        );
+    }
+
+    #[tokio::test]
     async fn saving_a_formula_for_a_role_without_one_makes_the_run_score_it() {
         let state = state();
         let role = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Designer")
             .await
@@ -2653,7 +2894,7 @@ mod tests {
         document["id"] = Value::from(formula_id.to_string());
         let formula: Formula = serde_json::from_value(document)
             .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
 
@@ -2662,11 +2903,12 @@ mod tests {
             .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
         let roles = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .list_roles()
             .await
             .unwrap_or_else(|error| panic!("the roles list: {error}"));
-        let loaded = super::formulas_for(&state, &roles)
+        let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
             .await
             .unwrap_or_else(|error| panic!("the formulas load: {error}"));
         let designer = loaded
@@ -2696,11 +2938,12 @@ mod tests {
 
         let state = state();
         let role = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Designer")
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
         let earlier = Uuid::now_v7();
@@ -2712,17 +2955,19 @@ mod tests {
         }
 
         let relinked = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .update_role(role.id, None, FormulaLink::Set(Some(earlier)))
             .await;
 
         assert!(relinked.is_ok(), "{relinked:?}");
         let roles = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .list_roles()
             .await
             .unwrap_or_else(|error| panic!("the roles list: {error}"));
-        let loaded = super::formulas_for(&state, &roles)
+        let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
             .await
             .unwrap_or_else(|error| panic!("the formulas load: {error}"));
         let used = loaded
@@ -2734,7 +2979,7 @@ mod tests {
     }
 
     async fn a_formula_id_in_another_spelling_links_the_saved_formula(state: AppState) {
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
 
@@ -2743,6 +2988,7 @@ mod tests {
             |id: Uuid| id.simple().to_string(),
         ] {
             let role = state
+                .of(crate::domain::access::TenantId::TEST)
                 .scoring()
                 .create_role(&crate::live_mariadb::unique("Role"))
                 .await
@@ -2760,11 +3006,12 @@ mod tests {
                 .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
             let roles = state
+                .of(crate::domain::access::TenantId::TEST)
                 .scoring()
                 .list_roles()
                 .await
                 .unwrap_or_else(|error| panic!("the roles list: {error}"));
-            let loaded = super::formulas_for(&state, &roles)
+            let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
                 .await
                 .unwrap_or_else(|error| panic!("the formulas load: {error}"));
             let used = loaded
@@ -2792,7 +3039,7 @@ mod tests {
         document["id"] = Value::from(formula_id.to_string());
         let formula: Formula = serde_json::from_value(document)
             .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
-        let caller = Caller::administrator(PersonId::new(
+        let caller = Caller::admin(PersonId::new(
             Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
         ));
 
@@ -2801,11 +3048,12 @@ mod tests {
             .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
         let roles = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .list_roles()
             .await
             .unwrap_or_else(|error| panic!("the roles list: {error}"));
-        let loaded = super::formulas_for(&state, &roles)
+        let loaded = super::formulas_for(&state, crate::domain::access::TenantId::TEST, &roles)
             .await
             .unwrap_or_else(|error| panic!("the formulas load: {error}"));
         let used = loaded
@@ -2828,11 +3076,13 @@ mod tests {
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), state);
         let formula_id = Uuid::now_v7();
         let analyst = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Analyst")
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         let designer = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Designer")
             .await
@@ -2865,7 +3115,11 @@ mod tests {
             valid_to: None,
         })
         .collect();
-        let placed = state.scoring().save_assignments(rows).await;
+        let placed = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .save_assignments(rows)
+            .await;
         assert!(placed.is_ok(), "{placed:?}");
 
         let (status, run) = send(
@@ -2911,6 +3165,7 @@ mod tests {
 
     async fn also_assigned(state: &AppState, rows: &[(&str, Uuid, RoleKind)]) {
         let mut assignments = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .open_assignments()
             .await
@@ -2924,7 +3179,11 @@ mod tests {
             valid_from: None,
             valid_to: None,
         }));
-        let placed = state.scoring().save_assignments(assignments).await;
+        let placed = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .save_assignments(assignments)
+            .await;
         assert!(placed.is_ok(), "{placed:?}");
     }
 
@@ -2988,6 +3247,7 @@ mod tests {
         let state = Arc::new(state());
         let (app, _, _) = a_designer_who_is_also_an_analyst_on(&state).await;
         let reviewer = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role("Reviewer")
             .await
@@ -3056,6 +3316,7 @@ mod tests {
         let state = Arc::new(state());
         let (app, analyst, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
         let deleted = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .delete_role(designer, day("2026-12-03"))
             .await;
@@ -3121,10 +3382,15 @@ mod tests {
     async fn a_run_with_no_reports_lists_nobody() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let created = state.scoring().create_role("Designer").await;
+        let created = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .create_role("Designer")
+            .await;
         assert!(created.is_ok(), "{created:?}");
         for built_in in crate::store::scoring_catalog::builtin_roles() {
             let deleted = state
+                .of(crate::domain::access::TenantId::TEST)
                 .scoring()
                 .delete_role(built_in.id, day("2026-12-01"))
                 .await;
@@ -3163,6 +3429,7 @@ mod tests {
             id: id.to_owned(),
             name: id.to_owned(),
             values,
+            no_source_rows: BTreeSet::new(),
         }
     }
 
@@ -3186,11 +3453,13 @@ mod tests {
             id: id.to_owned(),
             name: id.to_owned(),
             values: factors,
+            no_source_rows: BTreeSet::new(),
         }
     }
 
     async fn latest_run(state: &AppState) -> crate::store::scoring::StoredRun {
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .latest_run()
             .await
@@ -3213,19 +3482,61 @@ mod tests {
             prior: readings(1.0),
         }));
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let old = latest_run(&state).await.document;
         assert!(!label.is_empty());
         let old = crate::store::scoring::EncodedRun::encode(&old)
             .unwrap_or_else(|error| panic!("{error}"));
-        let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
+        let inserted = state
+            .of(crate::domain::access::TenantId::TEST)
+            .scoring()
+            .insert_run("old-run", &old, MANAGER)
+            .await;
         assert!(inserted.is_ok(), "{inserted:?}");
 
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
         detail["person"]["pillars"][0]["metrics"][0]["source"].clone()
+    }
+
+    #[tokio::test]
+    async fn the_nightly_run_of_one_tenant_publishes_nothing_for_another() {
+        let tenant_b = crate::domain::access::TenantId::new(Uuid::from_u128(0xb))
+            .unwrap_or_else(|| panic!("not nil"));
+        let readings = vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)];
+        let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
+            now: readings.clone(),
+            prior: readings,
+        });
+        let has_run = |tenant| {
+            let state = &state;
+            async move {
+                state
+                    .of(tenant)
+                    .scoring()
+                    .has_run()
+                    .await
+                    .unwrap_or_else(|error| panic!("{error}"))
+            }
+        };
+
+        let ran =
+            crate::api::scoring_nightly::run_nightly(&state, tenant_b, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        assert!(has_run(tenant_b).await, "B's run is stored in B");
+        assert!(
+            !has_run(crate::domain::access::TenantId::TEST).await,
+            "A has no run until A is scored"
+        );
     }
 
     #[tokio::test]
@@ -3255,7 +3566,12 @@ mod tests {
         let (status, _) = send(app, "PUT", "/v1/scoring/config", Some(sample(2, 100))).await;
         assert_eq!(status, StatusCode::OK);
 
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
@@ -3306,7 +3622,12 @@ mod tests {
             now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
             prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
         });
-        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let first = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(first.is_ok(), "{first:?}");
         let state = state.with_preset_scores(PresetReadings {
             not_applicable: rates(),
@@ -3322,7 +3643,12 @@ mod tests {
             ],
         });
 
-        let later = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+        let later = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-04"),
+        )
+        .await;
 
         assert!(later.is_ok(), "{later:?}");
         let run = latest_run(&state).await;
@@ -3360,7 +3686,12 @@ mod tests {
             prior: readings(1.0),
         });
 
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
@@ -3401,7 +3732,12 @@ mod tests {
         let held = Arc::clone(state.scoring_slots()).try_acquire_owned();
         assert!(held.is_ok());
 
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
 
         let Err(error) = ran else {
             panic!("the run should wait for the slot");
@@ -3409,7 +3745,14 @@ mod tests {
         let status = axum::response::IntoResponse::into_response(error).status();
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
         assert!(
-            state.scoring().latest_run().await.ok().flatten().is_none(),
+            state
+                .of(crate::domain::access::TenantId::TEST)
+                .scoring()
+                .latest_run()
+                .await
+                .ok()
+                .flatten()
+                .is_none(),
             "no run is stored"
         );
     }
@@ -3435,26 +3778,36 @@ mod tests {
         let today = day("2026-12-03");
         let person = Uuid::now_v7().to_string();
         let state = state.with_preset_scores(readings_of(&[&person]));
-        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let system = Caller::admin(PersonId::new(Uuid::nil()));
         let inputs = super::read_run(&state, &system, today)
             .await
             .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
 
         let chosen = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role(&crate::live_mariadb::unique("Role"))
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .set_main(&person, Some(chosen.id), today)
             .await
             .unwrap_or_else(|error| panic!("the admin choice is saved: {error}"));
 
-        let published = super::publish_run(&state, inputs, "system", today).await;
+        let published = super::publish_run(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            inputs,
+            "system",
+            today,
+        )
+        .await;
 
         assert!(published.is_ok(), "{published:?}");
         let rows = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .assignments()
             .await
@@ -3469,7 +3822,8 @@ mod tests {
         let today = day("2026-12-03");
         let person = Uuid::now_v7().to_string();
         let state = state.with_preset_scores(readings_of(&[&person]));
-        let scoring = state.scoring();
+        let view = state.of(crate::domain::access::TenantId::TEST);
+        let scoring = view.scoring();
         let mut roles = Vec::new();
         for _ in 0..2 {
             let role = scoring
@@ -3484,12 +3838,19 @@ mod tests {
                 .await
                 .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
         }
-        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let system = Caller::admin(PersonId::new(Uuid::nil()));
         let inputs = super::read_run(&state, &system, today)
             .await
             .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
 
-        let published = super::publish_run(&state, inputs, "system", today).await;
+        let published = super::publish_run(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            inputs,
+            "system",
+            today,
+        )
+        .await;
 
         assert!(published.is_ok(), "{published:?}");
         let run = latest_run(&state).await;
@@ -3515,46 +3876,60 @@ mod tests {
         let newcomer = Uuid::now_v7().to_string();
         let state = state.with_preset_scores(readings_of(&[&holder, &newcomer]));
         let gone = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .create_role(&crate::live_mariadb::unique("Role"))
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .set_main(&holder, Some(gone.id), day("2026-01-05"))
             .await
             .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .add_additional(&newcomer, gone.id, day("2026-01-05"))
             .await
             .unwrap_or_else(|error| panic!("the additional role is saved: {error}"));
         let mut rule = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .rule()
             .await
             .unwrap_or_else(|error| panic!("the rule loads: {error}"));
         rule.default_role_id = Some(gone.id);
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .save_rule(&rule)
             .await
             .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
-        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let system = Caller::admin(PersonId::new(Uuid::nil()));
         let inputs = super::read_run(&state, &system, today)
             .await
             .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
 
         state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .delete_role(gone.id, today)
             .await
             .unwrap_or_else(|error| panic!("the role is deleted: {error}"));
 
-        let published = super::publish_run(&state, inputs, "system", today).await;
+        let published = super::publish_run(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            inputs,
+            "system",
+            today,
+        )
+        .await;
 
         assert!(published.is_ok(), "{published:?}");
         let rows = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .assignments()
             .await
@@ -3582,7 +3957,8 @@ mod tests {
         let person = Uuid::now_v7().to_string();
         let state = Arc::new(state.with_preset_scores(readings_of(&[&person])));
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let scoring = state.scoring();
+        let view = state.of(crate::domain::access::TenantId::TEST);
+        let scoring = view.scoring();
         let chosen = scoring
             .create_role(&crate::live_mariadb::unique("Role"))
             .await
@@ -3621,7 +3997,12 @@ mod tests {
         else {
             panic!("the pin opens a main row: {rows:?}");
         };
-        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let first = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(first.is_ok(), "{first:?}");
 
         let cleared = scoring.clear_main(&person).await;
@@ -3637,7 +4018,12 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{between}");
         assert_eq!(between["person"]["scored"], true, "{between}");
 
-        let next = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+        let next = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-04"),
+        )
+        .await;
         assert!(next.is_ok(), "{next:?}");
 
         let rows = scoring
@@ -3679,7 +4065,11 @@ mod tests {
         async fn on_mariadb() -> Option<AppState> {
             let db = crate::live_mariadb::database_or_skip().await?;
 
-            Some(state().with_scoring(Arc::new(MariaScoring::new(db, 90))))
+            Some(state().with_scoring(Arc::new(MariaScoring::new(
+                db,
+                90,
+                crate::domain::access::TenantId::TEST,
+            ))))
         }
 
         #[tokio::test]
@@ -3731,7 +4121,8 @@ mod tests {
             let today = day("2026-12-03");
             let person = Uuid::now_v7().to_string();
             let state = state.with_preset_scores(readings_of(&[&person]));
-            let scoring = state.scoring();
+            let view = state.of(crate::domain::access::TenantId::TEST);
+            let scoring = view.scoring();
             let given = scoring
                 .create_role(&crate::live_mariadb::unique("Role"))
                 .await
@@ -3745,14 +4136,20 @@ mod tests {
                 .save_rule(&rule)
                 .await
                 .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
-            let system = Caller::administrator(PersonId::new(Uuid::nil()));
+            let system = Caller::admin(PersonId::new(Uuid::nil()));
             let inputs = super::super::read_run(&state, &system, today)
                 .await
                 .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
             let longer_than_the_column = "a".repeat(37);
 
-            let published =
-                super::super::publish_run(&state, inputs, &longer_than_the_column, today).await;
+            let published = super::super::publish_run(
+                &state,
+                crate::domain::access::TenantId::TEST,
+                inputs,
+                &longer_than_the_column,
+                today,
+            )
+            .await;
 
             assert!(published.is_err(), "{published:?}");
             let rows = scoring
@@ -3870,15 +4267,17 @@ mod tests {
             .map(|index| super::PersonId::new(Uuid::from_u128(index + 1)))
             .collect();
 
-        let bodies = super::factor_requests(&keys, &people, "2026-06-06", "2026-07-05");
+        let requests =
+            super::factor_requests(&keys, &HashSet::new(), &people, "2026-06-06", "2026-07-05");
 
-        assert_eq!(bodies.len(), 4);
+        assert_eq!(requests.len(), 4);
         let mut asked = Vec::new();
-        for body in &bodies {
-            let metrics = body["metrics"].as_array().map_or(0, Vec::len);
-            let ids = body["entity"]["ids"].as_array().map_or(0, Vec::len);
+        for request in &requests {
+            let metrics = request.body["metrics"].as_array().map_or(0, Vec::len);
+            let ids = request.body["entity"]["ids"].as_array().map_or(0, Vec::len);
             assert!((1..=50).contains(&metrics), "{metrics} metrics");
             assert!((1..=1000).contains(&ids), "{ids} people");
+            assert_eq!(request.people.len(), ids, "the typed people match the body");
             asked.push((metrics, ids));
         }
         assert_eq!(
@@ -3888,6 +4287,197 @@ mod tests {
                 .sum::<usize>(),
             96 * 1001
         );
+    }
+
+    #[test]
+    fn a_factor_read_asks_source_presence_only_for_a_less_is_better_metric() {
+        let formula = crate::domain::scoring::default_formula();
+        let (keys, _) = crate::domain::scoring::referenced_metrics(&formula);
+        let presence: HashSet<String> = crate::domain::scoring::less_is_better_builtins(&formula)
+            .into_iter()
+            .collect();
+        let people = [super::PersonId::new(Uuid::from_u128(1))];
+
+        let requests =
+            super::factor_requests(&keys, &presence, &people, "2026-06-06", "2026-07-05");
+
+        let asked: HashSet<&str> = requests
+            .iter()
+            .flat_map(|request| super::presence_keys(&request.body))
+            .collect();
+        assert_eq!(
+            asked,
+            HashSet::from(["tasks.stale_in_progress", "tasks.reopen_rate"])
+        );
+    }
+
+    fn presence_body(key: &str, people: &[&str]) -> Value {
+        serde_json::json!({
+            "entity": {"type": "person", "ids": people},
+            "metrics": [{
+                "metric_key": key,
+                "views": [{"view": "period"}, {"view": "source_presence"}]
+            }]
+        })
+    }
+
+    fn asked_people(people: &[&str]) -> Vec<PersonId> {
+        people
+            .iter()
+            .map(|id| PersonId::parse(id).unwrap_or_else(|| panic!("a person id: {id}")))
+            .collect()
+    }
+
+    fn presence_answer(key: &str, rows: &Value) -> Value {
+        serde_json::json!({
+            "metrics": [{
+                "metric_key": key,
+                "views": [
+                    {"view": "period", "values": []},
+                    {"view": "source_presence", "values": rows}
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn a_person_whose_source_has_no_row_reads_no_source_rows() {
+        let body = presence_body("tasks.stale_in_progress", &[MANAGER, REPORT]);
+        let answer = serde_json::json!({
+            "metrics": [{
+                "metric_key": "tasks.stale_in_progress",
+                "views": [
+                    {"view": "period", "values": []},
+                    {"view": "source_presence", "values": [
+                        {"entity_id": MANAGER, "present": true},
+                        {"entity_id": REPORT, "present": false}
+                    ]}
+                ]
+            }]
+        });
+
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_default();
+
+        assert_eq!(
+            absent,
+            vec![super::NoSourceRows {
+                person: REPORT.to_owned(),
+                key: "builtin:tasks.stale_in_progress".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_source_with_no_relation_yet_reads_no_source_rows_for_every_asked_person() {
+        let body = presence_body("tasks.stale_in_progress", &[MANAGER, REPORT]);
+        let answer = serde_json::json!({
+            "metrics": [{
+                "metric_key": "tasks.stale_in_progress",
+                "views": [
+                    {"view": "not_ready", "reason": "SOURCE_RELATION_MISSING"},
+                    {"view": "not_ready", "reason": "SOURCE_RELATION_MISSING"}
+                ]
+            }]
+        });
+
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_default();
+
+        let people: Vec<&str> = absent.iter().map(|row| row.person.as_str()).collect();
+        assert_eq!(people, vec![MANAGER, REPORT]);
+    }
+
+    #[test]
+    fn an_answer_without_the_presence_view_refuses_the_factor_read() {
+        let body = presence_body("tasks.stale_in_progress", &[MANAGER]);
+        let answer = serde_json::json!({
+            "metrics": [{
+                "metric_key": "tasks.stale_in_progress",
+                "views": [{"view": "period", "values": []}]
+            }]
+        });
+
+        let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER])) else {
+            panic!("an answer without the presence view should refuse the read");
+        };
+
+        assert_eq!(failure.metric_key, "tasks.stale_in_progress");
+        assert_eq!(failure.code, "missing_source_presence");
+    }
+
+    #[test]
+    fn a_presence_view_that_misses_an_asked_person_refuses_the_factor_read() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER, REPORT]);
+        let answer = presence_answer(
+            key,
+            &serde_json::json!([{"entity_id": MANAGER, "present": true}]),
+        );
+
+        let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+        else {
+            panic!("a view that misses an asked person should refuse the read");
+        };
+
+        assert_eq!(failure.metric_key, key);
+        assert_eq!(failure.code, "incomplete_source_presence");
+    }
+
+    #[test]
+    fn a_presence_row_that_does_not_parse_refuses_the_factor_read() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER]);
+        let cases = [
+            (
+                "present is not a boolean",
+                serde_json::json!([{"entity_id": MANAGER, "present": "false"}]),
+            ),
+            (
+                "present is missing",
+                serde_json::json!([{"entity_id": MANAGER}]),
+            ),
+            (
+                "entity_id is not a person id",
+                serde_json::json!([{"entity_id": "manager", "present": false}]),
+            ),
+            (
+                "values is not a list",
+                serde_json::json!({"entity_id": MANAGER, "present": false}),
+            ),
+        ];
+
+        for (case, rows) in cases {
+            let answer = presence_answer(key, &rows);
+
+            let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER]))
+            else {
+                panic!("should refuse: {case}");
+            };
+
+            assert_eq!(failure.metric_key, key, "{case}");
+            assert_eq!(failure.code, "malformed_source_presence", "{case}");
+        }
+    }
+
+    #[test]
+    fn only_an_asked_person_with_no_present_row_reads_no_source_rows() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER, REPORT]);
+        let answer = presence_answer(
+            key,
+            &serde_json::json!([
+                {"entity_id": MANAGER, "present": true},
+                {"entity_id": REPORT, "present": false},
+                {"entity_id": STRANGER, "present": false}
+            ]),
+        );
+
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_else(|failure| panic!("the view lists each asked person: {failure:?}"));
+
+        let people: Vec<&str> = absent.iter().map(|row| row.person.as_str()).collect();
+        assert_eq!(people, vec![REPORT]);
     }
 
     #[test]
@@ -3987,6 +4577,7 @@ mod tests {
     fn strip_score_fields(value: &mut Value) {
         match value {
             Value::Object(map) => {
+                map.remove("engine_version");
                 map.remove("no_data");
                 map.remove("applicable");
                 map.remove("share");
@@ -4022,7 +4613,12 @@ mod tests {
             config["config"]["pillars"][0]["metrics"][0]["no_value"], "not_applicable",
             "{config}"
         );
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
 
         let (status, detail) = send(
@@ -4093,7 +4689,12 @@ mod tests {
         }
         let (status, saved) = send(app.clone(), "PUT", "/v1/scoring/config", Some(formula)).await;
         assert_eq!(status, StatusCode::OK, "{saved}");
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
 
         let (status, detail) =
@@ -4126,10 +4727,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_stores_and_answers_the_engine_version_that_made_it() {
+        let engine_version = crate::domain::scoring::calculate::ENGINE_VERSION;
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let stored = latest_run(&state).await.document;
+        assert_eq!(stored["engine_version"], engine_version, "{stored}");
+        let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["engine_version"], engine_version, "{list}");
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["engine_version"], engine_version, "{detail}");
+    }
+
+    #[tokio::test]
     async fn a_stored_run_without_the_new_fields_still_reads() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let current = latest_run(&state).await;
         let kept = current.document["reports"][0]["report"]["people"][0]["score"].clone();
@@ -4143,6 +4774,7 @@ mod tests {
         let encoded = crate::store::scoring::EncodedRun::encode(&old)
             .unwrap_or_else(|error| panic!("{error}"));
         let inserted = state
+            .of(crate::domain::access::TenantId::TEST)
             .scoring()
             .insert_run("legacy-run", &encoded, MANAGER)
             .await;
@@ -4157,6 +4789,7 @@ mod tests {
         .await;
 
         assert_eq!(status, StatusCode::OK, "{detail}");
+        assert!(detail["engine_version"].is_null(), "{detail}");
         assert_eq!(detail["person"]["no_data"], false, "{detail}");
         assert!(detail["person"]["score"].is_number(), "{detail}");
         let metric = &detail["person"]["pillars"][0]["metrics"][0];
@@ -4168,6 +4801,7 @@ mod tests {
         let role = crate::domain::scoring::IC_ROLE_ID;
         let (status, list) = send(app, "GET", &format!("/v1/scoring?role={role}"), None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
+        assert!(list["engine_version"].is_null(), "{list}");
         let Some(people) = list["people"].as_array() else {
             panic!("the list has people: {list}");
         };
@@ -4188,7 +4822,12 @@ mod tests {
     async fn a_night_run_uses_the_calculation_rule_with_no_manual_edit() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
 
         let (status, detail) =
@@ -4233,7 +4872,12 @@ mod tests {
             )
             .with_test_bearer("Bearer test-token"),
         );
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let stored = latest_run(&state).await;
         let Some(reports) = stored.document["reports"].as_array() else {
@@ -4273,9 +4917,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_night_run_reads_the_calculation_from_analytics() {
-        let url = serve_analytics(true).await;
+        let url = serve_analytics(true, true).await;
         let state = Arc::new(live_scores(url));
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
         let (status, detail) =
@@ -4292,10 +4941,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_night_run_gives_n_a_to_stale_work_when_the_task_source_has_no_row() {
+        let url = serve_analytics(true, false).await;
+        let state = Arc::new(live_scores(url));
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let stale_work = metric_named(&detail["person"], "Stale in progress");
+        assert_eq!(stale_work["no_value"], "zero", "{stale_work}");
+        assert_eq!(stale_work["applicable"], false, "{stale_work}");
+        assert!(stale_work["raw"].is_null(), "{stale_work}");
+        assert!(stale_work["share"].is_null(), "{stale_work}");
+        let closed = metric_named(&detail["person"], "Tasks closed");
+        assert_eq!(closed["raw"], 0.0, "{closed}");
+        assert_eq!(closed["applicable"], true, "{closed}");
+    }
+
+    #[tokio::test]
     async fn a_night_run_stops_when_analytics_omits_the_calculation() {
-        let url = serve_analytics(false).await;
+        let url = serve_analytics(false, true).await;
         let state = live_scores(url);
-        let Err(error) = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await
+        let Err(error) = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await
         else {
             panic!("a missing calculation stops the run");
         };
@@ -4307,13 +4988,14 @@ mod tests {
         );
     }
 
-    async fn serve_analytics(include_computation: bool) -> String {
+    async fn serve_analytics(include_computation: bool, source_rows: bool) -> String {
         use axum::routing::post;
         use tokio::net::TcpListener;
 
         let app = axum::Router::new().route(
             "/v1/metric-results",
             post(move |axum::Json(body): axum::Json<Value>| async move {
+                let people = body["entity"]["ids"].clone();
                 let metrics = body
                     .get("metrics")
                     .and_then(Value::as_array)
@@ -4329,9 +5011,14 @@ mod tests {
                                 } else {
                                     "sum"
                                 };
+                                let views: Vec<Value> = metric["views"]
+                                    .as_array()?
+                                    .iter()
+                                    .map(|view| answered_view(view, &people, source_rows))
+                                    .collect();
                                 let mut row = serde_json::json!({
                                     "metric_key": key,
-                                    "views": [{ "view": "period", "values": [] }],
+                                    "views": views,
                                 });
                                 if include_computation {
                                     row["computation"] = serde_json::json!(kind);
@@ -4355,6 +5042,20 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         format!("http://127.0.0.1:{port}")
+    }
+
+    fn answered_view(view: &Value, people: &Value, source_rows: bool) -> Value {
+        if view["view"] != "source_presence" {
+            return serde_json::json!({ "view": "period", "values": [] });
+        }
+        let values: Vec<Value> = people
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|id| serde_json::json!({ "entity_id": id, "present": source_rows }))
+            .collect();
+        serde_json::json!({ "view": "source_presence", "values": values })
     }
 
     fn live_scores(analytics: String) -> AppState {
@@ -4440,7 +5141,7 @@ mod tests {
         let person = PersonId::parse(REPORT).unwrap_or_else(|| panic!("the report id parses"));
         let Err(error) = super::read_personal(
             &state,
-            &Caller::administrator(by),
+            &Caller::admin(by),
             &[metric_id.to_owned()],
             &[person],
             "2026-09-01",
@@ -4500,3 +5201,7 @@ mod tests {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "scoring_service_tests.rs"]
+mod service_tests;

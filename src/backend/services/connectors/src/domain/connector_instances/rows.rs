@@ -1,0 +1,409 @@
+use std::collections::{BTreeMap, HashMap};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use kube::api::DynamicObject;
+use serde_json::Value;
+
+use super::dto::{ConnectorInstance, SecretFieldState};
+use super::model::ManagedBy;
+use super::reconcile_run::TENANT_LABEL;
+use super::store::Stored;
+use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
+use crate::domain::connector_health::{ConnectorSummary, InstanceKey, RunResult, SyncStatus};
+use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
+use crate::domain::connector_status::{Check, Decision, Job, Part, decide};
+
+const REVISION_LABEL: &str = "insight.cyberfabric.com/secret-revision";
+
+#[derive(Debug)]
+pub(crate) struct Facts<'a> {
+    pub(crate) health: &'a [ConnectorSummary],
+    pub(crate) finished: &'a HashMap<InstanceKey, SyncStatus>,
+    pub(crate) results: &'a [RunResult],
+    pub(crate) pauses: &'a Pauses,
+    pub(crate) runs: &'a [Instance],
+    pub(crate) cron_workflows: &'a [DynamicObject],
+    pub(crate) now: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstanceStatus {
+    pub(crate) connector: String,
+    pub(crate) source_id: String,
+    pub(crate) decision: Decision,
+}
+
+pub(crate) fn rows(
+    catalog: &ConnectorCatalog,
+    tenant: Tenant,
+    stored: Vec<Stored>,
+    facts: &Facts<'_>,
+) -> Vec<ConnectorInstance> {
+    listed(catalog, tenant, stored, facts)
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect()
+}
+
+pub(crate) fn statuses(
+    catalog: &ConnectorCatalog,
+    tenant: Tenant,
+    stored: Vec<Stored>,
+    facts: &Facts<'_>,
+) -> Vec<InstanceStatus> {
+    let tenant_id = tenant.to_string();
+    let mut statuses = Vec::new();
+    for (row, check) in listed(catalog, tenant, stored, facts) {
+        let bundled = catalog
+            .entry(&row.connector)
+            .into_iter()
+            .flat_map(|entry| &entry.bundled_connectors);
+        for bundled in bundled {
+            let part = Part {
+                title: &bundled.title,
+                last_finished: last_finished(
+                    facts.finished,
+                    &tenant_id,
+                    &bundled.name,
+                    &row.source_id,
+                ),
+            };
+            let job = job(facts.cron_workflows, tenant, &bundled.name, &row.source_id);
+            let pauses = facts.pauses.of(&bundled.name, &row.source_id);
+            statuses.push(InstanceStatus {
+                connector: bundled.name.clone(),
+                source_id: row.source_id.clone(),
+                decision: decide(check, job, &pauses, &[part], facts.now),
+            });
+        }
+        statuses.push(InstanceStatus {
+            connector: row.connector,
+            source_id: row.source_id,
+            decision: Decision {
+                status: row.status,
+                actions: row.actions,
+            },
+        });
+    }
+    statuses
+}
+
+fn listed<'a>(
+    catalog: &ConnectorCatalog,
+    tenant: Tenant,
+    stored: Vec<Stored>,
+    facts: &Facts<'a>,
+) -> Vec<(ConnectorInstance, Check<'a>)> {
+    let tenant_id = tenant.to_string();
+    let results: &'a [RunResult] = facts.results;
+    let operated = operated(
+        catalog,
+        tenant,
+        &stored,
+        facts.health,
+        facts.runs,
+        facts.cron_workflows,
+    );
+    let result_of = |stored: &Stored| {
+        results.iter().find(|result| {
+            result.instance.tenant_id == tenant_id
+                && result.revision == stored.revision.as_str()
+                && stored
+                    .instance
+                    .matches(&result.instance.connector, &result.instance.source_id)
+        })
+    };
+    let applied = |stored: &Stored| {
+        sync_label(
+            facts.cron_workflows,
+            tenant,
+            &stored.instance,
+            REVISION_LABEL,
+        ) == Some(stored.revision.as_str())
+    };
+    let status_of = |connector: &str, source_id: &str, check: Check<'_>| {
+        let parts = parts(catalog, &tenant_id, connector, source_id, facts.finished);
+        decide(
+            check,
+            job(facts.cron_workflows, tenant, connector, source_id),
+            &facts.pauses.of(connector, source_id),
+            &parts,
+            facts.now,
+        )
+    };
+
+    let mut rows: Vec<(ConnectorInstance, Check<'a>)> = stored
+        .into_iter()
+        .map(|stored| {
+            let outcome = result_of(&stored).map(|result| &result.outcome);
+            let check = Check::of(outcome, applied(&stored), saved_at(&stored));
+            let decision = status_of(
+                stored.instance.connector(),
+                stored.instance.source_id(),
+                check,
+            );
+            (secret_row(catalog, stored, decision), check)
+        })
+        .collect();
+    let operator_rows = operated.into_iter().map(|summary| {
+        let instance = &summary.instance;
+        let decision = status_of(&instance.connector, &instance.source_id, Check::Passed);
+        (operator_row(catalog, summary, decision), Check::Passed)
+    });
+    rows.extend(operator_rows);
+    rows.sort_by(|(left, _), (right, _)| {
+        (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
+    });
+    rows
+}
+
+fn operated<'a>(
+    catalog: &ConnectorCatalog,
+    tenant: Tenant,
+    stored: &[Stored],
+    health: &'a [ConnectorSummary],
+    runs: &[Instance],
+    cron_workflows: &[DynamicObject],
+) -> Vec<&'a ConnectorSummary> {
+    let tenant_id = tenant.to_string();
+    let made_by_api = |connector: &str, source_id: &str| {
+        runs.iter().any(|run| run.matches(connector, source_id))
+            || Instance::parse(connector, source_id).is_ok_and(|instance| {
+                sync_label(cron_workflows, tenant, &instance, ManagedBy::LABEL)
+                    == Some(ManagedBy::API_LABEL)
+            })
+    };
+    health
+        .iter()
+        .filter(|summary| summary.instance.tenant_id == tenant_id)
+        .filter(|summary| {
+            summary.configured && catalog.main_of(&summary.instance.connector).is_none()
+        })
+        .filter(|summary| {
+            !stored.iter().any(|stored| {
+                stored
+                    .instance
+                    .matches(&summary.instance.connector, &summary.instance.source_id)
+            })
+        })
+        .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
+        .collect()
+}
+
+pub(crate) fn sync_parts<'a>(
+    catalog: &'a ConnectorCatalog,
+    tenant: Tenant,
+    stored: &'a [Stored],
+    health: &'a [ConnectorSummary],
+    runs: &[Instance],
+    cron_workflows: &[DynamicObject],
+) -> Vec<(&'a str, &'a str)> {
+    let operated = operated(catalog, tenant, stored, health, runs, cron_workflows)
+        .into_iter()
+        .map(|summary| {
+            (
+                summary.instance.connector.as_str(),
+                summary.instance.source_id.as_str(),
+            )
+        });
+    stored
+        .iter()
+        .map(|stored| (stored.instance.connector(), stored.instance.source_id()))
+        .chain(operated)
+        .flat_map(|(connector, source_id)| {
+            let bundled = catalog
+                .entry(connector)
+                .into_iter()
+                .flat_map(|entry| &entry.bundled_connectors)
+                .map(|bundled| bundled.name.as_str());
+            std::iter::once(connector)
+                .chain(bundled)
+                .map(move |name| (name, source_id))
+        })
+        .collect()
+}
+
+pub(crate) fn main_instance(catalog: &ConnectorCatalog, instance: &Instance) -> Instance {
+    catalog
+        .main_of(instance.connector())
+        .and_then(|main| Instance::parse(&main.name, instance.source_id()).ok())
+        .unwrap_or_else(|| instance.clone())
+}
+
+pub(crate) fn members(catalog: &ConnectorCatalog, main: &Instance) -> Vec<Instance> {
+    let bundled = catalog
+        .entry(main.connector())
+        .into_iter()
+        .flat_map(|entry| &entry.bundled_connectors)
+        .filter_map(|bundled| Instance::parse(&bundled.name, main.source_id()).ok());
+    std::iter::once(main.clone()).chain(bundled).collect()
+}
+
+fn parts<'a>(
+    catalog: &'a ConnectorCatalog,
+    tenant_id: &str,
+    connector: &'a str,
+    source_id: &str,
+    finished: &HashMap<InstanceKey, SyncStatus>,
+) -> Vec<Part<'a>> {
+    let entry = catalog.entry(connector);
+    let main = (
+        connector,
+        entry.map_or(connector, |entry| entry.title.as_str()),
+    );
+    let bundled = entry
+        .into_iter()
+        .flat_map(|entry| &entry.bundled_connectors)
+        .map(|bundled| (bundled.name.as_str(), bundled.title.as_str()));
+    std::iter::once(main)
+        .chain(bundled)
+        .map(|(name, title)| Part {
+            title,
+            last_finished: last_finished(finished, tenant_id, name, source_id),
+        })
+        .collect()
+}
+
+fn last_finished(
+    finished: &HashMap<InstanceKey, SyncStatus>,
+    tenant_id: &str,
+    connector: &str,
+    source_id: &str,
+) -> Option<SyncStatus> {
+    finished
+        .get(&InstanceKey {
+            connector: connector.to_owned(),
+            tenant_id: tenant_id.to_owned(),
+            source_id: source_id.to_owned(),
+        })
+        .copied()
+}
+
+fn saved_at(stored: &Stored) -> DateTime<Utc> {
+    // INVARIANT: Kubernetes sets creationTimestamp on every Secret, so the epoch is never used.
+    stored
+        .updated_at
+        .or(stored.created_at)
+        .unwrap_or(DateTime::UNIX_EPOCH)
+}
+
+fn job(cron_workflows: &[DynamicObject], tenant: Tenant, connector: &str, source_id: &str) -> Job {
+    let found = Instance::parse(connector, source_id)
+        .ok()
+        .and_then(|instance| sync_job(cron_workflows, tenant, &instance));
+    let Some(object) = found else {
+        return Job::Missing;
+    };
+    let suspended = object
+        .data
+        .pointer("/spec/suspend")
+        .and_then(Value::as_bool);
+    Job::Scheduled {
+        suspended: suspended == Some(true),
+    }
+}
+
+fn sync_label<'a>(
+    cron_workflows: &'a [DynamicObject],
+    tenant: Tenant,
+    instance: &Instance,
+    key: &str,
+) -> Option<&'a str> {
+    let labels = sync_job(cron_workflows, tenant, instance)?
+        .metadata
+        .labels
+        .as_ref()?;
+    labels.get(key).map(String::as_str)
+}
+
+fn sync_job<'a>(
+    cron_workflows: &'a [DynamicObject],
+    tenant: Tenant,
+    instance: &Instance,
+) -> Option<&'a DynamicObject> {
+    let name = instance.workflow_name(tenant).ok()?;
+    let object = cron_workflows
+        .iter()
+        .find(|object| object.metadata.name.as_deref() == Some(name.as_str()))?;
+    let labels = object.metadata.labels.as_ref()?;
+    (labels.get(TENANT_LABEL) == Some(&tenant.to_string())).then_some(object)
+}
+
+pub(crate) fn written(
+    catalog: &ConnectorCatalog,
+    stored: Stored,
+    now: DateTime<Utc>,
+) -> ConnectorInstance {
+    let check = Check::Waiting {
+        saved_at: saved_at(&stored),
+    };
+    secret_row(catalog, stored, decide(check, Job::Missing, &[], &[], now))
+}
+
+fn secret_row(catalog: &ConnectorCatalog, stored: Stored, decision: Decision) -> ConnectorInstance {
+    let entry = catalog.entry(stored.instance.connector());
+    let read_only = read_only(stored.managed_by, entry);
+    ConnectorInstance {
+        connector: stored.instance.connector().to_owned(),
+        source_id: stored.instance.source_id().to_owned(),
+        display_name: stored.display_name,
+        managed_by: stored.managed_by,
+        read_only,
+        revision: (!read_only).then(|| stored.revision.as_str().to_owned()),
+        fields: entry
+            .map(|entry| stored.data.plain_fields(entry))
+            .unwrap_or_default(),
+        secret_fields: entry
+            .map(|entry| stored.data.secret_fields(entry))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, set)| (key, SecretFieldState { set }))
+            .collect(),
+        bundled: entry.map(CatalogEntry::bundled_names).unwrap_or_default(),
+        status: decision.status,
+        actions: decision.actions,
+        created_by: stored.created_by,
+        created_at: stored.created_at.map(stamp),
+        updated_by: stored.updated_by,
+        updated_at: stored.updated_at.map(stamp),
+    }
+}
+
+pub(super) fn read_only(managed_by: ManagedBy, entry: Option<&CatalogEntry>) -> bool {
+    managed_by == ManagedBy::Operator || !entry.is_some_and(|entry| entry.ui_supported)
+}
+
+fn operator_row(
+    catalog: &ConnectorCatalog,
+    summary: &ConnectorSummary,
+    decision: Decision,
+) -> ConnectorInstance {
+    let instance = &summary.instance;
+    ConnectorInstance {
+        connector: instance.connector.clone(),
+        source_id: instance.source_id.clone(),
+        display_name: instance.source_id.clone(),
+        managed_by: ManagedBy::Operator,
+        read_only: true,
+        revision: None,
+        fields: BTreeMap::new(),
+        secret_fields: BTreeMap::new(),
+        bundled: catalog
+            .entry(&instance.connector)
+            .map(CatalogEntry::bundled_names)
+            .unwrap_or_default(),
+        status: decision.status,
+        actions: decision.actions,
+        created_by: None,
+        created_at: None,
+        updated_by: None,
+        updated_at: None,
+    }
+}
+
+fn stamp(moment: DateTime<Utc>) -> String {
+    moment.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+#[cfg(test)]
+mod tests;

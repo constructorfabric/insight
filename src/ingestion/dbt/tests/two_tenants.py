@@ -123,6 +123,19 @@ class Warehouse:
         return found
 
 
+class TenantLeak(AssertionError):
+    """One tenant lost its rows the way a known leak loses them; its case expects this through `xfail(raises=...)`."""
+
+
+def assert_rows_or_leak(
+    actual: Mapping[str, list[dict[str, object]]], expected: Mapping[str, list[dict[str, object]]], lost: str
+) -> None:
+    """Assert `expected`, but raise `TenantLeak` when the rows of the `lost` tenant alone are missing."""
+    if expected[lost] and actual == {**expected, lost: []}:
+        raise TenantLeak(f"the rows of tenant {lost} are missing")
+    assert actual == expected, actual
+
+
 def open_warehouse(connectors: Iterable[str], profile_dir: Path) -> Warehouse:
     """Create the connectors' bronze and a dbt profile in the disposable ClickHouse the environment names."""
     if os.environ.get("TRANSFORM_TEST_DISPOSABLE") != "yes":

@@ -1,9 +1,4 @@
--- Bronze → Silver: Claude Team per-seat credit spend vs limit → class_ai_overage
---
--- Source: bronze_claude_team.claude_team_overage_spend — the per-seat
--- spend-state snapshot pulled via the customer-deployed claude-team-proxy
--- from the claude.ai web API (/api/organizations/{org}/overage_spend_limits).
--- One row per seat (account_uuid). Requires the proxy sessionKey to hold
+-- Requires the proxy sessionKey to hold
 -- `billing:view` / Owner role — otherwise the Bronze stream is empty
 -- (HTTP 403 IGNOREd upstream) and this model yields zero rows (sync GREEN).
 --
@@ -18,7 +13,7 @@
 -- `monthly_credit_limit` here are ALREADY in minor units (cents, USD,
 -- decimal_places=2): monthly_credit_limit=10000 ⇒ $100.00, used_credits=699
 -- ⇒ $6.99. So credit_limit_cents / used_amount_cents map straight through
--- with NO ×100. Verified live (149 seats, currency='USD').
+-- with NO ×100.
 --
 -- GRAIN: the endpoint reports current-billing-period-to-date spend with no
 -- explicit period field. We stamp period_month = start-of-month of the
@@ -88,7 +83,6 @@ per_seat_day_held AS (
     FROM per_seat_day
 ),
 latest_per_seat_month AS (
-    -- The month's closing state.
     SELECT *
     FROM per_seat_day_held
     ORDER BY _airbyte_extracted_at DESC
@@ -98,11 +92,10 @@ latest_per_seat_month AS (
 SELECT
     {{ bronze_tenant() }}                               AS insight_tenant_id,
     insight_source_id,
-    -- Silver dedup key: tenant-source-seat-month, the same grain Bronze now
-    -- keys on. Derived here from the extraction timestamp rather than copied,
-    -- so rows written under the older key still land in the right month. The
-    -- month preserves history and gives intra-month idempotency (latest
-    -- snapshot wins via _version, same key).
+    -- Silver dedup key: tenant-source-seat-month. Derived here from the
+    -- extraction timestamp rather than copied, so rows written under the older
+    -- key still land in the right month. The month preserves history and gives
+    -- intra-month idempotency (latest snapshot wins via _version, same key).
     CAST(concat(
         insight_tenant_id, '-',
         coalesce(insight_source_id, ''), '-',
@@ -142,7 +135,6 @@ SELECT
         lower(toString(is_enabled)) IN ('false', '0'), toUInt8(0),
         CAST(NULL AS Nullable(UInt8))
     )                                                   AS is_enabled,
-    -- Vendor-specific extras kept out of the positional contract.
     toJSONString(map(
         'limit_type',         ifNull(toString(limit_type), ''),
         'used_credits_basis', ifNull(toString(used_credits_basis), ''),

@@ -19,7 +19,7 @@ from __future__ import annotations
 from conftest import TENANT, Warehouse, dbt, unbuildable
 
 #: Read with FINAL. An empty plain MergeTree here (what a full_refresh stream's
-#: first sync leaves) refuses FINAL: the failure a full rebuild hit on real stands.
+#: first sync leaves) refuses FINAL.
 ISSUETYPES_MODEL = "jira__task_issuetypes"
 ISSUETYPES_BRONZE = ("bronze_jira", "jira_issuetypes")
 
@@ -116,8 +116,6 @@ def test_a_model_left_out_takes_its_readers_with_it(fresh_install: Warehouse) ->
 
 
 def test_a_model_already_built_is_rebuilt_when_its_bronze_empties(fresh_install: Warehouse) -> None:
-    # Empty means "not synced yet" only for a model never built; one that was
-    # is rebuilt to match its bronze rather than left holding stale rows.
     _zulip_users(fresh_install, rows=True)
     _run(fresh_install)
     fresh_install.execute(
@@ -157,8 +155,6 @@ def test_a_class_with_no_contributor_and_no_table_is_left_out(fresh_install: War
     _run(fresh_install)
     assert f"silver.{LONE_CLASS}" not in fresh_install.relations()
 
-    # Picked by hand past the exclusion, the union says why it cannot build
-    # instead of failing on a table that is not there.
     picked = dbt(fresh_install, "run", "--select", LONE_CLASS)
     assert picked.returncode != 0
     assert "nothing to build it from" in picked.stdout, picked.stdout[-4000:]
@@ -176,7 +172,6 @@ def test_a_class_with_no_contributor_keeps_the_table_it_has(fresh_install: Wareh
     _run(fresh_install)
     assert fresh_install.rows_in("silver", LONE_CLASS) == 1
 
-    # Picked by hand, the union reads nothing and the table stays as it is.
     picked = dbt(fresh_install, "run", "--select", LONE_CLASS)
     assert picked.returncode == 0, picked.stdout[-4000:]
     assert fresh_install.rows_in("silver", LONE_CLASS) == 1
@@ -193,8 +188,6 @@ def test_a_contributor_outside_the_run_and_not_materialised_does_not_feed_its_cl
 
 
 def test_bronze_with_rows_the_model_cannot_read_still_fails(fresh_install: Warehouse) -> None:
-    # Rows present, columns missing: the model is buildable by every rule here,
-    # so its failure must reach the run, loudly.
     _bronze(
         fresh_install,
         *ISSUETYPES_BRONZE,

@@ -43,7 +43,6 @@ PF_PID=$!
 # shellcheck disable=SC2064
 trap "kill $PF_PID 2>/dev/null || true" EXIT INT TERM
 
-# Wait up to 20s for the server API to come up on the port-forward.
 for _ in $(seq 1 20); do
   curl -sf -o /dev/null \
     "http://localhost:$PF_LOCAL_PORT/api/v1/instance_configuration" && break

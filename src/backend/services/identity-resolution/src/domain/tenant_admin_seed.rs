@@ -1,18 +1,57 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::login_bootstrap::{self, Refusal, derived_person_id};
-use super::resolution::BindingRow;
-use super::seed::SourceAccountKey;
+use super::resolution::{BindingRow, EXCLUDED_PERSON};
+use super::seed::{KnownBinding, SourceAccountKey};
 
 pub const TENANT_ADMIN_SEED_REASON: &str = "tenant-admin-seed";
+
+/// Reason stamped on an observed account linked to the person of a seeded admin.
+pub const TENANT_ADMIN_SEED_LINK_REASON: &str = "tenant-admin-seed-link";
 
 // INVARIANT: no connector stamps this instance, so a seed binding never
 // collides with an observed account and the derived person stays stable.
 pub const TENANT_ADMIN_SEED_SOURCE_ID: Uuid =
     Uuid::from_u128(0x5eed_ad01_7e4a_4c1d_9a3b_0000_0000_0001);
+
+/// The person of the seeded admin that has the source type and external ID of
+/// an observed account. The IdP and the directory connector share both.
+#[must_use]
+pub(crate) fn seeded_admin_person(
+    account: &SourceAccountKey,
+    known: &HashMap<SourceAccountKey, KnownBinding>,
+) -> Option<Uuid> {
+    known
+        .get(&seed_key(account)?)
+        .map(|binding| binding.person_id)
+        .filter(|person| *person != EXCLUDED_PERSON)
+}
+
+/// The accounts plus the seed key of each, so that one binding read also
+/// finds the seeded admins that `seeded_admin_person` asks about.
+#[must_use]
+pub(crate) fn with_seed_keys(accounts: &[SourceAccountKey]) -> Vec<SourceAccountKey> {
+    accounts
+        .iter()
+        .cloned()
+        .chain(accounts.iter().filter_map(seed_key))
+        .collect()
+}
+
+fn seed_key(account: &SourceAccountKey) -> Option<SourceAccountKey> {
+    if account.source_id == TENANT_ADMIN_SEED_SOURCE_ID {
+        return None;
+    }
+
+    Some(SourceAccountKey {
+        source_type: account.source_type.clone(),
+        source_id: TENANT_ADMIN_SEED_SOURCE_ID,
+        account_id: account.account_id.clone(),
+    })
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -259,6 +298,25 @@ mod tests {
         };
 
         assert_ne!(in_tenant(TENANT_A)?, in_tenant(TENANT_B)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_binding_read_for_accounts_also_asks_for_their_seeded_admins() -> R {
+        let observed = SourceAccountKey {
+            source_type: "ms-entra".to_owned(),
+            source_id: Uuid::from_u128(1),
+            account_id: "oid-1".to_owned(),
+        };
+        let admin = TenantAdmin {
+            tenant: Uuid::parse_str(TENANT_A)?,
+            source_type: "ms-entra".to_owned(),
+            external_id: "oid-1".to_owned(),
+        };
+
+        let keys = with_seed_keys(&[observed.clone(), admin.account()]);
+
+        assert_eq!(keys, vec![observed, admin.account(), admin.account()]);
         Ok(())
     }
 }

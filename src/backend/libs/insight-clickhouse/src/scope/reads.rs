@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
-use sqlparser::ast::{Expr, ObjectName, Query, Statement, TableFactor, Visit as _, Visitor};
+use sqlparser::ast::{
+    Expr, InTarget, ObjectName, Query, Statement, TableFactor, Visit as _, Visitor,
+};
 
 use super::parse::parse_read_statements;
 
@@ -136,8 +138,10 @@ impl Visitor for TenantBoundReads {
             }
             // ClickHouse reads `x IN t`, `x IN (t)` and `x IN ((t))` as a set
             // built from table `t`.
-            Expr::InList { list, .. } if matches!(list.as_slice(), [only] if names_a_table(only)) =>
-            {
+            Expr::In {
+                target: InTarget::List(list),
+                ..
+            } if matches!(list.as_slice(), [only] if names_a_table(only)) => {
                 return ControlFlow::Break(
                     "`IN` over a table name is not allowed; use `IN (SELECT ...)`".to_owned(),
                 );

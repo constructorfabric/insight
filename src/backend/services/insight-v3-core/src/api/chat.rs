@@ -11,7 +11,6 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::chat::{Ask, ChatError, Proposal, Turn};
 use crate::domain::assistant::DatasetSchemas;
@@ -95,7 +94,8 @@ pub(crate) fn register_routes(
     let chat = OperationBuilder::post("/v1/chat")
         .operation_id("insight_v3_core.chat")
         .summary("Answer a question from the data, or write metric/widget/dashboard definitions")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<ChatRequest>(openapi, "The chat message")
         .json_response(StatusCode::OK, "The model's reply")
@@ -113,10 +113,10 @@ pub(crate) fn register_routes(
 
 async fn handle_chat(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     request: Result<Json<ChatRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, || {
+    let caller = crate::api::require_admin(&state, &auth, || {
         ChatApiError::permission_denied()
             .with_reason(crate::api::ADMIN_ONLY)
             .create()
@@ -124,8 +124,9 @@ async fn handle_chat(
     .await?;
     let Json(request) = request.map_err(|error| ChatApiError::unreadable_body(&error))?;
 
-    let briefing = state.assistant().briefing(caller).await;
-    let schemas = DatasetSchemas::new(state.datasets(), state.store());
+    let view = state.of(caller.tenant);
+    let briefing = view.assistant().briefing(caller).await;
+    let schemas = DatasetSchemas::new(view.datasets(), view.store());
     let proposal = state
         .chat()
         .propose(&Ask {
@@ -146,7 +147,7 @@ async fn handle_chat(
                 .as_ref()
                 .and_then(MetricQuery::dataset)
                 .map(str::to_owned);
-            let result = answered_with(&state, query).await?;
+            let result = answered_with(&view, query).await?;
             let reply = match &result {
                 Some(rows) if rows.rows.is_empty() => no_rows(queried.as_deref()),
                 _ => reply,
@@ -160,7 +161,7 @@ async fn handle_chat(
             widgets,
             dashboard,
         } => {
-            let stored = state
+            let stored = view
                 .surfaces(caller)
                 .store_proposal(metric, widgets, dashboard)
                 .await
@@ -208,14 +209,14 @@ fn no_rows(table: Option<&str>) -> String {
 }
 
 async fn answered_with(
-    state: &AppState,
+    view: &crate::api::TenantState<'_>,
     query: Option<MetricQuery>,
 ) -> Result<Option<RunResult>, CanonicalError> {
     let Some(query) = query else {
         return Ok(None);
     };
 
-    let answered = state
+    let answered = view
         .metric_runs()
         .answer(&query)
         .await

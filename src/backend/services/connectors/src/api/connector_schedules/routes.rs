@@ -126,7 +126,11 @@ fn register_suspension(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
         )
         .response_header(etag())
         .standard_errors(openapi)
-        .error_409(openapi)
+        .problem_response(
+            openapi,
+            StatusCode::CONFLICT,
+            "The instance has no sync job yet, or a resume finds no pause that an admin started",
+        )
         .error_503(openapi)
         .problem_response(
             openapi,

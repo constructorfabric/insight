@@ -10,8 +10,7 @@ use super::planner::{ReportPlannerLimits, plan_report};
 use super::query::ClickHouseReportQueryRunner;
 use super::telemetry::ReportTelemetry;
 use crate::domain::metric_definitions::definition::{
-    AliasCollapse, ComputationSpec, CustomObservationSql, MetricInput, MetricInputRole,
-    ObservationSource,
+    AliasCollapse, ComputationSpec, MetricInput, MetricInputRole, ObservationSource,
 };
 use crate::domain::metric_results::test_ctx;
 use crate::live_clickhouse::{Observation, client_or_skip, create_observation_table};
@@ -69,10 +68,7 @@ async fn export_csv(
         metric.spec = ComputationSpec::Sum {
             value: MetricInput {
                 role: MetricInputRole::Value,
-                observation: ObservationSource::Custom(
-                    CustomObservationSql::new(format!("SELECT * FROM {table}"))
-                        .map_err(|reason| anyhow::anyhow!("fixture SQL: {reason}"))?,
-                ),
+                observation: ObservationSource::Fixture(format!("SELECT * FROM {table}")),
                 source_key: "neighbour".to_owned(),
                 measure_key: "value".to_owned(),
                 alias_collapse: AliasCollapse::Sum,

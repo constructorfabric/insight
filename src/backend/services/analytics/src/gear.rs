@@ -64,7 +64,7 @@ impl Gear for AnalyticsApiGear {
         }
         let ch = insight_clickhouse::Client::new(ch_config);
 
-        let identity = infra::identity::IdentityClient::new(&cfg.identity_url)?;
+        let identity = insight_identity::IdentityClient::new(&cfg.identity_url)?;
 
         let metric_definition_validator =
             crate::domain::metric_definitions::MetricDefinitionValidator::new(

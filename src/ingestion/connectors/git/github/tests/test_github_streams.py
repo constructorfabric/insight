@@ -243,7 +243,6 @@ def test_pull_requests_trim_body_and_hoist_author(http_mocker: HttpMocker) -> No
     assert len(rec["title"]) == 1024
     assert rec["author_login"] == "alice"
     assert (rec["author_id"], rec["author_type"]) == (4242, "User")
-    # A head branch in another repository is the only fork signal here.
     assert rec["head_repo_full_name"] == "contributor/app"
     assert rec["head_label"] == "contributor:feat"
     assert rec["base_sha"] == "f" * 40
@@ -438,7 +437,6 @@ def test_pull_request_diff_stats_come_from_the_list_node(http_mocker: HttpMocker
     assert (rec["additions"], rec["deletions"], rec["changed_files"]) == (120, 7, 3)
     assert rec["pull_number"] == 31
     assert rec["repo_full_name"] == "acme/app"
-    # REST reports merged_at but never who merged it.
     assert (rec["merged_by_login"], rec["merged_by_id"]) == ("bob", 77)
     assert (rec["author_login"], rec["author_id"]) == ("alice", 4242)
     assert rec["review_decision"] == "APPROVED"
@@ -737,7 +735,6 @@ def test_issue_timeline_carries_board_and_field_changes(http_mocker: HttpMocker)
     assert (field["field_name"], field["prev_value"], field["new_value"]) == ("Estimate", "3", "5")
     kind = by_type["IssueTypeChangedEvent"]
     assert (kind["prev_value"], kind["new_value"]) == ("Task", "Bug")
-    # Identifiers, not just labels: a rename must not orphan the history.
     assert field["field_id"] == "IFN_1"
     assert (kind["prev_value_id"], kind["new_value_id"]) == ("IT_task", "IT_bug")
     assert board["field_id"] == "", "a board move changes no native issue field"
@@ -1116,8 +1113,6 @@ def test_commit_authors_state_carries_the_authors_since_date(http_mocker: HttpMo
 
     assert not output.errors
     assert len(output.records) == 1
-    # The record has no date of its own; it carries the author's last commit
-    # date, which is what the cursor observes.
     assert output.records[0].record.data["last_committed_date"] == committed
     assert output.state_messages, "an incremental child must emit state"
     state = output.state_messages[-1].state.stream.stream_state.__dict__
@@ -1483,8 +1478,6 @@ def test_issue_fields_catalogue_carries_identity_and_options(http_mocker: HttpMo
     assert by_id["IFMS_1"]["is_multi"] is True
     assert by_id["IFN_1"]["is_multi"] is False
     assert json.loads(by_id["IFN_1"]["options_json"]) == [], "a number field admits no options"
-    # The REST issue payload names a field by its numeric id and the timeline
-    # by node id; both must resolve to this one catalogue row.
     assert by_id["IFN_1"]["field_database_id"] == "222"
     assert by_id["IFSS_1"]["field_database_id"] == "111"
     assert by_id["IFN_1"]["unique_key"].endswith(":acme:issue_field:IFN_1")
@@ -2272,15 +2265,11 @@ def test_link_events_collapse_six_payload_shapes_into_one_target(http_mocker: Ht
         assert by_event[event_id]["link_target_number"] == 11, event_id
         assert by_event[event_id]["link_target_repo_full_name"] == "acme/app", event_id
         assert by_event[event_id]["link_target_type"] == "Issue", event_id
-    # A hierarchy link may cross repositories, so the target's repository is
-    # part of its identity and not decoration.
     assert by_event["L3"]["link_target_repo_full_name"] == "acme/other"
-    # Only the connect and duplicate pairs state a __typename of their own.
     assert by_event["L6"]["link_target_type"] == "PullRequest"
     assert by_event["L6"]["link_target_number"] == 42
     assert by_event["L7"]["link_target_type"] == "Issue"
     assert by_event["L7"]["is_cross_repository"] is True
-    # An event that is not a link leaves the columns empty rather than guessing.
     _no_literal_none(output.records)
 
 
@@ -2341,9 +2330,6 @@ def test_issue_links_snapshot_carries_every_link_set(http_mocker: HttpMocker) ->
     assert [n["number"] for n in json.loads(row["blocked_by_json"])] == [5]
     assert json.loads(row["blocking_json"]) == [], "an empty set is empty, never absent"
     assert [n["number"] for n in json.loads(row["closed_by_pull_requests_json"])] == [42]
-    # The vendor's own counts travel with the sets: a nested connection cannot
-    # be paginated here, so the count is the only way a truncated set is
-    # visible at all.
     assert row["sub_issues_total"] == 2
     assert row["blocking_total"] == 0
     assert row["closed_by_pull_requests_total"] == 1

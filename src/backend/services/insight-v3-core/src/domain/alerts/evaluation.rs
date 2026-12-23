@@ -4,6 +4,7 @@ use uuid::Uuid;
 use super::condition::{Condition, evaluate};
 use super::rule::{AlertRule, AlertStore, AlertStoreError, Recorded, Recording};
 use super::scalar::{Outcome, UnknownReason};
+use crate::domain::access::TenantId;
 use crate::domain::definition::DefinitionId;
 use crate::domain::metric_run::MetricRuns;
 use crate::domain::query::metric_query::MetricRunError;
@@ -12,6 +13,7 @@ use crate::domain::surfaces::CustomError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct EvaluationJob {
+    pub(crate) tenant: TenantId,
     pub(crate) rule_id: Uuid,
     pub(crate) revision: u32,
 }

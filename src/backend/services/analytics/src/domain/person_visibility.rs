@@ -3,8 +3,9 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use insight_identity::{IdentityClient, Profile};
+
 use crate::api::error::MetricError;
-use crate::infra::identity::{IdentityClient, IdentityProfile};
 
 const SERVICE_SUBJECT_TYPE: &str = "service";
 
@@ -26,7 +27,7 @@ pub(crate) async fn authorize_and_hydrate_person_profiles(
     ctx: &SecurityContext,
     bearer: &Bearer,
     person_ids: &[Uuid],
-) -> Result<Vec<IdentityProfile>, CanonicalError> {
+) -> Result<Vec<Profile>, CanonicalError> {
     if !identity.is_configured() {
         tracing::error!("identity service is not configured; reports cannot hydrate profiles");
         return Err(unavailable());
@@ -39,7 +40,7 @@ pub(crate) async fn authorize_and_hydrate_person_profiles(
     }
 
     let profiles = identity
-        .profiles_batch(person_ids, bearer)
+        .profiles(bearer, person_ids, None)
         .await
         .map_err(|error| {
             tracing::error!(error = %error, "report profile batch failed");
@@ -65,7 +66,7 @@ pub(crate) async fn authorize_and_hydrate_person_profiles(
     Ok(profiles)
 }
 
-fn profile_batch_contract_holds(requested: &[Uuid], profiles: &[IdentityProfile]) -> bool {
+fn profile_batch_contract_holds(requested: &[Uuid], profiles: &[Profile]) -> bool {
     let mut requested = requested.iter();
     profiles.iter().all(|profile| {
         if profile
@@ -98,13 +99,10 @@ async fn authorize_visible_person_ids(
         return Err(unavailable());
     }
 
-    let visible = identity
-        .visible_person_ids(person_ids, bearer)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, caller = %caller, "visibility check failed");
-            unavailable()
-        })?;
+    let visible = identity.visible(bearer, person_ids).await.map_err(|e| {
+        tracing::error!(error = %e, caller = %caller, "visibility check failed");
+        unavailable()
+    })?;
 
     let unmatched = person_ids
         .iter()

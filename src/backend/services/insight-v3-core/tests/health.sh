@@ -29,6 +29,11 @@ healthcheck() {
   [[ "$status" == "200" ]]
 }
 
+# INVARIANT: the wait below covers startup only; the build stays outside it.
+binary="$(cargo build --quiet --message-format=json-render-diagnostics \
+  --manifest-path "$backend_dir/Cargo.toml" --package insight-v3-core --bin insight-v3-core |
+  jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable')"
+
 APP__gears__api_gateway__config__bind_addr="127.0.0.1:$port" \
   APP__gears__insight_v3_core__config__clickhouse_url="$clickhouse_url" \
   APP__gears__insight_v3_core__config__clickhouse_database="insight" \
@@ -38,8 +43,7 @@ APP__gears__api_gateway__config__bind_addr="127.0.0.1:$port" \
   APP__gears__insight_v3_core__config__clickhouse_query_password="${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-insight}" \
   APP__gears__insight_v3_core__config__database_url="$database_url" \
   APP__gears__insight_v3_core__config__identity_url="$identity_url" \
-  cargo run --quiet --manifest-path "$backend_dir/Cargo.toml" \
-  --package insight-v3-core -- \
+  "$binary" \
   --config "$service_dir/config/insight.yaml" run >"$log_file" 2>&1 &
 pid=$!
 
@@ -57,5 +61,6 @@ for _ in {1..240}; do
   sleep 0.25
 done
 
+echo "insight-v3-core did not answer /health and /healthz within 60 s." >&2
 cat "$log_file"
 exit 1

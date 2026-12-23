@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::assemble::RosterPerson;
-use super::calculate::Report;
+use super::calculate::{ENGINE_VERSION, Report};
 use super::roles::{
     MainRoleRule, PersonField, PersonRole, ResolvedMain, RoleKind, RuleError,
     apply_run_resolutions, change_allowed, resolve_main_roles, score_assigned_roles,
@@ -21,6 +21,8 @@ pub(crate) struct RoleInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PreparedRun {
+    #[serde(default)]
+    pub(crate) engine_version: Option<u32>,
     pub(crate) from: NaiveDate,
     pub(crate) to: NaiveDate,
     pub(crate) compare_from: NaiveDate,
@@ -95,6 +97,7 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PlannedRun, RuleError>
         build.rules,
     )?;
     let run = PreparedRun {
+        engine_version: Some(ENGINE_VERSION),
         from,
         to,
         compare_from,

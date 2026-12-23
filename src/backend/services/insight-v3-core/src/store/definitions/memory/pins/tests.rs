@@ -12,8 +12,8 @@ use crate::store::definitions::memory::MemoryDefinitions;
 
 type R = Result<(), Box<dyn Error>>;
 
-const ANNA: Caller = Caller::administrator(PersonId::new(Uuid::from_u128(1)));
-const BORIS: Caller = Caller::administrator(PersonId::new(Uuid::from_u128(2)));
+const ANNA: Caller = Caller::admin(PersonId::new(Uuid::from_u128(1)));
+const BORIS: Caller = Caller::admin(PersonId::new(Uuid::from_u128(2)));
 
 fn name(value: &str) -> DefinitionId {
     DefinitionId::parse(value).unwrap_or_else(|error| panic!("the name must parse: {error}"))

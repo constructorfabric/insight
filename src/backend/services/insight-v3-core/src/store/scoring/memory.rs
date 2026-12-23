@@ -1,9 +1,11 @@
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use serde_json::Value;
 
 use super::{ConfigMeta, NewRun, ScoringStore, StoreError, StoredConfig, StoredRun};
+use crate::domain::access::TenantId;
 
 #[derive(Debug, Default)]
 pub(super) struct MemoryState {
@@ -45,30 +47,97 @@ fn stored_run(run: NewRun<'_>) -> Result<StoredRun, StoreError> {
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct MemoryScoring {
-    state: Mutex<MemoryState>,
+    state: Arc<Mutex<BTreeMap<TenantId, MemoryState>>>,
+    tenant: TenantId,
     runs_kept: u64,
 }
 
+#[cfg(test)]
 impl Default for MemoryScoring {
     fn default() -> Self {
-        Self::keeping(crate::domain::scoring::DEFAULT_RUNS_KEPT)
+        Self::new(TenantId::TEST)
+    }
+}
+
+/// The rows of every tenant, before a view picks one.
+#[derive(Debug, Default)]
+pub(crate) struct MemoryScoringTenants {
+    state: Arc<Mutex<BTreeMap<TenantId, MemoryState>>>,
+}
+
+impl crate::store::Tenants<dyn ScoringStore> for MemoryScoringTenants {
+    fn of(&self, tenant: TenantId) -> Arc<dyn ScoringStore> {
+        Arc::new(MemoryScoring {
+            state: Arc::clone(&self.state),
+            tenant,
+            runs_kept: crate::domain::scoring::DEFAULT_RUNS_KEPT,
+        })
+    }
+}
+
+impl crate::store::Tenants<dyn ScoringStore> for MemoryScoring {
+    fn of(&self, tenant: TenantId) -> Arc<dyn ScoringStore> {
+        Arc::new(self.scoped(tenant))
+    }
+}
+
+pub(super) struct TenantState<'a> {
+    all: MutexGuard<'a, BTreeMap<TenantId, MemoryState>>,
+    tenant: TenantId,
+}
+
+impl std::ops::Deref for TenantState<'_> {
+    type Target = MemoryState;
+
+    fn deref(&self) -> &MemoryState {
+        self.all
+            .get(&self.tenant)
+            .unwrap_or_else(|| panic!("lock() inserts the tenant's state"))
+    }
+}
+
+impl std::ops::DerefMut for TenantState<'_> {
+    fn deref_mut(&mut self) -> &mut MemoryState {
+        self.all.entry(self.tenant).or_default()
     }
 }
 
 impl MemoryScoring {
-    pub(crate) fn keeping(runs_kept: u64) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(tenant: TenantId) -> Self {
+        Self::keeping(crate::domain::scoring::DEFAULT_RUNS_KEPT, tenant)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keeping(runs_kept: u64, tenant: TenantId) -> Self {
         Self {
-            state: Mutex::default(),
+            state: Arc::default(),
+            tenant,
             runs_kept,
         }
     }
 
-    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
-        self.state
+    /// The same rows, seen as `tenant`.
+    pub(crate) fn scoped(&self, tenant: TenantId) -> Self {
+        Self {
+            tenant,
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn lock(&self) -> TenantState<'_> {
+        let mut all = self
+            .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        all.entry(self.tenant).or_default();
+
+        TenantState {
+            all,
+            tenant: self.tenant,
+        }
     }
 
     fn rows(

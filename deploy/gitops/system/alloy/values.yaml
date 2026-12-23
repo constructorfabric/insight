@@ -23,9 +23,7 @@
 ## app services — they only need to write to stdout (JSON is parsed below).
 ##
 ## NOTE: this collects EVERYTHING on the node, including the chatty
-## `namespace=airbyte` sync pods. That is intentional for the first step
-## ("see at least some logs from Airbyte and dbt"); scope or shorten
-## retention per-namespace later via Loki limits + a relabel drop here.
+## `namespace=airbyte` sync pods.
 ##
 
 controller:

@@ -6,7 +6,7 @@ import { resolveText } from "@/i18n/localized-text";
 import { visibleCatalogues } from "@/lib/custom/catalogues";
 import { useDashboardBrowse } from "@/lib/custom/dashboard-browse";
 import { FoldersGroup } from "@/components/portal/folder-rows";
-import { CountBadge, UnbuiltRow } from "@/components/portal/pane-nav";
+import { CountBadge } from "@/components/portal/pane-nav";
 import { PinnedGroup } from "@/components/portal/pinned-rows";
 import { PaneGroupLabel } from "@/components/portal/pane-group-label";
 import {
@@ -16,7 +16,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
-import { dashboardBrowsePlanned, starterDashboards } from "@/lib/portal/nav-model";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -56,11 +55,6 @@ export function CustomNav() {
                 {count != null ? <CountBadge>{count}</CountBadge> : null}
               </SidebarMenuItem>
             ))}
-            {showPlanned
-              ? dashboardBrowsePlanned().map((item) => (
-                  <UnbuiltRow key={item.id} item={item} />
-                ))
-              : null}
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
@@ -109,31 +103,26 @@ function CatalogueGroup({
 
 export function HomeDashboardsGroup() {
   const { t } = useTranslation();
-  const showPlanned = usePortalShowPlanned();
   const mine = useDashboardBrowse().find((row) => row.owned === "me");
-  const starter = showPlanned ? starterDashboards() : null;
 
-  if (!mine && !starter) return null;
+  if (!mine) return null;
 
   return (
     <SidebarGroup>
       <PaneGroupLabel>{t("nav.groups.dashboards")}</PaneGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu>
-          {mine ? (
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<Link to="/dashboards" search={{ owned: "me" }} />}
-              >
-                <mine.icon />
-                <span>{resolveText(t, mine.label)}</span>
-              </SidebarMenuButton>
-              {mine.count != null ? (
-                <CountBadge>{mine.count}</CountBadge>
-              ) : null}
-            </SidebarMenuItem>
-          ) : null}
-          {starter ? <UnbuiltRow item={starter} /> : null}
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              render={<Link to="/dashboards" search={{ owned: "me" }} />}
+            >
+              <mine.icon />
+              <span>{resolveText(t, mine.label)}</span>
+            </SidebarMenuButton>
+            {mine.count != null ? (
+              <CountBadge>{mine.count}</CountBadge>
+            ) : null}
+          </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>

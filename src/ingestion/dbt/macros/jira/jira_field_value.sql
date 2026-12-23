@@ -15,8 +15,6 @@
 -#}
 
 
-{#- Raw JSON scalar -> plain text. Handles quoted strings, bare numbers and
-    booleans; empty for an absent or null fragment. -#}
 {% macro jira_json_unquote(v) %}
     if({{ v }} IN ('', 'null'), '',
        if(startsWith({{ v }}, '"'), JSONExtractString({{ v }}), {{ v }}))
@@ -58,8 +56,6 @@
 {% endmacro %}
 
 
-{#- kind = scalar: a bare string, number or date. Id and display are the same
-    text — there is no separate identifier. A datetime has its own kind. -#}
 {% macro jira_norm_scalar(v) %}
     (
         if({{ v }} IN ('', 'null'), [], [CAST({{ jira_json_unquote(v) }} AS String)]),
@@ -109,7 +105,6 @@
 {% endmacro %}
 
 
-{#- kind = datetime: like `scalar`, but both sides reduced to the instant. -#}
 {% macro jira_norm_datetime(v) %}
     (
         if({{ v }} IN ('', 'null'), [],
@@ -120,7 +115,6 @@
 {% endmacro %}
 
 
-{#- kinds obj / option / user: one object, one (id, display) pair. -#}
 {% macro jira_norm_single_obj(v) %}
     (
         if({{ v }} IN ('', 'null'), [], [CAST({{ jira_json_obj_id(v) }} AS String)]),
@@ -144,7 +138,6 @@
 {% endmacro %}
 
 
-{#- kind = string_array: an array of bare strings, ids and displays identical. -#}
 {% macro jira_norm_string_array(v) %}
     (
         CAST(JSONExtract(if({{ v }} IN ('', 'null'), '[]', {{ v }}), 'Array(String)') AS Array(String)),
@@ -220,10 +213,11 @@
 {% endmacro %}
 
 
-{#- Dispatch on `field_kind`. `ignored` never reaches here. -#}
+{#- `ignored` never reaches here. -#}
 {% macro jira_norm_value(kind, v) %}
     multiIf(
         {{ kind }} = 'scalar',       {{ jira_norm_scalar(v) }},
+        {{ kind }} = 'archive_flag', {{ jira_norm_scalar("JSONExtractRaw(" ~ v ~ ", 'isArchived')") }},
         {{ kind }} = 'datetime',     {{ jira_norm_datetime(v) }},
         {{ kind }} = 'duration',     {{ jira_norm_duration(v) }},
         {{ kind }} = 'option',       {{ jira_norm_single_obj(v) }},

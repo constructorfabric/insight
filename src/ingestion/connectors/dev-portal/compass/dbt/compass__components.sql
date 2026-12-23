@@ -7,9 +7,6 @@
     tags=['compass']
 ) }}
 
--- The JSON columns (labels, links, event sources, dependency edges) stay raw:
--- flattening them is a silver decision, deferred with silver itself (SPEC.md 7).
-
 SELECT
     {{ bronze_tenant() }} AS insight_tenant_id,
     insight_source_id,

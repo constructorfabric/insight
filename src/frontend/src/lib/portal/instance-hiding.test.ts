@@ -142,21 +142,21 @@ describe("pane lists under the install policy", () => {
   });
 
   it("hides a Manage item even for an admin", () => {
-    const policy = hide(["zone:manage/item:config"]);
+    const policy = hide(["zone:manage/item:platform-usage"]);
 
-    expect(adminManageItems(policy).map((i) => i.id)).not.toContain("config");
+    expect(adminManageItems(policy).map((i) => i.id)).not.toContain("platform-usage");
   });
 
   it("demotes a planned People or Manage item instead of dropping it", () => {
     const policy = planned([
       "zone:people/item:employees",
-      "zone:manage/item:config",
+      "zone:manage/item:platform-usage",
     ]);
 
     const people = peopleItemsFor(false, policy).find(
       (i) => i.id === "employees"
     );
-    const manage = adminManageItems(policy).find((i) => i.id === "config");
+    const manage = adminManageItems(policy).find((i) => i.id === "platform-usage");
 
     expect(people?.readiness).toBe("planned");
     expect(manage?.readiness).toBe("planned");

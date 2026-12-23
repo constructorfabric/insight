@@ -147,7 +147,6 @@ def test_a_day_not_yet_published_ends_the_sync_cleanly_at_the_last_published_day
     assert not output.errors
     assert {r.record.data["date"] for r in output.records} == {"2026-09-30"}
     assert last_state(output) == {"date": "2026-09-30"}
-    # 2026-10-02 is never asked for: a later day cannot be ready either.
     assert [r.url for r in http.request_history[1:]] == [day_url("2026-09-30"), day_url("2026-10-01")]
 
 

@@ -7,8 +7,7 @@
     tags=['github', 'silver:class_git_deployments']
 ) }}
 
--- GitHub deployments -> the vendor-neutral deployment class. A deployment
--- record carries NO outcome — that arrives as status events in
+-- A deployment record carries NO outcome — that arrives as status events in
 -- class_git_deployment_events, and readers fold the latest one in. A
 -- deployment with no event yet is pending, and pending must stay visible.
 --

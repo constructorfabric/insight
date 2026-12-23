@@ -28,6 +28,8 @@ impl SyncStatus {
         }
     }
 
+    pub(crate) const FINISHED: [Self; 3] = [Self::Succeeded, Self::Failed, Self::Incomplete];
+
     pub(crate) const TERMINAL: [Self; 4] = [
         Self::Succeeded,
         Self::Failed,
@@ -72,6 +74,19 @@ pub(crate) struct LastSync {
     pub job_updated_at: Option<DateTime<Utc>>,
     pub duration_ms: Option<u64>,
     pub records_reported: Option<u64>,
+}
+
+#[derive(Debug)]
+pub(crate) enum RunOutcome {
+    Configured,
+    CheckFailed { reason: String },
+}
+
+#[derive(Debug)]
+pub(crate) struct RunResult {
+    pub instance: InstanceKey,
+    pub revision: String,
+    pub outcome: RunOutcome,
 }
 
 #[derive(Debug)]
@@ -184,7 +199,7 @@ impl AppliedSchedule {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConnectorHealth {
     pub connector: String,
     /// The caller's tenant. The summary holds only the rows of this tenant.
@@ -201,9 +216,15 @@ pub struct ConnectorHealth {
     pub last_sync: Option<SyncFact>,
     pub latest_run: Option<crate::domain::run_history::history::Run>,
     pub last_successful_run: Option<crate::domain::run_history::history::Run>,
+    /// The status of the connector of this row. A bundled connector has a status of its own.
+    /// Absent when it cannot be read or the instance list does not list the instance.
+    pub status: Option<crate::domain::connector_status::Status>,
+    /// The actions that the service accepts now. Absent when the status is absent. Empty when the
+    /// connector has no sync `CronWorkflow`.
+    pub actions: Option<Vec<crate::domain::connector_status::Action>>,
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConnectorHealthResponse {
     /// When this answer was computed. Dates the answer; `checked_at` dates the
     /// facts in it.
@@ -309,6 +330,8 @@ impl From<ConnectorSummary> for ConnectorHealth {
             latest_run: None,
             last_successful_run: None,
             last_sync: summary.last_sync.map(Into::into),
+            status: None,
+            actions: None,
         }
     }
 }

@@ -16,9 +16,7 @@
 
   How: `union_relations_latest` below finds the latest `dedup_version_col` per
   `unique_key` over those two columns alone and keeps the rows holding it
-  (`LIMIT 1 BY` breaks a tie, as ROW_NUMBER did). A window over `SELECT *`
-  sorted every whole row in memory instead: on dev, 5.7 GiB for the 1.07M rows
-  of class_crm_activities.
+  (`LIMIT 1 BY` breaks a tie).
 
   Args:
     dedup_version_col: version column for "latest wins" dedup (default
@@ -144,7 +142,6 @@
       ))
       LIMIT 1 BY unique_key
       {% else %}
-      {# Versionless RMT (no _version column): any row per unique_key. #}
       LIMIT 1 BY unique_key
       {% endif %}
 {% endmacro %}

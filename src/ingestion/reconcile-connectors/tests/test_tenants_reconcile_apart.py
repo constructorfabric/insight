@@ -184,7 +184,6 @@ class Install:
             "INSIGHT_TENANT_ID": TENANT,
             "CONNECTORS_DIR": str(tmp_path),
             "AIRBYTE_URL": "http://127.0.0.1:1",
-            "ARGO_SERVICE_ACCOUNT": "example-reconcile",
             "ARGO_INSTANCE_ID": "",
             "AIRBYTE": str(self.airbyte),
             "CALLS": str(self.calls),

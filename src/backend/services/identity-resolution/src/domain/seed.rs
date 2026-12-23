@@ -8,6 +8,7 @@ use super::observation_slot::SlotAllocator;
 use super::provenance::{Provenance, ROSTER_MINT_REASON};
 use super::resolution::{BINDING_VALUE_TYPE, EXCLUDED_PERSON};
 use super::roster::RosterSource;
+use super::tenant_admin_seed::{TENANT_ADMIN_SEED_LINK_REASON, seeded_admin_person};
 
 pub const MAX_VALUE_ID_CHARS: usize = 320;
 
@@ -114,6 +115,8 @@ pub enum AssignmentKind {
     LinkedByEmail,
     /// The group has no address match, and its employee ID names one roster person.
     LinkedByEmployeeId,
+    /// The account has the source type and external ID of a seeded admin.
+    LinkedToSeededAdmin,
     Minted,
     MintedFromRoster,
 }
@@ -131,6 +134,7 @@ pub struct ResolveOutcome {
     pub reused_known: usize,
     pub linked_by_email: usize,
     pub linked_by_employee_id: usize,
+    pub linked_to_seeded_admin: usize,
     pub minted: usize,
     pub skipped_closed: usize,
     pub skipped_no_email: usize,
@@ -216,6 +220,8 @@ pub(crate) fn group_claim<'a>(
     AddressClaim::of(persons)
 }
 
+/// An unbound account of a seeded admin carries its addresses for the person
+/// that the persons seed links it to.
 #[must_use]
 pub(crate) fn address_claims<'a>(
     accounts: impl IntoIterator<Item = (&'a SourceAccountKey, &'a [NormalizedEmail])>,
@@ -223,14 +229,15 @@ pub(crate) fn address_claims<'a>(
 ) -> HashMap<NormalizedEmail, AddressClaim> {
     let mut carriers: HashMap<&NormalizedEmail, BTreeSet<Uuid>> = HashMap::new();
     for (account, emails) in accounts {
-        let Some(binding) = known
-            .get(account)
-            .filter(|binding| binding.person_id != EXCLUDED_PERSON)
-        else {
+        let person = match known.get(account) {
+            Some(binding) => Some(binding.person_id),
+            None => seeded_admin_person(account, known),
+        };
+        let Some(person) = person.filter(|person| *person != EXCLUDED_PERSON) else {
             continue;
         };
         for email in emails {
-            carriers.entry(email).or_default().insert(binding.person_id);
+            carriers.entry(email).or_default().insert(person);
         }
     }
 
@@ -373,6 +380,28 @@ fn link_by_own_employee_ids(
     rest
 }
 
+fn link_to_seeded_admins(
+    unbound: Vec<SeedProfile>,
+    known: &HashMap<SourceAccountKey, KnownBinding>,
+    out: &mut ResolveOutcome,
+) -> Vec<SeedProfile> {
+    let mut rest = Vec::new();
+    for profile in unbound {
+        let Some(person_id) = seeded_admin_person(&profile.account, known) else {
+            rest.push(profile);
+            continue;
+        };
+
+        out.linked_to_seeded_admin += 1;
+        out.assignments.push(PersonAssignment {
+            person_id,
+            kind: AssignmentKind::LinkedToSeededAdmin,
+            profiles: vec![profile],
+        });
+    }
+    rest
+}
+
 fn resolve_group(
     group: ProfileGroup,
     known: &HashMap<SourceAccountKey, KnownBinding>,
@@ -393,6 +422,7 @@ fn resolve_group(
         .into_iter()
         .partition(|p| known.contains_key(&p.account));
     keep_own_persons(bound, known, out);
+    let unbound = link_to_seeded_admins(unbound, known, out);
     if unbound.is_empty() {
         return;
     }
@@ -481,6 +511,7 @@ fn reason_for(assignment: &PersonAssignment, kept: Option<&KnownBinding>) -> &'s
     match assignment.kind {
         AssignmentKind::LinkedByEmail => AUTO_SEED_LINK_REASON,
         AssignmentKind::LinkedByEmployeeId => EMPLOYEE_ID_LINK_REASON,
+        AssignmentKind::LinkedToSeededAdmin => TENANT_ADMIN_SEED_LINK_REASON,
         AssignmentKind::MintedFromRoster => ROSTER_MINT_REASON,
         AssignmentKind::ReusedKnown | AssignmentKind::Minted => "",
     }
@@ -1902,6 +1933,10 @@ mod tests {
             (AssignmentKind::Minted, ""),
             (AssignmentKind::LinkedByEmail, AUTO_SEED_LINK_REASON),
             (AssignmentKind::MintedFromRoster, ROSTER_MINT_REASON),
+            (
+                AssignmentKind::LinkedToSeededAdmin,
+                TENANT_ADMIN_SEED_LINK_REASON,
+            ),
         ] {
             let rows = assignments_to_rows(
                 &[PersonAssignment {
@@ -2440,5 +2475,95 @@ mod tests {
             .map(|(case, _, decision)| (case, decision))
             .collect();
         assert_eq!(decided, expected);
+    }
+
+    fn seeded_admin(source_type: &str, account_id: &str) -> SourceAccountKey {
+        SourceAccountKey {
+            source_type: source_type.to_owned(),
+            source_id: crate::domain::tenant_admin_seed::TENANT_ADMIN_SEED_SOURCE_ID,
+            account_id: account_id.to_owned(),
+        }
+    }
+
+    fn resolve_seed(
+        profiles: Vec<SeedProfile>,
+        known: &HashMap<SourceAccountKey, KnownBinding>,
+    ) -> ResolveOutcome {
+        let claims = address_claims(
+            profiles.iter().map(|p| (&p.account, p.emails.as_slice())),
+            known,
+        );
+        resolve_without_roster(group_by_email(profiles), known, &claims, counter())
+    }
+
+    #[test]
+    fn an_account_of_a_seeded_admin_joins_the_seeded_person_with_its_address() {
+        let known = HashMap::from([(seeded_admin("ms-entra", "oid-1"), seed_bound(7))]);
+
+        let out = resolve_seed(
+            vec![
+                prof("ms-entra", "oid-1", Some("admin@example.com"), false),
+                prof("github", "gh-1", Some("admin@example.com"), false),
+            ],
+            &known,
+        );
+
+        assert_eq!(
+            persons_by_account(&out),
+            vec![
+                ("gh-1", Uuid::from_u128(7), AssignmentKind::LinkedByEmail),
+                (
+                    "oid-1",
+                    Uuid::from_u128(7),
+                    AssignmentKind::LinkedToSeededAdmin
+                ),
+            ]
+        );
+        assert_eq!(out.linked_to_seeded_admin, 1);
+        assert_eq!(out.minted, 0);
+    }
+
+    #[test]
+    fn only_an_unbound_account_with_the_admin_source_type_and_id_joins_the_seeded_person() {
+        let account = prof("ms-entra", "oid-1", Some("user@example.com"), false);
+        for (case, seed, bound, expected) in [
+            (
+                "a seed decided as not a person",
+                (seeded_admin("ms-entra", "oid-1"), excluded_bound()),
+                None,
+                (Uuid::from_u128(1), AssignmentKind::Minted),
+            ),
+            (
+                "a seed of another source type",
+                (seeded_admin("okta", "oid-1"), seed_bound(7)),
+                None,
+                (Uuid::from_u128(1), AssignmentKind::Minted),
+            ),
+            (
+                "a seed of another external id",
+                (seeded_admin("ms-entra", "oid-2"), seed_bound(7)),
+                None,
+                (Uuid::from_u128(1), AssignmentKind::Minted),
+            ),
+            (
+                "an account already bound",
+                (seeded_admin("ms-entra", "oid-1"), seed_bound(7)),
+                Some(seed_bound(9)),
+                (Uuid::from_u128(9), AssignmentKind::ReusedKnown),
+            ),
+        ] {
+            let mut known = HashMap::from([seed]);
+            if let Some(binding) = bound {
+                known.insert(account.account.clone(), binding);
+            }
+
+            let out = resolve_seed(vec![account.clone()], &known);
+
+            assert_eq!(
+                persons_by_account(&out),
+                vec![("oid-1", expected.0, expected.1)],
+                "case: {case}"
+            );
+        }
     }
 }

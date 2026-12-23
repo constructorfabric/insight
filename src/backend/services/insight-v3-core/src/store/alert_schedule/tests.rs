@@ -22,7 +22,11 @@ async fn schedule() -> Option<RedisSchedule> {
 
 fn scheduled(rule_id: Uuid, revision: u32, every_secs: u32) -> Scheduled {
     Scheduled {
-        job: EvaluationJob { rule_id, revision },
+        job: EvaluationJob {
+            tenant: crate::domain::access::TenantId::TEST,
+            rule_id,
+            revision,
+        },
         every_secs,
     }
 }
@@ -39,23 +43,69 @@ async fn a_rule_is_scheduled_once_however_often_it_is_written() -> R {
     schedule.upsert(scheduled(rule_id, 2, 120)).await?;
     schedule.upsert(scheduled(rule_id, 3, 120)).await?;
 
+    let key = RuleKey::of(crate::domain::access::TenantId::TEST, rule_id);
     let held = schedule.scheduled().await?;
-    assert_eq!(held.iter().filter(|held| **held == rule_id).count(), 1);
+    assert_eq!(held.iter().filter(|held| **held == key).count(), 1);
 
-    schedule.remove(rule_id).await?;
-    schedule.remove(rule_id).await?;
-    assert!(!schedule.scheduled().await?.contains(&rule_id));
+    schedule.remove(key).await?;
+    schedule.remove(key).await?;
+    assert!(!schedule.scheduled().await?.contains(&key));
 
     Ok(())
 }
 
 #[test]
-fn a_scheduler_key_names_its_rule_and_nothing_else_is_a_rule() {
+fn a_scheduler_key_names_its_tenant_and_rule_and_nothing_else_is_a_rule() {
     let rule_id = Uuid::now_v7();
+    let tenant_a = crate::domain::access::TenantId::TEST;
+    let tenant_b = crate::domain::access::TenantId::new(Uuid::from_u128(0xb))
+        .unwrap_or_else(|| panic!("not nil"));
+    let untenanted = RuleKey {
+        tenant: None,
+        rule_id,
+    };
 
-    assert_eq!(rule_of(&scheduler_id(rule_id)), Some(rule_id));
-    assert_eq!(rule_of("rule:not-a-uuid"), None);
-    assert_eq!(rule_of("other:thing"), None);
+    for key in [
+        RuleKey::of(tenant_a, rule_id),
+        RuleKey::of(tenant_b, rule_id),
+        untenanted,
+    ] {
+        assert_eq!(
+            rule_of(&scheduler_id(key)),
+            Some(key),
+            "should round-trip: {key:?}"
+        );
+    }
+    assert_ne!(
+        scheduler_id(RuleKey::of(tenant_a, rule_id)),
+        scheduler_id(RuleKey::of(tenant_b, rule_id)),
+        "the same rule id in two tenants is two schedulers"
+    );
+    assert_eq!(
+        rule_of(&format!("rule:{}", rule_id.simple())),
+        Some(untenanted)
+    );
+    for other in [
+        "rule:not-a-uuid",
+        "other:thing",
+        "rule:00000000000000000000000000000000:0000000000004000800000000000000a",
+    ] {
+        assert_eq!(rule_of(other), None, "should not be a rule: {other}");
+    }
+}
+
+#[test]
+fn a_delivery_job_id_names_the_tenant_and_holds_no_colon() {
+    let notification_id = Uuid::now_v7();
+    let tenant_a = crate::domain::access::TenantId::TEST;
+    let tenant_b = crate::domain::access::TenantId::new(Uuid::from_u128(0xb))
+        .unwrap_or_else(|| panic!("not nil"));
+
+    let a = delivery_job_id(tenant_a, notification_id);
+    let b = delivery_job_id(tenant_b, notification_id);
+
+    assert_ne!(a, b);
+    assert!(!a.contains(':'), "{a}");
 }
 
 mod worker {
@@ -66,33 +116,17 @@ mod worker {
     use axum::{Json, Router};
     use serde_json::json;
 
-    use super::super::{AlertWorker, Checks, RedisSchedule};
+    use super::super::{AlertWorker, RedisSchedule};
+    use crate::api::alert_jobs::AlertJobs;
     use crate::api::{Alerts, AppState};
     use crate::chat::ChatClient;
     use crate::domain::alerts::condition::{Condition, Witness};
-    use crate::domain::alerts::evaluation::Evaluator;
     use crate::domain::alerts::rule::{AlertName, AlertStore, RuleSpec, Write};
     use crate::domain::alerts::schedule::{AlertSchedule as _, Scheduled};
     use crate::domain::alerts::{Destinations, Limits};
     use crate::domain::definition::{DefinitionId, DefinitionKind, Page};
     use crate::store::alerts::memory::MemoryAlerts;
     use crate::store::definitions::memory::MemoryDefinitions;
-
-    struct StateChecks(Arc<AppState>);
-
-    impl Checks for StateChecks {
-        fn evaluator(&self) -> Evaluator<'_> {
-            self.0
-                .alert_evaluator()
-                .unwrap_or_else(|| panic!("the state has alerts"))
-        }
-
-        fn deliveries(&self) -> &dyn crate::domain::alerts::delivery::Deliveries {
-            self.0
-                .alert_deliveries()
-                .unwrap_or_else(|| panic!("the state has alerts"))
-        }
-    }
 
     async fn warehouse() -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -160,7 +194,8 @@ mod worker {
                 crate::store::catalog::Catalog::fixed(Vec::new()),
             )
             .with_alerts(Alerts {
-                store,
+                store: store.clone(),
+                tenants: store,
                 schedule,
                 deliveries,
                 providers: std::collections::BTreeMap::new(),
@@ -212,11 +247,12 @@ mod worker {
                 u64::MAX,
             )
             .await?;
-        schedule.upsert(Scheduled::of(&rule)).await?;
+        let tenant = crate::domain::access::TenantId::TEST;
+        schedule.upsert(Scheduled::of(tenant, &rule)).await?;
 
         let worker = AlertWorker::start(
             &url,
-            Arc::new(StateChecks(state)),
+            Arc::new(AlertJobs(state.clone())),
             1,
             Duration::from_secs(30),
         )
@@ -233,7 +269,11 @@ mod worker {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         worker.stop().await;
-        schedule.remove(rule.id).await?;
+        schedule
+            .remove(crate::domain::alerts::schedule::RuleKey::of(
+                tenant, rule.id,
+            ))
+            .await?;
 
         assert_eq!(owed.len(), 1, "one check, one notification: {owed:?}");
         assert_eq!(
@@ -270,9 +310,13 @@ mod delivery {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::super::{DeliveryWorker, RedisDeliveries, Sends};
+    use super::super::{DeliveryWorker, RedisDeliveries, Sends, delivery_job_id};
+    use crate::domain::access::TenantId;
     use crate::domain::alerts::condition::{Condition, Witness};
-    use crate::domain::alerts::delivery::{Deliverer, Deliveries as _, Provider};
+    use crate::domain::alerts::delivery::{
+        Delivered, Deliverer, Deliveries as _, DeliveryJob, Provider,
+    };
+    use crate::domain::alerts::rule::AlertStoreError;
     use crate::domain::alerts::rule::{
         AlertName, AlertStore as _, Notification, NotificationStatus, RuleSpec, Write,
     };
@@ -285,9 +329,18 @@ mod delivery {
         providers: std::collections::BTreeMap<String, Arc<dyn Provider>>,
     }
 
+    #[async_trait::async_trait]
     impl Sends for Fixture {
-        fn deliverer(&self) -> Deliverer<'_> {
+        async fn deliver(
+            &self,
+            job: DeliveryJob,
+            attempt: u32,
+            max_attempts: u32,
+        ) -> Result<Delivered, AlertStoreError> {
+            assert_eq!(job.tenant, TenantId::TEST, "the job names its tenant");
             Deliverer::new(self.store.as_ref(), &self.providers)
+                .deliver(job, attempt, max_attempts)
+                .await
         }
     }
 
@@ -403,7 +456,7 @@ mod delivery {
         for _ in 0..50 {
             let held = deliveries
                 .queue
-                .get_job(&id.simple().to_string())
+                .get_job(&delivery_job_id(TenantId::TEST, id))
                 .await
                 .unwrap_or_else(|error| panic!("{error}"));
             if held.is_none() {
@@ -429,11 +482,11 @@ mod delivery {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         deliveries
-            .enqueue(notification.id)
+            .enqueue(TenantId::TEST, notification.id)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         deliveries
-            .enqueue(notification.id)
+            .enqueue(TenantId::TEST, notification.id)
             .await
             .unwrap_or_else(|error| panic!("a second enqueue is the same job: {error}"));
 

@@ -72,7 +72,6 @@ spec:
           command: [insight-seed]
           args: [${SEED_STEP}]
           env:
-            # ── MariaDB ──────────────────────────────────────────────────
             # The app user, not root: the umbrella grants it ALL on the
             # identity database and it owns the product database, so the seed
             # needs no privilege the services do not already hold.
@@ -96,7 +95,6 @@ spec:
               value: "${SEED_ANALYTICS_DB}"
             - name: MARIADB_V3_DB
               value: "${SEED_V3_DB}"
-            # ── ClickHouse ───────────────────────────────────────────────
             - name: CLICKHOUSE_HOST
               value: "${SEED_CLICKHOUSE_HOST}"
             - name: CLICKHOUSE_HTTP_PORT
@@ -110,7 +108,7 @@ spec:
                   key: clickhouse-password
             - name: CLICKHOUSE_DATABASE
               value: "${SEED_CLICKHOUSE_DATABASE}"
-            # Topology the chart declared (epic #2010): the seed runs the same
+            # Topology the chart declared: the seed runs the same
             # creation scripts as the deploy hook and must emit the same engines.
             - name: CLICKHOUSE_CLUSTER_MODE
               value: "${SEED_CLICKHOUSE_CLUSTER_MODE}"
@@ -118,7 +116,6 @@ spec:
               value: "${SEED_CLICKHOUSE_CLUSTER_NAME}"
             - name: CLICKHOUSE_PROVISION_ACCESS
               value: "false"
-            # ── Seed semantics ───────────────────────────────────────────
             - name: TENANT_DEFAULT_ID
               value: "${SEED_TENANT_ID}"
             - name: DEV_USER_EMAIL

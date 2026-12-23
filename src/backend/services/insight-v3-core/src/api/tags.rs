@@ -12,7 +12,6 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::tags::{self, TagError, TagName, TagSet, TagSummary};
@@ -121,7 +120,8 @@ pub(crate) fn register_routes(
         .summary(
             "List the tags on dashboards the caller sees, each with how many of those carry it",
         )
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_response(StatusCode::OK, "Every such tag name, sorted")
         .error_401(openapi)
@@ -135,7 +135,8 @@ pub(crate) fn register_routes(
     let set = OperationBuilder::put("/v1/dashboards/{id}/tags")
         .operation_id("insight_v3_core.dashboards.tags")
         .summary("Replace the tags a dashboard carries, as tags of its owner")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(ParamSpec::path("id").description("Dashboard id"))
         .json_request::<TagsRequest>(openapi, "The dashboard's whole set of tags")
@@ -156,11 +157,16 @@ pub(crate) fn register_routes(
 
 async fn list_tags(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
-    let listed = state.tags().list_tags(caller).await.map_err(tag_error)?;
+    let listed = state
+        .of(caller.tenant)
+        .tags()
+        .list_tags(caller)
+        .await
+        .map_err(tag_error)?;
 
     Ok(Json(tags_json(&listed)).into_response())
 }
@@ -168,16 +174,16 @@ async fn list_tags(
 async fn set_tags(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<TagsRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
     let Json(request) = body.map_err(|error| TagApiError::unreadable_body(&error))?;
 
     let dashboard = DefinitionId::parse(&id)
         .map_err(|_| TagApiError::malformed_id(DefinitionKind::Dashboard, &id))?;
     let wanted = TagSet::parse(&request.tags).map_err(tag_error)?;
-    tags::retag(state.store(), caller, &dashboard, &wanted)
+    tags::retag(state.of(caller.tenant).store(), caller, &dashboard, &wanted)
         .await
         .map_err(tag_error)?;
 

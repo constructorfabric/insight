@@ -6,6 +6,7 @@ pub mod error;
 pub mod missing_relation;
 mod probe;
 pub mod quota;
+mod read_only;
 pub mod scope;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -18,14 +19,27 @@ pub use ddl::{Ddl, TableSpec};
 pub use error::Error;
 pub use missing_relation::MissingRelation;
 pub use quota::QuotaExceeded;
+pub use read_only::ReadOnlyReplica;
 pub use scope::{Scoped, ScopedQuery, check_scoped_read};
 pub use topology::Topology;
 
 use std::num::NonZeroU64;
+use std::time::Duration;
 
 use clickhouse::Client as ChClient;
+use clickhouse::sql::Identifier;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
+
+/// The longest a replica waits in [`Client::sync_every_replica`].
+pub const SYNC_TIMEOUT: Duration = Duration::from_secs(300);
+const REPLICATED_TABLE: &str = "SELECT ifNull(
+    (SELECT engine FROM system.databases WHERE name = currentDatabase()) = 'Replicated'
+    AND startsWith(
+        (SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = ?),
+        'Replicated'
+    ),
+    0) != 0";
 
 #[derive(Clone)]
 pub struct Client {
@@ -131,6 +145,50 @@ impl Client {
         query
     }
 
+    /// Returns an unscoped `INSERT ... SELECT` that writes like
+    /// [`consistent_insert`](Self::consistent_insert). Its `SELECT` reads every
+    /// part the replica holds, also parts written without a quorum.
+    pub fn system_quorum_copy(&self, sql: &str) -> clickhouse::query::Query {
+        let mut query = self.system_query(sql);
+        for (name, value) in consistency::write_settings(self.config.topology) {
+            query = query.with_setting(*name, *value);
+        }
+        query
+    }
+
+    /// Makes every active replica fetch all parts of `table` that a replica
+    /// holds, so a plain read on any replica sees them. No-op unless the
+    /// database is `Replicated` and the table is `Replicated*`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if a replica refuses the sync or does not finish it
+    /// within [`SYNC_TIMEOUT`].
+    pub async fn sync_every_replica(&self, table: &str) -> Result<(), Error> {
+        let replicated: bool = self
+            .system_query(REPLICATED_TABLE)
+            .bind(table)
+            .fetch_one()
+            .await?;
+        if !replicated {
+            return Ok(());
+        }
+
+        let wait = SYNC_TIMEOUT.as_secs().to_string();
+        // INVARIANT: a Replicated database is also a cluster of its own name,
+        // so this needs no cluster name from the config.
+        self.system_query("SYSTEM SYNC REPLICA ON CLUSTER ? ?.?")
+            .bind(Identifier(&self.config.database))
+            .bind(Identifier(&self.config.database))
+            .bind(Identifier(table))
+            .with_setting("distributed_ddl_output_mode", "throw_only_active")
+            .with_setting("distributed_ddl_task_timeout", wait.as_str())
+            .with_setting("receive_timeout", wait.as_str())
+            .execute()
+            .await?;
+        Ok(())
+    }
+
     /// Returns an insert a following [`system_consistent_query`](Self::system_consistent_query)
     /// is guaranteed to see.
     ///
@@ -233,16 +291,24 @@ impl Client {
             (true, false) => Err(Error::Topology(format!(
                 "clickhouse_cluster_mode is on, but database `{database}` has engine `{engine}`; \
                  every table created in it would reach one replica only.\n  \
-                 Turning the flag on does not convert it: convert the database first \
-                 (docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md, \
-                 convert-database-to-cluster.sh), then restart."
+                 Turning the flag on does not convert it. On the node that holds it: \
+                 RENAME DATABASE {database} TO standalone_{database}; \
+                 CREATE DATABASE {database} ON CLUSTER with the Replicated engine; \
+                 create each table with the Replicated engine; \
+                 INSERT ... SELECT (FINAL for a Replacing engine); \
+                 create the views in dependency order; \
+                 compare the row counts and drop standalone_{database}. Then restart."
             ))),
             (false, true) => Err(Error::Topology(format!(
                 "database `{database}` is Replicated, but clickhouse_cluster_mode is off; \
                  this service would emit standalone engines into it.\n  \
-                 Turn clickhouse.clusterMode back on (with clickhouse.clusterName), or convert \
-                 the database back to a plain one first \
-                 (docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md, \"Rollback\")."
+                 Turn clickhouse.clusterMode back on (with clickhouse.clusterName), or, on one node: \
+                 CREATE DATABASE standalone_{database} with the Atomic engine; \
+                 create each table with the plain engine; \
+                 INSERT ... SELECT (FINAL for a Replacing engine); \
+                 create the views in dependency order; \
+                 compare the row counts, DROP DATABASE {database} ON CLUSTER, \
+                 and RENAME DATABASE standalone_{database} TO {database}. Then restart."
             ))),
         }
     }
@@ -662,6 +728,68 @@ mod tests {
 
         assert_eq!(received.len(), 1, "no replica count is read: {received:?}");
         assert!(!carries(&received[0], &QUORUM_PAIR), "{received:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_quorum_copy_writes_with_the_quorum_and_reads_every_part()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let capture = test_support::Capture::start().await?;
+        let client = Client::new(
+            Config::new(capture.url(), "identity").with_topology(Topology::new(true, "rig")),
+        );
+
+        client
+            .system_quorum_copy("INSERT INTO t SELECT id FROM s")
+            .execute()
+            .await?;
+
+        let [copy] = capture.received().try_into().unwrap_or_else(|received| {
+            panic!("one request is sent: {received:?}");
+        });
+        assert_eq!(copy.pair("insert_quorum"), Some("auto"));
+        assert_eq!(copy.pair("insert_quorum_parallel"), Some("0"));
+        assert_eq!(copy.pair("select_sequential_consistency"), None);
+        Ok(())
+    }
+
+    async fn synced(replicated: &'static [u8]) -> Result<Vec<test_support::Received>, Error> {
+        let capture = test_support::Capture::answering(replicated)
+            .await
+            .map_err(|error| Error::InvalidQuery(error.to_string()))?;
+        let client = Client::new(Config::new(capture.url(), "insight_datasets"));
+
+        client.sync_every_replica("ds_t").await?;
+
+        Ok(capture.received())
+    }
+
+    #[tokio::test]
+    async fn a_replicated_table_is_synced_on_every_replica_with_a_bounded_wait() -> Result<(), Error>
+    {
+        let Ok([_engines, sync]) = <[test_support::Received; 2]>::try_from(synced(&[1]).await?)
+        else {
+            panic!("the engines are read, then the sync is sent");
+        };
+
+        let wait = SYNC_TIMEOUT.as_secs().to_string();
+        assert_eq!(
+            sync.pair("distributed_ddl_output_mode"),
+            Some("throw_only_active")
+        );
+        assert_eq!(
+            sync.pair("distributed_ddl_task_timeout"),
+            Some(wait.as_str())
+        );
+        assert_eq!(sync.pair("receive_timeout"), Some(wait.as_str()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_table_outside_a_replicated_database_is_not_synced() -> Result<(), Error> {
+        let received = synced(&[0]).await?;
+
+        assert_eq!(received.len(), 1, "only the engines are read: {received:?}");
         Ok(())
     }
 

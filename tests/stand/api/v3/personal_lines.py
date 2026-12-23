@@ -26,7 +26,6 @@ writes_rows = pytest.mark.skipif(
 DATASETS = v3_path("/v1/datasets/example_lines")
 METRICS = v3_path("/v1/metrics")
 NOTE = "Example lines row"
-NOT_VISIBLE = "the caller cannot see every person asked for"
 ROWS = 101
 PAGE_ROWS = 100
 

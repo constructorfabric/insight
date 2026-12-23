@@ -7,10 +7,13 @@ use insight_external_sources::ExternalSourceRegistry;
 use super::batch::{
     BatchItem, PeriodWideRow, RankedDimension, RankedGroup, ResolvedGroupLimit, demux_period_rows,
 };
-use super::builder::{build_breakdown_view, build_period_view, build_timeseries_view};
+use super::builder::{
+    build_breakdown_view, build_period_view, build_source_presence_view, build_timeseries_view,
+};
 use super::compiler::{
-    BreakdownQueryRow, CompiledQuery, TimeseriesQueryRow, compile_breakdown_query,
-    compile_period_batch_query, compile_timeseries_query,
+    BreakdownQueryRow, CompiledQuery, SourcePresenceQueryRow, TimeseriesQueryRow,
+    compile_breakdown_query, compile_period_batch_query, compile_source_presence_query,
+    compile_timeseries_query,
 };
 use super::dto::MetricResultViewDto;
 use super::failure::ViewAbsence;
@@ -18,9 +21,8 @@ use super::validation::{DateWindow, ValidatedEntitySelection, ValidatedMetricRes
 use super::view::Bucket;
 use crate::domain::metric_definitions::definition::ValueTransform;
 use crate::domain::metric_definitions::definition::{
-    AliasCollapse, ComputationSpec, CustomObservationSql, MetricBase, MetricDefinition,
-    MetricDirection, MetricFormat, MetricInput, MetricInputRole, MissingNumerator,
-    ObservationSource, RatioDenominatorAggregation,
+    AliasCollapse, ComputationSpec, MetricBase, MetricDefinition, MetricDirection, MetricFormat,
+    MetricInput, MetricInputRole, MissingNumerator, ObservationSource, RatioDenominatorAggregation,
 };
 use crate::domain::not_ready::NotReadyReason;
 use crate::live_clickhouse::client_or_skip;
@@ -80,11 +82,7 @@ fn nullable_date_metric() -> MetricDefinition {
         spec: ComputationSpec::Sum {
             value: MetricInput {
                 role: MetricInputRole::Value,
-                observation: ObservationSource::Custom(
-                    CustomObservationSql::new(nullable_date_sql()).unwrap_or_else(|reason| {
-                        panic!("fixture SQL must pass the gate: {reason}")
-                    }),
-                ),
+                observation: ObservationSource::Fixture(nullable_date_sql()),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_value".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
@@ -120,6 +118,44 @@ async fn fetch_rows<T: DeserializeOwned>(
         .filter(|line| !line.is_empty())
         .map(|line| serde_json::from_slice(line).map_err(Into::into))
         .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires live ClickHouse; set INTEGRATION_TESTS_CLICKHOUSE_URL to enable"]
+async fn a_row_of_another_measure_makes_the_source_present() -> anyhow::Result<()> {
+    let Some(ch) = client_or_skip() else {
+        return Ok(());
+    };
+    let mut def = nullable_date_metric();
+    let ComputationSpec::Sum { value } = &mut def.spec else {
+        panic!("fixture must be sum");
+    };
+    value.measure_key = "a_measure_with_no_rows".to_owned();
+    let without_rows = Uuid::from_u128(0xbeef);
+    let mut req = request();
+    req.entity = ValidatedEntitySelection::Person {
+        ids: vec![PERSON, without_rows],
+    };
+
+    let query = compile_source_presence_query(&def, &req);
+    let rows: Vec<SourcePresenceQueryRow> = fetch_rows(&ch, &req, &query).await?;
+
+    let MetricResultViewDto::SourcePresence { values } = build_source_presence_view(&req, &rows)
+    else {
+        panic!("expected a source presence view");
+    };
+    let answered: Vec<(String, bool)> = values
+        .into_iter()
+        .map(|value| (value.entity_id, value.present))
+        .collect();
+    assert_eq!(
+        answered,
+        vec![
+            (PERSON.to_string(), true),
+            (without_rows.to_string(), false)
+        ]
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -202,22 +238,14 @@ fn disjoint_ratio_metric() -> MetricDefinition {
         spec: ComputationSpec::Ratio {
             numerator: MetricInput {
                 role: MetricInputRole::Numerator,
-                observation: ObservationSource::Custom(
-                    CustomObservationSql::new(sql.clone()).unwrap_or_else(|reason| {
-                        panic!("fixture SQL must pass the gate: {reason}")
-                    }),
-                ),
+                observation: ObservationSource::Fixture(sql.clone()),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_value".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
             },
             denominator: MetricInput {
                 role: MetricInputRole::Denominator,
-                observation: ObservationSource::Custom(
-                    CustomObservationSql::new(sql).unwrap_or_else(|reason| {
-                        panic!("fixture SQL must pass the gate: {reason}")
-                    }),
-                ),
+                observation: ObservationSource::Fixture(sql),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_denominator".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
@@ -547,10 +575,7 @@ async fn callers_period_total(
         let ComputationSpec::Sum { value } = &mut def.spec else {
             anyhow::bail!("fixture must be a sum");
         };
-        value.observation = ObservationSource::Custom(
-            CustomObservationSql::new(source(&tables))
-                .map_err(|reason| anyhow::anyhow!("fixture SQL must pass the gate: {reason}"))?,
-        );
+        value.observation = ObservationSource::Fixture(source(&tables));
         let req = request();
         let query = compile_period_batch_query(&[&def], &req, &[]);
         let rows = fetch_rows::<PeriodWideRow>(&ch, &req, &query).await?;

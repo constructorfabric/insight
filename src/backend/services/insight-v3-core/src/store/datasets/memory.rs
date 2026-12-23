@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+use crate::domain::access::TenantId;
 use crate::domain::datasets::{
     Attempt, Dataset, DatasetPage, DatasetStoreError, Datasets, Finish, Held, Lease,
     OperationToken, Owning, Refused, Replaced, Taken, Taking, finishing, taking,
@@ -15,17 +16,57 @@ use crate::domain::kinds::dataset::state::{DatasetState, Operation};
 #[cfg(test)]
 mod tests;
 
+type Rows = BTreeMap<String, Dataset>;
+
 #[derive(Debug)]
 pub(crate) struct MemoryDatasets {
-    stored: Mutex<BTreeMap<String, Dataset>>,
-    now: Mutex<DateTime<Utc>>,
+    stored: Arc<Mutex<BTreeMap<TenantId, Rows>>>,
+    now: Arc<Mutex<DateTime<Utc>>>,
+    tenant: TenantId,
+}
+
+impl crate::store::Tenants<dyn Datasets> for MemoryDatasets {
+    fn of(&self, tenant: TenantId) -> Arc<dyn Datasets> {
+        Arc::new(self.scoped(tenant))
+    }
+}
+
+struct TenantRows<'a> {
+    all: std::sync::MutexGuard<'a, BTreeMap<TenantId, Rows>>,
+    tenant: TenantId,
+}
+
+impl std::ops::Deref for TenantRows<'_> {
+    type Target = Rows;
+
+    fn deref(&self) -> &Rows {
+        self.all
+            .get(&self.tenant)
+            .unwrap_or_else(|| panic!("lock() inserts the tenant's rows"))
+    }
+}
+
+impl std::ops::DerefMut for TenantRows<'_> {
+    fn deref_mut(&mut self) -> &mut Rows {
+        self.all.entry(self.tenant).or_default()
+    }
 }
 
 impl MemoryDatasets {
     pub(crate) fn at(now: DateTime<Utc>) -> Self {
         Self {
-            stored: Mutex::new(BTreeMap::new()),
-            now: Mutex::new(now),
+            stored: Arc::default(),
+            now: Arc::new(Mutex::new(now)),
+            tenant: TenantId::TEST,
+        }
+    }
+
+    /// The same rows and clock, seen as `tenant`.
+    pub(crate) fn scoped(&self, tenant: TenantId) -> Self {
+        Self {
+            stored: Arc::clone(&self.stored),
+            now: Arc::clone(&self.now),
+            tenant,
         }
     }
 
@@ -95,10 +136,17 @@ impl MemoryDatasets {
         Ok(Taken::Attempt(Attempt { token, table }))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Dataset>> {
-        self.stored
+    fn lock(&self) -> TenantRows<'_> {
+        let mut all = self
+            .stored
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        all.entry(self.tenant).or_default();
+
+        TenantRows {
+            all,
+            tenant: self.tenant,
+        }
     }
 }
 

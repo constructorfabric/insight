@@ -4,14 +4,17 @@ The tick and a run for one instance, or two runs for one instance each, can
 reach a find-then-create step together. Each run takes the lock of the object
 before it looks for it, so the second run finds what the first one created.
 
-The lease is a fake with the protocol of `schedule_lock.py hold`: a directory
-per lock key stands for `GET_LOCK`.
+The lease is a fake with the protocol of `schedule_lock.py hold`: a file per
+lock key, created with O_EXCL through a noclobber redirection, stands for
+`GET_LOCK`. Do not use `mkdir` for it. The uutils `mkdir` of Ubuntu 26.04 can
+exit 0 for two processes that create one directory at the same time.
 
 Run: pytest src/ingestion/reconcile-connectors/tests
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -27,11 +30,11 @@ export CONNECTOR_SCHEDULES_DB_NAME=example
 python3() {
   if [[ "$1" == */schedule_lock.py && "$2" == hold ]]; then
     local lock="$LOCKS/$(printf '%s' "${*:3}" | tr ' /' '__')"
-    until mkdir "$lock" 2>/dev/null; do sleep 0.1; done
+    until (set -o noclobber; : >"$lock") 2>/dev/null; do sleep 0.1; done
     printf 'HOLD %s\\n' "${*:3}" >> "$CALLS"
     printf 'held 1\\n'
     cat >/dev/null
-    rmdir "$lock"
+    rm "$lock"
     return 0
   fi
   command python3 "$@"
@@ -61,7 +64,7 @@ run() {
     reconcile_migrate_definition_kind alpha def-old example.registry/source-alpha:1.0.0
     reconcile_find_custom_definition_id example-workspace alpha > "$1"
   else
-    sleep 0.3
+    for _ in {1..200}; do [[ "$(<"$STORE")" == "[]" ]] && break; sleep 0.05; done
     reconcile_definitions example-workspace alpha 1.0.0 cdk "$STORE" example.registry/source-alpha:1.0.0 > "$1"
   fi
 }
@@ -182,8 +185,7 @@ esac
     {sync_user(tmp_path / "sync-user")}
     ab__token_for_request() {{ printf example-bearer; }}
     ab_destination_credentials_init || exit 1
-    eval "$(declare -f kubectl | sed '1s/^kubectl /_timed_next_kubectl /')"
-    kubectl() {{ printf '%s\\n' "$*" >> "$STATE/kubectl"; _timed_next_kubectl "$@"; }}
+    timeout() {{ TEST_TIMEOUT_SECS="$1" command timeout "$@"; }}
     ab_ensure_destination clickhouse-bronze def-clickhouse '{{"host": "clickhouse.example.test"}}'
     """
     env = {
@@ -198,5 +200,38 @@ esac
     calls = (tmp_path / "curl").read_text().splitlines()
     assert len(calls) == 3, calls
     assert all("--max-time 60" in call for call in calls), calls
-    patches = [call for call in (tmp_path / "kubectl").read_text().splitlines() if " patch " in call]
-    assert patches and all("--request-timeout=60s" in call for call in patches), patches
+    log = (tmp_path / "sync-user" / "kubectl.jsonl").read_text().splitlines()
+    patches = [call for call in map(json.loads, log) if "patch" in call["argv"]]
+    assert len(patches) == 1, patches
+    assert patches[0]["timeout"] == "60"
+    argv = patches[0]["argv"]
+    assert argv[:5] == ["-n", "example", "patch", "configmap", "example-destination-state"]
+    assert not any(arg.startswith("--request-timeout") for arg in argv), argv
+
+
+def test_a_timed_out_destination_patch_reports_failure_and_leaves_the_write_incomplete(tmp_path: Path) -> None:
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text("#!/usr/bin/env bash\nexec sleep 5\n")
+    kubectl.chmod(0o755)
+    script = f"""
+    source "{ROOT}/lib/destination-credentials.sh"
+    AB_DESTINATION_CALL_TIMEOUT_SECS=1
+    INSIGHT_NAMESPACE=example
+    RECONCILE_DESTINATION_STATE=example-destination-state
+    _AB_DESTINATION_REVISION=example-revision
+    _AB_DESTINATION_WRITES="{tmp_path}"
+    ab__destination_write() {{ :; }}
+    ab_destination_update_once dest-1 '{{}}' true
+    """
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=4,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == "Airbyte destination state write failed. destination=dest-1\n"
+    assert (tmp_path / "dest-1").read_text() == ""

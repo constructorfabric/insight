@@ -24,7 +24,7 @@
 -- named by `issue_id`, which the tracker never reissues; `id_readable` changes
 -- when a repository is renamed or an issue moves between projects, and a key
 -- built from it stored that issue's whole history twice with nothing for
--- ReplacingMergeTree to collapse (#2741). It rides along as an attribute and is
+-- ReplacingMergeTree to collapse. It rides along as an attribute and is
 -- resolved per issue by the latest event.
 -- Per the project-wide convention this composite is encoded into `unique_key` by
 -- each producer (`jira_history_key` for the Jira arms), and that single column is
@@ -33,8 +33,7 @@
 -- Producers union in via the `silver:class_task_field_history` tag: the Jira
 -- journal derived in dbt (`jira__field_history_derived`), the jira availability
 -- and comment/worklog lifecycle event models, and the GitHub Issues arm. Every
--- producer is a dbt model; the decision once cited as ADR-003, that a Rust
--- binary owns the Jira journal, is reversed — see FIELD-HISTORY-IN-DBT.md §10.
+-- producer is a dbt model.
 --
 -- The discriminator columns (`event_kind`, `field_cardinality`, `delta_action`,
 -- `value_id_type`) are `LowCardinality(String)`: an enum would couple every

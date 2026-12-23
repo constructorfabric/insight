@@ -8,15 +8,9 @@
     query_settings=metric_serving_query_settings()
 ) }}
 
--- One row per pull-request review or comment, with everything the evidence
--- build needs already resolved: the actor, the request it is on, and the
--- dimension tuple.
---
 -- Materialized so the identity map and the pull-request join run once per
 -- build in their own query budget, the same reason git_default_branch_commits
--- and git_derived_commits are their own tables. Inside the evidence model this
--- was a CTE joining two FINAL reads and the identity map, all of it competing
--- for one query's memory with every other git measure.
+-- and git_derived_commits are their own tables.
 WITH review_person_map AS (
     {{ resolve_person_id() }}
 )

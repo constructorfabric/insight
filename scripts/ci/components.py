@@ -6,8 +6,6 @@ the CI matrix). Pure data + lookup: no CLI, no side effects, never runs tests.
 Per component: name, lang, root (collection cwd), paths (repo-relative prefixes
 for bucketing), plus per-language extras consumed by the CI producer jobs:
   rust   -> package (cargo package name); all_features (default True);
-            drift_test (the crate pins a committed OpenAPI document, so its
-            tests also run on a shared backend change);
             include_ignored (the crate keeps its live-database suites
             `#[ignore]`d so a plain local `cargo test` stays offline; the CI
             test step passes `--include-ignored` once the containers are up)
@@ -23,7 +21,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# Repo root: this file is <repo>/scripts/ci/components.py, so root is three up.
 ROOT = Path(__file__).parent.parent.parent.absolute()
 
 # Base branch for the diff-cover patch gate and the changed-component matrix.
@@ -81,6 +78,42 @@ COMPONENTS = [
         "paths": ["src/backend/libs/insight-external-sources"],
     },
     {
+        "name": "insight-http-client",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-http-client",
+        "paths": ["src/backend/libs/insight-http-client"],
+    },
+    {
+        "name": "insight-http-metrics",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-http-metrics",
+        "paths": ["src/backend/libs/insight-http-metrics"],
+    },
+    {
+        "name": "insight-http-retry-after",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-http-retry-after",
+        "paths": ["src/backend/libs/insight-http-retry-after"],
+    },
+    {
+        "name": "insight-log-context",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-log-context",
+        "paths": ["src/backend/libs/insight-log-context"],
+    },
+    {
+        "name": "insight-identity",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-identity",
+        "cover_ignore_regex": "src/backend/libs/(authenticator-sdk|insight-http-client)/",
+        "paths": ["src/backend/libs/insight-identity"],
+    },
+    {
         "name": "insight-openapi",
         "lang": "rust",
         "root": "src/backend",
@@ -106,15 +139,16 @@ COMPONENTS = [
         # (INTEGRATION_TESTS_CLICKHOUSE_URL — see cf/insight#1564).
         "live_db": True,
         "live_ch": True,
+        # A dependent run tests without coverage: the plain step must also run the live suites.
+        "include_ignored": True,
         # llvm-cov reports every instrumented file, including path-dependency
         # crates (insight-clickhouse) compiled into this binary. Those crates are
         # their OWN components with their own coverage jobs — counting them here
         # would let this service's report drag their number down to whatever this
         # service happens to exercise. Scope the report to this service's code.
-        "cover_ignore_regex": "src/backend/libs/",
+        # insight-v3-core is linked as a second gear and reports in its own job.
+        "cover_ignore_regex": "src/backend/(libs|services/insight-v3-core)/",
         "paths": ["src/backend/services/analytics", "docs/components/backend/analytics/openapi.json"],
-        "drift_test": True,
-        "triggered_by": ["insight-migration"],
     },
     # cover=False: readiness and real ClickHouse migration/insert behavior are
     # exercised by the live shell test below rather than llvm-cov. Formatting,
@@ -143,8 +177,6 @@ COMPONENTS = [
             "docs/components/backend/insight-v3-core/openapi.json",
             "src/frontend/src/lib/custom/range-grains.json",
         ],
-        "drift_test": True,
-        "triggered_by": ["insight-clickhouse"],
     },
     # cover=False: the api/ and repository layers are still thin on tests, so the
     # 80% gate would block every change to this crate rather than the ones that
@@ -169,12 +201,6 @@ COMPONENTS = [
             "src/backend/services/identity-resolution",
             "docs/components/backend/identity-resolution/openapi.json",
         ],
-        "drift_test": True,
-        # insight-clickhouse is compiled in as a path dependency: a lib change
-        # must re-run this crate's tests too. A shared path in `paths` would
-        # NOT do that (component_for() picks a single owner — always the lib's
-        # own component); `triggered_by` is the registry's co-trigger for this.
-        "triggered_by": ["insight-clickhouse", "insight-migration"],
     },
     {
         "name": "connectors",
@@ -186,7 +212,6 @@ COMPONENTS = [
         "live_ch": True,
         "include_ignored": True,
         "cover": False,
-        "drift_test": True,
         "paths": [
             "src/backend/services/connectors",
             "docs/components/backend/connectors/openapi.json",
@@ -194,7 +219,6 @@ COMPONENTS = [
             "deploy/gitops/system/grafana/values.yaml",
             CONNECTOR_RESOURCE_FIXTURE,
         ],
-        "triggered_by": ["insight-clickhouse", "insight-migration"],
     },
     # git-cli-proxy shells out to the git CLI; its integration tests build
     # fixture repos with `git init` + file:// origins in tempdirs (hermetic —
@@ -205,7 +229,6 @@ COMPONENTS = [
         "root": "src/backend",
         "package": "git-cli-proxy",
         "paths": ["src/backend/services/git-cli-proxy", "docs/components/backend/git-cli-proxy/openapi.json"],
-        "drift_test": True,
         "cover_ignore_regex": "src/backend/libs/",
     },
     # routegen is the build-time gateway config compiler (gateway DESIGN
@@ -226,8 +249,7 @@ COMPONENTS = [
     # feed `cargo llvm-cov` (that instruments the test binary, not a spawned
     # server). Only the pure-logic unit tests (cookie/jwt/cache-control/config)
     # would count, gating the crate far below the 80% line. Tests + lint still
-    # run and gate the pipeline. Re-enable coverage when in-process integration
-    # tests (axum router + a testcontainer Redis) land.
+    # run and gate the pipeline.
     {
         "name": "authenticator",
         "lang": "rust",
@@ -240,9 +262,9 @@ COMPONENTS = [
         "live_db": True,
         "live_db_name": "authenticator",
         # Not include_ignored: the tests/e2e_* suites need the run-e2e.sh stack.
-        "live_test": "cargo test -p authenticator --bin authenticator -- --include-ignored api_tokens:: api::log_leak_tests::",
+        # INVARIANT: every #[ignore]d test of the binary needs only MariaDB and Redis.
+        "live_test": "E2E_REDIS_URL=$INTEGRATION_TESTS_REDIS_URL MCP_TEST_REDIS_URL=$INTEGRATION_TESTS_REDIS_URL cargo test -p authenticator --bin authenticator -- --ignored",
         "paths": ["src/backend/services/authenticator", "docs/components/backend/authenticator/openapi.json"],
-        "drift_test": True,
     },
     # authenticator-sdk is the inter-gear contract crate (a trait + models, no
     # runtime logic to exercise); lint + build only.
@@ -254,7 +276,13 @@ COMPONENTS = [
         "cover": False,
         "paths": ["src/backend/libs/authenticator-sdk"],
     },
-    # Python CDK connectors
+    {
+        "name": "sonarqube",
+        "lang": "python",
+        "root": "src/ingestion/connectors/quality/sonarqube",
+        "cov_package": "source_sonarqube",
+        "paths": ["src/ingestion/connectors/quality/sonarqube"],
+    },
     {
         "name": "hubspot",
         "lang": "python",
@@ -306,7 +334,7 @@ COMPONENTS = [
         "paths": ["src/ingestion/scripts"],
     },
     # Mock-server test rig for NOCODE connectors (feature-connector-mock-tests),
-    # split into two CI jobs for clean results (review ask): the harness's own
+    # split into two CI jobs: the harness's own
     # unit tests (meta/) and the per-connector mock suites. Both measure the
     # connector_tests package; the harness component owns its paths, so at the
     # gate both jobs' Cobertura reports merge into connector-tests-harness
@@ -372,7 +400,7 @@ COMPONENTS = [
         "cov_package": "insight_seed",
         "cover": False,
         "collect": False,
-        "paths": ["src/ingestion/tools/seed"],
+        "paths": ["src/ingestion/tools/seed", "docker-compose.yml"],
     },
     # `src/frontend/helm` falls under this path but has no measured lines, so it
     # never moves the number.

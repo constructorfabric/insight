@@ -19,7 +19,7 @@ fn anyone() -> PersonId {
 }
 
 fn admin(person: PersonId) -> Caller {
-    Caller::administrator(person)
+    Caller::admin(person)
 }
 
 fn dashboard(name: &str) -> DefinitionId {
@@ -96,11 +96,14 @@ async fn ownerless_folder(
     let id = crate::domain::folders::FolderId::new();
     store
         .connection()
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::MySql,
-            "INSERT INTO folders (id, name, owner_person_id, created_at, updated_at)
-VALUES (?, ?, NULL, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
-            [id.to_string().into(), name.into()],
+        .execute_raw(crate::store::bound(
+            crate::domain::access::TenantId::TEST,
+            sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::MySql,
+                "INSERT INTO folders (insight_tenant_id, id, name, owner_person_id, created_at, updated_at)
+VALUES ({tenant}, ?, ?, NULL, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+                [id.to_string().into(), name.into()],
+            ),
         ))
         .await
         .unwrap_or_else(|error| panic!("{error}"));

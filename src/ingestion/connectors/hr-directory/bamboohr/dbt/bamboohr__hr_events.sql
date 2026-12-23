@@ -26,7 +26,7 @@ SELECT
 FROM {{ source('bamboohr', 'leave_requests') }} lr
 -- The employees side is guarded too: a NULL tenant there would only fail to
 -- match. INVARIANT: the join has no insight_source_id, so two BambooHR connections under
--- one tenant can cross-match employee ids (predates the tenant guard).
+-- one tenant can cross-match employee ids.
 LEFT JOIN (
     SELECT * REPLACE ({{ bronze_tenant() }} AS insight_tenant_id)
     FROM {{ source('bamboohr', 'employees') }}

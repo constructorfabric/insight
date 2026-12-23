@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: bronze_chatgpt_team
-    # Source freshness (TAF #1322). Source-level default = _airbyte_extracted_at
+    # Source-level default = _airbyte_extracted_at
     # (sync-liveness) for the roster table; the windowed daily/snapshot tables
     # override below to anchor on their business date. This source re-emits a
     # fixed window every sync, so extracted_at stays fresh while the business
@@ -14,38 +14,38 @@ sources:
     loaded_at_field: _airbyte_extracted_at
     schema: bronze_chatgpt_team
     tables:
-      - name: chatgpt_team_seats   # roster — sync-liveness default is correct
-      - name: chatgpt_team_chat_activity      # windowed
+      - name: chatgpt_team_seats
+      - name: chatgpt_team_chat_activity
         loaded_at_field: parseDateTimeBestEffortOrNull(date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: chatgpt_team_codex_user_daily   # windowed
+      - name: chatgpt_team_codex_user_daily
         loaded_at_field: parseDateTimeBestEffortOrNull(date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: chatgpt_team_codex_user_daily_org  # windowed — the day's headcount
+      - name: chatgpt_team_codex_user_daily_org
         loaded_at_field: parseDateTimeBestEffortOrNull(date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: chatgpt_team_codex_sessions_daily  # windowed — credits by surface
+      - name: chatgpt_team_codex_sessions_daily
         loaded_at_field: parseDateTimeBestEffortOrNull(date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: chatgpt_team_subscription_usage    # inferred windowed (snapshot_date)
+      - name: chatgpt_team_subscription_usage
         loaded_at_field: parseDateTimeBestEffortOrNull(snapshot_date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: chatgpt_team_subscription_balance  # inferred windowed (snapshot_date)
+      - name: chatgpt_team_subscription_balance
         loaded_at_field: parseDateTimeBestEffortOrNull(snapshot_date)
         freshness:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
-      - name: chatgpt_team_account_settings   # workspace defaults — sync-liveness default is correct
+      - name: chatgpt_team_account_settings
 
 models:
   - name: chatgpt_team__ai_dev_usage
@@ -263,10 +263,6 @@ models:
           - accepted_values:
               arguments:
                 values: ['chatgpt-team']
-
-# subscription_usage/balance have no Silver model: the class contracts are
-# per-seat and these two streams are workspace totals, so there is nothing to
-# map them onto yet.
 
   - name: chatgpt_team__seats_fields_history
     columns:

@@ -1,5 +1,3 @@
-# Airbyte Declarative Source for chatgpt-team.
-#
 # Talks to a customer-deployed `chatgpt-team-proxy` HTTP endpoint, NOT to
 # chatgpt.com directly. The proxy is a headless-Chromium bridge that holds
 # the customer's chatgpt.com session, derives a short-lived bearer
@@ -9,19 +7,6 @@
 #
 # The proxy maps the external `/api/*` route onto `chatgpt.com/backend-api/*`,
 # so stream paths below start with `/api/...`.
-#
-# Eight streams:
-#   1. chatgpt_team_seats             — full snapshot, offset-paginated
-#   2. chatgpt_team_chat_activity     — per-day, cursor-paginated; DatetimeBasedCursor
-#   3. chatgpt_team_codex_user_daily  — per-day, page-paginated; DatetimeBasedCursor
-#   4. chatgpt_team_codex_user_daily_org — the same day's envelope, headcount only
-#   5. chatgpt_team_codex_sessions_daily — per-day, unpaginated; credits by surface
-#   6. chatgpt_team_subscription_usage   — per-model spend snapshot; 401/403/404 tolerated
-#   7. chatgpt_team_subscription_balance — current balance snapshot; 401/403/404 tolerated
-#   8. chatgpt_team_account_settings     — workspace seat defaults and caps
-#
-# Streams 3 and 5 are both per-person-per-day Codex readings and neither
-# replaces the other — see stream 5 for which fields each one owns.
 #
 # TYPES: in the sessions stream a counter the vendor reports as a whole number
 # is declared `integer` and lands as Nullable(Int64). Credits stay `number`:
@@ -39,7 +24,6 @@
 # The roster, leaderboard, sessions and settings shapes below were read back
 # from a workspace. The two subscription streams were not: their fields still
 # come from the data_collector prototype (apps/openai) and are unconfirmed.
-# The proxy handles the chatgpt.com access_token.
 
 version: "7.0.4"
 type: DeclarativeSource
@@ -66,9 +50,7 @@ definitions:
       path: [data_source]
       value: insight_chatgpt_team
 
-  # Per-day cursor shared by every daily stream: chat_activity,
-  # codex_user_daily, codex_user_daily_org and codex_sessions_daily. The API
-  # treats start_date/end_date as an inclusive single-day filter, so we
+  # The API treats start_date/end_date as an inclusive single-day filter, so we
   # walk one day per request (step P1D) and inject the day onto each row
   # (the per-user objects do not carry the date themselves).
   day_cursor: &day_cursor
@@ -110,7 +92,7 @@ definitions:
   #
   # 401 is split into its own filter for one reason: its error_message is the
   # only place the difference between "no billing capability" and "nothing to
-  # report" is written down. Know what that buys. On action: IGNORE the CDK
+  # report" is written down. On action: IGNORE the CDK
   # passes the message to logger.info (airbyte_cdk http_client, the IGNORE
   # branch) and nothing else — it becomes a line in the connector's log stream,
   # never a record, a state message or any field the warehouse can be asked
@@ -172,10 +154,6 @@ check:
     - chatgpt_team_seats
 
 streams:
-  # ── Stream 1: chatgpt_team_seats ────────────────────────────────────
-  # Org roster. Endpoint: GET /backend-api/accounts/{account_id}/users
-  # Response envelope: {items: [...], total, limit, offset}. Offset-paginated
-  # (offset += page size; stop when a page returns < page size).
   - type: DeclarativeStream
     name: chatgpt_team_seats
     primary_key:
@@ -214,8 +192,6 @@ streams:
           is_trial: { type: ["boolean", "null"] }
           is_scim_managed: { type: ["boolean", "null"] }
           creation_source: { type: ["string", "null"] }
-          # The vendor's own departure signal. Nothing reads it yet; collecting
-          # it is what makes a seat's tenure knowable later at all.
           deactivated_time: { type: ["string", "null"] }
           pending_seat_type: { type: ["string", "null"] }
           reclaimable_seat_type: { type: ["string", "null"] }
@@ -255,18 +231,12 @@ streams:
             path: [user_id]
             value: "{{ record['id'] | string }}"
           - type: AddedFieldDefinition
-            # The endpoint names the join date `created_time` (not `added_at`).
             path: [added_at]
             value: "{{ record.get('created_time') }}"
           - type: AddedFieldDefinition
             path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['id'] }}"
 
-  # ── Stream 2: chatgpt_team_chat_activity ────────────────────────────
-  # Per-user per-day chat usage. Endpoint:
-  #   GET /backend-api/accounts/{account_id}/analytics/user_list
-  # Response: {users: [...], next_cursor, query_id}. Cursor-paginated within a day;
-  # DatetimeBasedCursor walks days. `date` injected from the cursor.
   - type: DeclarativeStream
     name: chatgpt_team_chat_activity
     primary_key:
@@ -352,13 +322,6 @@ streams:
             path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['email'] }}"
 
-  # ── Stream 3: chatgpt_team_codex_user_daily ─────────────────────────
-  # Per-user per-day Codex usage. Endpoint:
-  #   GET /backend-api/wham/analytics/usage-leaderboard
-  # Response: {data: [...], total_users}. Page-number-paginated within a
-  # day; DatetimeBasedCursor walks days. lines_added comes from a nested
-  # code_attribution object.
-  #
   # INVARIANT: `credits` is ON-DEMAND usage, not total Codex consumption.
   # Established by reading a workspace back:
   #   - it equals the vendor's own on-demand figure at every grain that
@@ -423,10 +386,6 @@ streams:
           type: PageIncrement
           page_size: 50
           start_from_page: 1
-          # The endpoint is 1-indexed and an omitted `page` answers page 1 —
-          # measured: the no-page and page=1 responses are identical, page=2
-          # returns the next ranks. Naming it changes no behaviour; it removes
-          # a server default the walk would otherwise depend on silently.
           inject_on_first_request: true
         page_token_option:
           type: RequestOption
@@ -451,17 +410,16 @@ streams:
             path: [user_id]
             value: "{{ record['user_id'] | string if record.get('user_id') else None }}"
           - type: AddedFieldDefinition
-            # Nested under code_attribution.lines_of_code.added; null-safe.
             path: [lines_added]
             value: "{{ ((record.get('code_attribution') or {}).get('lines_of_code') or {}).get('added') }}"
           - type: AddedFieldDefinition
             path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['email'] }}"
 
-  # ── Stream 4: chatgpt_team_codex_user_daily_org ─────────────────────
-  # The leaderboard envelope without its rows. Same endpoint as stream 3,
-  # asked for one row: field_path [] selects the envelope itself, and
-  # total_users is the day's headcount as the vendor counts it.
+  # The leaderboard envelope without its rows. Same endpoint as
+  # chatgpt_team_codex_user_daily, asked for one row: field_path [] selects the
+  # envelope itself, and total_users is the day's headcount as the vendor
+  # counts it.
   #
   # Kept out of chatgpt_team_codex_user_daily because it describes the
   # organisation, not a person: copying it onto every user row would
@@ -532,17 +490,12 @@ streams:
             path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
 
-  # ── Stream 5: chatgpt_team_codex_sessions_daily ─────────────────────
-  # Per-user per-day Codex usage as the vendor's session/message aggregate.
-  # Endpoint:
-  #   GET /backend-api/wham/analytics/daily-sessions-messages-counts
-  # Response: {data: [...], group_by}. One row per (user_id, date); the row
+  # One row per (user_id, date); the row
   # carries its own `date`, so unlike the leaderboard nothing is stamped from
   # the request window.
   #
   # INVARIANT: not paginated — page_size is ignored and `page` is rejected as an
-  # unparseable next_page token. What that proves is narrow and worth stating
-  # exactly: pagination-boundary truncation cannot occur here, because there is
+  # unparseable next_page token. Pagination-boundary truncation cannot occur here, because there is
   # no pagination to truncate on. It does NOT prove the response is complete.
   # The endpoint publishes no envelope and no expected total, so a partial
   # answer is not detectable from its own payload, and this stream therefore
@@ -550,15 +503,14 @@ streams:
   # nothing in the response could drive one.
   #
   # INVARIANT: keyed on user_id, not email. This endpoint publishes neither
-  # email nor name, and the id it does publish is the roster's `id` — verified
-  # by joining a day's readers onto the roster with no unmatched row. Identity
+  # email nor name, and the id it does publish is the roster's `id`. Identity
   # therefore resolves downstream through the roster, never from this stream.
   #
   # FIELD OWNERSHIP. The two Codex streams overlap and neither replaces the
   # other, so each fact has exactly one owning stream and downstream models
   # read it only from its owner:
   #
-  #   leaderboard (stream 3) owns:  email, name, lines_added, n_threads,
+  #   leaderboard owns:             email, name, lines_added, n_threads,
   #                                 n_turns, current_streak, and the
   #                                 AUTHORITATIVE total on-demand credits
   #   this stream owns:             the per-surface credit_* split, the token
@@ -643,12 +595,6 @@ streams:
           n_user_messages_work_web: { type: ["integer", "null"] }
           n_user_messages_work_mobile: { type: ["integer", "null"] }
           n_user_messages_other: { type: ["integer", "null"] }
-          # NOT collected: the nested clients[] / models[] arrays and the
-          # workspace-wide n_users_used_* counters. The arrays restate the
-          # per-surface columns above at a different granularity, and a
-          # workspace headcount copied onto every person's row multiplies one
-          # fact by the roster. Both are listed, with their reasons, in
-          # docs/components/backend/analytics/specs/ai-cost/chatgpt-team-codex-sessions-payload.md
     retriever:
       type: SimpleRetriever
       requester:
@@ -674,11 +620,7 @@ streams:
             path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['date'] }}-{{ record['user_id'] }}"
 
-  # ── Stream 6: chatgpt_team_subscription_usage ───────────────────────
-  # Per-model spend for the current window. Endpoint:
-  #   GET /backend-api/subscriptions/{org_id}/usage
-  # Response: {usage_detail: [{label, amount}], current_balance, ...}.
-  # No pagination. Snapshot: a `snapshot_date` (today) is injected so daily
+  # Snapshot: a `snapshot_date` (today) is injected so daily
   # snapshots accumulate instead of overwriting.
   #
   # INVARIANT: a fixed rolling [-30d, today] window, independent of the
@@ -686,7 +628,6 @@ streams:
   # and this connector does not model it, so the window is a rolling read of
   # the current state rather than a period boundary. Nothing here loads a past
   # billing period, and moving the analytics backfill date does not make it.
-  # Billing-cycle alignment stays deferred.
   - type: DeclarativeStream
     name: chatgpt_team_subscription_usage
     primary_key:
@@ -740,9 +681,6 @@ streams:
             path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ now_utc().strftime('%Y-%m-%d') }}-{{ record['label'] }}"
 
-  # ── Stream 7: chatgpt_team_subscription_balance ─────────────────────
-  # Current balance snapshot. Same endpoint as stream 5, but extracts the
-  # root object's current_balance (field_path []). One row per run.
   - type: DeclarativeStream
     name: chatgpt_team_subscription_balance
     primary_key:
@@ -781,8 +719,8 @@ streams:
           field_path: []
     transformations:
       # field_path [] takes the whole envelope, so the per-model array rides
-      # along as an undeclared field. Dropped here: stream 5 already stores it
-      # one row per model, and a second copy inside the balance row is a
+      # along as an undeclared field. Dropped here: chatgpt_team_subscription_usage
+      # already stores it one row per model, and a second copy inside the balance row is a
       # second answer to the same question.
       - type: RemoveFields
         field_pointers:
@@ -798,15 +736,10 @@ streams:
             path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ now_utc().strftime('%Y-%m-%d') }}"
 
-  # ── Stream 8: chatgpt_team_account_settings ─────────────────────────
-  # Workspace-level seat defaults. Endpoint:
-  #   GET /backend-api/accounts/{account_id}/settings
-  # One row per run, keyed on the snapshot day.
-  #
-  # Why it is worth a stream of its own: a member's own credit_limits is an
+  # A member's own credit_limits is an
   # OVERRIDE. seat_type_credit_limits holds the default that actually applies
   # to everyone without one, so the effective cap for most seats is knowable
-  # only here. Costs one request per sync on the session already open.
+  # only here.
   - type: DeclarativeStream
     name: chatgpt_team_account_settings
     primary_key:

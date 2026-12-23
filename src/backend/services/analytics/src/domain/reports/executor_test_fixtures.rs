@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use uuid::Uuid;
 
+use insight_identity::Profile;
+
 use super::dto::ReportGranularity;
 use super::executor::ReportExecutionContext;
 use super::row::{ReportCell, ReportMetricValue};
@@ -12,7 +14,6 @@ use crate::domain::metric_definitions::definition::{
     AliasCollapse, ComputationSpec, MetricBase, MetricDirection, MetricFormat, MetricInput,
     MetricInputRole, ObservationRelation, ObservationSource,
 };
-use crate::infra::identity::IdentityProfile;
 
 pub(super) fn context() -> ReportExecutionContext {
     ReportExecutionContext {
@@ -20,10 +21,7 @@ pub(super) fn context() -> ReportExecutionContext {
     }
 }
 
-pub(super) fn people_recipe(
-    profiles: &[IdentityProfile],
-    metric_count: usize,
-) -> ValidatedReportRecipe {
+pub(super) fn people_recipe(profiles: &[Profile], metric_count: usize) -> ValidatedReportRecipe {
     ValidatedReportRecipe {
         subject: ReportSubjectSelection::People {
             ids: profiles.iter().map(|profile| profile.person_id).collect(),
@@ -49,8 +47,8 @@ pub(super) fn tenant_recipe(tenant_id: Uuid, metric_count: usize) -> ValidatedRe
     }
 }
 
-pub(super) fn profile(id: u128, display_name: &str) -> IdentityProfile {
-    IdentityProfile {
+pub(super) fn profile(id: u128, display_name: &str) -> Profile {
+    Profile {
         person_id: Uuid::from_u128(id),
         attributes: BTreeMap::from([("display_name".to_owned(), display_name.to_owned())]),
         supervisor: None,

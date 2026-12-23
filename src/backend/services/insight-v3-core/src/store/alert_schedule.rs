@@ -13,11 +13,12 @@ use bullmq::worker::CancellationToken as JobCancellation;
 use bullmq::{Job, Queue, QueueOptions, Worker, WorkerOptions};
 use uuid::Uuid;
 
+use crate::domain::access::TenantId;
 use crate::domain::alerts::UnknownReason;
-use crate::domain::alerts::delivery::{Attempted, Delivered, Deliverer, Deliveries, DeliveryJob};
-use crate::domain::alerts::evaluation::{Evaluated, EvaluationJob, Evaluator};
-use crate::domain::alerts::rule::Recorded;
-use crate::domain::alerts::schedule::{AlertSchedule, ScheduleError, Scheduled};
+use crate::domain::alerts::delivery::{Attempted, Delivered, Deliveries, DeliveryJob};
+use crate::domain::alerts::evaluation::{Evaluated, EvaluationJob};
+use crate::domain::alerts::rule::{AlertStoreError, Recorded};
+use crate::domain::alerts::schedule::{AlertSchedule, RuleKey, ScheduleError, Scheduled};
 
 const QUEUE: &str = "insight-v3-alerts-evaluate";
 const JOB: &str = "evaluate";
@@ -29,14 +30,49 @@ const CLOSE_TIMEOUT_MS: u64 = 10_000;
 const STALLED_INTERVAL_MS: u64 = 30_000;
 const FINISHED_CHECKS_KEPT: usize = 1000;
 
-fn scheduler_id(rule_id: Uuid) -> String {
-    format!("{SCHEDULER_PREFIX}{}", rule_id.simple())
+fn scheduler_id(key: RuleKey) -> String {
+    match key.tenant {
+        Some(tenant) => format!(
+            "{SCHEDULER_PREFIX}{}:{}",
+            tenant.uuid().simple(),
+            key.rule_id.simple()
+        ),
+        None => format!("{SCHEDULER_PREFIX}{}", key.rule_id.simple()),
+    }
 }
 
-fn rule_of(scheduler_id: &str) -> Option<Uuid> {
-    scheduler_id
-        .strip_prefix(SCHEDULER_PREFIX)
-        .and_then(|id| Uuid::parse_str(id).ok())
+fn rule_of(scheduler_id: &str) -> Option<RuleKey> {
+    let id = scheduler_id.strip_prefix(SCHEDULER_PREFIX)?;
+    let Some((tenant, rule)) = id.split_once(':') else {
+        let rule_id = Uuid::parse_str(id).ok()?;
+        return Some(RuleKey {
+            tenant: None,
+            rule_id,
+        });
+    };
+    let tenant = TenantId::new(Uuid::parse_str(tenant).ok()?)?;
+
+    Some(RuleKey::of(tenant, Uuid::parse_str(rule).ok()?))
+}
+
+// WORKAROUND: BullMQ refuses a custom job id that holds `:`.
+fn delivery_job_id(tenant: TenantId, notification_id: Uuid) -> String {
+    format!("{}-{}", tenant.uuid().simple(), notification_id.simple())
+}
+
+// INVARIANT: a job from an older release names no tenant and runs as no one.
+// Reconciling schedules its rule and queues its notification again.
+enum Decoded<T> {
+    Job(T),
+    Untenanted,
+}
+
+fn decoded<T: serde::de::DeserializeOwned>(job: &Job) -> Result<Decoded<T>, bullmq::Error> {
+    if job.data().get("tenant").is_none() {
+        return Ok(Decoded::Untenanted);
+    }
+
+    Ok(Decoded::Job(serde_json::from_value(job.data().clone())?))
 }
 
 fn unreachable(error: impl std::error::Error + Send + Sync + 'static) -> ScheduleError {
@@ -76,7 +112,7 @@ impl AlertSchedule for RedisSchedule {
         let data = serde_json::to_value(scheduled.job).map_err(unreachable)?;
         self.queue
             .upsert_job_scheduler(
-                &scheduler_id(scheduled.job.rule_id),
+                &scheduler_id(scheduled.key()),
                 RepeatOptions {
                     every: Some(u64::from(scheduled.every_secs) * 1000),
                     ..Default::default()
@@ -95,16 +131,16 @@ impl AlertSchedule for RedisSchedule {
         Ok(())
     }
 
-    async fn remove(&self, rule_id: Uuid) -> Result<(), ScheduleError> {
+    async fn remove(&self, key: RuleKey) -> Result<(), ScheduleError> {
         self.queue
-            .remove_job_scheduler(&scheduler_id(rule_id))
+            .remove_job_scheduler(&scheduler_id(key))
             .await
             .map_err(unreachable)?;
 
         Ok(())
     }
 
-    async fn scheduled(&self) -> Result<Vec<Uuid>, ScheduleError> {
+    async fn scheduled(&self) -> Result<Vec<RuleKey>, ScheduleError> {
         let listed = self
             .queue
             .get_job_schedulers(0, LISTING_BOUND, true)
@@ -127,14 +163,21 @@ impl fmt::Debug for RedisSchedule {
     }
 }
 
+#[async_trait]
 pub(crate) trait Checks: Send + Sync + 'static {
-    fn evaluator(&self) -> Evaluator<'_>;
+    async fn evaluate(&self, job: EvaluationJob) -> Result<Evaluated, AlertStoreError>;
 
     fn deliveries(&self) -> &dyn Deliveries;
 }
 
+#[async_trait]
 pub(crate) trait Sends: Send + Sync + 'static {
-    fn deliverer(&self) -> Deliverer<'_>;
+    async fn deliver(
+        &self,
+        job: DeliveryJob,
+        attempt: u32,
+        max_attempts: u32,
+    ) -> Result<Delivered, AlertStoreError>;
 }
 
 /// A finished job is removed at once, whichever way it ended: the outcome is
@@ -172,13 +215,16 @@ impl RedisDeliveries {
 
 #[async_trait]
 impl Deliveries for RedisDeliveries {
-    async fn enqueue(&self, notification_id: Uuid) -> Result<(), ScheduleError> {
-        let job = DeliveryJob { notification_id };
+    async fn enqueue(&self, tenant: TenantId, notification_id: Uuid) -> Result<(), ScheduleError> {
+        let job = DeliveryJob {
+            tenant,
+            notification_id,
+        };
         let data = serde_json::to_value(job).map_err(unreachable)?;
         let backoff_ms = u64::try_from(self.backoff.as_millis()).unwrap_or(u64::MAX);
         self.queue
             .add(DELIVERY_JOB, data)
-            .job_id(notification_id.simple().to_string())
+            .job_id(delivery_job_id(tenant, notification_id))
             .attempts(self.attempts)
             .backoff(BackoffStrategy::Exponential(backoff_ms))
             .remove_on_complete(RemoveOnFinish::Bool(true))
@@ -254,15 +300,20 @@ async fn send(
     job: &Job,
     max_attempts: u32,
 ) -> Result<serde_json::Value, bullmq::Error> {
-    let parsed: DeliveryJob = serde_json::from_value(job.data().clone())?;
+    let Decoded::Job(parsed) = decoded::<DeliveryJob>(job)? else {
+        tracing::info!(
+            job_id = job.id(),
+            "A notification send without a tenant was skipped. Reconciling queues the notification again."
+        );
+        return Ok(serde_json::json!({ "skipped": "untenanted" }));
+    };
     let attempt = job.attempts_made().saturating_add(1);
 
     let delivered = sends
-        .deliverer()
         .deliver(parsed, attempt, max_attempts)
         .await
         .map_err(|error| {
-            tracing::error!(notification_id = %parsed.notification_id, error = ?error, "a notification send could not be recorded");
+            tracing::error!(tenant = %parsed.tenant, notification_id = %parsed.notification_id, error = ?error, "a notification send could not be recorded");
             bullmq::Error::Unrecoverable("the alert store did not answer".to_owned())
         })?;
 
@@ -335,15 +386,17 @@ impl fmt::Debug for AlertWorker {
 }
 
 async fn run(checks: &dyn Checks, job: &Job) -> Result<serde_json::Value, bullmq::Error> {
-    let parsed: EvaluationJob = serde_json::from_value(job.data().clone())?;
+    let Decoded::Job(parsed) = decoded::<EvaluationJob>(job)? else {
+        tracing::info!(
+            job_id = job.id(),
+            "An alert check without a tenant was skipped. Reconciling schedules the rule again."
+        );
+        return Ok(serde_json::json!({ "skipped": "untenanted" }));
+    };
     let started = std::time::Instant::now();
 
-    let evaluated = checks
-        .evaluator()
-        .evaluate(parsed)
-        .await
-        .map_err(|error| {
-            tracing::error!(rule_id = %parsed.rule_id, error = ?error, "an alert check could not be recorded");
+    let evaluated = checks.evaluate(parsed).await.map_err(|error| {
+            tracing::error!(tenant = %parsed.tenant, rule_id = %parsed.rule_id, error = ?error, "an alert check could not be recorded");
             bullmq::Error::Unrecoverable("the alert store did not answer".to_owned())
         })?;
 
@@ -361,7 +414,7 @@ async fn run(checks: &dyn Checks, job: &Job) -> Result<serde_json::Value, bullmq
             let rule = &accepted.rule;
             let notification = &accepted.notification;
             if let Some(owed) = notification {
-                checks.deliveries().enqueue(owed.id).await.map_err(|error| {
+                checks.deliveries().enqueue(parsed.tenant, owed.id).await.map_err(|error| {
                     tracing::error!(rule_id = %parsed.rule_id, notification_id = %owed.id, error = ?error, "an owed notification could not be queued");
                     bullmq::Error::Unrecoverable("the delivery queue did not answer".to_owned())
                 })?;

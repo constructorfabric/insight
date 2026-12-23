@@ -820,11 +820,13 @@ async fn the_records_of_a_person_come_newest_first_one_page_at_a_time() {
     };
 
     let first = state
+        .of(crate::domain::access::TenantId::TEST)
         .drilldowns()
         .records(&held, &page(None))
         .await
         .unwrap_or_else(|error| panic!("the first page reads: {error}"));
     let second = state
+        .of(crate::domain::access::TenantId::TEST)
         .drilldowns()
         .records(&held, &page(first.next_cursor.clone()))
         .await
@@ -900,11 +902,13 @@ async fn the_records_over_a_linked_table_name_each_record_and_link_it_page_by_pa
     };
 
     let first = state
+        .of(crate::domain::access::TenantId::TEST)
         .drilldowns()
         .records(&held, &page(None))
         .await
         .unwrap_or_else(|error| panic!("the first page reads: {error}"));
     let second = state
+        .of(crate::domain::access::TenantId::TEST)
         .drilldowns()
         .records(&held, &page(first.next_cursor.clone()))
         .await
@@ -989,11 +993,13 @@ async fn the_records_with_record_columns_show_the_reference_those_columns_and_th
     };
 
     let first = state
+        .of(crate::domain::access::TenantId::TEST)
         .drilldowns()
         .records(&held, &page(None))
         .await
         .unwrap_or_else(|error| panic!("the first page reads: {error}"));
     let second = state
+        .of(crate::domain::access::TenantId::TEST)
         .drilldowns()
         .records(&held, &page(first.next_cursor.clone()))
         .await
@@ -1073,6 +1079,7 @@ async fn a_record_search_keeps_the_rows_that_hold_the_text_in_a_shown_column() {
     };
     let read = async |asked: Records| {
         state
+            .of(crate::domain::access::TenantId::TEST)
             .drilldowns()
             .records(&held, &asked)
             .await

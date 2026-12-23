@@ -43,18 +43,18 @@ persistence:
 initChownData:
   enabled: false
 
-# The ClickHouse SQL datasource plugin (#2888). `id@version` — the only form
+# The ClickHouse SQL datasource plugin. `id@version` — the only form
 # Grafana's background installer (GF_INSTALL_PLUGINS) accepts.
 plugins:
   - grafana-clickhouse-datasource@4.21.1
 
 # Seal `grafana-clickhouse-creds` (CLICKHOUSE_GRAFANA_PASSWORD) with the SAME
 # value as insight-db-creds `clickhouse-grafana-password`, set by the app deploy
-# hook (#2888). Absent, only the ClickHouse datasource fails to connect.
+# hook. Absent, only the ClickHouse datasource fails to connect.
 envFromSecrets:
   - name: grafana-clickhouse-creds
     optional: true
-  # ZULIP_ALERT_WEBHOOK_URL for alert routing (#2895). Ordering is load-bearing:
+  # ZULIP_ALERT_WEBHOOK_URL for alert routing. Ordering is load-bearing:
   # envFrom is last-source-wins, so the placeholder below loses to a sealed
   # grafana-zulip-creds; an empty URL fails alerting provisioning.
   - name: grafana-alerting-defaults
@@ -62,7 +62,7 @@ envFromSecrets:
     optional: true
 
 # The placeholder receiver the alerts notify until grafana-zulip-creds is
-# sealed (#2895).
+# sealed.
 extraObjects:
   - apiVersion: v1
     kind: Secret
@@ -113,7 +113,7 @@ datasources:
           httpMethod: POST
 
       # Direct SQL over the native protocol as the SELECT-only `grafana`
-      # user (#2888). Single `$`: provisioning expands the env ref, which
+      # user. Single `$`: provisioning expands the env ref, which
       # envFromSecrets above injects from grafana-clickhouse-creds.
       - name: ClickHouse
         uid: clickhouse
@@ -129,7 +129,6 @@ datasources:
         secureJsonData:
           password: $CLICKHOUSE_GRAFANA_PASSWORD
 
-# ─── Dashboards as code ─────────────────────────────────────────────────
 # UI-authored dashboards are exports: edit a copy in the UI, re-export, replace
 # the JSON here. Deploy annotations come from the insight-post-upgrade hook pod.
 dashboardProviders:
@@ -11714,7 +11713,6 @@ dashboards:
           "uid": "insight-ingestion-resources"
         }
 
-# ─── Alerting as code (#2895) ──────────────────────────────────────────
 # $ZULIP_ALERT_WEBHOOK_URL rides the optional grafana-zulip-creds Secret; absent,
 # alerts evaluate but notify a dead placeholder receiver.
 alerting:
@@ -11952,7 +11950,9 @@ alerting:
           model:
             refId: A
             expr: absent(target_info{job="insight-analytics"}) or absent(target_info{job="insight-authenticator"})
-              or absent(target_info{job="insight-identity-resolution"}) or absent(target_info{job="insight-v3-core"})
+              or absent(target_info{job="insight-identity-resolution"})
+              or (absent(target_info{job="insight-v3-core"})
+                and on() count(kube_deployment_spec_replicas{namespace=~"${NS_APP}.*", deployment=~".+-v3-core"} > 0) > 0)
             instant: true
             range: false
         - refId: B
@@ -12715,7 +12715,7 @@ alerting:
           severity: warning
         annotations:
           summary: '{{ "{{ $labels.persistentvolumeclaim }}" }} is over 80% full'
-    # Data-quality alerts (#4222) read the lines src/ingestion/scripts/data_quality_findings.py
+    # Data-quality alerts read the lines src/ingestion/scripts/data_quality_findings.py
     # emits after every connector-checks step (scope post_sync) and every scheduled
     # data-quality-test run (scope scheduled). Each rule takes the LATEST line per series in
     # a 26h window, so it fires while the newest run still fails and resolves on the next

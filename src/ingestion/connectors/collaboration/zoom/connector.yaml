@@ -630,8 +630,7 @@ streams:
             # state (parent_state) so each sync enumerates only meetings newer
             # than the saved cursor (minus the parent's P7D lookback) instead
             # of re-fanning out over the full now-150d window (~25k Heavy
-            # requests — exhausts Zoom's 60k/day Dashboard-API quota; the
-            # 2026-07-14 dev-vhc 429 incident). Requires the substream itself
+            # requests — exhausts Zoom's 60k/day Dashboard-API quota). Requires the substream itself
             # to be incremental: the parent cursor piggybacks on the child
             # state message, a full-refresh child persists nothing — verified
             # by tests/test_participants.py.
@@ -826,16 +825,12 @@ streams:
                   action: SUCCESS
                   http_codes:
                     - 404
-                # Cloudflare WAF false positive on a meeting uuid. Since
-                # 2026-07-23 Cloudflare in front of api.zoom.us blocks any
+                # Cloudflare WAF false positive on a meeting uuid.
+                # Cloudflare in front of api.zoom.us blocks any
                 # request whose path contains the literal uuid
                 # "9XG9hLVrTtWhAK2A7TFO6w==" with HTTP 403 and an HTML
                 # "Sorry, you have been blocked" page instead of a Zoom JSON
-                # error (verified from inside the dev-vhc cluster: the block
-                # fires unauthenticated, in both single- and double-escaped
-                # encodings, while other uuids with the same "==" tail get a
-                # normal Zoom 401 JSON — so it is the uuid string itself, not
-                # quota or IP reputation). A meeting uuid is immutable, so the
+                # error. A meeting uuid is immutable, so the
                 # partition can never succeed; and because the parent
                 # _meetings cursor only persists via this stream's state
                 # (incremental_dependency above), one blocked meeting wedges

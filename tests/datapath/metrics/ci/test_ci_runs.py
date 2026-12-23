@@ -13,7 +13,7 @@ import pytest
 from insight_datapath.metric_expect import some
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "ci_runs"
 

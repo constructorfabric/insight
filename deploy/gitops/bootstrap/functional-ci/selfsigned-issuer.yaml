@@ -38,8 +38,8 @@ spec:
     size: 256
   # The cluster is torn down with the job, so renewal never comes up; these
   # are the shortest values that keep cert-manager from renewing mid-run.
-  duration: 8760h         # 1 year
-  renewBefore: 720h       # 30 days
+  duration: 8760h
+  renewBefore: 720h
   issuerRef:
     name: selfsigned-cluster-issuer
     kind: ClusterIssuer

@@ -2,42 +2,11 @@ version: 7.0.4
 
 type: DeclarativeSource
 
-# Bitbucket Cloud connector built on the git-cli-proxy (issue #2224).
-#
-# Two upstreams in ONE manifest, which is the whole point: repository discovery
-# talks to the Bitbucket API, while commit-level extraction talks to the proxy,
-# which serves it from a bare blobless clone instead of one API call per commit.
-# `url_base` is a per-requester property, so mixing them needs no special
-# machinery.
-#
-# Shared pieces are YAML anchors. Every stream that fans out over repositories
-# takes `repositories` as its parent by `$ref`, and the pull-request children
-# take `pull_requests` the same way: one definition per listing, and one cached
-# vendor read per listing for every stream that hangs off it.
-#
-#   repositories     -> Bitbucket /2.0/repositories/{ws} incremental (updated_on)
-#   commits          -> proxy /v1/commits              incremental (committed_date), per repo
-#   file_changes     -> proxy /v1/file-changes         incremental (committed_date), per repo
-#   branches         -> proxy /v1/branches             full refresh, per repo
-#
-# The proxy answers 429 + Retry-After while a cold repository is being cloned
-# in the background, so every proxy stream retries on 429 and fails fast on the
-# permanent ones (409 superseded snapshot, 413 oversized repository).
-#
-# Vendor-API streams (pull requests, comments, commits, activity, workspace
-# members, pipelines, deployments) live in this same manifest: that data does
-# not exist in git — a PR's commit list included, since a squash-merged PR
-# leaves its original commits unreachable from every ref the proxy clones.
-# Issues and projects are deliberately not synced.
-
 definitions:
-  # ── The backfill bound ──────────────────────────────────────────────────
   # `bitbucket_start_date` means one thing: fetch nothing older. Declaring it
   # as a cursor's `start_datetime` does NOT filter anything — the CDK only
   # tracks state with it — so every stream that fetches dated records has to
-  # put it in the REQUEST (`q`, `since`) or in a stop condition. These two
-  # anchors are the request forms, defined once so a stream that omits one is
-  # visibly missing it rather than quietly unbounded.
+  # put it in the REQUEST (`q`, `since`) or in a stop condition.
   #
   # Repository listings: VERIFIED that the vendor filters server-side, so a
   # repository nobody has touched since the bound is never returned and its
@@ -46,7 +15,7 @@ definitions:
   # Ordered by created_on and bounded below by the previous page's last
   # created_on (see repository_keyset_paginator). Strict `>`: two repositories
   # created in the same microsecond that straddle a page boundary lose the
-  # second; `>=` would loop on a page of ties. Accepted.
+  # second; `>=` would loop on a page of ties.
   #
   # Bounded by the reading stream's own cursor, one lookback window earlier
   # (see the parent): a stream that carries state visits only the repositories
@@ -331,9 +300,6 @@ check:
     - repositories
 
 streams:
-  # ── Repository discovery (Bitbucket API) ────────────────────────────────
-  # The incremental parent: only repositories whose updated_on advanced are
-  # visited by the commit streams below.
   - type: DeclarativeStream
     name: repositories
     primary_key:
@@ -518,7 +484,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ record['uuid'] | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [mainbranch]
           - [parent]
@@ -527,7 +492,6 @@ streams:
           - [owner]
           - [links]
 
-  # ── Repository visibility probe (Bitbucket API) ─────────────────────────
   # One unfiltered repository per workspace, purely so an empty answer has a
   # single meaning. Every other repository listing carries
   # `updated_on >= bitbucket_start_date`, where an empty page is ordinary; here
@@ -614,11 +578,9 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.workspace | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the nested original stays out of bronze.
         field_pointers:
           - [uuid]
 
-  # ── Commits (git-cli-proxy) ─────────────────────────────────────────────
   - type: DeclarativeStream
     name: commits
     primary_key:
@@ -746,7 +708,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_clone_url | replace(':', '%3A') }}:{{ record['sha'] | replace(':', '%3A') }}
 
-  # ── Per-file changes (git-cli-proxy) ────────────────────────────────────
   - type: DeclarativeStream
     name: file_changes
     primary_key:
@@ -868,7 +829,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_clone_url | replace(':', '%3A') }}:{{ record['sha'] | replace(':', '%3A') }}:{{ record['filename'] | replace(':', '%3A') }}
 
-  # ── Branch heads (git-cli-proxy) ────────────────────────────────────────
   # Full refresh: bronze keeps the LATEST state per branch, and head-movement
   # history is derived downstream by the snapshot/fields_history dbt macros —
   # the same pattern user profiles use.
@@ -973,7 +933,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_clone_url | replace(':', '%3A') }}:{{ record['name'] | replace(':', '%3A') }}
 
-  # ── Pull requests (Bitbucket API) ───────────────────────────────────────
   # Default filter is OPEN-only, and repeating `state` is the documented way
   # to widen it — request_parameters is a dict, so the states live in the
   # path. Reviewer identities are detail-only; approvals come from the
@@ -1186,7 +1145,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [author]
           - [merge_commit]
@@ -1194,9 +1152,6 @@ streams:
           - [source]
           - [destination]
 
-  # ── Pull request comments (Bitbucket API) ───────────────────────────────
-  # Child of the pull_requests listing. Bodies are stored trimmed to 2048
-  # chars — the silver comments model consumes them.
   - type: DeclarativeStream
     name: pull_request_comments
     primary_key:
@@ -1383,14 +1338,12 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:{{ stream_partition.pr_id }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [user]
           - [parent]
           - [inline]
           - [content]
 
-  # ── Pull request commits (Bitbucket API) ────────────────────────────────
   # PR<->commit membership is vendor metadata: it does not exist in git, and a
   # squash-merged PR leaves its original commits unreachable from every ref
   # the proxy clones. One light call per PR in the window — the commit
@@ -1608,7 +1561,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:{{ stream_partition.pr_id }}:{{ record['hash'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [hash]
           - [type]
@@ -1620,7 +1572,6 @@ streams:
           - [repository]
           - [rendered]
 
-  # ── Pull request diffstat (Bitbucket API) ───────────────────────────────
   # Bitbucket has no GraphQL API and carries no diff totals on the pull
   # request itself (VERIFIED against the live REST reference), so per-file
   # diffstat rows are the only source of PR size — one call per PR in the
@@ -1795,13 +1746,11 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:{{ stream_partition.pr_id }}:{{ ((record.get('new') or {}).get('path') or (record.get('old') or {}).get('path') or '') | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [type]
           - [old]
           - [new]
 
-  # ── Pull request activity (Bitbucket API) ───────────────────────────────
   # The ONLY source of approvals, changes-requested and merge/decline
   # transitions on Bitbucket — there is no reviews endpoint. Entries carry no
   # id, so the key is synthesized from (kind, event date, actor); every part
@@ -2018,14 +1967,12 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:{{ stream_partition.pr_id }}:{{ 'approval' if record.get('approval') else 'changes_requested' if record.get('changes_requested') else 'update' if record.get('update') else 'comment' }}:{{ ((record.get('approval') or {}).get('date') or (record.get('changes_requested') or {}).get('date') or (record.get('update') or {}).get('date') or (record.get('comment') or {}).get('created_on') or '') | replace(':', '%3A') }}:{{ (((record.get('approval') or {}).get('user') or {}).get('uuid') or ((record.get('changes_requested') or {}).get('user') or {}).get('uuid') or ((record.get('update') or {}).get('author') or {}).get('uuid') or ((record.get('comment') or {}).get('user') or {}).get('uuid') or '') | replace(':', '%3A') }}:{{ (record.get('comment') or {}).get('id') or '' }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [approval]
           - [changes_requested]
           - [update]
           - [comment]
 
-  # ── Workspace members (Bitbucket API) ───────────────────────────────────
   # The roster: who belongs to the workspace, and the account id every other
   # stream's actor resolves to. This endpoint carries no e-mail, so it says
   # WHO an account is; `commit_authors` says which e-mails that account has
@@ -2157,11 +2104,9 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.workspace | replace(':', '%3A') }}:{{ ((record.get('user') or {}).get('uuid') or '') | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [user]
 
-  # ── CI pipelines (Bitbucket API) ────────────────────────────────────────
   # No `fields=` projection: partial-response support on this endpoint is
   # unreliable, so the full object ships.
   - type: DeclarativeStream
@@ -2383,14 +2328,12 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:{{ record['uuid'] | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [state]
           - [target]
           - [trigger]
           - [creator]
 
-  # ── Deployments (Bitbucket API) ─────────────────────────────────────────
   - type: DeclarativeStream
     name: deployments
     primary_key:
@@ -2582,12 +2525,10 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:{{ record['uuid'] | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [state]
           - [environment]
           - [deployable]
-  # ── Commit authors (git-cli-proxy + Bitbucket API) ──────────────────────
   # A commit names an e-mail and no account, so it reaches a person only once
   # something claims that e-mail for one. The proxy reports the authors that
   # changed across every repository it fetched for this source, and this stream
@@ -2671,7 +2612,6 @@ streams:
       record_selector:
         type: RecordSelector
         extractor:
-          # One commit object, not a page.
           type: DpathExtractor
           field_path: []
         record_filter:
@@ -2851,7 +2791,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:author:{{ stream_slice.extra_fields['author_email'] | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the commit payload itself belongs to the proxy streams.
         field_pointers:
           - [author]
           - [committer]

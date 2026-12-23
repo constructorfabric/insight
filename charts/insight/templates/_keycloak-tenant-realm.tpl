@@ -1,7 +1,4 @@
 {{/*
-==============================================================================
- TENANTS (#4455, #4384)
-==============================================================================
 insight.tenants returns the top-level `tenants` value after the checks below,
 as YAML. Each tenant gets its own realm, so one e-mail in the IdPs of two
 tenants becomes two Keycloak users, each with its own tenant.
@@ -141,7 +138,7 @@ tenants becomes two Keycloak users, each with its own tenant.
 {{/*
 insight.suspendedTenants returns the tenant UUIDs of `tenants` with
 suspended: true, sorted, as JSON. Connectors and reconcile pause their
-schedules (#4390).
+schedules.
 */}}
 {{- define "insight.suspendedTenants" -}}
 {{- $suspended := list -}}

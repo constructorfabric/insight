@@ -7,6 +7,7 @@ fn the_document_covers_every_route_this_service_serves() {
     let paths: Vec<&str> = document.paths.paths.keys().map(String::as_str).collect();
     for expected in [
         "/v1/raw-data",
+        "/v1/raw-data/batch",
         "/v1/datasets",
         "/v1/datasets/{name}",
         "/v1/datasets/{name}/records",
@@ -92,4 +93,28 @@ fn every_gateway_config_declares_the_emitted_documents_title_version_and_descrip
             );
         }
     }
+}
+
+#[test]
+fn no_route_is_served_without_a_verified_token() {
+    let document = openapi_document().unwrap_or_else(|error| panic!("builds: {error}"));
+    let json = serde_json::to_value(&document).unwrap_or_else(|error| panic!("JSON: {error}"));
+    let paths = json["paths"]
+        .as_object()
+        .unwrap_or_else(|| panic!("the document lists paths"));
+
+    let mut operations = 0;
+    for (path, methods) in paths {
+        let methods = methods
+            .as_object()
+            .unwrap_or_else(|| panic!("{path} lists its methods"));
+        for (method, operation) in methods {
+            operations += 1;
+            let secured = operation["security"]
+                .as_array()
+                .is_some_and(|schemes| !schemes.is_empty());
+            assert!(secured, "{method} {path} should require a bearer token");
+        }
+    }
+    assert!(operations > 0, "the document lists operations");
 }

@@ -535,7 +535,11 @@ async fn a_known_token_is_exchanged_for_a_gateway_jwt_with_the_decided_claims() 
     let iat = u64::try_from(now().timestamp())?;
     assert_eq!(claims["sub"], PERSON.to_string());
     assert_eq!(claims["tenant_id"], TENANT.to_string());
-    assert_eq!(claims["roles"], "sql_api");
+    assert_eq!(
+        claims["roles"],
+        format!("sql_api {ROW_SCOPES}"),
+        "services read the token scopes from `roles`"
+    );
     assert_eq!(claims["sub_type"], "api_token");
     assert_eq!(
         claims["scope"], ROW_SCOPES,

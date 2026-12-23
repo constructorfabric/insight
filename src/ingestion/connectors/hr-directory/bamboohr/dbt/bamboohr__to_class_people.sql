@@ -1,5 +1,4 @@
--- Bronze → Silver step 1: BambooHR Employees → class_people
--- Full-refresh source. Maps employee records to unified person registry.
+-- Full-refresh source.
 -- Current-state snapshot: exactly one row per employee. `valid_from` records
 -- when the source last changed the record; there is no version history here.
 -- HR attribute history lives in `bamboohr__employees_snapshot` /

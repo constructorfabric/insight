@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# secret_* — K8s Secret CRUD helpers (sourceable; NO top-level CLI)
 # NOTE: this file is sourced; no top-level `set -euo pipefail`.
 
 secret_list_by_label() {
-  local label="$1"  # e.g. "insight.cyberfabric.com/connector"
+  local label="$1"
   kubectl get secrets -A -l "${label}" -o json
 }
 

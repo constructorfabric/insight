@@ -51,6 +51,7 @@ COUNTS = {
     "pull_requests": PULL_REQUESTS,
     "pull_request_diff_stats": PULL_REQUESTS,
     "pull_request_commits": PULL_REQUESTS * COMMITS_PER_PULL_REQUEST,
+    "pull_request_reviews": PULL_REQUESTS,
 }
 
 
@@ -202,6 +203,22 @@ def records() -> dict[str, list[dict[str, object]]]:
                 "review_decision": "APPROVED",
                 "total_comments_count": 0,
                 "is_cross_repository": False,
+            }
+        )
+        reviewer, reviewer_id, _ = AUTHORS[(n + 1) % len(AUTHORS)]
+        out["pull_request_reviews"].append(
+            {
+                **stamp(f"{TENANT}:{SOURCE}:{REPO_FULL_NAME}:{n}:{700 + n}"),
+                "id": 700 + n,
+                "pull_number": n,
+                "repo_full_name": REPO_FULL_NAME,
+                "author_login": reviewer,
+                "author_id": reviewer_id,
+                "author_type": "User",
+                "state": "APPROVED",
+                "commit_id": sha(n * COMMITS_PER_PULL_REQUEST),
+                "submitted_at": day(n + 1, 11),
+                "body": "",
             }
         )
         for c in range(COMMITS_PER_PULL_REQUEST):

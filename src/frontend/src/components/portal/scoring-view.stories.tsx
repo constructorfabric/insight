@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 
-import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
+import type { ScoreDetail, ScoreList, ScoreMetricSource } from "@/api/scoring-client";
 import { ScoreDetailView, ScoreListView } from "@/components/portal/scoring-view";
 import { roleChoices } from "@/lib/portal/score-role-choices";
 import i18n from "@/i18n";
+import { handlers } from "@/mocks/handlers";
+import { expectHorizontallyContained } from "@/test/storybook/layout";
 
 void i18n.changeLanguage("en");
 
@@ -331,6 +333,60 @@ function withMetric(
   ];
   return detail;
 }
+
+const METRIC_KEYS: Record<string, string> = {
+  closed: "tasks.closed",
+  bugs: "tasks.bugs_fixed",
+  merged: "git.prs_merged",
+  merge_rate: "git.merge_rate",
+  stale: "tasks.stale_in_progress",
+  reopened: "tasks.reopen_rate",
+  reviews: "git.reviews_performed",
+  comments: "git.pr_comments_on_others",
+  logged_time: "tasks.logged_hours",
+};
+
+function builtinSource(metricId: string): ScoreMetricSource | null {
+  const key = METRIC_KEYS[metricId];
+  return key ? { kind: "builtin", metric_key: key } : null;
+}
+
+const PHONE_DETAIL: ScoreDetail = {
+  ...DETAIL,
+  person: {
+    ...DETAIL.person,
+    pillars: DETAIL.person.pillars.map((item) => ({
+      ...item,
+      metrics: item.metrics.map((metric) => ({
+        ...metric,
+        share: metric.metric_id === "ai_days" ? 9.1 : metric.weight,
+        source: builtinSource(metric.metric_id),
+      })),
+    })),
+  },
+};
+
+export const PersonScoreOnPhone: ListStory = {
+  tags: ["test"],
+  globals: { viewport: { value: "mobile1", isRotated: false } },
+  parameters: { layout: "fullscreen", frameFill: true, msw: { handlers } },
+  render: () => (
+    <ScoreDetailView detail={PHONE_DETAIL} pending={false} error={false} onBack={() => undefined} />
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    for (const name of [/Delivery/, /Quality/, /Engagement/, "How it was calculated"]) {
+      await userEvent.click(canvas.getByRole("button", { name }));
+    }
+
+    await canvas.findAllByRole("button", { name: "About Comments on others" });
+
+    for (const section of canvasElement.querySelectorAll("section")) {
+      const drawn = [...section.querySelectorAll("*")].filter((element) => element.getClientRects().length > 0);
+
+      expectHorizontallyContained(section, drawn, (element) => element.textContent ?? "");
+    }
+  },
+};
 
 export const ZeroAtZero: ListStory = {
   tags: ["test"],

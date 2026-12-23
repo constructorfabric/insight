@@ -25,7 +25,6 @@ from insight_stand import ApiClient
 from .operations import ALL_OPERATIONS, OPTIONAL_SERVICES, Operation
 from .schemas import PROBLEM_CONTENT_TYPE, ProblemDocument
 
-# Quality vector of this module's tests.
 pytestmark = pytest.mark.security
 
 #: Bodies are irrelevant: the edge rejects before any handler reads one, and

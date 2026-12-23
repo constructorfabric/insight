@@ -235,7 +235,11 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
         expect(page.get_by_text("No main role, or this role has no formula.")).to_be_visible()
 
 
-_COUNT_RULE = "A count with no data is 0. Where more is better, 0 gives no points."
+_COUNT_RULE = (
+    "A count with no data is 0. Where more is better, 0 gives no points. "
+    "Where less is better and the source of the metric has no data for the person, "
+    "the count is n/a."
+)
 _NA_RULE = "n/a gives no score. Its share goes to the other metrics of the pillar."
 _OLD_RULE = "No value stays, counts as 0, and lowers the score."
 _NA_TOOLTIP = (

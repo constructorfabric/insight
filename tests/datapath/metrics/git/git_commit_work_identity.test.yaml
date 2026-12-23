@@ -78,13 +78,11 @@ bronze:
     # only the commit-level exclusion keeps its 13 lines from counting again.
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: wi-f-sq-r1, repository: "https://github.com/constructor/squash-merge.git", sha: wi-sq-result, filename: src/one.rs, status: added, additions: 10, deletions: 0, pre_image_oid: null, post_image_oid: 11111111111111111111111111111111111111a1}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: wi-f-sq-r2, repository: "https://github.com/constructor/squash-merge.git", sha: wi-sq-result, filename: src/app.rs, status: modified, additions: 13, deletions: 3, pre_image_oid: 22222222222222222222222222222222222222b0, post_image_oid: 22222222222222222222222222222222222222b2}
-    # fast-forward.
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: wi-f-ff, repository: "https://github.com/constructor/fast-forward.git", sha: wi-ff-head, filename: src/ff.rs, status: added, additions: 7, deletions: 0, pre_image_oid: null, post_image_oid: 33333333333333333333333333333333333333c1}
     # patch-copy: the copy's oids differ (rebased base), so only the commit's
     # patch identity can fold it.
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: wi-f-pc-orig, repository: "https://github.com/constructor/patch-copy.git", sha: wi-pc-orig, filename: src/pick.rs, status: modified, additions: 6, deletions: 1, pre_image_oid: 44444444444444444444444444444444444444d0, post_image_oid: 44444444444444444444444444444444444444d1}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: wi-f-pc-copy, repository: "https://github.com/constructor/patch-copy.git", sha: wi-pc-copy, filename: src/pick.rs, status: modified, additions: 6, deletions: 1, pre_image_oid: 44444444444444444444444444444444444444d2, post_image_oid: 44444444444444444444444444444444444444d3}
-    # unseen-branch.
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: wi-f-un, repository: "https://github.com/constructor/unseen-branch.git", sha: wi-un-result, filename: src/unseen.rs, status: added, additions: 9, deletions: 0, pre_image_oid: null, post_image_oid: 55555555555555555555555555555555555555e1}
     # partial-branch: the squash repeats the collected commit's blob (folds by
     # oid, earliest wins) and carries the uncollected commit's content.

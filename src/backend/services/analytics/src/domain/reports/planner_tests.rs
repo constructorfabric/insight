@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use uuid::Uuid;
 
+use insight_identity::Profile;
+
 use super::dto::ReportGranularity;
 use super::period::ReportBucket;
 use super::planner::*;
@@ -11,7 +13,6 @@ use crate::domain::metric_definitions::definition::{
     AliasCollapse, ComputationSpec, MetricBase, MetricDirection, MetricFormat, MetricInput,
     MetricInputRole, ObservationRelation, ObservationSource,
 };
-use crate::infra::identity::IdentityProfile;
 
 const XLSX_MAX_ROWS: u64 = 1_048_576;
 const XLSX_MAX_COLUMNS: u64 = 16_384;
@@ -52,8 +53,8 @@ fn metric(index: usize, entity_type: &str) -> crate::domain::metric_definitions:
     }
 }
 
-fn profile(id: u128) -> IdentityProfile {
-    IdentityProfile {
+fn profile(id: u128) -> Profile {
+    Profile {
         person_id: Uuid::from_u128(id),
         attributes: BTreeMap::new(),
         supervisor: None,

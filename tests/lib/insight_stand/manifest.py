@@ -76,6 +76,7 @@ BOOLEAN_CAPABILITIES: Final[frozenset[str]] = frozenset(
         "ingestion",
         "service_principals",
         "connector_schedules",
+        "connector_secrets",
         "sql_api",
         "v3_core",
         "custom_catalogue",
@@ -197,6 +198,7 @@ class Capabilities:
     service_principals: bool
     idp: str
     connector_schedules: bool = False
+    connector_secrets: bool = False
     portal_dashboards: bool = False
     portal_metrics: bool = False
     portal_widgets: bool = False
@@ -216,6 +218,7 @@ class Capabilities:
             service_principals=bool(doc.get("service_principals", False)),
             idp=_require(doc, "idp", str, where),
             connector_schedules=_capability(doc, "connector_schedules"),
+            connector_secrets=_capability(doc, "connector_secrets"),
             portal_dashboards=_capability(doc, "portal_dashboards"),
             portal_metrics=_capability(doc, "portal_metrics"),
             portal_widgets=_capability(doc, "portal_widgets"),
@@ -342,6 +345,9 @@ class Tenants:
     person ID and activity. `twins` maps a fixture name to the person ID of its
     twin. `twin_golden_metrics` holds the twins' own expected totals.
 
+    `leads` maps the fixture name of each lead tenant's one lead to its tenant.
+    A data-path module seeds and reads under a lead tenant of its own.
+
     All are optional. A stand seeded without the second tenant reports them as
     None or empty, and a test that needs them declares `requires_seed`.
     """
@@ -350,6 +356,7 @@ class Tenants:
     other: str | None
     twins: Mapping[str, str]
     twin_golden_metrics: GoldenMetrics | None
+    leads: Mapping[str, str] = MappingProxyType({})
 
     @classmethod
     def parse(cls, doc: Mapping[str, Any], fallback: str, where: str) -> Tenants:
@@ -360,6 +367,10 @@ class Tenants:
         for name, person_id in twins.items():
             if not isinstance(person_id, str):
                 raise ManifestError(f"{where}.twins.{name}: must be a string")
+        leads = _as_mapping(doc.get("leads") or {}, f"{where}.leads")
+        for name, tenant in leads.items():
+            if not isinstance(tenant, str):
+                raise ManifestError(f"{where}.leads.{name}: must be a string")
         golden = doc.get("twin_golden_metrics")
         return cls(
             default=str(doc.get("default") or fallback),
@@ -371,6 +382,7 @@ class Tenants:
                 _as_mapping(golden, f"{where}.twin_golden_metrics"),
                 f"{where}.twin_golden_metrics",
             ),
+            leads=MappingProxyType(dict(leads)),
         )
 
 
@@ -393,8 +405,6 @@ class Manifest:
     custom_catalogue: CustomCatalogue | None
     seeded: tuple[str, ...]
     source_path: Path
-
-    # -- loading ----------------------------------------------------------
 
     @classmethod
     def load(cls, path: Path | None = None) -> Manifest:
@@ -502,8 +512,6 @@ class Manifest:
             seeded=tuple(seeded_raw),
             source_path=source_path,
         )
-
-    # -- accessors the suite is built on ----------------------------------
 
     @property
     def seeded_names(self) -> frozenset[str]:

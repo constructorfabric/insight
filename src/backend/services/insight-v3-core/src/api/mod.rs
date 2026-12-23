@@ -2,11 +2,16 @@ use std::sync::Arc;
 
 use authenticator_sdk::Bearer;
 use axum::Router;
-use toolkit::api::operation_builder::{HandlerSlot, LicenseState};
-use toolkit::api::state::{AuthNotSet, AuthSet, LicenseSet};
-use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
+use axum::extract::FromRequestParts;
+use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap};
+use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl};
+use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 
 pub(crate) mod admission;
+pub(crate) mod alert_jobs;
 pub(crate) mod alerts;
 pub(crate) mod chat;
 pub(crate) mod dashboard_widgets;
@@ -30,7 +35,7 @@ pub(crate) mod tags;
 use admission::IngestAdmission;
 
 use crate::chat::ChatClient;
-use crate::domain::access::Caller;
+use crate::domain::access::{Caller, TenantId};
 use crate::domain::alerts::delivery::{Deliveries, Provider};
 use crate::domain::alerts::rule::AlertStore;
 use crate::domain::alerts::schedule::AlertSchedule;
@@ -40,74 +45,171 @@ use crate::domain::pins::Pins;
 use crate::domain::query::metric_query::MetricRunner;
 use crate::domain::record_link::RecordLinks;
 use crate::domain::tags::Tags;
+use crate::store::Tenants;
 use crate::store::catalog::Catalog;
 use crate::store::dataset_tables::DatasetTables;
 use crate::store::identity::IdentityClient;
-
-pub(crate) trait AuthenticatedOutsideToolkit {
-    type Authenticated;
-
-    fn authenticated_by_handler(self) -> Self::Authenticated;
-
-    fn authenticated_by_admission(self) -> Self::Authenticated;
-}
-
-impl<H, R, S, L> AuthenticatedOutsideToolkit for OperationBuilder<H, R, S, AuthNotSet, L>
-where
-    H: HandlerSlot<S>,
-    L: LicenseState,
-{
-    type Authenticated = OperationBuilder<H, R, S, AuthSet, LicenseSet>;
-
-    // SAFETY: toolkit auth is off, so the handler must identify its caller with `caller()` first.
-    fn authenticated_by_handler(self) -> Self::Authenticated {
-        self.anonymous()
-    }
-
-    // SAFETY: toolkit auth is off, so `admission::protect` must wrap the route; it refuses a
-    // request without the bearer of an administrator that holds the data-write scope.
-    fn authenticated_by_admission(self) -> Self::Authenticated {
-        self.anonymous()
-    }
-}
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 
 pub(crate) const UNIDENTIFIED: &str = "the caller could not be identified";
 
-pub(crate) async fn caller(
-    state: &AppState,
-    headers: &axum::http::HeaderMap,
-    denied: fn() -> toolkit_canonical_errors::CanonicalError,
-) -> Result<Caller, toolkit_canonical_errors::CanonicalError> {
-    if !state.identity.is_configured() {
-        tracing::error!("identity service is not configured; the caller cannot be verified");
-        return Err(toolkit_canonical_errors::CanonicalError::internal(
-            "failed to verify caller permissions",
-        )
-        .create());
+#[derive(Debug, Clone)]
+pub(crate) struct Authenticated {
+    ctx: SecurityContext,
+    authorization: HeaderMap,
+}
+
+impl Authenticated {
+    pub(crate) fn from_parts(
+        extensions: &Extensions,
+        headers: &HeaderMap,
+    ) -> Result<Self, CanonicalError> {
+        let Some(ctx) = extensions.get::<SecurityContext>().cloned() else {
+            return Self::without_context(headers);
+        };
+        // SAFETY: the host inserts an anonymous context on routes it serves without auth.
+        if ctx.is_anonymous() {
+            return Err(unauthenticated());
+        }
+        Ok(Self {
+            ctx,
+            authorization: authorization_of(headers),
+        })
     }
 
-    let bearer = Bearer::forwarded(headers)?;
-    let caller = state.identity.caller(&bearer).await.map_err(|error| {
-        if error.is_about_the_caller() {
-            tracing::warn!(error = %error, "the caller could not be identified");
-            return denied();
-        }
-        tracing::error!(error = %error, "the caller's role could not be read");
-        toolkit_canonical_errors::CanonicalError::internal("failed to verify caller permissions")
-            .create()
-    })?;
+    pub(crate) fn context(&self) -> &SecurityContext {
+        &self.ctx
+    }
 
-    caller.ok_or_else(denied)
+    pub(crate) fn bearer(&self) -> Result<Bearer, CanonicalError> {
+        Bearer::forwarded(&self.authorization)
+    }
+
+    #[cfg(test)]
+    pub(crate) const TEST_TENANT: uuid::Uuid = TenantId::TEST.uuid();
+
+    #[cfg(not(test))]
+    fn without_context(_headers: &HeaderMap) -> Result<Self, CanonicalError> {
+        Err(unauthenticated())
+    }
+
+    // INVARIANT: stands in for the host's authn layer in router tests; production has no fallback.
+    #[cfg(test)]
+    #[expect(clippy::unnecessary_wraps, reason = "mirrors the production signature")]
+    fn without_context(headers: &HeaderMap) -> Result<Self, CanonicalError> {
+        let token = headers
+            .get(AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .unwrap_or_default();
+        let subject = uuid::Uuid::parse_str(token.trim()).unwrap_or_default();
+
+        Ok(Self {
+            ctx: verified_as(subject, "user", &[]),
+            authorization: authorization_of(headers),
+        })
+    }
+}
+
+fn authorization_of(headers: &HeaderMap) -> HeaderMap {
+    let mut authorization = HeaderMap::new();
+    if let Some(value) = headers.get(AUTHORIZATION) {
+        authorization.insert(AUTHORIZATION, value.clone());
+    }
+
+    authorization
+}
+
+#[cfg(test)]
+pub(crate) fn verified_as(
+    subject: uuid::Uuid,
+    subject_type: &str,
+    scopes: &[&str],
+) -> SecurityContext {
+    SecurityContext::builder()
+        .subject_id(subject)
+        .subject_type(subject_type)
+        .subject_tenant_id(Authenticated::TEST_TENANT)
+        .token_scopes(scopes.iter().map(|scope| (*scope).to_owned()).collect())
+        .build()
+        .unwrap_or_else(|error| panic!("the test context builds: {error}"))
+}
+
+#[cfg(test)]
+pub(crate) const TEST_SUBJECT: uuid::Uuid =
+    uuid::Uuid::from_u128(0x7e57_0000_0000_4000_8000_0000_0000_0002);
+
+#[cfg(test)]
+pub(crate) const TEST_BEARER: &str = "Bearer 7e570000-0000-4000-8000-000000000002";
+
+#[cfg(test)]
+pub(crate) fn verified(subject_type: &str, scopes: &[&str]) -> SecurityContext {
+    verified_as(TEST_SUBJECT, subject_type, scopes)
+}
+
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "axum's extractor trait is async; the context is already in the request"
+)]
+impl<S: Send + Sync> FromRequestParts<S> for Authenticated {
+    type Rejection = CanonicalError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Self::from_parts(&parts.extensions, &parts.headers)
+    }
+}
+
+fn unauthenticated() -> CanonicalError {
+    CanonicalError::unauthenticated()
+        .with_reason("BEARER_REQUIRED")
+        .create()
+}
+
+pub(crate) async fn caller(
+    state: &AppState,
+    auth: &Authenticated,
+    denied: fn() -> CanonicalError,
+) -> Result<Caller, CanonicalError> {
+    if !state.identity.is_configured() {
+        tracing::error!("identity service is not configured; the caller cannot be verified");
+        return Err(CanonicalError::internal("failed to verify caller permissions").create());
+    }
+    // SAFETY: tenant data is keyed by the token's tenant; a context without one is refused.
+    let Some(tenant) = TenantId::new(auth.context().subject_tenant_id()) else {
+        tracing::warn!("the caller's token names no tenant");
+        return Err(denied());
+    };
+
+    let bearer = auth.bearer()?;
+    let caller = state
+        .identity
+        .caller(&bearer, tenant)
+        .await
+        .map_err(|error| {
+            if error.is_about_the_caller() {
+                tracing::warn!(error = %error, "the caller could not be identified");
+                return denied();
+            }
+            tracing::error!(error = %error, "the caller's role could not be read");
+            CanonicalError::internal("failed to verify caller permissions").create()
+        })?;
+    let caller = caller.ok_or_else(denied)?;
+
+    if caller.person.uuid() != auth.context().subject_id() {
+        tracing::warn!("identity named another person than the verified token");
+        return Err(denied());
+    }
+
+    Ok(caller)
 }
 
 pub(crate) async fn require_admin(
     state: &AppState,
-    headers: &axum::http::HeaderMap,
-    denied: fn() -> toolkit_canonical_errors::CanonicalError,
-) -> Result<Caller, toolkit_canonical_errors::CanonicalError> {
-    let caller = caller(state, headers, denied).await?;
+    auth: &Authenticated,
+    denied: fn() -> CanonicalError,
+) -> Result<Caller, CanonicalError> {
+    let caller = caller(state, auth, denied).await?;
     if caller.is_administrator() {
         return Ok(caller);
     }
@@ -118,7 +220,7 @@ pub(crate) async fn require_admin(
 #[derive(Debug)]
 pub(crate) struct AppState {
     metrics: MetricRunner,
-    definitions: Arc<dyn DefinitionStore>,
+    definitions: Arc<dyn Tenants<dyn DefinitionStore>>,
     chat: ChatClient,
     identity: IdentityClient,
     datasets: Datasets,
@@ -129,7 +231,7 @@ pub(crate) struct AppState {
     scoring_slots: Arc<tokio::sync::Semaphore>,
     alerts: Option<Alerts>,
     record_links: RecordLinks,
-    scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+    scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
     analytics_url: String,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
@@ -141,7 +243,8 @@ pub(crate) struct AppState {
 
 #[derive(Debug)]
 pub(crate) struct Alerts {
-    pub(crate) store: Arc<dyn AlertStore>,
+    pub(crate) store: Arc<dyn Tenants<dyn AlertStore>>,
+    pub(crate) tenants: Arc<dyn crate::domain::alerts::rule::AlertTenants>,
     pub(crate) schedule: Arc<dyn AlertSchedule>,
     pub(crate) deliveries: Arc<dyn Deliveries>,
     pub(crate) providers: std::collections::BTreeMap<String, Arc<dyn Provider>>,
@@ -151,7 +254,7 @@ pub(crate) struct Alerts {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Datasets {
-    pub(crate) rows: Arc<dyn crate::domain::datasets::Datasets>,
+    pub(crate) rows: Arc<dyn Tenants<dyn crate::domain::datasets::Datasets>>,
     pub(crate) tables: Arc<DatasetTables>,
     pub(crate) database: String,
     pub(crate) preview_rows: u64,
@@ -161,7 +264,7 @@ const DEFAULT_PREVIEW_ROWS: u64 = 50;
 
 impl Datasets {
     pub(crate) fn new(
-        rows: Arc<dyn crate::domain::datasets::Datasets>,
+        rows: Arc<dyn Tenants<dyn crate::domain::datasets::Datasets>>,
         tables: DatasetTables,
         database: String,
         preview_rows: u64,
@@ -209,10 +312,13 @@ impl Datasets {
 
     pub(crate) fn offline(url: &str) -> Self {
         Self::new(
-            Arc::new(crate::store::datasets::MariaDatasets::new(
-                sea_orm::DatabaseConnection::default(),
-                crate::domain::datasets::Lease::default(),
-            )),
+            Arc::new(crate::store::ByTenant(|tenant| {
+                Arc::new(crate::store::datasets::MariaDatasets::new(
+                    sea_orm::DatabaseConnection::default(),
+                    crate::domain::datasets::Lease::default(),
+                    tenant,
+                )) as Arc<dyn crate::domain::datasets::Datasets>
+            })),
             DatasetTables::new(insight_clickhouse::Client::new(
                 insight_clickhouse::Config::new(url, "insight_datasets"),
             )),
@@ -225,7 +331,7 @@ impl Datasets {
 impl AppState {
     pub(crate) fn new(
         metrics: MetricRunner,
-        definitions: Arc<dyn DefinitionStore>,
+        definitions: Arc<dyn Tenants<dyn DefinitionStore>>,
         chat: ChatClient,
         identity: IdentityClient,
         datasets: Datasets,
@@ -248,7 +354,7 @@ impl AppState {
             scoring_slots: Arc::new(tokio::sync::Semaphore::new(scoring::MAX_CONCURRENT_RUNS)),
             alerts: None,
             record_links: RecordLinks::default(),
-            scoring: Arc::new(crate::store::scoring::MemoryScoring::default()),
+            scoring: Arc::new(crate::store::scoring::MemoryScoringTenants::default()),
             analytics_url: String::new(),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
@@ -261,10 +367,65 @@ impl AppState {
 
     pub(crate) fn with_scoring(
         mut self,
-        scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+        scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
     ) -> Self {
         self.scoring = scoring;
         self
+    }
+
+    /// The stores as `tenant` sees them: every read and write of the view
+    /// keeps to that tenant's rows.
+    pub(crate) fn of(&self, tenant: TenantId) -> TenantState<'_> {
+        TenantState {
+            state: self,
+            tenant,
+            stores: self.stores(tenant),
+        }
+    }
+
+    pub(crate) fn stores(&self, tenant: TenantId) -> TenantStores {
+        TenantStores {
+            definitions: self.definitions.of(tenant),
+            datasets: self.datasets.rows.of(tenant),
+            scoring: self.scoring.of(tenant),
+            alerts: self.alerts.as_ref().map(|alerts| alerts.store.of(tenant)),
+        }
+    }
+
+    fn metric_runs_with<'a>(
+        &'a self,
+        stores: &'a TenantStores,
+    ) -> crate::domain::metric_run::MetricRuns<'a> {
+        crate::domain::metric_run::MetricRuns::new(
+            stores.definitions.as_ref(),
+            &self.metrics,
+            stores.datasets.as_ref(),
+            &self.datasets.database,
+        )
+    }
+
+    pub(crate) fn alert_deliverer_with<'a>(
+        &'a self,
+        stores: &'a TenantStores,
+    ) -> Option<crate::domain::alerts::delivery::Deliverer<'a>> {
+        let alerts = self.alerts.as_ref()?;
+
+        Some(crate::domain::alerts::delivery::Deliverer::new(
+            stores.alerts.as_deref()?,
+            &alerts.providers,
+        ))
+    }
+
+    pub(crate) fn alert_evaluator_with<'a>(
+        &'a self,
+        stores: &'a TenantStores,
+    ) -> Option<crate::domain::alerts::evaluation::Evaluator<'a>> {
+        self.alerts.as_ref()?;
+
+        Some(crate::domain::alerts::evaluation::Evaluator::new(
+            stores.alerts.as_deref()?,
+            self.metric_runs_with(stores),
+        ))
     }
 
     pub(crate) fn with_scoring_window_days(mut self, days: u32) -> Self {
@@ -315,10 +476,6 @@ impl AppState {
         self
     }
 
-    pub(crate) fn scoring(&self) -> &dyn crate::store::scoring::ScoringStore {
-        self.scoring.as_ref()
-    }
-
     pub(crate) fn analytics_url(&self) -> &str {
         &self.analytics_url
     }
@@ -360,22 +517,6 @@ impl AppState {
         self
     }
 
-    pub(crate) fn alerts(&self) -> Option<crate::domain::alerts::rules::AlertRules<'_>> {
-        let alerts = self.alerts.as_ref()?;
-
-        Some(crate::domain::alerts::rules::AlertRules::new(
-            alerts.store.as_ref(),
-            alerts.schedule.as_ref(),
-            self.metric_runs(),
-            alerts.limits,
-            &alerts.destinations,
-        ))
-    }
-
-    pub(crate) fn alert_store(&self) -> Option<&dyn AlertStore> {
-        self.alerts.as_ref().map(|alerts| alerts.store.as_ref())
-    }
-
     pub(crate) fn alert_schedule(&self) -> Option<&dyn AlertSchedule> {
         self.alerts.as_ref().map(|alerts| alerts.schedule.as_ref())
     }
@@ -384,26 +525,6 @@ impl AppState {
         self.alerts
             .as_ref()
             .map(|alerts| alerts.deliveries.as_ref())
-    }
-
-    pub(crate) fn alert_deliverer(&self) -> Option<crate::domain::alerts::delivery::Deliverer<'_>> {
-        let alerts = self.alerts.as_ref()?;
-
-        Some(crate::domain::alerts::delivery::Deliverer::new(
-            alerts.store.as_ref(),
-            &alerts.providers,
-        ))
-    }
-
-    pub(crate) fn alert_evaluator(
-        &self,
-    ) -> Option<crate::domain::alerts::evaluation::Evaluator<'_>> {
-        let alerts = self.alerts.as_ref()?;
-
-        Some(crate::domain::alerts::evaluation::Evaluator::new(
-            alerts.store.as_ref(),
-            self.metric_runs(),
-        ))
     }
 
     pub(crate) fn preview_slots(&self) -> &Arc<tokio::sync::Semaphore> {
@@ -422,25 +543,8 @@ impl AppState {
         &self.scoring_slots
     }
 
-    #[cfg(test)]
-    pub(crate) fn definitions(&self) -> &dyn crate::domain::definition::Definitions {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn folders(&self) -> &dyn Folders {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn tags(&self) -> &dyn Tags {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn pins(&self) -> &dyn Pins {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn store(&self) -> &dyn DefinitionStore {
-        self.definitions.as_ref()
+    pub(crate) fn catalog(&self) -> &Catalog {
+        &self.catalog
     }
 
     pub(crate) fn identity(&self) -> &IdentityClient {
@@ -454,41 +558,100 @@ impl AppState {
     pub(crate) fn chat(&self) -> &ChatClient {
         &self.chat
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct TenantState<'a> {
+    state: &'a AppState,
+    tenant: TenantId,
+    stores: TenantStores,
+}
+
+/// One tenant's view of each store.
+#[derive(Debug, Clone)]
+pub(crate) struct TenantStores {
+    definitions: Arc<dyn DefinitionStore>,
+    datasets: Arc<dyn crate::domain::datasets::Datasets>,
+    scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+    alerts: Option<Arc<dyn AlertStore>>,
+}
+
+impl TenantState<'_> {
+    pub(crate) fn scoring(&self) -> &dyn crate::store::scoring::ScoringStore {
+        self.stores.scoring.as_ref()
+    }
+
+    pub(crate) fn alerts(&self) -> Option<crate::domain::alerts::rules::AlertRules<'_>> {
+        let alerts = self.state.alerts.as_ref()?;
+
+        Some(crate::domain::alerts::rules::AlertRules::new(
+            self.tenant,
+            self.stores.alerts.as_deref()?,
+            alerts.schedule.as_ref(),
+            self.metric_runs(),
+            alerts.limits,
+            &alerts.destinations,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alert_evaluator(
+        &self,
+    ) -> Option<crate::domain::alerts::evaluation::Evaluator<'_>> {
+        self.state.alert_evaluator_with(&self.stores)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn definitions(&self) -> &dyn crate::domain::definition::Definitions {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn folders(&self) -> &dyn Folders {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn tags(&self) -> &dyn Tags {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn pins(&self) -> &dyn Pins {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn store(&self) -> &dyn DefinitionStore {
+        self.stores.definitions.as_ref()
+    }
 
     pub(crate) fn surfaces(&self, caller: Caller) -> crate::domain::surfaces::Surfaces<'_> {
         crate::domain::surfaces::Surfaces::new(
-            self.definitions.as_ref(),
+            self.stores.definitions.as_ref(),
             self.datasets(),
-            &self.datasets.database,
-            self.metrics.people(),
+            &self.state.datasets.database,
+            self.state.metrics.people(),
             caller,
         )
     }
 
     pub(crate) fn assistant(&self) -> crate::domain::assistant::Assistant<'_> {
-        crate::domain::assistant::Assistant::new(self.definitions.as_ref(), self.datasets())
-    }
-
-    pub(crate) fn catalog(&self) -> &Catalog {
-        &self.catalog
+        crate::domain::assistant::Assistant::new(self.stores.definitions.as_ref(), self.datasets())
     }
 
     pub(crate) fn datasets(&self) -> &dyn crate::domain::datasets::Datasets {
-        self.datasets.rows.as_ref()
+        self.stores.datasets.as_ref()
     }
 
     pub(crate) fn dataset_records(&self) -> crate::domain::dataset_records::DatasetRecords<'_> {
         crate::domain::dataset_records::DatasetRecords::new(
-            self.datasets.rows.as_ref(),
-            &self.datasets.tables,
-            self.datasets.preview_rows,
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.tables,
+            self.state.datasets.preview_rows,
         )
     }
 
     pub(crate) fn dataset_ingest(&self) -> crate::domain::dataset_ingest::DatasetIngest<'_> {
         crate::domain::dataset_ingest::DatasetIngest::new(
-            self.datasets.rows.as_ref(),
-            &self.datasets.tables,
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.tables,
         )
     }
 
@@ -496,18 +659,18 @@ impl AppState {
         &self,
     ) -> crate::domain::dataset_lifecycle::DatasetLifecycle<'_> {
         crate::domain::dataset_lifecycle::DatasetLifecycle::new(
-            self.datasets.rows.as_ref(),
-            &self.datasets.tables,
-            self.definitions.as_ref(),
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.tables,
+            self.stores.definitions.as_ref(),
         )
     }
 
     pub(crate) fn metric_runs(&self) -> crate::domain::metric_run::MetricRuns<'_> {
         crate::domain::metric_run::MetricRuns::new(
-            self.definitions.as_ref(),
-            &self.metrics,
-            self.datasets.rows.as_ref(),
-            &self.datasets.database,
+            self.stores.definitions.as_ref(),
+            &self.state.metrics,
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.database,
         )
     }
 
@@ -516,7 +679,7 @@ impl AppState {
         caller: Caller,
     ) -> crate::domain::personal::values::PersonalMetrics<'_> {
         crate::domain::personal::values::PersonalMetrics::new(
-            self.definitions.as_ref(),
+            self.stores.definitions.as_ref(),
             self.metric_runs(),
             caller,
         )
@@ -525,8 +688,8 @@ impl AppState {
     pub(crate) fn drilldowns(&self) -> crate::domain::drilldown::Drilldowns<'_> {
         crate::domain::drilldown::Drilldowns::new(
             self.metric_runs(),
-            &self.metrics,
-            &self.record_links,
+            &self.state.metrics,
+            &self.state.record_links,
         )
     }
 }
@@ -545,19 +708,23 @@ fn openapi_info() -> OpenApiInfo {
     }
 }
 
-pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
+/// State with no reachable store: enough to build the route table offline.
+pub(crate) fn offline_state() -> anyhow::Result<Arc<AppState>> {
     let offline = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
         "http://clickhouse.invalid",
         "insight",
     ));
-    let state = Arc::new(AppState::new(
+    Ok(Arc::new(AppState::new(
         MetricRunner::new(
             offline,
             crate::domain::query::metric_query::People::new("identity"),
         ),
-        Arc::new(crate::store::definitions::MariaDefinitions::new(
-            sea_orm::DatabaseConnection::default(),
-        )),
+        Arc::new(crate::store::ByTenant(|tenant| {
+            Arc::new(crate::store::definitions::MariaDefinitions::new(
+                sea_orm::DatabaseConnection::default(),
+                tenant,
+            )) as Arc<dyn DefinitionStore>
+        })),
         ChatClient::keyless(),
         IdentityClient::new("http://identity.invalid")?,
         crate::api::Datasets::offline("http://offline.invalid"),
@@ -569,14 +736,68 @@ pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
             "insight",
             "insight_datasets",
         ),
-    ));
+    )))
+}
 
+pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
+    let state = offline_state()?;
     let openapi = OpenApiRegistryImpl::new();
     let _ = register_routes(Router::new(), &openapi, state, IngestAdmission::new());
 
     openapi.build_openapi(&openapi_info()).map_err(|error| {
         anyhow::anyhow!("failed to build insight-v3-core OpenAPI document: {error}")
     })
+}
+
+/// Register the routes under `prefix` (empty = at the root). A host that runs this gear next to
+/// another one nests it, so v3 `/v1/metrics` does not collide with the host's own routes.
+pub(crate) fn register_routes_under(
+    prefix: &str,
+    router: Router,
+    openapi: &dyn OpenApiRegistry,
+    state: Arc<AppState>,
+    admission: IngestAdmission,
+) -> Router {
+    if prefix.is_empty() {
+        return register_routes(router, openapi, state, admission);
+    }
+    let prefixed = PrefixedRegistry {
+        inner: openapi,
+        prefix,
+    };
+    router.nest(
+        prefix,
+        register_routes(Router::new(), &prefixed, state, admission),
+    )
+}
+
+/// The gateway matches auth on the registered path, so the spec carries the prefix too.
+struct PrefixedRegistry<'a> {
+    inner: &'a dyn OpenApiRegistry,
+    prefix: &'a str,
+}
+
+impl OpenApiRegistry for PrefixedRegistry<'_> {
+    fn register_operation(&self, spec: &toolkit::api::operation_builder::OperationSpec) {
+        let mut spec = spec.clone();
+        spec.path = format!("{}{}", self.prefix, spec.path);
+        self.inner.register_operation(&spec);
+    }
+
+    fn ensure_schema_raw(
+        &self,
+        name: &str,
+        schemas: Vec<(
+            String,
+            utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+        )>,
+    ) -> String {
+        self.inner.ensure_schema_raw(name, schemas)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self.inner.as_any()
+    }
 }
 
 pub(crate) fn register_routes(
@@ -610,8 +831,12 @@ pub(crate) fn register_routes(
 }
 
 #[cfg(test)]
+mod authenticated_tests;
+#[cfg(test)]
 mod log_context_tests;
 #[cfg(test)]
 mod log_leak_tests;
 #[cfg(test)]
 mod openapi_tests;
+#[cfg(test)]
+mod prefix_tests;

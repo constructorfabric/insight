@@ -1,25 +1,12 @@
 #!/usr/bin/env bash
-# log.sh — structured JSON logger (stdout).
-# Sourceable; NO top-level CLI.
-#
 # Every line is one JSON object on stdout, picked up by the cluster's log
-# collector (Alloy → Loki; `level` is promoted to a Loki label). This
-# replaces the previous PVC file logger: workflow pods are GC'd minutes
-# after completion, so stdout+collector is the only durable destination.
+# collector (Alloy → Loki; `level` is promoted to a Loki label). Workflow pods
+# are GC'd minutes after completion, so stdout+collector is the only durable
+# destination.
 #
-# Public surface (signatures unchanged from the file-logger era):
-#   log_init                 # records run start time (for duration_ms)
-#   log_line LEVEL MSG ...   # one JSON line if MSG non-empty; NOOP otherwise
-#   log_event EVENT MSG [EXTRA_JSON]
-#                            # lifecycle event line (reconcile.started, …)
-#   log_run_summary CHANGES ERRS
-#                            # ALWAYS emits reconcile.completed — even on a
-#                            # no-op run. The old quiet-run policy (KEY
-#                            # DECISION #6) is deliberately dropped for the
-#                            # completion event: a missing reconcile.completed
-#                            # in Loki now MEANS the loop did not run, which
-#                            # is exactly what the absence-alert watches.
-#   log_close                # NOOP (kept for call-site compatibility)
+# log_run_summary ALWAYS emits reconcile.completed — even on a no-op run: a
+# missing reconcile.completed in Loki MEANS the loop did not run, which is
+# exactly what the absence-alert watches.
 #
 # RECONCILE_RUN_ID (the Argo workflow pod name, injected by the chart) is
 # stamped on every line so one tick's lines group together in Loki.
@@ -34,7 +21,6 @@ log_init() {
 }
 
 _log_json() {
-  # _log_json LEVEL EVENT MSG EXTRA_JSON — single emission point.
   local level="$1" event="$2" msg="$3" extra="${4:-{\}}"
   jq -cn \
     --arg ts "$(date -u +%FT%TZ)" \
@@ -57,7 +43,7 @@ log_line() {
   local level="$1"; shift
   local msg="$*"
   if [[ -z "$msg" ]]; then
-    return 0   # quiet-run safety: empty message → noop
+    return 0
   fi
   _log_json "${level}" "" "${msg}" "{}"
 }

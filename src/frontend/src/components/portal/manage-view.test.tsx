@@ -98,9 +98,9 @@ describe("Manage · API tokens", () => {
   });
 });
 
-describe("Manage · unwired items", () => {
+describe("Manage · no item", () => {
   it("renders an honest placeholder instead of a fake admin screen", () => {
-    render(<ManageView item="exclusions" />);
+    render(<ManageView item={null} />);
     expect(screen.getByText(/not built yet/i)).toBeInTheDocument();
   });
 });

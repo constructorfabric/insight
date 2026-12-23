@@ -13,7 +13,6 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::access::Caller;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
@@ -72,7 +71,8 @@ pub(crate) fn register_routes(
     let page = OperationBuilder::post("/v1/metrics/{id}/drilldown")
         .operation_id("insight_v3_core.metrics.drilldown")
         .summary("Read a metric's rows one ordered page at a time")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(ParamSpec::path("id").description("Metric id"))
         .json_request::<DrilldownBody>(openapi, "How the page is ordered, cut and continued")
@@ -182,10 +182,10 @@ struct DrilldownResponse {
 async fn page_metric(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, || {
+    let caller = crate::api::require_admin(&state, &auth, || {
         DrilldownApiError::permission_denied()
             .with_reason(crate::api::ADMIN_ONLY)
             .create()
@@ -196,6 +196,7 @@ async fn page_metric(
         .map_err(|_| DrilldownApiError::malformed_id(DefinitionKind::Metric, &id))?;
 
     let grain = state
+        .of(caller.tenant)
         .metric_runs()
         .grain_of(&name)
         .await
@@ -218,6 +219,7 @@ pub(super) async fn read_page(
     // MAX_CONCURRENT_PAGES, and the read is what it bounds.
     let _permit = acquire(state).await?;
     let page = state
+        .of(caller.tenant)
         .drilldowns()
         .page(drilled, &asked)
         .await

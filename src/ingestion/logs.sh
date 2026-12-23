@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ---------------------------------------------------------------------------
-# Show logs for a workflow run or Airbyte sync job
-#
-# Usage:
-#   ./logs.sh <workflow|latest>            # all logs (Argo + Airbyte)
-#   ./logs.sh <workflow|latest> sync       # only Airbyte sync step
-#   ./logs.sh <workflow|latest> dbt        # only dbt step
-#   ./logs.sh -f <workflow|latest>         # follow live
-#   ./logs.sh airbyte <job-id|latest>      # Airbyte job logs via API
-# ---------------------------------------------------------------------------
-
 : "${KUBECONFIG:?KUBECONFIG must be set to your cluster kubeconfig path}"
 : "${INSIGHT_NAMESPACE:?INSIGHT_NAMESPACE must be set, e.g. insight}"
 export KUBECONFIG
@@ -41,16 +30,13 @@ if [[ -z "$cmd" ]]; then
   exit 1
 fi
 
-# ---------------------------------------------------------------------------
 # Airbyte mode: fetch logs via API (survives pod deletion)
-# ---------------------------------------------------------------------------
 if [[ "$cmd" == "airbyte" ]]; then
   source "${SCRIPT_DIR}/reconcile-connectors/lib/env.sh" 2>/dev/null
 
   job_id="${arg2:-}"
 
   if [[ -z "$job_id" || "$job_id" == "latest" ]]; then
-    # Find latest job
     job_id=$(curl -sf -H "Authorization: Bearer $AIRBYTE_TOKEN" \
       "${AIRBYTE_API}/api/v1/jobs/list" -X POST \
       -H "Content-Type: application/json" \
@@ -73,7 +59,6 @@ if jobs:
 
   echo "=== Airbyte Job $job_id ===" >&2
 
-  # Get job details + attempt logs
   curl -sf -H "Authorization: Bearer $AIRBYTE_TOKEN" \
     "${AIRBYTE_API}/api/v1/jobs/get" -X POST \
     -H "Content-Type: application/json" \
@@ -120,7 +105,6 @@ for a in j.get('attempts',[]):
     print()
 " 2>&1
 
-  # Also try to get logs from replication pods if still alive
   echo "--- Replication pods (if available) ---" >&2
   # awk-filter instead of grep|awk so an empty result is a clean exit 0
   # (grep exits 1 on no match and `set -euo pipefail` would abort the script).
@@ -135,9 +119,6 @@ for a in j.get('attempts',[]):
   exit 0
 fi
 
-# ---------------------------------------------------------------------------
-# Argo workflow mode
-# ---------------------------------------------------------------------------
 workflow="$cmd"
 step="$arg2"
 
@@ -156,9 +137,7 @@ echo "=== Workflow: $workflow ===" >&2
 kubectl get workflow "$workflow" -n "$NS" --no-headers 2>/dev/null | awk '{print "Status: " $2 "  Age: " $4}' >&2
 echo "" >&2
 
-# --- Static mode ---
 if [[ -z "$FOLLOW" ]]; then
-  # Argo pods
   pods=$(kubectl get pods -n "$NS" -l "$SELECTOR" --sort-by=.metadata.creationTimestamp --no-headers 2>/dev/null | awk '{print $1}')
   for pod in $pods; do
     case "${step}" in
@@ -171,7 +150,6 @@ if [[ -z "$FOLLOW" ]]; then
     kubectl logs "$pod" -n "$NS" -c main 2>/dev/null || true
   done
 
-  # Airbyte replication pods
   if [[ "${step}" != "dbt" && "${step}" != "run" ]]; then
     repl_pods=$(kubectl get pods -n "$NS" --no-headers 2>/dev/null | awk '$1 ~ /^replication-job/ {print $1}')
     for pod in $repl_pods; do
@@ -184,7 +162,6 @@ if [[ -z "$FOLLOW" ]]; then
     done
 
     # Airbyte job logs via API (survives pod deletion)
-    # Extract job ID from poll-job logs
     poll_pod=$(echo "$pods" | awk '/poll-job/ {print; exit}')
     if [[ -n "$poll_pod" ]]; then
       job_id=$(kubectl logs "$poll_pod" -n "$NS" -c main 2>/dev/null | grep -oE "Job [0-9]+" | head -1 | grep -oE "[0-9]+")
@@ -218,7 +195,6 @@ for a in j.get('attempts',[]):
   exit 0
 fi
 
-# --- Follow mode ---
 echo "Following logs (Ctrl+C to stop)..." >&2
 
 SEEN_PODS=""

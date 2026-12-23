@@ -18,18 +18,9 @@
 #   - Errors out hard on non-TTY stdin: the wizard is interactive only.
 #   - Errors out hard if the target output file already exists: delete it
 #     first to re-run.
-#
-# Why this lives in deploy/compose/ rather than its own top-level directory:
-#   The wizard descends from dev-compose.sh's first-run prompts. Keeping it
-#   alongside the compose stack avoids a separate top-level dir; the k8s caller
-#   reaches it via `../compose/insight-init.sh` from deploy/gitops/.
 
 set -euo pipefail
 
-# ──────────────────────────────────────────────────────────────────────
-# Resolve repo root from this script's location, regardless of CWD.
-# Layout: <ROOT_DIR>/deploy/compose/insight-init.sh
-# ──────────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
@@ -81,9 +72,7 @@ if [[ ! -t 0 ]]; then
   exit 1
 fi
 
-# ──────────────────────────────────────────────────────────────────────
 # IO helpers — lifted verbatim from dev-compose.sh so behavior matches.
-# ──────────────────────────────────────────────────────────────────────
 
 # ask <prompt> <default> — print prompt, read one line, echo answer (or
 # default on empty input). Prompts go to stderr so the captured stdout
@@ -100,7 +89,6 @@ ask() {
   printf '%s' "$answer"
 }
 
-# ask_secret <prompt> — read a password without echoing it. No default.
 ask_secret() {
   local prompt="$1" answer
   printf '%s: ' "$prompt" >&2
@@ -109,8 +97,6 @@ ask_secret() {
   printf '%s' "$answer"
 }
 
-# ask_yes_no <prompt> <default y|n> — loop until a yes/no answer; return
-# 0 for yes, 1 for no. Default is taken when the user hits Enter.
 ask_yes_no() {
   local prompt="$1" default="${2:-y}" answer hint
   if [[ "$default" == "y" ]]; then hint="Y/n"; else hint="y/N"; fi
@@ -141,8 +127,6 @@ update_env_var() {
   fi
 }
 
-# Warn loudly when the user pastes localhost as an "external" DB host —
-# inside a container, that points at the container itself.
 warn_localhost_host() {
   local host="$1" label="$2"
   case "$host" in
@@ -154,8 +138,6 @@ warn_localhost_host() {
   esac
 }
 
-# validate_mariadb host port user pass — `mariadb -e "SELECT 1"` via a
-# transient mariadb container. Returns 0 on success.
 validate_mariadb() {
   local host="$1" port="$2" user="$3" pass="$4"
   echo "  Probing MariaDB at ${host}:${port}..." >&2
@@ -169,8 +151,6 @@ validate_mariadb() {
   return 1
 }
 
-# validate_clickhouse host http_port user pass db — SELECT 1 via the HTTP
-# interface using host-side curl. Returns 0 on success.
 validate_clickhouse() {
   local host="$1" port="$2" user="$3" pass="$4" db="$5"
   local probe_host="$host"
@@ -191,15 +171,10 @@ validate_clickhouse() {
   return 1
 }
 
-# ──────────────────────────────────────────────────────────────────────
-# Cross-OS tooling preflight.
-# ──────────────────────────────────────────────────────────────────────
-
 _pkg_hint_macos=()
 _pkg_hint_linux=()
 _pkg_hint_url=()
 
-# require <name> [macos-hint] [linux-hint] [url]
 require() {
   local cmd="$1" mh="${2:-brew install $1}" lh="${3:-sudo apt-get install $1}" url="${4:-}"
   command -v "$cmd" >/dev/null 2>&1 && return 0
@@ -261,14 +236,9 @@ preflight_k8s() {
   echo "" >&2
 }
 
-# ──────────────────────────────────────────────────────────────────────
-# Shared prompts — same questions for both targets.
-# ──────────────────────────────────────────────────────────────────────
-#
 # Outputs assigned to shell variables for the target writers to consume.
 # (Bash 3.2 lacks associative arrays, so plain globals it is.)
 
-# Sentinel UUID used by Insight when a default tenant is needed.
 TENANT_DEFAULT_UUID="00000000-df51-5b42-9538-d2b56b7ee953"
 
 ask_shared() {
@@ -281,7 +251,6 @@ to accept the default shown in [brackets].
 
 EOF
 
-  # ── MariaDB ───────────────────────────────────────────────────────
   echo "--- MariaDB ---" >&2
   if ask_yes_no "Use the local MariaDB (in-stack)?" "y"; then
     MARIADB_EXTERNAL=false
@@ -312,7 +281,6 @@ EOF
     else
       MARIADB_ROOT_PASSWORD=root-local
     fi
-    # Connectivity probe — same for both targets, requires docker.
     if command -v docker >/dev/null 2>&1; then
       validate_mariadb "$MARIADB_HOST" "$MARIADB_PORT" "$MARIADB_USER" "$MARIADB_PASSWORD" || exit 1
     else
@@ -321,7 +289,6 @@ EOF
   fi
   echo "" >&2
 
-  # ── ClickHouse ────────────────────────────────────────────────────
   echo "--- ClickHouse ---" >&2
   if ask_yes_no "Use the local ClickHouse (in-stack)?" "y"; then
     CLICKHOUSE_EXTERNAL=false
@@ -351,7 +318,6 @@ EOF
   fi
   echo "" >&2
 
-  # ── Tenant ID ─────────────────────────────────────────────────────
   if [[ "$MARIADB_EXTERNAL" == "true" || "$CLICKHOUSE_EXTERNAL" == "true" ]]; then
     echo "--- Tenant ID ---" >&2
     echo "  External DBs already contain data tied to a specific tenant." >&2
@@ -366,17 +332,12 @@ EOF
     TENANT_DEFAULT_ID="$TENANT_DEFAULT_UUID"
   fi
 
-  # ── Primary seeded / login user ───────────────────────────────────
   echo "--- Login identity ---" >&2
   echo "  The seeded person you sign in as (also the demo dev-team lead + the" >&2
   echo "  Keycloak realm anchor). Any *@company.nonpresent; password insight-dev." >&2
   DEV_USER_EMAIL=$(ask "Login email (DEV_USER_EMAIL)" "dev@company.nonpresent")
   echo "" >&2
 }
-
-# ──────────────────────────────────────────────────────────────────────
-# Compose target
-# ──────────────────────────────────────────────────────────────────────
 
 write_compose() {
   local env_file="$ROOT_DIR/.env.compose"
@@ -394,7 +355,6 @@ write_compose() {
   preflight_compose
   ask_shared
 
-  # ── Frontend mode (compose-only) ──────────────────────────────────
   # The frontend lives in this checkout (src/frontend), so nothing to ask:
   # it runs from source (Vite + HMR). `up --frontend-mode=built|ghcr`
   # overrides per run.
@@ -408,7 +368,6 @@ write_compose() {
     clickhouse_mcp_password="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
   fi
 
-  # ── Seeding decision for external DBs ─────────────────────────────
   local seed_external=false
   if [[ "$MARIADB_EXTERNAL" == "true" || "$CLICKHOUSE_EXTERNAL" == "true" ]]; then
     echo "--- Test data ---" >&2
@@ -420,7 +379,6 @@ write_compose() {
     echo "" >&2
   fi
 
-  # ── Write .env.compose ────────────────────────────────────────────
   cp "$example" "$env_file"
   update_env_var "$env_file" MARIADB_EXTERNAL              "$MARIADB_EXTERNAL"
   update_env_var "$env_file" MARIADB_HOST                  "$MARIADB_HOST"
@@ -451,7 +409,6 @@ write_compose() {
   echo "Wrote $env_file." >&2
 }
 
-# ──────────────────────────────────────────────────────────────────────
 # K8s-local target — writes the gitops env files for `ENV=local`.
 #
 # Outputs (under deploy/gitops/):
@@ -469,10 +426,7 @@ write_compose() {
 # `helm install`. Those happen in subsequent Makefile chain steps
 # (bootstrap → resolve-local-ingress → fetch-cert → seal → system →
 # keycloak-realm → deploy-app).
-# ──────────────────────────────────────────────────────────────────────
 
-# Auto-detect cluster type from kube-context name, returns one of
-# kind | k3d | k3s | orbstack | colima | minikube | remote (best-effort).
 detect_cluster_type() {
   local ctx="$1"
   case "$ctx" in
@@ -513,8 +467,6 @@ write_k8s_local() {
   preflight_k8s
   ask_shared
 
-  # ── Kube-context ─────────────────────────────────────────────────
-  #
   # kubectl/helm/kubeseal read from $KUBECONFIG (or ~/.kube/config if
   # unset). If the cluster you want isn't listed, abort, re-run with the
   # right kubeconfig:
@@ -557,8 +509,6 @@ write_k8s_local() {
   echo "  OK (cluster type: $cluster_type)" >&2
   echo "" >&2
 
-  # ── L0 cluster prereqs pre-flight ────────────────────────────────
-  #
   # bootstrap-* targets call `helm upgrade --install`, which fails if a
   # matching resource already exists but isn't Helm-managed (a prior
   # manual Envoy Gateway install, k3s sometimes ships traefik+klipper, a
@@ -601,7 +551,6 @@ write_k8s_local() {
   _check_l0_controller "sealed-secrets"     kube-system   sealed-secrets-controller deploy sealed-secrets-controller || l0_sealed_secrets=false
   echo "" >&2
 
-  # ── L2 services to install ───────────────────────────────────────
   echo "--- L2 services ---" >&2
   echo "  MariaDB / ClickHouse / Redis / Redpanda are required (always on)." >&2
   echo "  Pick the optional services to install:" >&2
@@ -634,7 +583,6 @@ write_k8s_local() {
   signing_key=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve)
   signing_key=$(printf '%s\n' "$signing_key" | sed 's/^/      /')
 
-  # ── Write inventory.yaml ─────────────────────────────────────────
   trap 'if [[ $? -ne 0 ]]; then
     rm -f "$inventory_out" "$env_local_out" "$secrets_store_out" "$values_out"
   fi' EXIT
@@ -651,7 +599,6 @@ write_k8s_local() {
   yq -i ".system.grafana = $sys_obs" "$inventory_out"
   echo "Wrote $inventory_out." >&2
 
-  # ── Write .env.local (airbyte chain creds) ───────────────────────
   # The chain sources this file via `set -a; . ./.env.local; set +a`, so
   # the values must be safe to re-parse by a sourced bash. `printf %q`
   # quotes whitespace + shell metacharacters; even though the wizard's
@@ -668,11 +615,9 @@ write_k8s_local() {
     echo "Wrote $env_local_out." >&2
   fi
 
-  # ── Write secrets-store.yaml ─────────────────────────────────────
   # YAML-escape passwords before interpolating — operator-supplied external
   # DB passwords can contain `"` or `\`, which would otherwise produce
-  # invalid manifests and break the seal step. Defaults (insight-local /
-  # root-local) are safe but we don't want the path to diverge per input.
+  # invalid manifests and break the seal step.
   yaml_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
   local mdb_root_esc mdb_pass_esc ch_pass_esc ch_sync_pass key service_keys=""
   mdb_root_esc=$(yaml_escape "$MARIADB_ROOT_PASSWORD")
@@ -780,7 +725,6 @@ EOF
   echo "Wrote $secrets_store_out." >&2
   echo "" >&2
 
-  # ── Write values.yaml from template ──────────────────────────────
   # cp values.yaml.template → values.yaml, then inject the collected
   # tenant id under .authenticator.oidc.defaultTenantId and .tenants[0].tenantId, the dev impersonation
   # email under .frontend.devUserEmail. The live values.yaml is
@@ -819,10 +763,6 @@ See src/ingestion/tools/seed/README.md for the flags and the package layout.
 
 EOF
 }
-
-# ──────────────────────────────────────────────────────────────────────
-# Dispatch
-# ──────────────────────────────────────────────────────────────────────
 
 case "$TARGET" in
   compose)   write_compose ;;

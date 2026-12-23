@@ -17,8 +17,8 @@ use super::planner::{ReportPlannerLimits, plan_report};
 use super::query::ClickHouseReportQueryRunner;
 use super::telemetry::ReportTelemetry;
 use crate::domain::metric_definitions::definition::{
-    AliasCollapse, ComputationSpec, CustomObservationSql, MetricFormat, MetricInput,
-    MetricInputRole, MissingNumerator, ObservationSource, RatioDenominatorAggregation,
+    AliasCollapse, ComputationSpec, MetricFormat, MetricInput, MetricInputRole, MissingNumerator,
+    ObservationSource, RatioDenominatorAggregation,
 };
 use crate::live_clickhouse::client_or_skip;
 
@@ -261,10 +261,7 @@ fn apply_synthetic_observations(
         metric.base.format = MetricFormat::Decimal;
         let value = MetricInput {
             role: MetricInputRole::Value,
-            observation: ObservationSource::Custom(
-                CustomObservationSql::new(sql.clone())
-                    .unwrap_or_else(|reason| panic!("fixture SQL must pass the gate: {reason}")),
-            ),
+            observation: ObservationSource::Fixture(sql.clone()),
             source_key: "benchmark".to_owned(),
             measure_key: "value".to_owned(),
             alias_collapse: AliasCollapse::Sum,

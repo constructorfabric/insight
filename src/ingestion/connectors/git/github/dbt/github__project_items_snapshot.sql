@@ -14,9 +14,7 @@
 -- Successive versions here are the only way to see one change.
 --
 -- `field_values_json` is tracked whole, so a version appears when any board
--- field on the card moves. Splitting that into one row per (card, field)
--- belongs in the model that first has a consumer for it — pinning the value
--- shape now would fix a contract nothing reads yet.
+-- field on the card moves.
 
 {{ snapshot(
     source_ref=source('bronze_github', 'project_items'),

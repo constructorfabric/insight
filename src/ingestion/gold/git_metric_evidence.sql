@@ -149,8 +149,7 @@ file_changes_source AS (
         commits.author_name AS author_name,
         commits.observed_at AS observed_at,
         -- Inherited, not recomputed: lines belong to the bucket their commit
-        -- belongs to. A commit in `default` whose lines read `non_default` is
-        -- exactly the column disagreement #2464 was about.
+        -- belongs to.
         commits.branch_scope_value AS branch_scope_value,
         commits.branch_scope_label AS branch_scope_label,
         CAST(
@@ -347,7 +346,7 @@ pull_requests_source AS (
         -- one the class row settles on — Bitbucket recovers a merge the vendor
         -- recorded without an activity entry. A count wants the settled day; a
         -- duration wants an instant somebody observed, so every interval below
-        -- reads this column and drops the request where it is null. #3362
+        -- reads this column and drops the request where it is null.
         prs.closed_on_reported AS closed_on_reported,
         coalesce(pr_commit_counts.linked_commit_count, 0) AS linked_commit_count,
         coalesce(review_summary.reviewer_count, 0) AS reviewer_count,
@@ -524,7 +523,7 @@ pull_request_measures AS (
         -- contributes nothing; a source that reported zero of each observed a
         -- diff of no lines — a rename or a mode change — and that zero is a
         -- value. Only the null separates the two, which is why the class
-        -- columns are nullable. #3362
+        -- columns are nullable.
         if(
             created_on IS NOT NULL AND change_size IS NOT NULL,
             [tuple('pr_change_size', toFloat64(assumeNotNull(change_size)), toDateTime64(assumeNotNull(created_on), 3))],
@@ -837,8 +836,6 @@ SELECT
     -- account path is the PR rows' own rule, and `comment_target` compares
     -- actor to author through the email map, so resolving the entity another
     -- way could classify a comment against a person the row does not name.
-    -- The actor's account id is carried in silver for a later, deliberate
-    -- widening of that rule.
     '' AS account_source_type,
     '' AS account_source_id,
     '' AS account_id,

@@ -5,15 +5,36 @@ use secrecy::ExposeSecret as _;
 use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability};
 
+use crate::store::Tenants;
+
+static HOST: OnceLock<crate::config::Host> = OnceLock::new();
+
+/// Mark this process as a host that runs the gear beside its own. Call it before the config loads.
+pub fn run_as_second_gear() {
+    let _ = HOST.set(crate::config::Host::SecondGear);
+}
+
+fn host() -> crate::config::Host {
+    HOST.get()
+        .copied()
+        .unwrap_or(crate::config::Host::Standalone)
+}
+
 #[toolkit::gear(name = "insight-v3-core", capabilities = [rest])]
 pub struct InsightV3CoreGear {
-    runtime: OnceLock<RuntimeState>,
+    state: OnceLock<GearState>,
+}
+
+#[derive(Debug)]
+enum GearState {
+    Off,
+    Running(RuntimeState),
 }
 
 impl Default for InsightV3CoreGear {
     fn default() -> Self {
         Self {
-            runtime: OnceLock::new(),
+            state: OnceLock::new(),
         }
     }
 }
@@ -22,7 +43,7 @@ impl std::fmt::Debug for InsightV3CoreGear {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("InsightV3CoreGear")
-            .field("initialized", &self.runtime.get().is_some())
+            .field("state", &self.state.get())
             .finish()
     }
 }
@@ -31,72 +52,10 @@ impl std::fmt::Debug for InsightV3CoreGear {
 struct RuntimeState {
     app: Arc<crate::api::AppState>,
     admission: crate::api::admission::IngestAdmission,
-}
-
-struct AlertChecks(Arc<crate::api::AppState>);
-
-impl crate::store::alert_schedule::Checks for AlertChecks {
-    fn evaluator(&self) -> crate::domain::alerts::evaluation::Evaluator<'_> {
-        self.0
-            .alert_evaluator()
-            .unwrap_or_else(|| unreachable!("the worker is started only with alerts on"))
-    }
-
-    fn deliveries(&self) -> &dyn crate::domain::alerts::delivery::Deliveries {
-        self.0
-            .alert_deliveries()
-            .unwrap_or_else(|| unreachable!("the worker is started only with alerts on"))
-    }
-}
-
-impl crate::store::alert_schedule::Sends for AlertChecks {
-    fn deliverer(&self) -> crate::domain::alerts::delivery::Deliverer<'_> {
-        self.0
-            .alert_deliverer()
-            .unwrap_or_else(|| unreachable!("the worker is started only with alerts on"))
-    }
+    route_prefix: String,
 }
 
 const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_mins(5);
-
-async fn repair(app: &crate::api::AppState) {
-    let (Some(store), Some(schedule), Some(deliveries)) = (
-        app.alert_store(),
-        app.alert_schedule(),
-        app.alert_deliveries(),
-    ) else {
-        return;
-    };
-    match store.pending_notifications().await {
-        Ok(pending) => {
-            for notification in &pending {
-                if let Err(error) = deliveries.enqueue(notification.id).await {
-                    tracing::error!(notification_id = %notification.id, error = ?error, "an owed notification could not be queued again");
-                }
-            }
-        }
-        Err(error) => {
-            tracing::error!(error = ?error, "the owed notifications could not be read to reconcile");
-        }
-    }
-    let enabled = match store.enabled().await {
-        Ok(enabled) => enabled,
-        Err(error) => {
-            tracing::error!(error = ?error, "the alert rules could not be read to reconcile");
-            return;
-        }
-    };
-    match crate::domain::alerts::schedule::reconcile(schedule, &enabled).await {
-        Ok(reconciled) if reconciled.removed > 0 => {
-            tracing::warn!(
-                removed = reconciled.removed,
-                "alert schedule held checks for rules that are gone"
-            );
-        }
-        Ok(_) => {}
-        Err(error) => tracing::error!(error = ?error, "the alert schedule could not be reconciled"),
-    }
-}
 
 async fn start_workers(
     config: &crate::config::ValidatedConfig,
@@ -112,9 +71,9 @@ fn with_scoring_settings(
     scoring: &crate::config::ScoringConfig,
     db: sea_orm::DatabaseConnection,
 ) -> crate::api::AppState {
-    app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::new(
-        db,
-        scoring.runs_kept,
+    let runs_kept = scoring.runs_kept;
+    app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::tenants(
+        db, runs_kept,
     )))
     .with_scoring_window_days(scoring.window_days)
 }
@@ -123,8 +82,11 @@ struct ScoringNightly(Arc<crate::api::AppState>);
 
 #[async_trait]
 impl crate::store::scoring_schedule::NightlyRun for ScoringNightly {
-    async fn run(&self) -> Result<serde_json::Value, String> {
-        crate::api::scoring_nightly::run_nightly(&self.0, chrono::Utc::now().date_naive())
+    async fn run(
+        &self,
+        tenant: crate::domain::access::TenantId,
+    ) -> Result<serde_json::Value, String> {
+        crate::api::scoring_nightly::run_nightly(&self.0, tenant, chrono::Utc::now().date_naive())
             .await
             .map_err(|error| format!("{error:?}"))
     }
@@ -159,6 +121,7 @@ async fn start_scoring_nightly(
 
     schedule
         .ensure(
+            config.scoring_tenants(),
             &nightly.pattern,
             nightly.attempts,
             std::time::Duration::from_secs(nightly.backoff_secs),
@@ -172,6 +135,7 @@ async fn start_scoring_nightly(
     .await?;
     tracing::info!(
         pattern = nightly.pattern.as_str(),
+        tenants = config.scoring_tenants().len(),
         "the nightly scoring job is scheduled"
     );
 
@@ -189,18 +153,16 @@ async fn start_alerts(
     app: &Arc<crate::api::AppState>,
     cancellation: tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<()> {
-    if app.alert_store().is_none()
-        || app.alert_schedule().is_none()
-        || app.alert_deliveries().is_none()
-    {
+    if app.alert_schedule().is_none() || app.alert_deliveries().is_none() {
         return Ok(());
     }
 
-    repair(app).await;
+    crate::api::alert_jobs::repair(app).await;
 
+    let jobs = Arc::new(crate::api::alert_jobs::AlertJobs(Arc::clone(app)));
     let worker = crate::store::alert_schedule::AlertWorker::start(
         config.redis_url.expose_secret(),
-        Arc::new(AlertChecks(Arc::clone(app))),
+        jobs.clone(),
         config.evaluation_concurrency,
         std::time::Duration::from_secs(config.evaluation_lock_secs),
     )
@@ -212,7 +174,7 @@ async fn start_alerts(
 
     let delivery_worker = crate::store::alert_schedule::DeliveryWorker::start(
         config.redis_url.expose_secret(),
-        Arc::new(AlertChecks(Arc::clone(app))),
+        jobs,
         config.delivery_concurrency,
         std::time::Duration::from_secs(config.delivery_timeout_secs),
         config.delivery_attempts,
@@ -231,7 +193,7 @@ async fn start_alerts(
         loop {
             tokio::select! {
                 () = stop.cancelled() => break,
-                _ = every.tick() => repair(&repairing).await,
+                _ = every.tick() => crate::api::alert_jobs::repair(&repairing).await,
             }
         }
     });
@@ -246,20 +208,55 @@ async fn start_alerts(
     Ok(())
 }
 
+fn definitions_of(
+    db: sea_orm::DatabaseConnection,
+) -> Arc<dyn Tenants<dyn crate::domain::folders::DefinitionStore>> {
+    Arc::new(crate::store::ByTenant(move |tenant| {
+        Arc::new(crate::store::definitions::MariaDefinitions::new(
+            db.clone(),
+            tenant,
+        )) as Arc<dyn crate::domain::folders::DefinitionStore>
+    }))
+}
+
+fn datasets_of(
+    db: sea_orm::DatabaseConnection,
+    lease: crate::domain::datasets::Lease,
+) -> Arc<dyn Tenants<dyn crate::domain::datasets::Datasets>> {
+    Arc::new(crate::store::ByTenant(move |tenant| {
+        Arc::new(crate::store::datasets::MariaDatasets::new(
+            db.clone(),
+            lease,
+            tenant,
+        )) as Arc<dyn crate::domain::datasets::Datasets>
+    }))
+}
+
+fn alerts_of(
+    db: sea_orm::DatabaseConnection,
+    kept_per_rule: u64,
+) -> Arc<dyn Tenants<dyn crate::domain::alerts::rule::AlertStore>> {
+    Arc::new(crate::store::ByTenant(move |tenant| {
+        Arc::new(crate::store::alerts::MariaAlerts::new(
+            db.clone(),
+            kept_per_rule,
+            tenant,
+        )) as Arc<dyn crate::domain::alerts::rule::AlertStore>
+    }))
+}
+
 #[async_trait]
 impl Gear for InsightV3CoreGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
-        let config: crate::config::GearConfig = ctx.config()?;
-        let config = config.validate()?;
+        let Some(config) = self.enabled_config(ctx)? else {
+            return Ok(());
+        };
         let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
         let db_for_alerts = db.clone();
         let db_for_scoring = db.clone();
-        let definitions = Arc::new(crate::store::definitions::MariaDefinitions::new(db.clone()));
+        let definitions = definitions_of(db.clone());
         let datasets = crate::api::Datasets::new(
-            Arc::new(crate::store::datasets::MariaDatasets::new(
-                db,
-                config.dataset_lease(),
-            )),
+            datasets_of(db, config.dataset_lease()),
             crate::store::dataset_tables::DatasetTables::new(config.datasets_client()),
             config.datasets_database(),
             config.dataset_preview_rows(),
@@ -284,10 +281,8 @@ impl Gear for InsightV3CoreGear {
         if config.alerts().enabled {
             let alerts = config.alerts();
             app = app.with_alerts(crate::api::Alerts {
-                store: Arc::new(crate::store::alerts::MariaAlerts::new(
-                    db_for_alerts,
-                    alerts.notifications_kept_per_rule,
-                )),
+                store: alerts_of(db_for_alerts.clone(), alerts.notifications_kept_per_rule),
+                tenants: Arc::new(crate::store::alerts::MariaAlertTenants::new(db_for_alerts)),
                 schedule: Arc::new(
                     crate::store::alert_schedule::RedisSchedule::connect(
                         alerts.redis_url.expose_secret(),
@@ -319,7 +314,6 @@ impl Gear for InsightV3CoreGear {
                 credential.name,
                 std::path::Path::new(credential.key_path),
                 credential.endpoint,
-                credential.tenant_id,
             )
             .map_err(|error| anyhow::anyhow!("scoring service credential: {error}"))?;
             app = app.with_scoring_service(service);
@@ -333,21 +327,53 @@ impl Gear for InsightV3CoreGear {
         let runtime = RuntimeState {
             app: Arc::clone(&app),
             admission,
+            route_prefix: config.route_prefix().to_owned(),
         };
-        self.runtime
-            .set(runtime)
+        self.state
+            .set(GearState::Running(runtime))
             .map_err(|_| anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME))?;
 
-        crate::mcp::start(
-            config.mcp(),
-            crate::mcp::tools::CustomSurfaces::new(Arc::clone(&app)),
-            ctx.cancellation_token().child_token(),
-        )
-        .await?;
+        if config.mcp().enabled {
+            let Some(tenant) = config.install_tenant() else {
+                anyhow::bail!("MCP needs gears.insight-v3-core.config.tenant_id");
+            };
+            crate::mcp::start(
+                config.mcp(),
+                crate::mcp::tools::CustomSurfaces::new(Arc::clone(&app), tenant),
+                ctx.cancellation_token().child_token(),
+            )
+            .await?;
+        }
 
         start_workers(&config, &app, ctx.cancellation_token()).await?;
 
         Ok(())
+    }
+}
+
+impl InsightV3CoreGear {
+    fn enabled_config(
+        &self,
+        ctx: &GearCtx,
+    ) -> anyhow::Result<Option<crate::config::ValidatedConfig>> {
+        let section = match ctx.config::<serde_json::Value>() {
+            Ok(section) => Some(section),
+            Err(
+                toolkit::ConfigError::GearNotFound { .. }
+                | toolkit::ConfigError::MissingConfigSection { .. },
+            ) => None,
+            Err(error) => return Err(error.into()),
+        };
+        match crate::config::GearConfig::decide(section.as_ref(), host())? {
+            crate::config::Decision::On(config) => Ok(Some((*config).validate()?)),
+            crate::config::Decision::Off => {
+                tracing::info!("the insight-v3-core gear is off");
+                self.state.set(GearState::Off).map_err(|_| {
+                    anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME)
+                })?;
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -358,12 +384,17 @@ impl RestApiCapability for InsightV3CoreGear {
         router: axum::Router,
         openapi: &dyn OpenApiRegistry,
     ) -> anyhow::Result<axum::Router> {
-        let runtime = self
-            .runtime
+        let state = self
+            .state
             .get()
             .ok_or_else(|| anyhow::anyhow!("insight-v3-core gear not initialized"))?;
+        let runtime = match state {
+            GearState::Off => return Ok(router),
+            GearState::Running(runtime) => runtime,
+        };
 
-        Ok(crate::api::register_routes(
+        Ok(crate::api::register_routes_under(
+            &runtime.route_prefix,
             router,
             openapi,
             runtime.app.clone(),
@@ -372,18 +403,50 @@ impl RestApiCapability for InsightV3CoreGear {
     }
 }
 
-pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
-    let config = crate::config::ValidatedConfig::stores_from_app_config(app)?;
+/// Run the migrations of the gear; a gear that is off has none to run.
+///
+/// # Errors
+/// Returns an error when the config is invalid or a migration fails.
+pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
+    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app), host())? {
+        crate::config::Decision::On(config) => migrate((*config).validate_stores()?).await,
+        crate::config::Decision::Off => {
+            tracing::info!("the insight-v3-core gear is off. Its migrations did not run");
+            Ok(())
+        }
+    }
+}
 
-    crate::migration::migrate(config.clickhouse(), config.datasets_database()).await?;
-    tracing::info!("datasets database migration complete");
+/// Validate the config of the gear; a gear that is off passes.
+///
+/// # Errors
+/// Returns an error when the config is invalid.
+pub fn check_config(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
+    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app), host())? {
+        crate::config::Decision::On(config) => {
+            (*config).validate()?;
+            Ok(())
+        }
+        crate::config::Decision::Off => Ok(()),
+    }
+}
 
-    let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
-    crate::store::definitions::migration::name_the_first_migration(&db).await?;
-    <crate::store::definitions::migration::Migrator as sea_orm_migration::MigratorTrait>::up(
-        &db, None,
+async fn migrate(config: crate::config::StoreConfig) -> anyhow::Result<()> {
+    let healed = crate::migration::migrate(
+        config.clickhouse(),
+        config.datasets_database(),
+        config.install_tenant(),
     )
     .await?;
+    tracing::info!(
+        rebuilt = healed.rebuilt.len(),
+        restamped = healed.restamped.len(),
+        windowed = healed.windowed.len(),
+        "datasets database migration complete"
+    );
+
+    let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
+    crate::store::definitions::migration::migrate(&db, config.install_tenant()).await?;
     tracing::info!("definitions migration complete");
 
     Ok(())

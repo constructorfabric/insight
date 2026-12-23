@@ -36,7 +36,7 @@ auth:
   username: insight
 
 primary:
-  # Slow query log (#3141) into its own file on a shared emptyDir; the slow-log
+  # Slow query log into its own file on a shared emptyDir; the slow-log
   # sidecar tails it to stdout, giving Loki a dedicated stream the Databases
   # dashboard selects by container name — no filtering heuristics against the
   # interleaved error log.
@@ -72,20 +72,7 @@ primary:
     limits:   { cpu: "1",  memory: 1Gi }
 
 # NOTE: per-service databases (e.g. `identity` per ADR-0006) are NOT
-# provisioned here — that would require mirroring the umbrella chart's
-# per-service DB list into this gitops repo, and every chart change
-# would force a parallel update here. The umbrella chart's
-# `mariadb-initdb-scripts.yaml` only fires when `mariadb.deploy=true`,
-# which leaves a gap for the gitops layered model
-# (`mariadb.deploy=false` + external L2 MariaDB).
-#
-# Known follow-up: the umbrella chart needs a Helm pre-install/
-# pre-upgrade hook Job that provisions per-service DBs against
-# whatever MariaDB its values point at (bundled OR external), using
-# `mariadb-root-password` from `insight-db-creds`. The chart's earlier
-# `identity-db-init-job.yaml` had this shape and was rolled back due to
-# a credential timing issue with a regular-template Secret; a corrected
-# hook ordering fixes it.
+# provisioned here.
 
 # No replica (single-primary). Customers wanting HA flip in a per-env
 # overlay (architecture: replication, secondary: …).

@@ -7,7 +7,9 @@ use uuid::Uuid;
 
 use super::changes::catalog_changes;
 use super::{EncodedRun, MariaScoring, MemoryScoring, NewRun, ScoringStore, StoreError};
+use crate::domain::access::TenantId;
 use crate::domain::scoring::roles::{PersonRole, ResolvedMain, RoleKind};
+use crate::store::bound;
 
 const UNBLOCKED_WITHIN: Duration = Duration::from_secs(5);
 const STILL_WAITING_AFTER: Duration = Duration::from_millis(500);
@@ -52,10 +54,15 @@ async fn hold_row(db: &DatabaseConnection, table: &str, id: Uuid) -> sea_orm::Da
         .begin()
         .await
         .unwrap_or_else(|error| panic!("the second transaction begins: {error}"));
-    held.execute_raw(Statement::from_sql_and_values(
-        DbBackend::MySql,
-        format!("SELECT id FROM {table} WHERE id = ? FOR UPDATE"),
-        [id.to_string().into()],
+    held.execute_raw(bound(
+        TenantId::TEST,
+        Statement::from_sql_and_values(
+            DbBackend::MySql,
+            format!(
+                "SELECT id FROM {table} WHERE insight_tenant_id = {{tenant}} AND id = ? FOR UPDATE"
+            ),
+            [id.to_string().into()],
+        ),
     ))
     .await
     .unwrap_or_else(|error| panic!("the row is locked: {error}"));
@@ -69,7 +76,7 @@ async fn a_main_role_change_does_not_wait_for_a_lock_on_another_persons_row() {
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = MariaScoring::new(db.clone(), 90);
+    let store = MariaScoring::new(db.clone(), 90, TenantId::TEST);
     let first = role(&store).await;
     let second = role(&store).await;
     let changed = person();
@@ -110,7 +117,7 @@ async fn a_run_does_not_wait_for_a_lock_on_a_row_it_does_not_change() {
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = MariaScoring::new(db.clone(), 90);
+    let store = MariaScoring::new(db.clone(), 90, TenantId::TEST);
     let chosen = role(&store).await;
     let pinned = person();
     let newcomer = person();
@@ -153,7 +160,7 @@ async fn a_main_role_change_waits_for_a_role_delete_that_runs_and_then_finds_no_
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = MariaScoring::new(db.clone(), 90);
+    let store = MariaScoring::new(db.clone(), 90, TenantId::TEST);
     let gone = role(&store).await;
     let holder = person();
     let rule = store
@@ -162,10 +169,13 @@ async fn a_main_role_change_waits_for_a_role_delete_that_runs_and_then_finds_no_
         .unwrap_or_else(|error| panic!("the rule loads: {error}"));
     let deleting = hold_row(&db, "scoring_main_role_rule", rule.id).await;
     deleting
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::MySql,
-            "DELETE FROM scoring_role WHERE id = ?",
-            [gone.to_string().into()],
+        .execute_raw(bound(
+            TenantId::TEST,
+            Statement::from_sql_and_values(
+                DbBackend::MySql,
+                "DELETE FROM scoring_role WHERE insight_tenant_id = {tenant} AND id = ?",
+                [gone.to_string().into()],
+            ),
         ))
         .await
         .unwrap_or_else(|error| panic!("the role is deleted: {error}"));
@@ -192,7 +202,7 @@ async fn a_run_stores_one_main_row_for_each_of_many_new_people() {
         return;
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
-    let store = MariaScoring::new(db, 90);
+    let store = MariaScoring::new(db, 90, TenantId::TEST);
     let given = role(&store).await;
     let mut rule = store
         .rule()
@@ -322,7 +332,12 @@ async fn each_person_change_reads_and_writes_only_that_persons_rows_in_mariadb()
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
 
-    each_person_change_reads_and_writes_only_that_persons_rows(&MariaScoring::new(db, 90)).await;
+    each_person_change_reads_and_writes_only_that_persons_rows(&MariaScoring::new(
+        db,
+        90,
+        TenantId::TEST,
+    ))
+    .await;
 }
 
 fn catalog_with_two_people() -> (crate::store::scoring_catalog::Catalog, Uuid) {

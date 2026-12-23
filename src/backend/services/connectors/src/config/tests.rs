@@ -166,21 +166,60 @@ fn malformed_config_errors_never_echo_secrets() -> R {
 
 #[test]
 fn cluster_configuration_requires_identity() {
+    let identified = || {
+        let mut raw = valid_config();
+        raw["cluster"] = serde_json::json!({"enabled": true});
+        raw["namespace"] = serde_json::json!("example");
+        raw["tenant_id"] = serde_json::json!("tenant01");
+        raw
+    };
+    assert!(
+        crate::gear::check_config(&app(identified())).is_ok(),
+        "should accept a cluster with its identity"
+    );
+
     for (key, value) in [
         ("namespace", serde_json::json!("")),
         ("tenant_id", serde_json::json!("")),
         ("namespace", serde_json::json!("INVALID")),
     ] {
-        let mut raw = valid_config();
-        raw["cluster"] = serde_json::json!({"enabled": true});
-        raw["namespace"] = serde_json::json!("example");
-        raw["tenant_id"] = serde_json::json!("tenant01");
+        let mut raw = identified();
         raw[key] = value;
         assert!(
             crate::gear::check_config(&app(raw)).is_err(),
             "should reject {key}"
         );
     }
+}
+
+#[test]
+fn the_connector_secrets_namespace_is_a_cluster_identifier_or_empty() -> R {
+    for (namespace, accepted) in [
+        ("", true),
+        ("example-connector-secrets", true),
+        ("Example_Secrets", false),
+        ("example/secrets", false),
+    ] {
+        let mut raw = valid_config();
+        raw["cluster"] = serde_json::json!({"enabled": true});
+        raw["namespace"] = serde_json::json!("example");
+        raw["tenant_id"] = serde_json::json!("tenant01");
+        raw["connector_secrets_namespace"] = serde_json::json!(namespace);
+
+        let result = crate::gear::check_config(&app(raw));
+
+        match (result, accepted) {
+            (Ok(()), true) => {}
+            (Err(error), false) => assert!(
+                error
+                    .to_string()
+                    .contains("APP__gears__connectors__config__connector_secrets_namespace"),
+                "{error}"
+            ),
+            (result, _) => return Err(format!("{namespace:?}: {result:?}").into()),
+        }
+    }
+    Ok(())
 }
 
 #[test]

@@ -85,9 +85,10 @@ async fn pods_report_placement_and_previous_container_oom() -> Result<()> {
         db: sea_orm::MockDatabase::new(sea_orm::DbBackend::MySql).into_connection(),
         ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "default")),
         cluster,
-        identity: crate::infra::identity::IdentityClient::new(&url)?,
+        identity: insight_identity::IdentityClient::new(&url)?,
         schedule_slots: tokio::sync::Semaphore::new(1),
-        ingestion_read_slots: tokio::sync::Semaphore::new(4),
+        status_slots: tokio::sync::Semaphore::new(4),
+        schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
         audit: insight_audit::Emitter::disabled("connectors"),
     };
     let mut bronze = StageSnapshot::new("bronze", 1, at(1));

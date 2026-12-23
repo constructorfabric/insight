@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
+from datetime import date, timedelta
 
 import pytest
-from insight_stand import ApiClient, PersonaSession, v3_path
+from insight_stand import ApiClient, PersonaSession, analytics_path, v3_path
 
 from .scoring_admin import mcp_consent, scoring_admin
 
@@ -15,6 +17,8 @@ pytestmark = [
 SCORING = v3_path("/v1/scoring")
 CONFIG = v3_path("/v1/scoring/config")
 RUNS = v3_path("/v1/scoring/runs")
+METRIC_RESULTS = analytics_path("/v1/metric-results")
+STALE = "tasks.stale_in_progress"
 
 
 def _slow(session: PersonaSession) -> ApiClient:
@@ -217,6 +221,10 @@ def test_a_zero_metric_keeps_a_number_and_a_zero_gives_no_percentile(
             if metric["no_value"] != "zero":
                 continue
             saw_zero_rule = True
+            if not metric["applicable"]:
+                assert metric["better"] == "less", metric
+                assert metric["raw"] is None, metric
+                continue
             assert isinstance(metric["raw"], (int, float)), metric
             if metric["raw"] == 0 and metric["better"] == "more":
                 saw_zero_raw = True
@@ -282,3 +290,68 @@ def test_a_closed_task_with_no_reopen_reads_zero(
             assert reopened["raw"] is None, reopened
             assert reopened["applicable"] is False, reopened
     assert saw_zero, "no scored person closed a task and reopened none"
+
+
+def _source_presence(
+    session: PersonaSession, people: list[str], start: str, end: str
+) -> dict[str, bool]:
+    response = _slow(session).post(
+        METRIC_RESULTS,
+        json_body={
+            "entity": {"type": "person", "ids": people},
+            "period": {"from": start, "to": end},
+            "metrics": [{"metric_key": STALE, "views": [{"view": "source_presence"}]}],
+        },
+    )
+    assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
+    (metric,) = response.json()["metrics"]
+    (view,) = metric["views"]
+    assert view["view"] == "source_presence", view
+    answered = {row["entity_id"]: row["present"] for row in view["values"]}
+    assert sorted(answered) == sorted(people), answered
+    return answered
+
+
+@pytest.mark.reliability
+@pytest.mark.requires_seed("ceo")
+def test_stale_work_is_zero_with_task_rows_and_n_a_without_them(
+    admin_operator_session: PersonaSession,
+    session_for: Callable[[str], PersonaSession],
+) -> None:
+    viewer = session_for("ceo")
+    _publish(admin_operator_session)
+    page = _ic_page(viewer)
+    role_id = page["role"]["id"]
+    scored = [row for row in page["people"] if row["scored"]]
+    assert scored, page["people"]
+    last_day = (date.fromisoformat(page["to"]) - timedelta(days=1)).isoformat()
+    present = _source_presence(
+        viewer,
+        [row["person_id"] for row in scored],
+        page["from"],
+        last_day,
+    )
+
+    zeros: list[dict] = []
+    with_rows: list[dict] = []
+    without_rows: list[dict] = []
+    for row in scored:
+        person = _person(viewer, row["person_id"], role_id)
+        stale = next(metric for metric in _metrics(person) if _metric_key(metric) == STALE)
+        if present[row["person_id"]]:
+            assert stale["applicable"] is True, stale
+            assert stale["share"] is not None, stale
+            with_rows.append(stale)
+            if stale["raw"] == 0:
+                zeros.append(stale)
+        else:
+            assert stale["raw"] is None, stale
+            assert stale["applicable"] is False, stale
+            assert stale["share"] is None, stale
+            without_rows.append(stale)
+
+    assert zeros, "no scored person has task rows and no stale issue"
+    assert without_rows, "every scored person has task rows"
+    best = max(stale["percentile"] for stale in with_rows)
+    for stale in zeros:
+        assert stale["percentile"] == best, (stale, best)

@@ -16,55 +16,71 @@ use async_trait::async_trait;
 use chrono::NaiveDateTime;
 use sea_orm::{
     ConnectionTrait as _, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult,
-    Statement, TransactionTrait as _,
+    Statement,
 };
 
 use crate::domain::access::Caller;
+use crate::domain::access::TenantId;
 use crate::domain::definition::{
     Change, DefinitionId, DefinitionKind, DefinitionLabel, DefinitionStoreError, Definitions,
     LibraryEntry, LibraryKind, LibraryPage, Listed, ListedPage, Lookup, Page, StoredDefinition,
 };
 use crate::domain::personal::{PersonalMetric, PersonalSettings, PersonalSettingsStore};
-use crate::store::like_escaped;
+use crate::store::{bound, like_escaped, seed_lock_row};
 
-const INSERT_NEW: &str = "INSERT INTO {table} (id, name, body, updated_at)
-VALUES (?, ?, ?, UTC_TIMESTAMP(6))";
+const INSERT_NEW: &str = "INSERT INTO {table} (insight_tenant_id, id, name, body, updated_at)
+VALUES ({tenant}, ?, ?, ?, UTC_TIMESTAMP(6))";
 
-const REPLACE_ONE: &str =
-    "UPDATE {table} SET name = ?, body = ?, updated_at = UTC_TIMESTAMP(6) WHERE id = ?";
+const REPLACE_ONE: &str = "UPDATE {table} SET name = ?, body = ?, updated_at = UTC_TIMESTAMP(6)
+WHERE insight_tenant_id = {tenant} AND id = ?";
 
-const DELETE_ONE: &str = "DELETE FROM {table} WHERE id = ?";
+const DELETE_ONE: &str = "DELETE FROM {table} WHERE insight_tenant_id = {tenant} AND id = ?";
 
-const OWN: &str = "UPDATE dashboards SET owner_person_id = ? WHERE id = ?";
+const OWN: &str =
+    "UPDATE dashboards SET owner_person_id = ? WHERE insight_tenant_id = {tenant} AND id = ?";
 
-const CARRY_ENTRIES: &str =
-    "INSERT INTO folder_entries (folder_id, dashboard, placed_by, carries, created_at)
-SELECT kept.folder_id, ?, ?, TRUE, UTC_TIMESTAMP(6) FROM folder_entries kept
-JOIN folders kept_folder ON kept_folder.id = kept.folder_id
-WHERE kept.dashboard = ? AND kept_folder.owner_person_id IS NOT NULL
+const KEPT_FOLDERS: &str = "SELECT folder_id AS id FROM folder_entries WHERE insight_tenant_id = {tenant} AND dashboard = ?";
+
+/// INVARIANT: [`CARRY_ENTRIES`] runs after this lock. At READ COMMITTED its
+/// read takes no lock, and a folder grant change holds the folder row. Only
+/// the folder rows are locked: `delete_folder` locks a folder before its
+/// entries, so a lock on the entries first could deadlock with it.
+const LOCK_FOLDERS: &str = "SELECT id FROM folders WHERE insight_tenant_id = {tenant} AND id IN ({ids}) ORDER BY id FOR UPDATE";
+
+const CARRY_ENTRIES: &str = "INSERT INTO folder_entries
+(insight_tenant_id, folder_id, dashboard, placed_by, carries, created_at)
+SELECT {tenant}, kept.folder_id, ?, ?, TRUE, UTC_TIMESTAMP(6) FROM folder_entries kept
+JOIN folders kept_folder ON kept_folder.insight_tenant_id = {tenant}
+AND kept_folder.id = kept.folder_id
+WHERE kept.insight_tenant_id = {tenant} AND kept.dashboard = ?
+AND kept_folder.owner_person_id IS NOT NULL
 AND (kept_folder.owner_person_id = ? OR ({admin} AND EXISTS (SELECT 1 FROM folder_grants kept_grants
-WHERE kept_grants.folder_id = kept_folder.id AND kept_grants.grantee IN (?, 'everyone')
-AND kept_grants.level = 'editor')))";
+WHERE kept_grants.insight_tenant_id = {tenant} AND kept_grants.folder_id = kept_folder.id
+AND kept_grants.grantee IN (?, 'everyone') AND kept_grants.level = 'editor')))";
 
-const SELECT_BODY: &str = "SELECT body FROM {table} WHERE id = ?";
-const SELECT_ONE: &str = "SELECT name, body, updated_at FROM {table} WHERE id = ?";
-const SELECT_IDS: &str = "SELECT id FROM {table} ORDER BY id";
+const SELECT_BODY: &str = "SELECT body FROM {table} WHERE insight_tenant_id = {tenant} AND id = ?";
+const SELECT_ONE: &str =
+    "SELECT name, body, updated_at FROM {table} WHERE insight_tenant_id = {tenant} AND id = ?";
+const SELECT_IDS: &str = "SELECT id FROM {table} WHERE insight_tenant_id = {tenant} ORDER BY id";
 
 /// No ESCAPE clause: backslash is already the default LIKE escape here, and
 /// spelling it out needs a lone backslash in a string literal, which MariaDB
 /// reads as escaping the closing quote (error 1064).
 const MATCHING: &str = "FROM {table}
-WHERE name LIKE ? OR body LIKE ?";
+WHERE insight_tenant_id = {tenant} AND (name LIKE ? OR body LIKE ?)";
 
 const LISTED_COLUMNS: &str = "id, name";
 const ENTRY_COLUMNS: &str = "id, name, body, updated_at";
 
-const NAMES_OF: &str = "SELECT id, name FROM {table} WHERE id IN ({ids})";
+const NAMES_OF: &str =
+    "SELECT id, name FROM {table} WHERE insight_tenant_id = {tenant} AND id IN ({ids})";
 
-const SET_PERSONAL: &str = "UPDATE metrics SET personal = ? WHERE id = ?";
-const PERSONAL_OF: &str = "SELECT personal FROM metrics WHERE id = ?";
+const SET_PERSONAL: &str =
+    "UPDATE metrics SET personal = ? WHERE insight_tenant_id = {tenant} AND id = ?";
+const PERSONAL_OF: &str =
+    "SELECT personal FROM metrics WHERE insight_tenant_id = {tenant} AND id = ?";
 const PERSONAL_METRICS: &str = "SELECT id, name, personal, body FROM metrics
-WHERE personal IS NOT NULL
+WHERE insight_tenant_id = {tenant} AND personal IS NOT NULL
 ORDER BY name, id";
 
 fn sql(template: &str, kind: DefinitionKind) -> String {
@@ -194,11 +210,22 @@ fn read_settings(personal: &str) -> Result<PersonalSettings, DefinitionStoreErro
 
 pub(crate) struct MariaDefinitions {
     db: DatabaseConnection,
+    tenant: TenantId,
+}
+
+impl crate::store::Tenants<dyn crate::domain::folders::DefinitionStore> for MariaDefinitions {
+    fn of(&self, tenant: TenantId) -> std::sync::Arc<dyn crate::domain::folders::DefinitionStore> {
+        std::sync::Arc::new(Self::new(self.db.clone(), tenant))
+    }
 }
 
 impl MariaDefinitions {
-    pub(crate) fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub(crate) fn new(db: DatabaseConnection, tenant: TenantId) -> Self {
+        Self { db, tenant }
+    }
+
+    fn bound(&self, statement: Statement) -> Statement {
+        bound(self.tenant, statement)
     }
 
     #[cfg(test)]
@@ -241,6 +268,7 @@ impl MariaDefinitions {
     }
 
     async fn apply_one(
+        &self,
         transaction: &DatabaseTransaction,
         change: &Change,
     ) -> Result<(), DefinitionStoreError> {
@@ -254,14 +282,17 @@ impl MariaDefinitions {
                 OWN,
                 [owner.to_string().into(), dashboard.as_str().into()],
             ),
-            Change::CarryEntries { from, to, placer } => carry_entries(from, to, *placer),
+            Change::CarryEntries { from, to, placer } => {
+                lock_kept_folders(transaction, self.tenant, from).await?;
+                carry_entries(from, to, *placer)
+            }
             Change::CarryTags { from, to, scope } => {
-                return tags::carry_tags(transaction, from, to, *scope).await;
+                return tags::carry_tags(transaction, self.tenant, from, to, *scope).await;
             }
         };
 
         let result = transaction
-            .execute_raw(statement)
+            .execute_raw(self.bound(statement))
             .await
             .map_err(|error| refused_or(error, change))?;
 
@@ -282,11 +313,11 @@ impl Lookup for MariaDefinitions {
         kind: DefinitionKind,
         id: &DefinitionId,
     ) -> Result<Option<serde_json::Value>, DefinitionStoreError> {
-        let row = BodyRow::find_by_statement(Statement::from_sql_and_values(
+        let row = BodyRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             sql(SELECT_BODY, kind),
             [id.as_str().into()],
-        ))
+        )))
         .one(&self.db)
         .await?;
 
@@ -304,11 +335,11 @@ impl Definitions for MariaDefinitions {
         kind: DefinitionKind,
         id: &DefinitionId,
     ) -> Result<Option<StoredDefinition>, DefinitionStoreError> {
-        let row = StoredRow::find_by_statement(Statement::from_sql_and_values(
+        let row = StoredRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             sql(SELECT_ONE, kind),
             [id.as_str().into()],
-        ))
+        )))
         .one(&self.db)
         .await?;
         let Some(row) = row else {
@@ -330,7 +361,7 @@ impl Definitions for MariaDefinitions {
         name: &DefinitionLabel,
         body: &serde_json::Value,
     ) -> Result<(), DefinitionStoreError> {
-        let statement = Self::insert_statement(kind, id, name, body)?;
+        let statement = self.bound(Self::insert_statement(kind, id, name, body)?);
         self.db
             .execute_raw(statement)
             .await
@@ -346,17 +377,17 @@ impl Definitions for MariaDefinitions {
         name: &DefinitionLabel,
         body: &serde_json::Value,
     ) -> Result<bool, DefinitionStoreError> {
-        let statement = Self::replace_statement(kind, id, name, body)?;
+        let statement = self.bound(Self::replace_statement(kind, id, name, body)?);
         let result = self.db.execute_raw(statement).await?;
 
         Ok(result.rows_affected() > 0)
     }
 
     async fn list(&self, kind: DefinitionKind) -> Result<Vec<String>, DefinitionStoreError> {
-        let rows = IdRow::find_by_statement(Statement::from_string(
+        let rows = IdRow::find_by_statement(self.bound(Statement::from_string(
             DbBackend::MySql,
             sql(SELECT_IDS, kind),
-        ))
+        )))
         .all(&self.db)
         .await?;
 
@@ -370,10 +401,14 @@ impl Definitions for MariaDefinitions {
         page: Page,
     ) -> Result<ListedPage, DefinitionStoreError> {
         let pattern = like_pattern(needle);
-        let rows =
-            ListedRow::find_by_statement(page_statement(LISTED_COLUMNS, kind, &pattern, page))
-                .all(&self.db)
-                .await?;
+        let rows = ListedRow::find_by_statement(self.bound(page_statement(
+            LISTED_COLUMNS,
+            kind,
+            &pattern,
+            page,
+        )))
+        .all(&self.db)
+        .await?;
 
         Ok(ListedPage {
             items: rows.into_iter().map(ListedRow::into_listed).collect(),
@@ -388,9 +423,14 @@ impl Definitions for MariaDefinitions {
         page: Page,
     ) -> Result<LibraryPage, DefinitionStoreError> {
         let pattern = like_pattern(needle);
-        let rows = EntryRow::find_by_statement(page_statement(ENTRY_COLUMNS, kind, &pattern, page))
-            .all(&self.db)
-            .await?;
+        let rows = EntryRow::find_by_statement(self.bound(page_statement(
+            ENTRY_COLUMNS,
+            kind,
+            &pattern,
+            page,
+        )))
+        .all(&self.db)
+        .await?;
         let items = rows
             .into_iter()
             .map(EntryRow::into_entry)
@@ -411,7 +451,7 @@ impl Definitions for MariaDefinitions {
             return Ok(HashMap::new());
         }
 
-        let rows = ListedRow::find_by_statement(names_statement(kind, ids))
+        let rows = ListedRow::find_by_statement(self.bound(names_statement(kind, ids)))
             .all(&self.db)
             .await?;
 
@@ -423,11 +463,11 @@ impl Definitions for MariaDefinitions {
         kind: DefinitionKind,
         id: &DefinitionId,
     ) -> Result<bool, DefinitionStoreError> {
-        let removal = Statement::from_sql_and_values(
+        let removal = self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             sql(DELETE_ONE, kind),
             [id.as_str().into()],
-        );
+        ));
         if kind == DefinitionKind::Dashboard {
             return self.delete_dashboard(removal).await;
         }
@@ -438,16 +478,19 @@ impl Definitions for MariaDefinitions {
     }
 
     async fn apply(&self, changes: &[Change]) -> Result<(), DefinitionStoreError> {
-        let transaction = self.db.begin().await?;
-        if changes
+        let carries_tags = changes
             .iter()
-            .any(|change| matches!(change, Change::CarryTags { .. }))
-        {
-            tags::lock_tags(&transaction).await?;
+            .any(|change| matches!(change, Change::CarryTags { .. }));
+        if carries_tags {
+            seed_lock_row(&self.db, self.tenant, tags::LOCK_TABLE).await?;
+        }
+        let transaction = crate::store::begin_read_committed(&self.db).await?;
+        if carries_tags {
+            tags::lock_tags(&transaction, self.tenant).await?;
         }
 
         for change in changes {
-            Self::apply_one(&transaction, change).await?;
+            self.apply_one(&transaction, change).await?;
         }
         transaction.commit().await?;
 
@@ -465,11 +508,11 @@ impl PersonalSettingsStore for MariaDefinitions {
         let personal = settings.map(serde_json::to_string).transpose()?;
         let result = self
             .db
-            .execute_raw(Statement::from_sql_and_values(
+            .execute_raw(self.bound(Statement::from_sql_and_values(
                 DbBackend::MySql,
                 SET_PERSONAL,
                 [personal.into(), metric.as_str().into()],
-            ))
+            )))
             .await?;
 
         Ok(result.rows_affected() > 0)
@@ -479,11 +522,11 @@ impl PersonalSettingsStore for MariaDefinitions {
         &self,
         metric: &DefinitionId,
     ) -> Result<Option<PersonalSettings>, DefinitionStoreError> {
-        let row = SettingsRow::find_by_statement(Statement::from_sql_and_values(
+        let row = SettingsRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             PERSONAL_OF,
             [metric.as_str().into()],
-        ))
+        )))
         .one(&self.db)
         .await?;
 
@@ -494,10 +537,9 @@ impl PersonalSettingsStore for MariaDefinitions {
     }
 
     async fn personal_metrics(&self) -> Result<Vec<PersonalMetric>, DefinitionStoreError> {
-        let rows = PersonalMetricRow::find_by_statement(Statement::from_string(
-            DbBackend::MySql,
-            PERSONAL_METRICS,
-        ))
+        let rows = PersonalMetricRow::find_by_statement(
+            self.bound(Statement::from_string(DbBackend::MySql, PERSONAL_METRICS)),
+        )
         .all(&self.db)
         .await?;
 
@@ -513,11 +555,11 @@ impl MariaDefinitions {
         kind: LibraryKind,
         pattern: String,
     ) -> Result<u64, DefinitionStoreError> {
-        let counted = TotalRow::find_by_statement(Statement::from_sql_and_values(
+        let counted = TotalRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             count_matches_sql(kind.kind()),
             [pattern.clone().into(), pattern.into()],
-        ))
+        )))
         .one(&self.db)
         .await?;
 
@@ -541,6 +583,39 @@ fn taken_or(error: sea_orm::DbErr, id: &DefinitionId) -> DefinitionStoreError {
 
         _ => DefinitionStoreError::Database(error),
     }
+}
+
+async fn lock_kept_folders(
+    transaction: &DatabaseTransaction,
+    tenant: TenantId,
+    from: &DefinitionId,
+) -> Result<(), sea_orm::DbErr> {
+    let kept: Vec<sea_orm::Value> = transaction
+        .query_all_raw(bound(
+            tenant,
+            Statement::from_sql_and_values(DbBackend::MySql, KEPT_FOLDERS, [from.as_str().into()]),
+        ))
+        .await?
+        .iter()
+        .map(|row| row.try_get::<String>("", "id").map(Into::into))
+        .collect::<Result<_, _>>()?;
+    if kept.is_empty() {
+        return Ok(());
+    }
+
+    let marks = vec!["?"; kept.len()].join(", ");
+    transaction
+        .query_all_raw(bound(
+            tenant,
+            Statement::from_sql_and_values(
+                DbBackend::MySql,
+                LOCK_FOLDERS.replace("{ids}", &marks),
+                kept,
+            ),
+        ))
+        .await?;
+
+    Ok(())
 }
 
 pub(super) fn carry_entries(from: &DefinitionId, to: &DefinitionId, placer: Caller) -> Statement {

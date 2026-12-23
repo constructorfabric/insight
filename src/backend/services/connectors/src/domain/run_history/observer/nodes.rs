@@ -52,13 +52,27 @@ fn stage_name(node: &Value) -> Option<&'static str> {
     }
 }
 
-pub(super) fn waiting_lock(node: &Value) -> Option<&str> {
+fn waiting_lock(node: &Value) -> Option<&str> {
     if phase(node) != Some("Pending") {
         return None;
     }
     node["synchronizationStatus"]["waiting"]
         .as_str()
         .filter(|lock| lock.split('/').nth(1) == Some("Mutex"))
+}
+
+pub(super) fn connection_wait(status: &Value, queued_at: DateTime<Utc>) -> Option<StageWait> {
+    nodes(status)
+        .filter(|node| node["type"] == "DAG" && template(node) == Some("pipeline"))
+        .find_map(|node| {
+            let lock = waiting_lock(node)?;
+            let start = time(node, "startedAt").unwrap_or(queued_at);
+            Some(wait(
+                WaitKind::Connection,
+                start,
+                mutex_holder(status, lock),
+            ))
+        })
 }
 
 fn mutex_holder(status: &Value, lock: &str) -> Option<String> {

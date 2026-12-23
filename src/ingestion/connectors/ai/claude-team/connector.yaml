@@ -1,28 +1,9 @@
-# Airbyte Declarative Source for claude-team — issue #458.
-#
 # Talks to a customer-deployed `claude-team-proxy` HTTP endpoint, NOT to
 # claude.ai directly. The proxy is a headless-Chromium bridge that holds
 # the customer's sessionKey cookie inside the customer's environment and
 # presents the claude.ai web API as a plain HTTP service. Insight
 # authenticates with a shared bearer token (`proxy_auth_token`); the
 # cookie itself never leaves the customer.
-#
-# Streams:
-#   1. claude_team_members     — full snapshot, no pagination
-#   2. claude_team_invites     — full snapshot, no pagination
-#   3. claude_team_overage_spend — page-paginated; gracefully tolerates
-#                                  HTTP 403 (missing billing:view scope)
-#   4. claude_team_code_metrics — per-day, offset-paginated; uses a
-#                                  DatetimeBasedCursor to walk a
-#                                  configurable backfill window
-#   5. claude_team_code_metrics_org — the org-level half of the same
-#                                  response (PR attribution, top-user
-#                                  rankings); per-day, no pagination
-#   6. claude_team_member_activity — per-member, per-day dashboard
-#                                  activity; page-paginated
-#   7. claude_team_member_activity_org — the envelope of every page
-#                                  of the same walk (paging flags, the
-#                                  day's active-member total)
 
 version: "7.0.4"
 type: DeclarativeSource
@@ -35,10 +16,6 @@ check:
     - claude_team_members
 
 streams:
-  # ── Stream 1: claude_team_members ───────────────────────────────────
-  # Full snapshot of the organisation roster. The endpoint returns a
-  # plain JSON array (no envelope), so the extractor's field_path is []
-  # (the array IS the record list).
   - type: DeclarativeStream
     name: claude_team_members
     primary_key:
@@ -99,10 +76,9 @@ streams:
             path: [data_source]
             value: insight_claude_team
 
-  # ── Stream 2: claude_team_invites ───────────────────────────────────
   # Pending invites (accepted / expired ones drop from the response —
   # we cannot reconstruct historical invite events from this endpoint,
-  # only the current pending set). Same shape as members: plain array.
+  # only the current pending set).
   - type: DeclarativeStream
     name: claude_team_invites
     primary_key:
@@ -158,17 +134,12 @@ streams:
             path: [data_source]
             value: insight_claude_team
 
-  # ── Stream 3: claude_team_overage_spend ─────────────────────────────
-  # Current spend state per seat. Endpoint requires `billing:view`
-  # permission — not every operator's sessionKey has it (issue #458
-  # decision: graceful skip, no failure). When the proxy returns
+  # Endpoint requires `billing:view`
+  # permission — not every operator's sessionKey has it. When the proxy returns
   # HTTP 403, the error_handler IGNOREs the response and the stream
   # commits zero records for that sync. Once the operator obtains
   # a billing-capable sessionKey (rotate via the proxy Helm release)
   # the next sync starts populating rows automatically.
-  #
-  # Response is envelope-shaped: `{items: [...], page, per_page,
-  # total, total_pages}`. PageIncrement paginator walks 1..total_pages.
   - type: DeclarativeStream
     name: claude_team_overage_spend
     primary_key:
@@ -196,10 +167,9 @@ streams:
           is_enabled: { type: boolean }
           monthly_credit_limit: { type: [number, "null"] }
           used_credits: { type: number }
-          # Monetary unit of monthly_credit_limit / used_credits. Confirmed
-          # 'USD' on live data; the numbers are minor units (cents,
-          # decimal_places=2 per the sibling /usage extra_usage payload),
-          # e.g. monthly_credit_limit=10000 ⇒ $100.00.
+          # Monetary unit of monthly_credit_limit / used_credits. The numbers are
+          # minor units (cents, decimal_places=2 per the sibling /usage extra_usage
+          # payload), e.g. monthly_credit_limit=10000 ⇒ $100.00.
           currency: { type: [string, "null"] }
           # True once a seat has exhausted its monthly credit limit (hard
           # block). Distinct from used_credits > monthly_credit_limit, which
@@ -225,10 +195,6 @@ streams:
         http_method: GET
         request_headers:
           Authorization: "Bearer {{ config['proxy_auth_token'] }}"
-        # Tolerate the most common failure mode for this stream — the
-        # sessionKey lacks billing:view. Mark the response as "no
-        # records" instead of failing the whole sync. Sync stays GREEN
-        # while the stream stays empty.
         error_handler:
           type: DefaultErrorHandler
           response_filters:
@@ -267,12 +233,7 @@ streams:
           # The read day belongs in the key. This endpoint reports the billing
           # month in progress and carries no history, so a month exists only in
           # the rows read during it, and one API object is one reading of a
-          # seat. Keyed on the seat alone, Bronze kept one row per seat — its
-          # latest state — and every closed month became unreproducible. Keyed
-          # on seat-and-month it kept each month's closing state but overwrote
-          # the readings within the month, so the amount a seat had spent part
-          # way through a month existed nowhere: the daily trajectory is not
-          # recoverable from a closing total. Keyed on seat-and-day each
+          # seat. Keyed on seat-and-day each
           # reading stands on its own, and a re-run on the same day still
           # replaces its own row rather than adding a second.
           - type: AddedFieldDefinition
@@ -288,7 +249,6 @@ streams:
             path: [data_source]
             value: insight_claude_team
 
-  # ── Stream 4: claude_team_code_metrics ──────────────────────────────
   # Per-user, per-day Claude Code metrics. The endpoint is the most
   # expensive of the four (~3-13s per page on the upstream side, due
   # to API-side aggregation).
@@ -298,14 +258,6 @@ streams:
   # (start_date=X, end_date=X returns one day's data). We walk one
   # day per request via DatetimeBasedCursor + P1D step, injecting
   # the cursor value into BOTH params.
-  #
-  # Stop condition for backfill: lower bound `min_datetime: 2025-11-24`
-  # matches data_collector's observed earliest-data date for this org
-  # — going further back returns empty arrays.
-  #
-  # Pagination within a day: limit=100 / offset=N. `has_next` in the
-  # response signals more pages but OffsetIncrement also stops when
-  # a response returns < page_size rows.
   #
   # The response also carries org-level `pr_attribution`,
   # `top_users_by_prs` and `top_users_by_lines_of_code`. They are not
@@ -368,7 +320,7 @@ streams:
       # measure everyone with no accepted lines ties on. A roster that fits in
       # one page is one answer and cannot shift under the window; past the page
       # the loss is real, which is what the staging completeness gate is for.
-      # 200 is a mitigation, not the fix — see #3172.
+      # 200 is a mitigation, not the fix.
       paginator:
         type: DefaultPaginator
         pagination_strategy:
@@ -436,7 +388,6 @@ streams:
             path: [metric_date]
             value: "{{ stream_interval.start_time }}"
 
-  # ── Stream 5: claude_team_code_metrics_org ──────────────────────────
   # The org-level half of the same /claude_code/metrics_aggs/users
   # response: pull-request attribution and the vendor's own top-user
   # rankings. One record per day — field_path [] selects the envelope
@@ -477,7 +428,7 @@ streams:
           top_users_by_lines_of_code: { type: [array, "null"] }
           # The day's headcount as the vendor counts it. The per-user stream
           # pages the same envelope, so this is the only figure that can say
-          # whether a stored day is complete — see #3172.
+          # whether a stored day is complete.
           # Declared last on purpose: the reconciler appends a new column to a
           # table that already exists, so anywhere else would give a fresh
           # install a different column order from a reconciled one.
@@ -553,8 +504,7 @@ streams:
             # true as of the read that returned it — a day still in progress
             # legitimately reports fewer people than it ends with — so the
             # completeness gate needs the reference belonging to the read it
-            # is judging, not the day's newest one. Same move as
-            # claude_team_overage_spend in 3.2.0.
+            # is judging, not the day's newest one.
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
           - type: AddedFieldDefinition
             path: [collected_at]
@@ -568,10 +518,6 @@ streams:
             path: [metric_date]
             value: "{{ stream_interval.start_time }}"
 
-  # ── Stream 6: claude_team_member_activity ───────────────────────────
-  # Per-member, per-day activity across chat, Cowork, Claude Code,
-  # projects and artifacts: the dashboard's own member table. Every field
-  # the row carries is kept; staging maps chat and Cowork.
   - type: DeclarativeStream
     name: claude_team_member_activity
     primary_key:
@@ -755,7 +701,6 @@ streams:
             path: [metric_date]
             value: "{{ stream_interval.start_time }}"
 
-  # ── Stream 7: claude_team_member_activity_org ───────────────────────
   # The envelope of every page of the same walk, with the number of members
   # that page returned. The staging gate judges each read of
   # claude_team_member_activity by it: pages 1..n ending on has_more false,

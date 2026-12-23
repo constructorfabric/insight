@@ -33,8 +33,10 @@ import {
 import { summarizeRun } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
+  compareHistory,
   describeRun,
   isActiveRun,
+  isRunningSync,
   queueDetails,
   queueSeverity,
   representedJobs,
@@ -101,7 +103,7 @@ function StepEvent({
   return (
     <li
       aria-current={current ? "step" : undefined}
-      className="grid min-w-min grow basis-[calc((100%-0.375rem)/2)] grid-cols-[1rem_max-content_1fr] items-center gap-x-1 gap-y-0.5 rounded-md border px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 @lg:basis-0"
+      className="grid min-w-min grow basis-[calc((100%-0.375rem)/2)] grid-cols-[1rem_max-content_1fr] content-start items-center gap-x-1 gap-y-0.5 rounded-md border px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 @lg:basis-0"
     >
       <ConnectorTimestamp
         value={stamp}
@@ -162,41 +164,46 @@ function QueuedEvent({
 
 function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
   const { t } = useTranslation();
-  return stages.flatMap((stage) => {
-    const waits = stage.waits ?? [];
-    return waits.map((wait, index) => {
-      if (wait.kind !== "placement" || !wait.withdrawn_job) return null;
-      const resent =
-        (stage.airbyte_job_id && stage.airbyte_job_id !== wait.withdrawn_job) ||
-        waits
-          .slice(index + 1)
-          .some(
-            (later) =>
-              later.kind === "placement" &&
-              later.withdrawn_job &&
-              later.withdrawn_job !== wait.withdrawn_job
-          );
-      const message = !wait.ended_at
-        ? "connectors.runs.withdrawn.waiting"
-        : resent
-          ? "connectors.runs.withdrawn.resent"
-          : "connectors.runs.withdrawn.closed";
-      return (
-        <p
-          key={`${stage.attempt}:${wait.withdrawn_job}:${wait.started_at}`}
-          className="col-span-3 wrap-anywhere text-muted-foreground"
-        >
-          {t(message)}
-          {wait.reason && ` • ${wait.reason}`}
-        </p>
-      );
-    });
+  const loads = stages.flatMap((stage) =>
+    (stage.waits ?? []).flatMap((wait) =>
+      wait.kind === "placement" && wait.withdrawn_job
+        ? [{ ...wait, currentJob: stage.airbyte_job_id }]
+        : []
+    )
+  );
+  const last = loads.at(-1);
+  if (!last) return null;
+
+  const outcome = !last.ended_at
+    ? "waiting"
+    : last.currentJob && last.currentJob !== last.withdrawn_job
+      ? "resent"
+      : "closed";
+  const message = t(`connectors.runs.withdrawn.${outcome}`, {
+    count: loads.length,
   });
+  const reasons = [...new Set(loads.flatMap(({ reason }) => reason ?? []))];
+  const className = "col-span-3 min-w-0 wrap-anywhere text-muted-foreground";
+  if (!reasons.length) return <p className={className}>{message}</p>;
+
+  return (
+    <details className={className}>
+      <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+        {message}
+      </summary>
+      <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+        {reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
   const { t } = useTranslation();
   const timing = summarizeRun(run, asOf);
+  const { connectionWait } = describeRunState(run, asOf, timing);
   const heading = t("connectors.runs.timeline");
   return (
     <section className="min-w-0 space-y-1.5">
@@ -208,7 +215,9 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
           />
         </strong>
         <div className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
-          <span className="shrink-0">{runDuration(run, asOf)}</span>
+          {!(
+            timing.currentQueue && timing.steps.every((step) => step.at == null)
+          ) && <span className="shrink-0">{runDuration(run, asOf)}</span>}
           <ConnectorRunState
             run={run}
             asOf={asOf}
@@ -226,6 +235,8 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
           <ol aria-label={heading} className="flex flex-wrap gap-1.5 pt-1.5">
             {timing.steps.map(({ step, queued, failure, ...event }) => {
               const state = describeRun(event.status);
+              if (connectionWait && queued?.current && event.at == null)
+                return <QueuedEvent key={step} queue={queued} />;
               return (
                 <Fragment key={step}>
                   {queued &&
@@ -242,6 +253,7 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
                     notes={
                       step === "bronze" && (
                         <WithdrawnLoads
+                          key={run.sync_id}
                           stages={run.stages.filter(
                             (stage) => stage.stage === "bronze"
                           )}
@@ -288,10 +300,8 @@ function recentHistory(runs: ConnectorRun[], syncs: SyncFact[], limit: number) {
     ...runs,
     ...syncs.filter((sync) => !jobs.has(sync.job_id)),
   ];
-  const start = (record: ConnectorRun | SyncFact) =>
-    Date.parse(record.started_at ?? "") || 0;
   return history
-    .sort((a, b) => start(b) - start(a))
+    .sort(compareHistory)
     .slice(0, limit)
     .map((record) => ({
       id:
@@ -407,10 +417,11 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
               aria-label={t("connectors.history.statuses_label")}
               className="grid max-w-xs min-w-0 flex-1"
               style={{
-                gridTemplateColumns: `repeat(${Math.max(history.length, 1)}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${history.length}, 1fr)`,
               }}
             >
               {history.toReversed().map(({ id, record }) => {
+                const running = isRunningSync(record);
                 const state =
                   "sync_id" in record
                     ? describeRunState(record, asOf)
@@ -427,7 +438,10 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                   .filter(Boolean)
                   .join(" · ");
                 return (
-                  <li key={id} className="group min-w-0">
+                  <li
+                    key={id}
+                    className={cn("group", running ? "min-w-3.5" : "min-w-0")}
+                  >
                     <Tooltip>
                       <TooltipTrigger
                         render={<button type="button" />}
@@ -440,10 +454,15 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                         <span
                           aria-hidden="true"
                           className={cn(
-                            "absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 border-background/50 group-not-last:border-r group-first:rounded-l-full group-last:rounded-r-full",
+                            "absolute inset-x-0 top-1/2 grid h-3 -translate-y-1/2 place-items-center border-background/50 group-not-last:border-r group-first:rounded-l-full group-last:rounded-r-full",
+                            running && "text-primary-foreground",
                             historySegmentStyle(record.status, state.tone)
                           )}
-                        />
+                        >
+                          {running && (
+                            <RunningSyncIndicator className="size-2.5" />
+                          )}
+                        </span>
                         {id === selected?.id && (
                           <span
                             aria-hidden="true"
@@ -479,6 +498,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                       started: record.started_at,
                       duration: runDuration(record, asOf),
                       inFlight: isActiveRun(record),
+                      running: isRunningSync(record),
                       records: record.records_reported,
                     };
 
@@ -490,6 +510,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                     started: record.started_at,
                     duration: duration.text,
                     inFlight: duration.inFlight,
+                    running: isRunningSync(record),
                     records: record.records_reported,
                   };
                 })}

@@ -1,7 +1,7 @@
 {{ metric_evidence_table() }}
 
 -- CI evidence is TENANT-grain: a pipeline run belongs to the organization,
--- not to a person (issue #2803, decision 5), so there is no identity join —
+-- not to a person, so there is no identity join —
 -- entity_id IS the tenant id, the shape the results compiler expects for
 -- entity_type='tenant' (`entity_id = insight_tenant_id`).
 --
@@ -241,7 +241,7 @@ SELECT
     -- INVARIANT: dated by the COMMITTER date, unlike every other git measure.
     -- This one is the commit side of a join-coverage figure whose other side —
     -- CI runs — is dated by when a run actually ran. Dating it by the author
-    -- date (#3153) would file a rebased commit on a day that had no runs.
+    -- date would file a rebased commit on a day that had no runs.
     assumeNotNull(toDate(commit_date)) AS metric_date,
     toNullable(toDateTime64(commit_date, 3)) AS observed_at,
     'commits_observed' AS measure_key,

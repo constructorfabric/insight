@@ -74,6 +74,7 @@ async fn two_tenants_keep_separate_schedules_and_suspensions_for_one_instance_na
     let Some(db) = connect_or_skip().await? else {
         return Ok(());
     };
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
     let (connector, uri) = identity();
     let pause_uri = format!("{uri}/suspension");
     let history = Mock::new();

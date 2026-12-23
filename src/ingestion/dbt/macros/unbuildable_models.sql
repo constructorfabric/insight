@@ -66,7 +66,6 @@
       {%- for node in models if node.name in names -%}{%- do in_run.update({node.unique_id: True}) -%}{%- endfor -%}
     {%- endif -%}
 
-    {#- exists: the model's relation stands now (an ephemeral one has none). -#}
     {%- set exists = {} -%}
     {%- for node in models -%}
       {%- do exists.update({node.unique_id: node.config.materialized != 'ephemeral'

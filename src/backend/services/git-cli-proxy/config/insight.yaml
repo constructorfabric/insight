@@ -34,8 +34,6 @@ gears:
       # an empty/zero budget, path, concurrency or auth token (no silent
       # defaults). The deployment (Helm / compose) supplies real
       # values via the env overrides listed in the header.
-      #
-      # Address the HTTP server binds.
       bind_addr: "0.0.0.0:8084"
       # Root of the repository cache (a PVC mount in K8s).
       data_dir: ""

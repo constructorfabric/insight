@@ -36,7 +36,6 @@ MACROS = DBT_PROJECT / "macros"
 #: dbt's own clean-targets, which hold compiled copies of everything above.
 BUILD_DIRS = frozenset({"target", "dbt_packages"})
 
-#: Any member of the MergeTree family spelled straight into an ENGINE clause.
 ENGINE_LITERAL_IN_DDL = re.compile(r"ENGINE\s*=\s*\w*MergeTree", re.IGNORECASE)
 
 #: A `config(engine=...)` that is not a call to the macro. The trailing `\S` is load

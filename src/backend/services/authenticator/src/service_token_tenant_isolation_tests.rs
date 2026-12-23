@@ -43,7 +43,7 @@ fn request(private_pem: &str, tenant_id: &str) -> Result<TokenRequest, Box<dyn E
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn service_cannot_mint_a_token_for_a_tenant_outside_its_allowlist() -> R {
     let secret = SecretKey::generate();
     let private_pem = secret.to_pkcs8_pem(LineEnding::LF)?.to_string();

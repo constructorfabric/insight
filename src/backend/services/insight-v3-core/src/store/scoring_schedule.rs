@@ -10,9 +10,12 @@ use bullmq::worker::CancellationToken as JobCancellation;
 use bullmq::{Job, Queue, QueueOptions, Worker, WorkerOptions};
 use serde_json::Value;
 
+use crate::domain::access::TenantId;
+
 const QUEUE: &str = "insight-v3-scoring-nightly";
-const SCHEDULER: &str = "nightly";
+const SCHEDULER_PREFIX: &str = "nightly";
 const JOB: &str = "score";
+const LISTING_BOUND: isize = 10_000;
 const CLOSE_TIMEOUT_MS: u64 = 10_000;
 const STALLED_INTERVAL_MS: u64 = 30_000;
 const FINISHED_RUNS_KEPT: usize = 30;
@@ -23,7 +26,25 @@ pub(crate) struct NightlyScheduleError(#[source] bullmq::Error);
 
 #[async_trait]
 pub(crate) trait NightlyRun: Send + Sync {
-    async fn run(&self) -> Result<Value, String>;
+    async fn run(&self, tenant: TenantId) -> Result<Value, String>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct NightlyJob {
+    tenant: TenantId,
+}
+
+// INVARIANT: the bare prefix is the single scheduler of an older release;
+// `ensure` removes it.
+fn scheduler_id(tenant: TenantId) -> String {
+    format!("{SCHEDULER_PREFIX}:{}", tenant.uuid().simple())
+}
+
+fn is_nightly(scheduler_id: &str) -> bool {
+    scheduler_id == SCHEDULER_PREFIX
+        || scheduler_id
+            .strip_prefix(SCHEDULER_PREFIX)
+            .is_some_and(|rest| rest.starts_with(':'))
 }
 
 pub(crate) struct NightlySchedule {
@@ -47,19 +68,37 @@ impl NightlySchedule {
 
     pub(crate) async fn ensure(
         &self,
+        tenants: &[TenantId],
         pattern: &str,
         attempts: u32,
         backoff: Duration,
     ) -> Result<(), NightlyScheduleError> {
+        for tenant in tenants {
+            self.upsert(*tenant, pattern, attempts, backoff).await?;
+        }
+
+        let kept: Vec<String> = tenants.iter().map(|tenant| scheduler_id(*tenant)).collect();
+        self.remove_except(&kept).await
+    }
+
+    async fn upsert(
+        &self,
+        tenant: TenantId,
+        pattern: &str,
+        attempts: u32,
+        backoff: Duration,
+    ) -> Result<(), NightlyScheduleError> {
+        let data = serde_json::to_value(NightlyJob { tenant })
+            .map_err(|error| NightlyScheduleError(error.into()))?;
         self.queue
             .upsert_job_scheduler(
-                SCHEDULER,
+                &scheduler_id(tenant),
                 RepeatOptions {
                     pattern: Some(pattern.to_owned()),
                     ..Default::default()
                 },
                 Some(JOB),
-                Some(Value::Object(serde_json::Map::new())),
+                Some(data),
                 Some(JobOptions {
                     attempts: Some(attempts),
                     backoff: Some(BackoffStrategy::Fixed(millis(backoff))),
@@ -75,10 +114,25 @@ impl NightlySchedule {
     }
 
     pub(crate) async fn remove(&self) -> Result<(), NightlyScheduleError> {
-        self.queue
-            .remove_job_scheduler(SCHEDULER)
+        self.remove_except(&[]).await
+    }
+
+    async fn remove_except(&self, kept: &[String]) -> Result<(), NightlyScheduleError> {
+        let listed = self
+            .queue
+            .get_job_schedulers(0, LISTING_BOUND, true)
             .await
             .map_err(NightlyScheduleError)?;
+
+        for scheduler in listed {
+            if !is_nightly(&scheduler.key) || kept.contains(&scheduler.key) {
+                continue;
+            }
+            self.queue
+                .remove_job_scheduler(&scheduler.key)
+                .await
+                .map_err(NightlyScheduleError)?;
+        }
 
         Ok(())
     }
@@ -152,10 +206,19 @@ fn millis(duration: Duration) -> u64 {
 
 async fn score(nightly: &dyn NightlyRun, job: &Job) -> Result<Value, bullmq::Error> {
     let attempt = job.attempts_made().saturating_add(1);
+    if job.data().get("tenant").is_none() {
+        tracing::info!(
+            job_id = job.id(),
+            "A nightly scoring run without a tenant was skipped. Each tenant has its own nightly run."
+        );
+        return Ok(serde_json::json!({ "skipped": "untenanted" }));
+    }
+    let NightlyJob { tenant } = serde_json::from_value(job.data().clone())?;
 
-    match nightly.run().await {
+    match nightly.run(tenant).await {
         Ok(summary) => {
             tracing::info!(
+                %tenant,
                 attempt,
                 run_id = summary["run_id"].as_str(),
                 scored = summary["scored"].as_u64(),
@@ -165,6 +228,7 @@ async fn score(nightly: &dyn NightlyRun, job: &Job) -> Result<Value, bullmq::Err
         }
         Err(reason) => {
             tracing::warn!(
+                %tenant,
                 attempt,
                 reason,
                 "nightly scoring run failed; it runs again after the backoff"
@@ -180,19 +244,92 @@ mod tests {
     use bullmq::Job;
     use serde_json::{Value, json};
 
-    use super::{NightlyRun, score};
+    use super::{NightlyRun, is_nightly, scheduler_id, score};
+    use crate::domain::access::TenantId;
 
     struct Fixed(Result<Value, String>);
 
     #[async_trait]
     impl NightlyRun for Fixed {
-        async fn run(&self) -> Result<Value, String> {
+        async fn run(&self, _tenant: TenantId) -> Result<Value, String> {
             self.0.clone()
         }
     }
 
+    struct Seen(std::sync::Mutex<Vec<TenantId>>);
+
+    #[async_trait]
+    impl NightlyRun for Seen {
+        async fn run(&self, tenant: TenantId) -> Result<Value, String> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(tenant);
+            Ok(json!({}))
+        }
+    }
+
+    fn tenant(n: u128) -> TenantId {
+        TenantId::new(uuid::Uuid::from_u128(n)).unwrap_or_else(|| panic!("not nil"))
+    }
+
     fn job() -> Job {
-        Job::new("score", json!({}), None)
+        Job::new("score", json!({ "tenant": TenantId::TEST }), None)
+    }
+
+    #[tokio::test]
+    async fn a_nightly_job_runs_as_the_tenant_it_names() {
+        let seen = Seen(std::sync::Mutex::new(Vec::new()));
+        let tenant_b = tenant(0xb);
+
+        let done = score(
+            &seen,
+            &Job::new("score", json!({ "tenant": tenant_b }), None),
+        )
+        .await;
+
+        assert!(done.is_ok(), "{done:?}");
+        assert_eq!(
+            *seen
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [tenant_b]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_nightly_job_without_a_tenant_runs_as_no_one() {
+        let seen = Seen(std::sync::Mutex::new(Vec::new()));
+
+        let done = score(&seen, &Job::new("score", json!({}), None)).await;
+
+        assert!(
+            done.is_ok(),
+            "the old job is finished, not retried: {done:?}"
+        );
+        assert!(
+            seen.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn each_tenant_has_its_own_nightly_scheduler() {
+        let a = scheduler_id(tenant(0xa));
+        let b = scheduler_id(tenant(0xb));
+
+        assert_ne!(a, b);
+        for (key, nightly) in [
+            (a.as_str(), true),
+            ("nightly", true),
+            ("nightlyish", false),
+            ("rule:abc", false),
+        ] {
+            assert_eq!(is_nightly(key), nightly, "should decide: {key}");
+        }
     }
 
     #[tokio::test]

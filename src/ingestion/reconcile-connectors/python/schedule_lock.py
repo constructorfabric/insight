@@ -11,7 +11,20 @@ import pymysql
 from read_connector_schedules import ScheduleReadError
 from schedule_database import connect, install_tenant
 
-LOCK_TIMEOUT_SECS = 60
+MAX_LOCK_TIMEOUT_SECS = 60
+LOCK_TIMEOUT_ENV = "RECONCILE_LOCK_TIMEOUT_SECS"
+
+
+def lock_timeout_secs(env: Mapping[str, str]) -> int:
+    value = env.get(LOCK_TIMEOUT_ENV)
+    if value is None:
+        return MAX_LOCK_TIMEOUT_SECS
+    secs = int(value)
+    if not 1 <= secs <= MAX_LOCK_TIMEOUT_SECS:
+        raise ValueError(f"{LOCK_TIMEOUT_ENV} must be 1 to {MAX_LOCK_TIMEOUT_SECS}")
+    return secs
+
+
 PARENT_SESSION_ENV = "RECONCILE_INSTANCE_LOCK_SESSION"
 BUSY_EXIT = 3
 
@@ -27,19 +40,25 @@ def object_key(name: str) -> str:
 
 @contextmanager
 def instance_lock(
-    connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, parent_session: str | None = None
+    connection: pymysql.Connection,
+    tenant: bytes,
+    connector: str,
+    source_id: str,
+    parent_session: str | None = None,
+    *,
+    timeout_secs: int,
 ) -> Iterator[None]:
     key = instance_key(tenant, connector, source_id)
     if parent_session and _holder(connection, key) == parent_session:
         yield
         return
-    with schedule_lock(connection, key):
+    with schedule_lock(connection, key, timeout_secs=timeout_secs):
         yield
 
 
 @contextmanager
-def cutover_lock(connection: pymysql.Connection) -> Iterator[None]:
-    with schedule_lock(connection, "#tenant-cutover"):
+def cutover_lock(connection: pymysql.Connection, *, timeout_secs: int) -> Iterator[None]:
+    with schedule_lock(connection, "#tenant-cutover", timeout_secs=timeout_secs):
         yield
 
 
@@ -50,9 +69,9 @@ def _holder(connection: pymysql.Connection, key: str) -> str:
 
 
 @contextmanager
-def schedule_lock(connection: pymysql.Connection, key: str) -> Iterator[None]:
+def schedule_lock(connection: pymysql.Connection, key: str, *, timeout_secs: int) -> Iterator[None]:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", (key, LOCK_TIMEOUT_SECS))
+        cursor.execute("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", (key, timeout_secs))
         if cursor.fetchall() != [(1,)]:
             raise ScheduleReadError("schedule instance lock is busy")
         try:
@@ -68,9 +87,10 @@ def schedule_lock(connection: pymysql.Connection, key: str) -> Iterator[None]:
 
 def hold(env: Mapping[str, str], key: str) -> int:
     """Hold the lock of <key> until stdin ends. Prints `held <session>` or `busy`."""
-    with connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection:
+    timeout_secs = lock_timeout_secs(env)
+    with connect(env, lock_timeout_secs=timeout_secs) as connection:
         try:
-            with schedule_lock(connection, key):
+            with schedule_lock(connection, key, timeout_secs=timeout_secs):
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT CONNECTION_ID()")
                     session = cursor.fetchall()[0][0]

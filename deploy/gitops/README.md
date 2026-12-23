@@ -2,7 +2,7 @@
 
 The real deployment surface for [Insight](https://github.com/constructorfabric/insight)
 on Kubernetes. The umbrella Helm chart is published from the public
-Insight repo to `oci://ghcr.io/hello1101n/charts/insight` per
+Insight repo to `oci://ghcr.io/constructorfabric/charts/insight` per
 merge to `main`; this directory holds everything else — values
 overlays, sealed-secret manifests, the Makefile, and a few helper
 scripts.
@@ -530,14 +530,14 @@ The delete refuses to run, and changes nothing, when:
 
 - the tenant is not in `tenants`, or it is not `suspended: true`;
 - the install has more than one tenant (the install tenant and each
-  `tenants[].tenantId`). insight-v3-core keeps no tenant on its rows
-  (#4379), so the delete cannot separate the tenants.
+  `tenants[].tenantId`). The relations in `insight_datasets` and
+  `presentation` hold tenant data without a tenant column (#4379, #4390),
+  so the delete cannot separate the tenants.
 
-The delete does not change a relation with no tenant column: the
-`insight_v3` tables, `insight_datasets` and `presentation` (`class:
-blocker` in `src/ingestion/config/tenant-stores.yaml`). The report lists
-each one that holds rows under "Kept". insight-v3-core adds built-in
-scoring rows on each install, so these tables are seldom empty.
+The delete does not change a relation with no tenant column:
+`insight_datasets` and `presentation` (`class: blocker` in
+`src/ingestion/config/tenant-stores.yaml`). The report lists each one that
+holds rows under "Kept".
 
 Do these steps:
 
@@ -733,7 +733,7 @@ real `*.yaml` siblings beside them, safe to commit.
 ## Chart-pin flow (L3)
 
 1. The public Insight repo's CI publishes umbrella chart versions to
-   `oci://ghcr.io/hello1101n/charts/insight:<semver>` per merge to
+   `oci://ghcr.io/constructorfabric/charts/insight:<semver>` per merge to
    `main`.
 2. The `.insight-version` file in this repo pins one semver. Bump it
    to promote a new chart version. The Makefile reads it as
@@ -757,7 +757,7 @@ A standalone deployment repo has to wire its own bump; the pattern is:
 1. List semver tags at the chart registry on a cron schedule (e.g.
    hourly):
    ```bash
-   skopeo list-tags docker://ghcr.io/hello1101n/charts/insight \
+   skopeo list-tags docker://ghcr.io/constructorfabric/charts/insight \
      | jq -r '.Tags[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1
    ```
 2. If the highest tag is newer than `.insight-version`, write it and

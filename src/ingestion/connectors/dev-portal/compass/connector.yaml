@@ -1,11 +1,3 @@
-# Atlassian Compass — service catalog, ownership, scorecards and deployment events.
-#
-# Compass is an internal developer portal: a catalog of software components,
-# each owned by a team from the Atlassian Teams directory, linked to its
-# repository, scored by scorecards and fed events by external tools. The Teams
-# streams live here rather than in their own connector because they share this
-# connector's host, credential and cadence; see SPEC.md §8.
-#
 # API facts that shape this manifest:
 #   - Everything is one GraphQL endpoint (api.atlassian.com/graphql) reached
 #     with an Atlassian account email + API token over Basic auth. No OAuth.
@@ -197,10 +189,9 @@ check:
     - scorecards
 
 streams:
-  # ── components ───────────────────────────────────────────────────────
-  # The catalog sweep. Links, labels, event sources and dependency edges all
-  # arrive inside this one query, so the whole catalog costs
-  # ceil(N_components / 100) requests and no per-component follow-up.
+  # Links, labels, event sources and dependency edges all arrive inside this
+  # one query, so the whole catalog costs ceil(N_components / 100) requests
+  # and no per-component follow-up.
   #
   # Full refresh: `searchComponents` offers no change filter, and a deleted
   # component simply stops appearing.
@@ -308,8 +299,6 @@ streams:
             path: [slug]
             value: "{{ (record.get('component') or {}).get('slug') or '' }}"
             value_type: string
-          # `type` is a Compass field name that collides with nothing in bronze,
-          # but `component_type` reads unambiguously next to `component_id`.
           - type: AddedFieldDefinition
             path: [component_type]
             value: "{{ (record.get('component') or {}).get('type') or '' }}"
@@ -355,9 +344,8 @@ streams:
         field_pointers:
           - [component]
 
-  # ── scorecards ───────────────────────────────────────────────────────
-  # Scorecard definitions with their criteria. Ten-ish rows; also the check
-  # stream, because it is a single request with no side effects.
+  # Ten-ish rows; also the check stream, because it is a single request with
+  # no side effects.
   #
   # `criterias` stays JSON: the criterion subtypes are an open set
   # (HasOwner / HasDescription / HasLink / HasMetricValue / HasCustom*Field …)
@@ -464,7 +452,6 @@ streams:
           - [changeMetadata]
           - [id]
 
-  # ── component_scorecard_scores ───────────────────────────────────────
   # One row per component × scorecard: the total, the status band, and the
   # per-criterion breakdown. Traversed scorecard-first — each scorecard knows
   # which components it applies to — so the cost is O(scorecards) requests
@@ -473,7 +460,6 @@ streams:
   # The score hangs off the EDGE, not the node.
   #
   # This is the only stream that needs the experimental `compass-beta` opt-in.
-  # If beta churn ever breaks it, it can be dropped without touching the rest.
   #
   # `appliedToComponents` caps page size at 25 — asking for more fails with
   # HTTP 200 + errors[] ("must be between [1] to [25]"), i.e. as a hard sync
@@ -644,7 +630,6 @@ streams:
           - [node]
           - [score]
 
-  # ── teams ────────────────────────────────────────────────────────────
   # The Atlassian Teams directory — the entity Compass component ownership and
   # Jira's Team field both point at, by the same UUID.
   #
@@ -757,10 +742,9 @@ streams:
         field_pointers:
           - [team]
 
-  # ── team_members ─────────────────────────────────────────────────────
-  # Membership, per team. Fetched per team rather than through the bulk
-  # `teamsV2` form: in bulk the nested member list comes back truncated with
-  # `hasNextPage` true for every team, including teams whose members all fit.
+  # Fetched per team rather than through the bulk `teamsV2` form: in bulk the
+  # nested member list comes back truncated with `hasNextPage` true for every
+  # team, including teams whose members all fit.
   # Per-team pagination is exact and reconciles with `memberCount`.
   #
   # There is no `email` field on the user type — the join key to people is the
@@ -922,17 +906,14 @@ streams:
           - [member]
           - [state]
 
-  # ── deployment_events ────────────────────────────────────────────────
-  # Compass events of type DEPLOYMENT, per component. The only incremental
-  # stream, and the one that dominates the sync: there is one query per
-  # component and no usable server-side date filter.
+  # The only incremental stream, and the one that dominates the sync: there is
+  # one query per component and no usable server-side date filter.
   #
   # `timeParameters {startFrom, endAt}` rejects every window with a complaint
   # that endAt must be within a year of startFrom — regardless of the width
   # actually passed. `startFrom` alone returns nothing; `endAt` alone returns
   # only the boundary date. Hence `is_client_side_incremental`: pages come back
-  # newest-first and the CDK filters them against state. Revisit if Atlassian
-  # fixes the filter — a server-side window would cut this cost sharply.
+  # newest-first and the CDK filters them against state.
   #
   # The feed is a rolling window roughly two weeks wide with no deeper
   # backfill, so a missed sync loses events permanently. That is what sets the

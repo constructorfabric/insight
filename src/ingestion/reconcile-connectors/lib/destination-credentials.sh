@@ -44,8 +44,8 @@ ab_destination_record_write() {
   local id="$1" credentials_changed="$2" patch
   if [[ "${credentials_changed}" == "true" ]]; then
     patch="$(jq -cn --arg id "${id}" --arg revision "${_AB_DESTINATION_REVISION}" '{data: {($id): $revision}}')" || return 1
-    kubectl -n "${INSIGHT_NAMESPACE}" patch configmap "${RECONCILE_DESTINATION_STATE}" \
-      --type=merge -p "${patch}" --request-timeout="${AB_DESTINATION_CALL_TIMEOUT_SECS}s" >/dev/null || return 1
+    timeout "${AB_DESTINATION_CALL_TIMEOUT_SECS}" kubectl -n "${INSIGHT_NAMESPACE}" \
+      patch configmap "${RECONCILE_DESTINATION_STATE}" --type=merge -p "${patch}" >/dev/null || return 1
   fi
   printf 'ok' >"${_AB_DESTINATION_WRITES}/${id}"
 }

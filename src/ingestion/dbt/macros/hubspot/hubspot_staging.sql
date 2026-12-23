@@ -6,7 +6,6 @@
 -#}
 
 {% macro hubspot_bronze_tables(live_table, archived=true) %}
-  {#- The live Bronze table plus its `_archived` sibling once it exists. -#}
   {%- set tables = [live_table] -%}
   {%- if archived -%}
     {%- set bronze_schema = source('bronze_hubspot', live_table).schema -%}
@@ -19,7 +18,6 @@
 
 
 {% macro hubspot_properties_map() -%}
-  {#- Every non-empty HubSpot property of the record, standard and custom. -#}
   CAST(
       arrayFilter(
           kv -> kv.2 != '',

@@ -38,7 +38,7 @@ prd: pending
 
 ### 1.1 Architectural Vision
 
-The Analytics API serves metric readings computed from the gold serving relations in ClickHouse. A metric is a **definition**, not a stored query: it names a source relation, the measures it reads, how they combine (sum, ratio, median, percentile, distinct count, standard deviation) and the dimensions a reader may group or filter by. Built-in definitions are declared in `registry.yaml` beside the code and reconciled into MariaDB by the `migrate` job; a tenant adds its own definitions, each backed by a single read-only SQL observation, through the custom-metric API.
+The Analytics API serves metric readings computed from the gold serving relations in ClickHouse. A metric is a **definition**, not a stored query: it names a source relation, the measures it reads, how they combine (sum, ratio, median, percentile, distinct count, standard deviation) and the dimensions a reader may group or filter by. Built-in definitions are declared in `registry.yaml` beside the code and reconciled into MariaDB by the `migrate` job.
 
 A request names the metrics, the people or the tenant, a period and the views it wants (period value, peer comparison, time series, breakdown, rollup, histogram). The service compiles each view into parameterized ClickHouse SQL over `insight.<family>_metric_observations`, resolving source accounts to canonical people inside the query through `identity.account_assignment` and `identity.person_map`. People are never resolved before the query, so a reading and its peer cohort are always resolved against the same identity state.
 
@@ -58,7 +58,6 @@ The service has no PRD of its own; the drivers below are the product behaviours 
 | Metric meaning is owned by the server, not the portal | Labels, descriptions, explanations, formats and direction live in the definition and reach the portal through `GET /v1/metric-definitions` |
 | A person's several source accounts count as one person | Evidence is keyed by source identity; resolution to the canonical person happens at read time through the identity map |
 | A reader may only see people the org chart lets them see | Requested person ids pass the identity visibility gate before any query runs |
-| A tenant can add metrics without a release | Custom definitions with their own SQL observation, gated and probed before they are stored |
 | A reading can be traced to the records behind it | Drilldown reads the paired `<family>_metric_evidence` relation with the same resolution |
 | Readings leave the product as files | Report and drilldown exports in CSV and XLSX, bounded in rows, bytes and time |
 
@@ -154,7 +153,7 @@ Once authorized, a ClickHouse failure while computing one view answers 200 with 
 
 - [ ] `p1` - **ID**: `cpt-insightspec-principle-analytics-person-ids`
 
-The portal sends canonical person UUIDs. Source accounts, e-mail addresses and logins stay inside the warehouse: managed evidence is keyed by source identity and resolved to the person in the same query that reads it, first through account assignments where a source carries account ids, then through the e-mail map. An account assigned to the reserved excluded person resolves to nobody. Custom SQL sources and tenant-level reads are taken as already canonical: custom SQL must emit canonical person ids itself. A person id that is not a UUID is a 400.
+The portal sends canonical person UUIDs. Source accounts, e-mail addresses and logins stay inside the warehouse: managed evidence is keyed by source identity and resolved to the person in the same query that reads it, first through account assignments where a source carries account ids, then through the e-mail map. An account assigned to the reserved excluded person resolves to nobody. Tenant-level reads are taken as already canonical. A person id that is not a UUID is a 400.
 
 **Why**: One key across every route, and a reading and its peer cohort resolved against the same identity state.
 
@@ -190,7 +189,7 @@ Three flags apply per tenant: `metricCatalog.tenantMetricsEnabled`, `aiAssist.en
 
 - [ ] `p1` - **ID**: `cpt-insightspec-constraint-analytics-tenant-claim`
 
-The tenant is the signed `tenant_id` claim of the gateway JWT, resolved by the single-tenant resolver; there is no tenant header. Every read of readings, drilldown, reports, absences, usage and person names goes through `insight_clickhouse::Client::scoped` with the caller's `SecurityContext`. The server then filters each relation the statement reads, in joins, CTEs and subqueries too, to the session tenant (`additional_table_filters`). A relation without the tenant column fails the read. There is no switch to turn it off. Custom SQL observations run under the same binding, and their rows carry whatever tenant column their author emits. The SQL explorer is not filtered by tenant.
+The tenant is the signed `tenant_id` claim of the gateway JWT, resolved by the single-tenant resolver; there is no tenant header. Every read of readings, drilldown, reports, absences, usage and person names goes through `insight_clickhouse::Client::scoped` with the caller's `SecurityContext`. The server then filters each relation the statement reads, in joins, CTEs and subqueries too, to the session tenant (`additional_table_filters`). A relation without the tenant column fails the read. There is no switch to turn it off. The SQL explorer is not filtered by tenant.
 
 ## 3. Technical Architecture
 
@@ -204,7 +203,7 @@ The tenant is the signed `tenant_id` claim of the gateway JWT, resolved by the s
 
 | Entity | Description | Schema |
 |--------|-------------|--------|
-| Source | A serving relation pair: observations for readings, evidence for drilldown. Managed sources name a gold relation; a custom source carries its own SQL | [builtin.rs](../../../../src/backend/services/analytics/src/domain/metric_definitions/builtin.rs) |
+| Source | A serving relation pair: observations for readings, evidence for drilldown. Each source names a gold relation | [builtin.rs](../../../../src/backend/services/analytics/src/domain/metric_definitions/builtin.rs) |
 | Measure | One `measure_key` a source emits, with its evidence granularity, alias collapse and evidence presentation | [builtin.rs](../../../../src/backend/services/analytics/src/domain/metric_definitions/builtin.rs) |
 | Definition | A metric: key, label and explanation, format, direction, entity type, computation, optional value transform, optional peer cohort key | [definition.rs](../../../../src/backend/services/analytics/src/domain/metric_definitions/definition.rs) |
 | Input | The role a measure plays in a definition: value, numerator or denominator | [builtin.rs](../../../../src/backend/services/analytics/src/domain/metric_definitions/builtin.rs) |
@@ -229,11 +228,11 @@ Direction (`higher_is_better`, `lower_is_better`, `neutral`) is descriptive: it 
 
 ##### Why this component exists
 
-Every reading starts from a definition, and the definitions come from two places: the built-in registry shipped with the code and the custom metrics a tenant adds.
+Every reading starts from a definition. The definitions come from the built-in registry that ships with the code.
 
 ##### Responsibility scope
 
-Embed `registry.yaml` at build time and reconcile it into the definition tables on `migrate`: upsert sources, measures and dimensions; replace each definition with its inputs, dimensions and tags in one transaction; disable built-in rows the registry no longer lists. Resolve the definitions a request names, preferring a usable tenant row to the built-in one and falling back to the built-in row when the tenant row is disabled or in error; refuse a key with no usable row. A row is usable when it is enabled, its schema status is `ok` or `unchecked`, and its source and measures are enabled and not in error. Serve the full listing to the portal. Accept, gate, probe, store, import and export custom metrics. Render the metric passports document from the registry.
+Embed `registry.yaml` at build time and reconcile it into the definition tables on `migrate`: upsert sources, measures and dimensions; replace each definition with its inputs, dimensions and tags in one transaction; disable built-in rows the registry no longer lists. Resolve the definitions a request names, preferring a usable tenant row to the built-in one and falling back to the built-in row when the tenant row is disabled or in error; refuse a key with no usable row. A row is usable when it is enabled, its schema status is `ok` or `unchecked`, and its source and measures are enabled and not in error. Serve the full listing to the portal. Render the metric passports document from the registry.
 
 ##### Responsibility boundaries
 
@@ -258,7 +257,7 @@ At boot, and every five minutes unless periodic validation is turned off, probe 
 
 ##### Responsibility boundaries
 
-Does not probe custom SQL sources, so custom definitions stay `unchecked` and never qualify for drilldown, which requires `ok`. A probe that cannot run leaves the stored status unchanged.
+A probe that cannot run leaves the stored status unchanged.
 
 ##### Related components (by ID)
 
@@ -274,7 +273,7 @@ Turns a validated request into the ClickHouse queries that answer it.
 
 ##### Responsibility scope
 
-Validate request bounds. Plan queries, batching period and peer views per source and filter set. Compile each view into parameterized SQL over the source's observation relation or custom SQL, with person resolution, dimension filters, value transforms, peer cohorts and the five-member peer floor. Execute rankings first, then the remaining views four at a time; answer a missing source relation with a `not_ready` view and map every other ClickHouse failure to a per-view error code; attach person absences from `silver.class_person_absences` on a best-effort basis.
+Validate request bounds. Plan queries, batching period and peer views per source and filter set. Compile each view into parameterized SQL over the source's observation relation, with person resolution, dimension filters, value transforms, peer cohorts and the five-member peer floor. Execute rankings first, then the remaining views four at a time; answer a missing source relation with a `not_ready` view and map every other ClickHouse failure to a per-view error code; attach person absences from `silver.class_person_absences` on a best-effort basis.
 
 ##### Responsibility boundaries
 
@@ -342,10 +341,6 @@ Run the SQL explorer on its own listener with its own ClickHouse user, gating ea
 
 Does not apply a tenant row filter to the SQL it runs.
 
-##### Related components (by ID)
-
-- `cpt-insightspec-component-analytics-view-registry` -- shares model with: the SQL gate used for custom metric SQL
-
 #### AI Explanation
 
 - [ ] `p3` - **ID**: `cpt-insightspec-component-analytics-ai-explain`
@@ -400,10 +395,6 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 |--------|------|-------------|------|
 | `POST` | `/v1/metric-results` | Compute readings for people or the tenant | authenticated |
 | `GET` | `/v1/metric-definitions` | List every definition the tenant can read | authenticated |
-| `GET`, `POST` | `/v1/metrics` | List or create the tenant's custom metrics | read authenticated; write admin |
-| `GET`, `PUT`, `DELETE` | `/v1/metrics/{metric_key}` | Read, replace or delete one custom metric | read authenticated; write admin |
-| `GET` | `/v1/metrics/export` | Export custom metrics | authenticated |
-| `POST` | `/v1/metrics/import` | Import custom metrics | admin |
 | `POST` | `/v1/metric-drilldown` | Page the evidence behind a reading | authenticated |
 | `POST` | `/v1/metric-drilldown/export` | Export that evidence | authenticated |
 | `POST` | `/v1/reports/preview`, `/v1/reports/export` | Preview or export a metric report | authenticated |
@@ -420,9 +411,9 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 
 The SQL explorer listens separately: an MCP tool authenticated by an OAuth access token with the `mcp:query` scope, and an HTTP query endpoint authenticated by a static bearer token.
 
-**Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for a missing custom metric, and for AI routes while the feature is off; 409 for a custom metric key already taken; 415 for a body that is not JSON; 429 when export, drilldown or explanation capacity is exhausted; 500 when identity cannot answer an authorization question.
+**Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for AI routes while the feature is off; 415 for a body that is not JSON; 429 when export, drilldown or explanation capacity is exhausted; 500 when identity cannot answer an authorization question.
 
-**Audit events**: a successful write to a custom metric, to `/v1/ai/settings` or to a tenant-scope entry of `/v1/ai/context` emits one event to the Redpanda topic `insight.audit.events` through the shared crate `insight-audit`. A refused or failed write emits nothing. The tenant, the actor and the view-as impersonator come from the caller's `SecurityContext`, never from the request body. An import emits one event with an empty target id; its details give the counts and at most 50 imported keys. Details never hold a system prompt or the text of a context entry, only their lengths. [Audit events](../audit/AUDIT-EVENTS.md) gives the envelope and the action names. `/v1/ai/credentials` and person-scope context entries emit no event.
+**Audit events**: a successful write to `/v1/ai/settings` or to a tenant-scope entry of `/v1/ai/context` emits one event to the Redpanda topic `insight.audit.events` through the shared crate `insight-audit`. A refused or failed write emits nothing. The tenant, the actor and the view-as impersonator come from the caller's `SecurityContext`, never from the request body. Details never hold a system prompt or the text of a context entry, only their lengths. [Audit events](../audit/AUDIT-EVENTS.md) gives the envelope and the action names. `/v1/ai/credentials` and person-scope context entries emit no event.
 
 ### 3.4 Internal Dependencies
 
@@ -525,15 +516,15 @@ The analytics database is `mariadb.database` in a chart install and `analytics` 
 
 | Table | Holds | Written by | Read by |
 |-------|-------|------------|---------|
-| `metric_sources` | One row per source: kind (managed or custom SQL), observation and evidence relation or inline SQL, origin, schema status | Reconcile, custom-metric API, validator | Registry, drilldown capability, listing |
-| `metric_source_measures` | Measures per source with evidence granularity, alias collapse and presentation | Reconcile, custom-metric API | Registry |
-| `metric_source_dimensions` | Dimensions a source exposes | Reconcile, custom-metric API | Registry |
-| `metric_definitions` | Definitions: key, labels, format, direction, entity type, computation, transform, peer cohort key, origin, enabled flag, schema status, observed dates | Reconcile, custom-metric API, validator | Metric results, listing, drilldown, reports |
-| `metric_definition_inputs` | Measure bindings by role | Reconcile, custom-metric API | Registry, drilldown capability |
-| `metric_definition_dimensions` | Dimensions a definition allows | Reconcile, custom-metric API | Registry |
-| `metric_definition_tags` | Tags per definition | Reconcile, custom-metric API | Listing |
+| `metric_sources` | One row per source: kind, observation and evidence relation, origin, schema status | Reconcile, validator | Registry, drilldown capability, listing |
+| `metric_source_measures` | Measures per source with evidence granularity, alias collapse and presentation | Reconcile | Registry |
+| `metric_source_dimensions` | Dimensions a source exposes | Reconcile | Registry |
+| `metric_definitions` | Definitions: key, labels, format, direction, entity type, computation, transform, peer cohort key, origin, enabled flag, schema status, observed dates | Reconcile, validator | Metric results, listing, drilldown, reports |
+| `metric_definition_inputs` | Measure bindings by role | Reconcile | Registry, drilldown capability |
+| `metric_definition_dimensions` | Dimensions a definition allows | Reconcile | Registry |
+| `metric_definition_tags` | Tags per definition | Reconcile | Listing |
 
-Built-in rows carry a NULL tenant and `origin = 'builtin'`; a tenant's rows carry its id and `origin = 'custom'`. A stored generated sentinel stands in for the NULL tenant so a key is unique among built-in rows and within each tenant; a tenant row may reuse a built-in key. CHECK constraints on these tables pin key shapes and enumerated values, and the startup probe refuses to run without them. Triggers reset a source's evidence status to unchecked when its relations, measures, granularity or presentation change.
+Built-in rows carry a NULL tenant and `origin = 'builtin'`. The schema also allows a tenant row with `origin = 'custom'`, but no route writes one. A stored generated sentinel stands in for the NULL tenant so a key is unique among built-in rows and within each tenant; a tenant row may reuse a built-in key. CHECK constraints on these tables pin key shapes and enumerated values, and the startup probe refuses to run without them. Triggers reset a source's evidence status to unchecked when its relations, measures, granularity or presentation change.
 
 #### Product Tables
 
@@ -560,8 +551,7 @@ One Deployment behind the gateway, plus the `migrate` hook Job that runs before 
 
 The code as it stands, recorded so a reader does not assume otherwise:
 
-- **Any authenticated caller can redefine a built-in metric for the tenant.** The custom-metric routes carry no admin check, and a custom metric may reuse a built-in key, which then takes its place for every reader in the tenant.
-- **The SQL explorer reads across tenants.** It applies no tenant filter; it relies on its ClickHouse grants.
+- **The SQL explorer reads across tenants.** It applies no tenant filter; it relies on its ClickHouse grants. The chart therefore refuses the SQL API and MCP in an installation with more than one tenant.
 - **No caching.** A Redis URL setting and dependency exist; nothing reads or writes Redis.
 
 ### Metric passports
@@ -578,7 +568,7 @@ The code as it stands, recorded so a reader does not assume otherwise:
 
 | Design Element | Realized In |
 |---|---|
-| Definition Registry (3.2) | `src/backend/services/analytics/src/domain/metric_definitions/`, `src/backend/services/analytics/src/domain/metric_crud.rs` |
+| Definition Registry (3.2) | `src/backend/services/analytics/src/domain/metric_definitions/` |
 | Definition Validator (3.2) | `src/backend/services/analytics/src/domain/metric_definitions/validator.rs` |
 | Metric Results Compiler (3.2) | `src/backend/services/analytics/src/domain/metric_results/` |
 | Visibility Gate (3.2) | `src/backend/services/analytics/src/domain/person_visibility.rs`, `src/backend/services/analytics/src/domain/metric_access.rs` |

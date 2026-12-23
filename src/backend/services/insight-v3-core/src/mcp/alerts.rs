@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::auth::McpAdministrator;
 use super::tools::{CustomSurfaces, refuse};
+use crate::api::TenantState;
 use crate::api::alerts::{
     PREVIEWS_BUSY, notification_response, preview_response, preview_turn, rule_response, shown,
     summary_response,
@@ -74,14 +75,9 @@ pub(crate) struct AlertNotificationsRequest {
 }
 
 impl CustomSurfaces {
-    fn alerts(&self) -> Result<AlertRules<'_>, CallToolResult> {
-        self.state()
-            .alerts()
-            .ok_or_else(|| refuse("alerts are not enabled on this installation"))
-    }
-
     pub(crate) async fn alerts_list(&self, request: ListAlertsRequest) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -113,7 +109,8 @@ impl CustomSurfaces {
     }
 
     pub(crate) async fn alerts_preview(&self, request: PreviewAlertRequest) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -130,7 +127,8 @@ impl CustomSurfaces {
     }
 
     pub(crate) async fn alerts_get(&self, request: AlertIdRequest) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -150,7 +148,8 @@ impl CustomSurfaces {
         parts: &Parts,
         request: CreateAlertRequest,
     ) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -173,7 +172,8 @@ impl CustomSurfaces {
         parts: &Parts,
         request: UpdateAlertRequest,
     ) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -200,7 +200,8 @@ impl CustomSurfaces {
         parts: &Parts,
         request: SetAlertEnabledRequest,
     ) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -230,7 +231,8 @@ impl CustomSurfaces {
         parts: &Parts,
         request: AlertIdRequest,
     ) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -256,7 +258,8 @@ impl CustomSurfaces {
         &self,
         request: AlertNotificationsRequest,
     ) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -290,7 +293,8 @@ impl CustomSurfaces {
     }
 
     pub(crate) fn alerts_destinations(&self) -> CallToolResult {
-        let alerts = match self.alerts() {
+        let view = self.view();
+        let alerts = match alerts_of(&view) {
             Ok(alerts) => alerts,
             Err(refusal) => return refusal,
         };
@@ -325,6 +329,11 @@ fn structured<T: serde::Serialize>(value: &T) -> CallToolResult {
             refuse("the alert could not be encoded")
         }
     }
+}
+
+fn alerts_of<'a>(view: &'a TenantState<'_>) -> Result<AlertRules<'a>, CallToolResult> {
+    view.alerts()
+        .ok_or_else(|| refuse("alerts are not enabled on this installation"))
 }
 
 fn alerts_error(error: &AlertsError) -> CallToolResult {

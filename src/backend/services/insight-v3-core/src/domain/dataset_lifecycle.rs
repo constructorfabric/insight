@@ -274,7 +274,7 @@ impl<'a> DatasetLifecycle<'a> {
 
         match self.tables.shape_of(table).await? {
             Shape::Absent => Ok(()),
-            Shape::Ingest => Ok(self.tables.drop_table(table).await?),
+            Shape::Ingest | Shape::Legacy => Ok(self.tables.drop_table(table).await?),
             Shape::Foreign => Err(DatasetChangeError::Table(DatasetTableError::NotOurs(
                 table.to_owned(),
             ))),
@@ -316,7 +316,10 @@ enum Cleanup {
 
 fn cleanup_for(error: &DatasetTableError) -> Cleanup {
     match error {
-        DatasetTableError::NotOurs(_) | DatasetTableError::Timeout => Cleanup::Leave,
+        DatasetTableError::NotOurs(_)
+        | DatasetTableError::Unhealed(_)
+        | DatasetTableError::Timeout
+        | DatasetTableError::ReadOnly => Cleanup::Leave,
         DatasetTableError::Vanished
         | DatasetTableError::ClickHouse(_)
         | DatasetTableError::NotOurDatabase

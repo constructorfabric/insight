@@ -36,8 +36,6 @@ bronze:
 
   bronze_claude_team_invoices.claude_team_invoice_lines:
     - $ref: ../templates/claude_team_invoice.yaml#/templates/december_invoice
-    # The month's only priced tier.
     - { $ref: ../templates/claude_team_invoice.yaml#/templates/december_line, unique_key: line-only, line_id: il_only, category: subscriptions, product_id: prod_EXAMPLE_ONE, product_name: "Example plan - Only", description: "2 x Example plan - Only", amount: 3600, quantity: 2, unit_amount: 1800, seat_unit_amount: 1800 }
 
-  # Deliberately empty: no operator has bound anything on this installation.
   config.ai_seat_tier_map: []

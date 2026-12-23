@@ -29,7 +29,6 @@ KEYCLOAK = [
     "--set", "keycloakConfig.url=https://kc.example.test",
 ]  # fmt: skip
 
-#: Workflows whose steps write the shared JSON log lines.
 LOGGING_STEPS = [
     "templates/ingestion/airbyte-sync.yaml",
     "templates/ingestion/connector-checks.yaml",
@@ -38,7 +37,6 @@ LOGGING_STEPS = [
     "templates/ingestion/reconcile-cron.yaml",
 ]
 
-#: Workflows whose pods carry the tenant label.
 LABELLED = [
     *LOGGING_STEPS,
     "templates/ingestion/data-quality-cron.yaml",

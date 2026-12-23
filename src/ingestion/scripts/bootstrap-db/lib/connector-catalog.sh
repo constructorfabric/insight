@@ -151,12 +151,10 @@ connector_config_json() {
          end))'
 }
 
-# connector_path <connectors-config.yaml> <connector-name>
 connector_path() {
   yq -r ".connectors.\"${2:?connector name}\".path" "${1:?connectors-config.yaml}"
 }
 
-# connector_names <connectors-config.yaml>
 connector_names() {
   yq -r '.connectors | keys | .[]' "${1:?connectors-config.yaml}"
 }

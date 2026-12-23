@@ -13,8 +13,7 @@
 {#- Reports two observable states and deliberately does NOT reproduce the
     reachability rule gold applies (`ai_cost_metric_evidence.sql`: offers filtered
     per seat population, then a tier disambiguation). It reads that model's
-    OUTPUT instead, so it cannot drift from the rule that decided it — a copy of
-    that rule lived here once and was wrong in both directions.
+    OUTPUT instead, so it cannot drift from the rule that decided it.
 
     The seat side is COUNTED against the served side rather than tested for
     existence, which is what lets one unpriced seat population show through
@@ -136,9 +135,8 @@ priced_tiered_seats AS (
 -- carry. Counting needs no key from it.
 --
 -- INVARIANT: deliberately NOT reconstructed from `record_id`. That string is
--- built from the connector instance and the vendor seat id, and its shape has
--- already changed once — the outer projection used to fold the entity into it.
--- A check keyed on that formula reports every seat the day it changes again.
+-- built from the connector instance and the vendor seat id. A check keyed on
+-- that formula reports every seat the day it changes.
 served_seats AS (
     SELECT
         insight_tenant_id,

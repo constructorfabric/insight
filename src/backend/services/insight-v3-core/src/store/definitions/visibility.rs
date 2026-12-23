@@ -20,7 +20,8 @@ pub(super) fn folder_visible(folder: &str, caller: Caller) -> Clause {
         "(({folder}.owner_person_id IS NULL AND {admin})
 OR {folder}.owner_person_id = ?
 OR ({folder}.owner_person_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_grants {folder}_grants
-WHERE {folder}_grants.folder_id = {folder}.id AND {folder}_grants.grantee IN (?, 'everyone'))))",
+WHERE {folder}_grants.insight_tenant_id = {{tenant}} AND {folder}_grants.folder_id = {folder}.id
+AND {folder}_grants.grantee IN (?, 'everyone'))))",
         admin = administrator(caller),
     );
 
@@ -31,7 +32,8 @@ fn folder_carrying(folder: &str, caller: Caller) -> Clause {
     let sql = format!(
         "({folder}.owner_person_id IS NOT NULL AND ({folder}.owner_person_id = ?
 OR EXISTS (SELECT 1 FROM folder_grants {folder}_grants
-WHERE {folder}_grants.folder_id = {folder}.id AND {folder}_grants.grantee IN (?, 'everyone'))))"
+WHERE {folder}_grants.insight_tenant_id = {{tenant}} AND {folder}_grants.folder_id = {folder}.id
+AND {folder}_grants.grantee IN (?, 'everyone'))))"
     );
 
     (sql, vec![person(caller), person(caller)])
@@ -43,10 +45,13 @@ pub(super) fn dashboard_visible(caller: Caller) -> Clause {
         "((dashboards.owner_person_id IS NULL AND {admin})
 OR (dashboards.owner_person_id = ? AND {admin})
 OR (dashboards.owner_person_id IS NOT NULL AND EXISTS (SELECT 1 FROM dashboard_grants visible_grants
-WHERE visible_grants.dashboard = dashboards.id AND visible_grants.grantee IN (?, 'everyone')))
+WHERE visible_grants.insight_tenant_id = {{tenant}} AND visible_grants.dashboard = dashboards.id
+AND visible_grants.grantee IN (?, 'everyone')))
 OR (dashboards.owner_person_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_entries visible_entries
-JOIN folders visible_folder ON visible_folder.id = visible_entries.folder_id
-WHERE visible_entries.dashboard = dashboards.id AND visible_entries.carries AND {carrying})))",
+JOIN folders visible_folder ON visible_folder.insight_tenant_id = {{tenant}}
+AND visible_folder.id = visible_entries.folder_id
+WHERE visible_entries.insight_tenant_id = {{tenant}} AND visible_entries.dashboard = dashboards.id
+AND visible_entries.carries AND {carrying})))",
         admin = administrator(caller),
     );
     let mut values = vec![person(caller), person(caller)];
@@ -59,8 +64,10 @@ pub(super) fn dashboard_unfiled(caller: Caller) -> Clause {
     let (visible, values) = folder_visible("unfiled_folder", caller);
     let sql = format!(
         "NOT EXISTS (SELECT 1 FROM folder_entries unfiled_entries
-JOIN folders unfiled_folder ON unfiled_folder.id = unfiled_entries.folder_id
-WHERE unfiled_entries.dashboard = dashboards.id AND {visible})"
+JOIN folders unfiled_folder ON unfiled_folder.insight_tenant_id = {{tenant}}
+AND unfiled_folder.id = unfiled_entries.folder_id
+WHERE unfiled_entries.insight_tenant_id = {{tenant}} AND unfiled_entries.dashboard = dashboards.id
+AND {visible})"
     );
 
     (sql, values)
@@ -70,9 +77,10 @@ pub(super) fn dashboard_in(folder: &str, caller: Caller) -> Clause {
     let (visible, values) = folder_visible("filter_folder", caller);
     let sql = format!(
         "EXISTS (SELECT 1 FROM folder_entries filter_entries
-JOIN folders filter_folder ON filter_folder.id = filter_entries.folder_id
-WHERE filter_entries.dashboard = dashboards.id AND filter_entries.folder_id = {folder}
-AND {visible})"
+JOIN folders filter_folder ON filter_folder.insight_tenant_id = {{tenant}}
+AND filter_folder.id = filter_entries.folder_id
+WHERE filter_entries.insight_tenant_id = {{tenant}} AND filter_entries.dashboard = dashboards.id
+AND filter_entries.folder_id = {folder} AND {visible})"
     );
 
     (sql, values)

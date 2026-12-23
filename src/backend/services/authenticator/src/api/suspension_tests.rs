@@ -90,7 +90,7 @@ async fn seeded(
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn a_suspended_tenant_session_is_refused_on_every_path_and_the_other_tenant_works() -> R {
     let (cfg, a, b) = two_tenants();
     let state = state(cfg).await?;
@@ -155,7 +155,7 @@ async fn a_suspended_tenant_session_is_refused_on_every_path_and_the_other_tenan
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn sign_in_on_the_host_of_a_suspended_tenant_never_reaches_its_idp() -> R {
     let (cfg, _, _) = two_tenants();
     let state = state(cfg).await?;
@@ -202,7 +202,7 @@ fn grant(tenant: Uuid) -> RefreshGrant {
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn boot_revokes_the_sessions_and_mcp_grants_of_the_suspended_tenant_only() -> R {
     let (cfg, a, b) = two_tenants();
     let state: Arc<AppState> = state(cfg).await?;

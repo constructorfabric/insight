@@ -90,6 +90,8 @@ pub struct SeedSummary {
     pub linked_by_email: usize,
     #[serde(rename = "accounts_linked_by_employee_id")]
     pub linked_by_employee_id: usize,
+    #[serde(rename = "accounts_linked_to_seeded_admin")]
+    pub linked_to_seeded_admin: usize,
     #[serde(rename = "accounts_minted_new")]
     pub minted: usize,
     #[serde(rename = "accounts_skipped_closed")]
@@ -144,6 +146,7 @@ where
         reused = outcome.reused_known,
         linked = outcome.linked_by_email,
         linked_by_employee_id = outcome.linked_by_employee_id,
+        linked_to_seeded_admin = outcome.linked_to_seeded_admin,
         skipped_contested_email = outcome.skipped_contested_email,
         roster = roster.map(RosterSource::name),
         "persons-seed: resolved"
@@ -181,6 +184,7 @@ where
         reused_known: outcome.reused_known,
         linked_by_email: outcome.linked_by_email,
         linked_by_employee_id: outcome.linked_by_employee_id,
+        linked_to_seeded_admin: outcome.linked_to_seeded_admin,
         minted: outcome.minted,
         skipped_closed: outcome.skipped_closed,
         skipped_no_email: outcome.skipped_no_email,

@@ -1,8 +1,4 @@
 {{/*
-==============================================================================
- Tenant delete (#4390)
-==============================================================================
-
 A hook Job that counts, or with tenantDelete.apply deletes, the ClickHouse and
 MariaDB rows of tenantDelete.tenantId (src/ingestion/scripts/tenant_delete.py
 in the toolbox image). It renders only while tenantDelete.tenantId is set, and

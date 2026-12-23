@@ -38,11 +38,9 @@ OVERALL_MIN = 80  # each component's overall line coverage
 NEW_CODE_MIN = 80  # new-code (patch) line coverage
 
 
-# --------------------------------------------------------------------------- #
 # Cobertura parsing. Class filenames are normalized to repo-relative POSIX
 # paths; _normalize probes the filesystem (the gate job checks out the full
 # tree) to disambiguate multiple <source> roots, with a string-only fallback.
-# --------------------------------------------------------------------------- #
 def _normalize(filename: str, sources: list[str], root: Path) -> str:
     """Resolve a Cobertura class filename to a repo-relative POSIX path.
 
@@ -100,7 +98,6 @@ def load_all_reports(reports_dir: Path, root: Path) -> dict[str, dict[int, int]]
     return merged
 
 
-# --------------------------------------------------------------------------- #
 # Cross-runner sanitation. pytest-cov and cargo-llvm-cov write the PRODUCER's
 # absolute workspace into <source>, with class filenames relative to it, so a
 # consumer whose checkout sits elsewhere can resolve neither. Producer and
@@ -111,7 +108,6 @@ def load_all_reports(reports_dir: Path, root: Path) -> dict[str, dict[int, int]]
 # re-anchored COPIES instead; the downloaded artifact stays as the producer
 # emitted it. A report already carrying a relative source (the JS lane rewrites
 # its own before upload) is passed through untouched.
-# --------------------------------------------------------------------------- #
 #: Enough class filenames to prove a mapping without walking a large report.
 _PROBE_FILENAMES = 32
 
@@ -196,9 +192,6 @@ def sanitized_reports_dir(reports_dir: Path, root: Path, dest: Path) -> Path:
     return dest
 
 
-# --------------------------------------------------------------------------- #
-# Measurement (bucket covered files into components via the shared component_for)
-# --------------------------------------------------------------------------- #
 def measure(files: dict[str, dict[int, int]], components: list[dict]) -> tuple[dict, int]:
     """Return ({component_name: (covered, total, pct)}, unbucketed_file_count)."""
     agg = {c["name"]: [0, 0] for c in components}
@@ -214,9 +207,6 @@ def measure(files: dict[str, dict[int, int]], components: list[dict]) -> tuple[d
     return result, unbucketed
 
 
-# --------------------------------------------------------------------------- #
-# Reporting
-# --------------------------------------------------------------------------- #
 def print_table(measured: dict) -> bool:
     """Print the per-component table against OVERALL_MIN; return True if all pass."""
     name_w = max([len("Component")] + [len(n) for n in measured])
@@ -332,9 +322,6 @@ def markdown_report(
     return "\n".join(out)
 
 
-# --------------------------------------------------------------------------- #
-# New-code (patch) gate
-# --------------------------------------------------------------------------- #
 def bucket_patch(src_stats: dict, components: list[dict]) -> dict:
     """Bucket diff-cover's per-file stats into components.
 
@@ -423,9 +410,6 @@ def print_patch_table(per_component: dict, components: list[dict]) -> None:
     print("-" * len(header))  # noqa: T201 — gate report goes to stdout by contract
 
 
-# --------------------------------------------------------------------------- #
-# Gate
-# --------------------------------------------------------------------------- #
 def cmd_gate(args) -> int:
     reports_dir = Path(args.reports_dir) if args.reports_dir else COVERAGE_DIR
     sanitized = Path(tempfile.mkdtemp(prefix="coverage-gate-"))
@@ -491,9 +475,6 @@ def cmd_gate(args) -> int:
     return 0 if ok else 2
 
 
-# --------------------------------------------------------------------------- #
-# CLI
-# --------------------------------------------------------------------------- #
 def main() -> int:
     p = argparse.ArgumentParser(description="Insight coverage gate — checks Cobertura reports; runs no tests.")
     sub = p.add_subparsers(dest="cmd", required=True)

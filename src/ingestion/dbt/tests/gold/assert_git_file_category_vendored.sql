@@ -9,7 +9,6 @@ WITH fixtures AS (
         tupleElement(row, 2) AS expected
     FROM (
         SELECT arrayJoin([
-            -- (path, expected_category)
             ('node_modules/react/index.js', 'vendored'),
             ('app/vendor/jquery.js', 'vendored'),
             ('src/__generated__/schema.ts', 'vendored'),
