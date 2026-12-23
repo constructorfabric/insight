@@ -347,7 +347,7 @@ The run for one instance:
 - **Limits.**
   - A custom metric still counts the rows when it reads a bronze or staging table directly.
   - A v3 custom metric on `class_git_ci_runs`, `class_git_deployments` or `class_git_deployment_events` still counts the rows. The rebuild leaves the rows in these classes, and the metric does not read them through `without_removed_data_sources`.
-  - An address in `github__unowned_commit_emails` can have the `source_id` of a removed instance and also be in the commits of another GitHub instance. After the rebuild, such an address is absent from `identity.identity_inputs` until the next sync of a GitHub instance that still runs.
+  - An address in `github__unowned_commit_emails` can have the `source_id` of a removed instance and also be in the commits of another GitHub instance. The rebuild does not change `identity.identity_inputs`, so the address stays there under the removed instance. The next sync of a GitHub instance that still runs adds it under that instance. A full refresh of `identity.identity_inputs` before that sync, for example for a major connector bump, leaves the address out until that sync.
   - `seed_identity_inputs_from_cursor` writes one constant source id for the members of every Cursor instance. So the filter cannot leave out the identity rows of a removed Cursor instance that this seed wrote.
   - When Insight no longer ships a connector, reconcile removes its sources without a record.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
