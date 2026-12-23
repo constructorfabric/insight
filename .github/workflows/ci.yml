@@ -3,8 +3,8 @@ name: Lint and test
 on:
   # Per-language producer jobs build, lint and test the changed components and
   # upload a Cobertura report each. `coverage-gate` checks the reports with
-  # scripts/ci/coverage.py. `ci-gate` ("CI gate") is the one check the `main`
-  # ruleset requires: it fails when any job above it did not succeed.
+  # scripts/ci/coverage.py. `ci-gate` ("CI gate") fails when any job above it
+  # did not succeed. The `main` ruleset states if it is required.
   #
   # No `paths:` filter on pull_request or merge_group (merge_group supports
   # none). A required check whose workflow never starts stays pending, so
@@ -57,7 +57,8 @@ on:
 
 # A new push obsoletes any run still in flight for the same ref — cancel it so a
 # rebase/force-push doesn't leave a slow instrumented build burning minutes.
-# The merge queue tests each merged tree, so a cancelled run on main loses no gate.
+# A run on main is not a gate. Each merge group has a unique ref, so a queue run
+# never cancels another.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -320,18 +321,16 @@ jobs:
           downloads: |
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          downloads-key: cargo-${{ hashFiles('src/backend/Cargo.lock', 'src/ingestion/connectors/task-tracking/jira/enrich/Cargo.lock') }}
+          downloads-key: cargo-${{ hashFiles('src/backend/Cargo.lock') }}
           downloads-restore-keys: cargo-
 
       # Runners without the shared caches (GitHub-hosted) keep the target cache.
       - if: ${{ steps.cache.outputs.mode == 'none' }}
         uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
-          # Both possible workspaces declared; only the relevant one is used per
-          # crate. Per-component cache key so jobs don't thrash a shared target.
+          # Per-component cache key so jobs don't thrash a shared target.
           workspaces: |
             src/backend -> target
-            src/ingestion/connectors/task-tracking/jira/enrich -> target
           key: ${{ matrix.entry.name }}
           save-if: ${{ github.event_name == 'push' }}
 
@@ -797,8 +796,7 @@ jobs:
           extra=""; [ "$FULL" = "true" ] && extra="--no-patch"
           python3 scripts/ci/coverage.py gate $extra --require "$required" --summary "$GITHUB_STEP_SUMMARY"
 
-  # INVARIANT: the job name "CI gate" is a required context in the `main`
-  # ruleset. Renaming it holds every pull request and every merge group.
+  # INVARIANT: Keep the job name stable: a ruleset can name it.
   ci-gate:
     name: CI gate
     needs: [changes, guards, rust, python, js, coverage-gate]

@@ -542,7 +542,7 @@ jobs:
   merge-analytics:
     needs: [changes, backend-analytics]
     # != 'skipped', not == 'success': a failed platform build must turn this
-    # gate red, not skip it — a skipped required check reads as satisfied.
+    # gate red, not skip it — a skipped job reads as satisfied.
     if: |
       always()
       && needs.backend-analytics.result != 'skipped'
@@ -2110,8 +2110,8 @@ jobs:
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/${{ matrix.entry.name }}:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
 
-  # INVARIANT: the merge queue gates on this job through e2e-stand.yml, so it
-  # reports on every run: a skipped build is an unchanged image.
+  # INVARIANT: e2e-stand.yml's "Queue build and gateway" reads this job in the
+  # merge queue, so it reports on every run: a skipped build is an unchanged image.
   image-builds:
     name: Image builds
     needs:
