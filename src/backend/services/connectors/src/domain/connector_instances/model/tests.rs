@@ -46,6 +46,22 @@ fn a_display_name_is_trimmed_text_of_100_characters_or_fewer() {
 }
 
 #[test]
+fn names_that_differ_only_in_letter_case_or_outer_spaces_are_the_same() {
+    for (name, other, same) in [
+        ("Example", " eXAMPLE ", true),
+        ("Σ", "ς", true),
+        ("ΟΔΟΣ", "οδοσ", true),
+        ("Example", "Example 2", false),
+        ("σ", "ο", false),
+    ] {
+        for (left, right) in [(name, other), (other, name)] {
+            let parsed = DisplayName::parse(left).map(|n| n.is_same_name(right));
+            assert_eq!(parsed, Some(same), "{left:?} and {right:?}");
+        }
+    }
+}
+
+#[test]
 fn if_match_takes_one_strong_etag() {
     assert_eq!(
         Revision::from_if_match("\"4821\"")

@@ -27,7 +27,8 @@ impl DisplayName {
     }
 
     pub(crate) fn is_same_name(&self, other: &str) -> bool {
-        self.0.to_lowercase() == other.trim().to_lowercase()
+        let fold = |name: &str| name.to_lowercase().replace('ς', "σ");
+        fold(&self.0) == fold(other.trim())
     }
 }
 
