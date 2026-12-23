@@ -126,8 +126,10 @@ A seed-and-read module marked `own_tenant` seeds and reads under a lead tenant o
 The minimal stand seeds 16 lead tenants, each with one lead who signs in. Up to 16 marked
 modules share one bronze-to-gold preparation, and each module reads through its own lead.
 Each module asserts exact totals, so a row of another module in its tenant fails the module.
-Do not mark a module that carries bindings, a `NEIGHBOUR`, a full refresh, or dbt test
-assertions across tenants.
+Do not mark a module that carries bindings, a `NEIGHBOUR`, or dbt test assertions across
+tenants. A marked module can run a full refresh only of models that no other marked module
+reads. The full refresh rebuilds these models for every tenant of the batch, so another
+reader gets the rebuilt rows and not the batch build.
 
 **Bronze DDL cache.** The destination creates bronze from every connector's `discover`. This takes minutes and
 gives the same tables for the same tree. The first run dumps the DDL of every `bronze_*` database. Later runs
