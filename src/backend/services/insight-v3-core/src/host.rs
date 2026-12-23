@@ -28,6 +28,10 @@ impl Host {
     pub(crate) fn metric_results(&self) -> Option<std::sync::Arc<dyn MetricResults>> {
         self.0.try_get::<dyn MetricResults>()
     }
+
+    pub(crate) fn ai_model(&self) -> Option<std::sync::Arc<dyn AiModel>> {
+        self.0.try_get::<dyn AiModel>()
+    }
 }
 
 impl Default for Host {
@@ -40,4 +44,40 @@ impl std::fmt::Debug for Host {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("Host").finish_non_exhaustive()
     }
+}
+
+/// Why the host did not answer a model call.
+#[derive(Debug, thiserror::Error)]
+pub enum AiCallError {
+    /// AI assistance is off for the tenant.
+    #[error("AI assistance is off for this tenant")]
+    Disabled,
+    /// The deployment has no Anthropic key.
+    #[error("this deployment has no Anthropic key")]
+    NoKey,
+    /// Every slot for a model call is in use.
+    #[error("every model call slot is in use")]
+    Busy,
+    /// The upstream refused the key.
+    #[error("the upstream refused the Anthropic key")]
+    TokenRejected,
+    /// The upstream is overloaded or down.
+    #[error("the model is unavailable")]
+    Unavailable,
+    /// The upstream did not answer in time.
+    #[error("the model did not answer in time")]
+    Timeout,
+    /// The call failed for another reason.
+    #[error("the model call failed")]
+    Failed,
+}
+
+/// The model of the host, called for `tenant` with the key, model and limits of the host.
+#[async_trait]
+pub trait AiModel: Send + Sync {
+    /// Send one Anthropic Messages request. The host sets `model`; `request` holds the rest.
+    ///
+    /// # Errors
+    /// Returns why the host did not answer.
+    async fn messages(&self, tenant: Uuid, request: Value) -> Result<Value, AiCallError>;
 }

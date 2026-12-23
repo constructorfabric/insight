@@ -717,9 +717,11 @@ analytics:
     credentialsSecret: insight-mcp-creds
     clickhouseUser: insight_mcp
     clickhousePasswordKey: clickhouse-password
-  # Explaining a metric with an LLM. Off everywhere until an operator turns it
-  # on, and turning it on without `tokenEncryptionKey` stops the service at
-  # boot rather than accepting keys it cannot seal.
+  # Explaining a metric with an LLM, and the v3 chat. Off everywhere until an
+  # operator turns it on, and turning it on without `tokenEncryptionKey` stops
+  # the service at boot rather than accepting keys it cannot seal. The chat
+  # needs `enabled` and the deployment key `apiKey` (or `api-key` in
+  # `credentialsSecret`): without the key, the chat answers 500.
   aiAssist:
     enabled: false
     # Base64 of 32 random bytes: `openssl rand -base64 32`. Seals the Anthropic
@@ -727,8 +729,8 @@ analytics:
     # each person has to paste theirs again.
     tokenEncryptionKey: ""
     # One Anthropic key for the whole stand. Set it and nobody stores their
-    # own: every explanation is paid for by this key, and the SPA offers no
-    # place to paste a personal one.
+    # own: every explanation and every chat call is paid for by this key, and
+    # the SPA offers no place to paste a personal one.
     apiKey: ""
     # A Secret with `token-encryption-key` and, optionally, `api-key`. When set,
     # the pod reads both keys from it, and the two values above are ignored.

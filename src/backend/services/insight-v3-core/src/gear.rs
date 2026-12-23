@@ -249,7 +249,7 @@ impl Gear for InsightV3CoreGear {
             config.dataset_preview_rows(),
         );
         let admission = crate::api::admission::IngestAdmission::new();
-        let chat = crate::chat::ChatClient::new(config.anthropic_token(), config.chat_model());
+        let chat = crate::chat::ChatClient::hosted(crate::host::Host::new(ctx.client_hub()));
         let mut app = crate::api::AppState::new(
             crate::domain::query::metric_query::Warehouse::new(
                 config.clickhouse_query_client(),

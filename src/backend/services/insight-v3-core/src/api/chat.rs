@@ -104,6 +104,7 @@ pub(crate) fn register_routes(
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
+        .error_404(openapi)
         .error_429(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -133,6 +134,7 @@ async fn handle_chat(
     let proposal = state
         .chat()
         .propose(&Ask {
+            tenant: caller.tenant,
             message: &request.message,
             turns: &request.history,
             datasets: &briefing.datasets,
@@ -288,9 +290,21 @@ fn chat_error(error: ChatError) -> CanonicalError {
             CanonicalError::internal("chat failed").create()
         }
         ChatError::NoKey => {
-            tracing::error!("the assistant was asked to answer with no anthropic token set");
+            tracing::error!(
+                "The assistant got a question, but the deployment has no Anthropic key."
+            );
             CanonicalError::internal("the assistant is not configured on this instance").create()
         }
+        ChatError::Disabled => {
+            ChatApiError::not_found("AI assistance is not enabled for this tenant")
+                .with_resource("ai_assist")
+                .create()
+        }
+        ChatError::Busy => ChatApiError::resource_exhausted(
+            "too many model calls in flight; try again in a moment",
+        )
+        .with_quota_violation("ai_calls", "this instance caps concurrent model calls")
+        .create(),
     }
 }
 

@@ -727,7 +727,8 @@ The analytics AI assist is off by default. To turn it on, do these steps:
 1. Seal an `insight-ai-assist` Secret with the key `token-encryption-key`.
    If the install already has an encryption key, use that key.
    Generate a new key (`openssl rand -base64 32`) only when you turn AI assist on for the first time.
-2. Optional: add the key `api-key` to the same Secret. This is one Anthropic key for the stand.
+2. Add the key `api-key` to the same Secret. This is one Anthropic key for the stand.
+   Explain can use personal keys without it. The v3 chat uses only this key: without it, the chat answers 500.
 3. Add `{ name: insight-ai-assist, enabled: true }` to `secrets.services` in the inventory.
 4. In `environments/<env>/values.yaml`, set `analytics.aiAssist.enabled: true`
    and `analytics.aiAssist.credentialsSecret: insight-ai-assist`.
