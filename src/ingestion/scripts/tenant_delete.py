@@ -34,9 +34,13 @@ from tenant_delete_plan import (
     Step,
     Table,
     clickhouse_steps,
+    dataset_registries,
+    dataset_tables_query,
     mariadb_steps,
+    mixed,
     qualified,
     refusal,
+    removing_owned_tables,
     report,
 )
 from tenant_stores import CATALOGUE_PATH, Catalogue, Relation, load
@@ -101,6 +105,15 @@ class ClickHouse:
             self.rows(f"DROP TABLE IF EXISTS {qualified(step.relation)}")
             return
         self.rows(f"ALTER TABLE {qualified(step.relation)} DELETE WHERE {step.where} SETTINGS mutations_sync = 2")
+        if step.action is Action.REMOVE:
+            self._drop_if_empty(step)
+
+    def _drop_if_empty(self, step: Step) -> None:
+        # SAFETY: the registry names one tenant for the table, but drop it only when no row of any tenant is left.
+        left = int(self.rows(f"SELECT count() FROM {qualified(step.relation)}")[0][0])
+        if left:
+            raise RuntimeError(f"{step.relation}: {left} rows of another tenant are left, the table stays")
+        self.rows(f"DROP TABLE IF EXISTS {qualified(step.relation)}")
 
 
 class MariaDB:
@@ -149,6 +162,15 @@ class MariaDB:
             for (schema, table, _), (columns, parent, parent_columns) in keys.items()
         ]
 
+    def owned_tables(self, catalogue: Catalogue, tables: Sequence[Table], tenant: uuid.UUID) -> list[str]:
+        """The names of the dataset tables of the tenant. Read before the delete removes the registry rows."""
+        store = catalogue.mariadb
+        return [
+            str(name)
+            for registry in dataset_registries(store, tables)
+            for (name,) in self.rows(dataset_tables_query(store, registry, tenant))
+        ]
+
     def changed(self, sql: str) -> int:
         """Rows the statement changed, in the open transaction."""
         with self.connection.cursor() as cursor:
@@ -186,8 +208,10 @@ def _tenant_list(name: str) -> list[uuid.UUID]:
 
 
 def _plan(catalogue: Catalogue, tenant: uuid.UUID, ch: ClickHouse, maria: MariaDB) -> tuple[list[Step], list[Step]]:
-    ch_plan = clickhouse_steps(catalogue.clickhouse, ch.tables(), tenant)
-    maria_plan = mariadb_steps(catalogue.mariadb, maria.tables(), maria.foreign_keys(), tenant)
+    maria_tables = maria.tables()
+    owned = maria.owned_tables(catalogue, maria_tables, tenant)
+    ch_plan = removing_owned_tables(clickhouse_steps(catalogue.clickhouse, ch.tables(), tenant), owned)
+    maria_plan = mariadb_steps(catalogue.mariadb, maria_tables, maria.foreign_keys(), tenant)
     return ch_plan, maria_plan
 
 
@@ -204,10 +228,17 @@ class MariaDBWrites(Protocol):
 def _apply(
     ch: ClickHouseWrites, maria: MariaDBWrites, ch_lines: Sequence[Line], maria_lines: Sequence[Line]
 ) -> list[Line]:
+    # INVARIANT: the dataset tables go before the MariaDB delete removes the registry rows that name them,
+    # so a run that fails here finds them again on the next run.
+    removes = [line for line in ch_lines if line.step.action is Action.REMOVE]
+    for line in removes:
+        ch.run(line.step)
+
     maria_deletes = [line.step for line in maria_lines if line.step.action is Action.DELETE]
     deleted = {line.step: line.rows for line in maria.delete(maria_deletes)}
+    deleted.update({line.step: line.rows for line in removes})
     for line in ch_lines:
-        if line.step.action is Action.BLOCKER:
+        if line.step.action in (Action.BLOCKER, Action.REMOVE):
             continue
         if line.rows > 0:
             ch.run(line.step)
@@ -235,7 +266,8 @@ def _apply(
 
 def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path) -> str:
     """The report. Raises Refused when the delete may not run."""
-    refused = refusal(tenant, _tenant_list("INSIGHT_TENANTS"), _tenant_list("INSIGHT_SUSPENDED_TENANTS"))
+    known = _tenant_list("INSIGHT_TENANTS")
+    refused = refusal(tenant, known, _tenant_list("INSIGHT_SUSPENDED_TENANTS"))
     if refused:
         raise Refused(refused)
 
@@ -246,6 +278,9 @@ def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path) -> str:
         ch_lines = [Line(step, ch.count(step)) for step in ch_plan]
         maria_lines = [Line(step, maria.count(step)) for step in maria_plan]
         maria.connection.rollback()
+        refused = mixed([*maria_lines, *ch_lines], known)
+        if refused:
+            raise Refused(refused)
 
         if not apply:
             return report([*maria_lines, *ch_lines], applied=False)

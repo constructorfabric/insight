@@ -678,8 +678,9 @@ localLoginUsers: {}
 # Delete the ClickHouse and MariaDB data of one tenant. With tenantId
 # set, a hook Job runs after each install and upgrade. Without apply it only
 # counts the rows to delete; the report is in the log of the Job pod. The Job
-# refuses a tenant that is not in `tenants`, not suspended, or in an install
-# with more than one tenant. Clear tenantId when the delete is done.
+# refuses a tenant that is not in `tenants` or not suspended. In an install
+# with more than one tenant, it also refuses when a relation with no tenant
+# column holds rows. Clear tenantId when the delete is done.
 # See "Delete the data of a tenant" in deploy/gitops/README.md.
 tenantDelete:
   tenantId: ""

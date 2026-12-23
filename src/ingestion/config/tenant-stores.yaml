@@ -63,11 +63,6 @@ clickhouse:
       column: insight_tenant_id
       types: [Nullable(String)]
       note: destination-clickhouse creates every bronze column as Nullable.
-    - database: insight_datasets
-      table: "*"
-      class: blocker
-      issue: 4379
-      note: insight-v3-core dataset tables. Columns are id, table_name, raw_data, received_at.
     - database: dbt_test__audit
       table: "*"
       class: transient
