@@ -279,7 +279,7 @@ fn one_server(issuer: &Issuer, query_sql: bool) -> Result<axum::Router, Box<dyn 
         "gold",
     ));
     let mut sets: Vec<Arc<dyn insight_mcp::ToolSet>> =
-        vec![insight_v3_core::test_support::offline_mcp_tools()?];
+        vec![crate::v3::test_support::offline_mcp_tools()?];
     if query_sql {
         sets.push(Arc::new(SqlExplorer::new(QueryExecutor::new(client, 1))));
     }
