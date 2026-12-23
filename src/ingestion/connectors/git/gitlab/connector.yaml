@@ -3056,15 +3056,14 @@ spec:
       gitlab_url:
         type: string
         title: GitLab URL
-        description: For example, https://gitlab.example.com.
         format: uri
         order: 2
       gitlab_token:
         type: string
         title: Access token
         description: >-
-          A personal, group or project access token with the permissions read_api and
-          read_repository. Only the personal token of an administrator can read user emails.
+          Needs the permissions read_api and read_repository. Loading all projects or users needs
+          a personal token; user emails need an administrator's.
         airbyte_secret: true
         order: 3
       gitlab_groups:
@@ -3090,24 +3089,20 @@ spec:
         pattern: "^(true|false)$"
         default: "false"
         title: Include forks
-        description: Enter true to load forked projects too.
         order: 6
       gitlab_exclude_projects:
         type: array
         items:
           type: string
         title: Excluded projects
-        description: >-
-          Projects whose path matches one of these regular expressions, for example
-          ^acme/sandbox/.
+        description: Regular expressions, for example ^acme/sandbox/.
         order: 7
       gitlab_instance_users:
         type: string
         pattern: "^(true|false)$"
         default: "true"
         title: Load all users
-        description: >-
-          Enter true to load every user of your GitLab server. On gitlab.com, enter false.
+        description: On gitlab.com, enter false.
         order: 8
       git_proxy_url:
         type: string
@@ -3129,7 +3124,6 @@ spec:
       gitlab_start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on.
         format: date
         order: 11
       gitlab_concurrency:
@@ -3137,7 +3131,7 @@ spec:
         pattern: "^[1-9][0-9]*$"
         default: "8"
         title: Parallel requests
-        description: Raise it, up to 32, if your GitLab server has no request limit.
+        description: At most 32.
         order: 12
       gitlab_commit_email_hostname:
         type: string

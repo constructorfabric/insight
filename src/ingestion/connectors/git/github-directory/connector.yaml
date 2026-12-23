@@ -253,13 +253,13 @@ spec:
       github_token:
         type: string
         title: Access token
-        description: A personal access token with the permissions read:org and user:email.
+        description: Needs the permissions read:org and user:email (or read:user).
         airbyte_secret: true
         order: 2
       github_organizations:
         type: array
         title: Organizations
-        description: The name in the GitHub address, for example acme.
+        description: For example, acme in github.com/acme.
         # An empty list yields zero partitions, so the sync would succeed while
         # collecting nothing and every GitHub login would keep failing with no
         # error to point at.

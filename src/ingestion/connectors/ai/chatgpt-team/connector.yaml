@@ -806,24 +806,20 @@ spec:
       chatgpt_account_id:
         type: string
         title: Account ID
-        description: The person who runs your ChatGPT proxy has this ID.
         order: 1
       chatgpt_org_id:
         type: string
         title: Organization ID
-        description: >-
-          The person who runs your ChatGPT proxy has this ID. Leave it empty to skip subscription costs.
+        description: If empty, Insight skips subscription costs.
         default: ""
         order: 2
       proxy_url:
         type: string
         title: Proxy URL
-        description: The person who runs your ChatGPT proxy has this address.
         order: 3
       proxy_auth_token:
         type: string
         title: Proxy token
-        description: The person who runs your ChatGPT proxy has this token.
         airbyte_secret: true
         order: 4
       insight_source_id:
@@ -835,8 +831,7 @@ spec:
       start_date:
         type: string
         title: Start date
-        description: >-
-          Insight loads data from this day on. If empty, Insight starts 7 days ago. Use the format YYYY-MM-DD.
+        description: If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.
         default: ""
         order: 6
     additionalProperties: true

@@ -4594,7 +4594,9 @@ spec:
       github_token:
         type: string
         title: Access token
-        description: A personal access token with the permissions repo, read:org and read:project.
+        description: >-
+          Needs the permissions repo, read:org and read:project, or their fine-grained
+          equivalents.
         airbyte_secret: true
         order: 2
       github_organizations:
@@ -4602,7 +4604,7 @@ spec:
         items:
           type: string
         title: Organizations
-        description: The name in the GitHub address, for example acme.
+        description: For example, acme in github.com/acme.
         order: 3
       git_proxy_url:
         type: string
@@ -4624,7 +4626,6 @@ spec:
       github_start_date:
         type: string
         title: Start date
-        description: Insight loads data from this day on.
         format: date
         order: 6
     additionalProperties: true

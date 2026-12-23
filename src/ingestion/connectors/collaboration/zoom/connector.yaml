@@ -1183,7 +1183,6 @@ spec:
       page_size:
         type: integer
         title: Page size
-        description: Records in one request.
         default: 100
         minimum: 1
         maximum: 300

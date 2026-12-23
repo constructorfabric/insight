@@ -34,7 +34,7 @@
       "hubspot_start_date": {
         "type": "string",
         "title": "Start date",
-        "description": "Insight loads data from this day on. If empty, Insight starts 2 years ago.",
+        "description": "If empty, Insight loads the last 2 years.",
         "format": "date",
         "examples": ["2024-01-01"],
         "order": 3
@@ -42,7 +42,6 @@
       "hubspot_property_selection": {
         "type": "string",
         "title": "Property selection",
-        "description": "Your operator sets this value.",
         "examples": ["{\"deals\": {\"collect\": [\"deal_type\"], \"ignore\": [\"internal_notes\"]}}"],
         "order": 4
       }

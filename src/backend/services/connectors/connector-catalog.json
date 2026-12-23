@@ -7,7 +7,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Its host name or IP address, for example dc1.corp.example.com.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "ad_server_host",
@@ -16,13 +16,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Domain controller",
+          "title": "Domain controller host",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Empty means 636 with TLS and 389 without.",
+          "description": "If empty, Insight uses 636 with TLS and 389 without.",
           "format": null,
           "items": null,
           "key": "ad_port",
@@ -52,7 +52,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "A read-only account, for example svc-insight@corp.example.com.",
+          "description": "A read-only account: its full DN or user principal name, for example svc-insight@corp.example.com.",
           "format": null,
           "items": null,
           "key": "ad_bind_dn",
@@ -82,7 +82,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Where to look for people, for example DC=corp,DC=example,DC=com.",
+          "description": "For example, DC=corp,DC=example,DC=com.",
           "format": null,
           "items": null,
           "key": "ad_search_base",
@@ -97,7 +97,7 @@
         {
           "credential_route": false,
           "default": "(&(objectClass=user)(objectCategory=person)(!(sAMAccountName=krbtgt)))",
-          "description": "The LDAP filter that selects the people to load.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "ad_user_filter",
@@ -112,7 +112,7 @@
         {
           "credential_route": false,
           "default": 500,
-          "description": "Records in one request.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "ad_page_size",
@@ -141,7 +141,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, https://allure.example.com.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "allure_url",
@@ -171,7 +171,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Leave it empty to load every project the token can see.",
+          "description": "If empty, Insight loads every project the token can see.",
           "format": null,
           "items": "integer",
           "key": "allure_project_ids",
@@ -186,7 +186,7 @@
         {
           "credential_route": false,
           "default": "100",
-          "description": "Records in one request.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "allure_page_size",
@@ -201,7 +201,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on. If empty, Insight starts 90 days ago. Use the format YYYY-MM-DD.",
+          "description": "If empty, Insight loads the last 90 days. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "allure_start_date",
@@ -261,7 +261,7 @@
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Insight loads data from this day on. If empty, Insight starts on 1 January 2020. Use the format YYYY-MM-DD.",
+          "description": "Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "bamboohr_start_date",
@@ -298,7 +298,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Email",
+          "title": "Email or username",
           "type": "string"
         },
         {
@@ -319,7 +319,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The name in the Bitbucket address, for example acme.",
+          "description": "For example, acme in bitbucket.org/acme.",
           "format": null,
           "items": "string",
           "key": "bitbucket_workspaces",
@@ -334,7 +334,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on.",
+          "description": null,
           "format": "date",
           "items": null,
           "key": "bitbucket_start_date",
@@ -349,7 +349,7 @@
         {
           "credential_route": false,
           "default": "https://api.bitbucket.org/2.0",
-          "description": "Keep the default for Bitbucket Cloud.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "bitbucket_api_base_url",
@@ -364,7 +364,7 @@
         {
           "credential_route": false,
           "default": "1000",
-          "description": "Raise it if your Bitbucket plan allows more.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "bitbucket_api_calls_per_hour",
@@ -379,7 +379,7 @@
         {
           "credential_route": false,
           "default": [],
-          "description": "Repositories whose name matches one of these regular expressions, for example -archive$.",
+          "description": "Regular expressions, for example -archive$.",
           "format": null,
           "items": "string",
           "key": "bitbucket_exclude_repositories",
@@ -407,7 +407,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The person who runs your ChatGPT proxy has this ID.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "chatgpt_account_id",
@@ -422,7 +422,7 @@
         {
           "credential_route": true,
           "default": "",
-          "description": "The person who runs your ChatGPT proxy has this ID. Leave it empty to skip subscription costs.",
+          "description": "If empty, Insight skips subscription costs.",
           "format": null,
           "items": null,
           "key": "chatgpt_org_id",
@@ -437,7 +437,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your ChatGPT proxy has this address.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "proxy_url",
@@ -452,7 +452,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your ChatGPT proxy has this token.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "proxy_auth_token",
@@ -467,7 +467,7 @@
         {
           "credential_route": false,
           "default": "",
-          "description": "Insight loads data from this day on. If empty, Insight starts 7 days ago. Use the format YYYY-MM-DD.",
+          "description": "If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "start_date",
@@ -510,7 +510,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on. If empty, Insight starts 14 days ago.",
+          "description": "If empty, Insight loads the last 14 days. The earliest date is 1 January 2026.",
           "format": "date",
           "items": null,
           "key": "start_date",
@@ -538,7 +538,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The ID of your Claude organization, not its name.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "claude_org_id",
@@ -553,7 +553,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your Claude proxy has this address.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "proxy_url",
@@ -568,7 +568,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your Claude proxy has this token.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "proxy_auth_token",
@@ -583,7 +583,7 @@
         {
           "credential_route": false,
           "default": "",
-          "description": "Insight loads data from this day on. If empty, Insight starts 7 days ago. Use the format YYYY-MM-DD.",
+          "description": "If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "start_date",
@@ -612,7 +612,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your Claude proxy has this address.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "proxy_url",
@@ -627,7 +627,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your Claude proxy has this token.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "proxy_auth_token",
@@ -642,7 +642,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The ID of your Claude organization, not its name.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "claude_org_id",
@@ -731,7 +731,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, https://acme.atlassian.net.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "confluence_instance_url",
@@ -740,7 +740,7 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Confluence URL",
+          "title": "Confluence Cloud URL",
           "type": "string"
         },
         {
@@ -776,7 +776,7 @@
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Insight loads data from this day on.",
+          "description": null,
           "format": "date",
           "items": null,
           "key": "confluence_start_date",
@@ -791,7 +791,7 @@
         {
           "credential_route": false,
           "default": 100,
-          "description": "Records in one request.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "confluence_page_size",
@@ -849,7 +849,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "A personal access token with the permissions repo, read:org and read:project.",
+          "description": "Needs the permissions repo, read:org and read:project, or their fine-grained equivalents.",
           "format": null,
           "items": null,
           "key": "github_token",
@@ -864,7 +864,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The name in the GitHub address, for example acme.",
+          "description": "For example, acme in github.com/acme.",
           "format": null,
           "items": "string",
           "key": "github_organizations",
@@ -879,7 +879,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on.",
+          "description": null,
           "format": "date",
           "items": null,
           "key": "github_start_date",
@@ -943,7 +943,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, https://acme.atlassian.net.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "jira_instance_url",
@@ -952,7 +952,7 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Jira URL",
+          "title": "Jira Cloud URL",
           "type": "string"
         },
         {
@@ -988,7 +988,7 @@
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Insight loads data from this day on. If empty, Insight starts on 1 January 2020. Use the format YYYY-MM-DD.",
+          "description": "Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "jira_start_date",
@@ -1003,7 +1003,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, customfield_10016. Leave it empty to find it automatically.",
+          "description": "For example, customfield_10016. If empty, Insight finds it automatically.",
           "format": null,
           "items": null,
           "key": "jira_story_points_field_id",
@@ -1190,7 +1190,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, https://wiki.example.com.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "outline_instance_url",
@@ -1220,7 +1220,7 @@
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Insight loads data from this day on.",
+          "description": null,
           "format": "date",
           "items": null,
           "key": "outline_start_date",
@@ -1235,7 +1235,7 @@
         {
           "credential_route": false,
           "default": 100,
-          "description": "Records in one request.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "outline_page_size",
@@ -1277,7 +1277,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Leave it empty for no limit.",
+          "description": "If empty, there is no limit.",
           "format": null,
           "items": null,
           "key": "max_requests_per_second",
@@ -1308,7 +1308,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, https://sonarqube.example.com.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "sonarqube_url",
@@ -1336,7 +1336,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "For example, https://acme.youtrack.cloud.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "youtrack_base_url",
@@ -1351,7 +1351,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads the projects this token can see.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "youtrack_token",
@@ -1366,7 +1366,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
+          "description": "Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "youtrack_start_date",
@@ -1381,7 +1381,7 @@
         {
           "credential_route": false,
           "default": "100",
-          "description": "Records in one request.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "youtrack_page_size",
@@ -1396,7 +1396,7 @@
         {
           "credential_route": false,
           "default": "200",
-          "description": "Activity records in one request.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "youtrack_activities_page_size",
@@ -1469,7 +1469,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on. If empty, Insight loads all data. Use the format YYYY-MM-DD.",
+          "description": "If empty, Insight loads all data. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "zendesk_start_date",
@@ -1562,7 +1562,7 @@
         {
           "credential_route": false,
           "default": 100,
-          "description": "Records in one request.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "page_size",
@@ -1592,7 +1592,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your Zulip proxy has this address.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "zulip_proxy_base_url",
@@ -1607,7 +1607,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "The person who runs your Zulip proxy has this token.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "zulip_proxy_api_key",
@@ -1622,7 +1622,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Insight loads data from this day on.",
+          "description": null,
           "format": "date",
           "items": null,
           "key": "zulip_proxy_start_date",
@@ -1637,7 +1637,7 @@
         {
           "credential_route": false,
           "default": "5000",
-          "description": "A higher value puts less load on your Zulip proxy.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "zulip_proxy_throttle_ms",

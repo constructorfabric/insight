@@ -31,15 +31,14 @@
       },
       "ad_server_host": {
         "type": "string",
-        "title": "Domain controller",
-        "description": "Its host name or IP address, for example dc1.corp.example.com.",
+        "title": "Domain controller host",
         "examples": ["dc1.corp.example.com"],
         "order": 2
       },
       "ad_port": {
         "type": "integer",
         "title": "Port",
-        "description": "Empty means 636 with TLS and 389 without.",
+        "description": "If empty, Insight uses 636 with TLS and 389 without.",
         "examples": [636, 389],
         "order": 3
       },
@@ -59,7 +58,7 @@
       "ad_bind_dn": {
         "type": "string",
         "title": "Bind account",
-        "description": "A read-only account, for example svc-insight@corp.example.com.",
+        "description": "A read-only account: its full DN or user principal name, for example svc-insight@corp.example.com.",
         "examples": ["svc-insight@corp.example.com"],
         "order": 6
       },
@@ -72,21 +71,19 @@
       "ad_search_base": {
         "type": "string",
         "title": "Search base",
-        "description": "Where to look for people, for example DC=corp,DC=example,DC=com.",
+        "description": "For example, DC=corp,DC=example,DC=com.",
         "examples": ["DC=corp,DC=example,DC=com"],
         "order": 8
       },
       "ad_user_filter": {
         "type": "string",
         "title": "User filter",
-        "description": "The LDAP filter that selects the people to load.",
         "default": "(&(objectClass=user)(objectCategory=person)(!(sAMAccountName=krbtgt)))",
         "order": 9
       },
       "ad_page_size": {
         "type": "integer",
         "title": "Page size",
-        "description": "Records in one request.",
         "default": 500,
         "minimum": 1,
         "order": 10
