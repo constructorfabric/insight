@@ -222,6 +222,7 @@ COMPONENTS = [
             "docs/components/backend/connectors/openapi.json",
             "src/ingestion/scripts/migrations/20260827000000_connector-sync-history.sql",
             "deploy/gitops/system/grafana/values.yaml",
+            "src/frontend/src/components/portal/connector-schedule-editor/service-refusals.json",
             CONNECTOR_RESOURCE_FIXTURE,
         ],
     },

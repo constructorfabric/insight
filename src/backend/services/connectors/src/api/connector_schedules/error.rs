@@ -176,4 +176,25 @@ mod tests {
             assert_eq!(response.into_response().status().as_u16(), status);
         }
     }
+
+    #[test]
+    fn the_editor_knows_the_sentence_of_each_refusal() {
+        let sentences: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../frontend/src/components/portal/connector-schedule-editor/service-refusals.json"
+        ))
+        .unwrap_or_else(|error| panic!("service-refusals.json parses: {error}"));
+
+        for (name, error) in [
+            ("busy", Error::LockBusy),
+            ("not_changed", Error::NotChanged(String::new())),
+            ("not_in_use", Error::RestoreFailed(String::new())),
+            ("no_default", Error::ResetUnavailable),
+        ] {
+            assert_eq!(
+                domain_error(error).problem.detail,
+                sentences[name],
+                "{name}"
+            );
+        }
+    }
 }
