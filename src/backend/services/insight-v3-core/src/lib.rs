@@ -6,6 +6,7 @@ mod chat;
 mod config;
 mod domain;
 mod gear;
+pub mod host;
 mod mcp;
 mod migration;
 mod store;
