@@ -50,6 +50,7 @@ Chosen option: "Link v3 as a second gear", because it puts both in one process a
 * The analytics binary marks itself a second-gear host. In that host, the gear is off when its config section is absent or `enabled` is false.
 * An enabled second gear needs `route_prefix`. Analytics uses `/v3`. The prefix goes on the routes and on the registered OpenAPI paths, so the gateway matches auth on the full path.
 * The gear keeps its own config section, ClickHouse and MariaDB pools, migration ledger (`insight_v3`) and MCP port.
+* Later change (#4714): the standalone binary, its chart and the second-gear host marker are deleted. The gear is a library only, and the second-gear rules always apply.
 * `analytics migrate` and `analytics check` include the gear only when it is on.
 
 Later steps of EPIC #4588 move the traffic, change the authentication, delete the old service and add tenant isolation.

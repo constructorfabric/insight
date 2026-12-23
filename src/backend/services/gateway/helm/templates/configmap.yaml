@@ -16,8 +16,7 @@ data:
       {{- range .Values.gateway.routes }}
       {{- $mcpOk := or (not (.mcpOnly | default false)) $.Values.global.mcp.enabled }}
       {{- $sqlApiOk := or (not (.sqlApiOnly | default false)) $.Values.global.sqlApi.enabled }}
-      {{- $v3 := (($.Values.global).insightV3Core) | default dict }}
-      {{- $v3Ok := or (not (.v3Only | default false)) (and $v3.deploy (eq (.v3InAnalytics | default false) ($v3.inAnalytics | default false))) }}
+      {{- $v3Ok := or (not (.v3Only | default false)) ((($.Values.global).insightV3Core).deploy | default false) }}
       {{- if and $mcpOk $sqlApiOk $v3Ok }}
       - prefix: {{ .prefix }}
         upstream: {{ tpl .upstream $ | quote }}

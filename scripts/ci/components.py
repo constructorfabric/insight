@@ -160,10 +160,12 @@ COMPONENTS = [
         "package": "insight-v3-core",
         "cover": False,
         "live_ch": True,
-        # The definition store is MariaDB, and the service refuses to start
-        # without it — the live test boots the real binary, so it needs one.
+        # The definition store is MariaDB. The live test boots the analytics binary
+        # that hosts this gear, so it also needs the analytics database.
         "live_db": True,
         "live_db_name": "insight_v3",
+        "live_db_extra": ["analytics"],
+        "migrate": "services/insight-v3-core/tests/migrate.sh",
         # The alert store and schedule suites are `#[ignore]`d on
         # INTEGRATION_TESTS_MARIADB_URL / INTEGRATION_TESTS_REDIS_URL, which
         # the job exports after starting both containers; without this flag a
@@ -174,6 +176,9 @@ COMPONENTS = [
         # the service. This entry runs that test when a change edits only the JSON file.
         "paths": [
             "src/backend/services/insight-v3-core",
+            # The live test boots the gear in the analytics binary with this config.
+            "src/backend/services/analytics/src/main.rs",
+            "src/backend/services/analytics/config",
             "docs/components/backend/insight-v3-core/openapi.json",
             "src/frontend/src/lib/custom/range-grains.json",
         ],

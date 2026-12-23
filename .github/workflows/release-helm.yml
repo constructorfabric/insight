@@ -47,7 +47,6 @@ jobs:
       && (fromJSON(inputs.build_results).merge-gateway.result       == 'success' || fromJSON(inputs.build_results).merge-gateway.result       == 'skipped')
       && (fromJSON(inputs.build_results).merge-identity-resolution.result == 'success' || fromJSON(inputs.build_results).merge-identity-resolution.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'success' || fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'skipped')
-      && (fromJSON(inputs.build_results).merge-insight-v3-core.result == 'success' || fromJSON(inputs.build_results).merge-insight-v3-core.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-connectors.result      == 'success' || fromJSON(inputs.build_results).merge-connectors.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-frontend.result      == 'success' || fromJSON(inputs.build_results).merge-frontend.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-toolbox.result       == 'success' || fromJSON(inputs.build_results).merge-toolbox.result       == 'skipped')
@@ -64,7 +63,6 @@ jobs:
         || fromJSON(inputs.build_results).changes.outputs.authenticator == 'true'
         || fromJSON(inputs.build_results).changes.outputs.gateway      == 'true'
         || fromJSON(inputs.build_results).changes.outputs.identity_resolution == 'true'
-        || fromJSON(inputs.build_results).changes.outputs.insight_v3_core == 'true'
         || fromJSON(inputs.build_results).changes.outputs.git_cli_proxy == 'true'
         || fromJSON(inputs.build_results).changes.outputs.connectors     == 'true'
         || fromJSON(inputs.build_results).changes.outputs.frontend     == 'true'
@@ -136,7 +134,6 @@ jobs:
           AUTHENTICATOR: ${{ fromJSON(inputs.build_results).changes.outputs.authenticator }}
           GATEWAY: ${{ fromJSON(inputs.build_results).changes.outputs.gateway }}
           IDENTITY_RESOLUTION: ${{ fromJSON(inputs.build_results).changes.outputs.identity_resolution }}
-          INSIGHT_V3_CORE: ${{ fromJSON(inputs.build_results).changes.outputs.insight_v3_core }}
           GIT_CLI_PROXY: ${{ fromJSON(inputs.build_results).changes.outputs.git_cli_proxy }}
           CONNECTORS: ${{ fromJSON(inputs.build_results).changes.outputs.connectors }}
           FRONTEND: ${{ fromJSON(inputs.build_results).changes.outputs.frontend }}
@@ -195,7 +192,6 @@ jobs:
             src/backend/services/authenticator/helm/Chart.yaml \
             src/backend/services/gateway/helm/Chart.yaml \
             src/backend/services/identity-resolution/helm/Chart.yaml \
-            src/backend/services/insight-v3-core/helm/Chart.yaml \
             src/backend/services/git-cli-proxy/helm/Chart.yaml \
             src/backend/services/connectors/helm/Chart.yaml \
             src/frontend/helm/Chart.yaml \
@@ -521,7 +517,6 @@ jobs:
       && (fromJSON(inputs.build_results).merge-gateway.result       == 'success' || fromJSON(inputs.build_results).merge-gateway.result       == 'skipped')
       && (fromJSON(inputs.build_results).merge-identity-resolution.result == 'success' || fromJSON(inputs.build_results).merge-identity-resolution.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'success' || fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'skipped')
-      && (fromJSON(inputs.build_results).merge-insight-v3-core.result == 'success' || fromJSON(inputs.build_results).merge-insight-v3-core.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-connectors.result      == 'success' || fromJSON(inputs.build_results).merge-connectors.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-frontend.result      == 'success' || fromJSON(inputs.build_results).merge-frontend.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-toolbox.result       == 'success' || fromJSON(inputs.build_results).merge-toolbox.result       == 'skipped')
@@ -538,7 +533,6 @@ jobs:
         || fromJSON(inputs.build_results).changes.outputs.authenticator == 'true'
         || fromJSON(inputs.build_results).changes.outputs.gateway      == 'true'
         || fromJSON(inputs.build_results).changes.outputs.identity_resolution == 'true'
-        || fromJSON(inputs.build_results).changes.outputs.insight_v3_core == 'true'
         || fromJSON(inputs.build_results).changes.outputs.git_cli_proxy == 'true'
         || fromJSON(inputs.build_results).changes.outputs.connectors     == 'true'
         || fromJSON(inputs.build_results).changes.outputs.frontend     == 'true'
@@ -626,7 +620,6 @@ jobs:
           AUTHENTICATOR: ${{ fromJSON(inputs.build_results).changes.outputs.authenticator }}
           GATEWAY: ${{ fromJSON(inputs.build_results).changes.outputs.gateway }}
           IDENTITY_RESOLUTION: ${{ fromJSON(inputs.build_results).changes.outputs.identity_resolution }}
-          INSIGHT_V3_CORE: ${{ fromJSON(inputs.build_results).changes.outputs.insight_v3_core }}
           GIT_CLI_PROXY: ${{ fromJSON(inputs.build_results).changes.outputs.git_cli_proxy }}
           CONNECTORS: ${{ fromJSON(inputs.build_results).changes.outputs.connectors }}
           FRONTEND: ${{ fromJSON(inputs.build_results).changes.outputs.frontend }}
@@ -683,7 +676,6 @@ jobs:
             src/backend/services/authenticator/helm/Chart.yaml \
             src/backend/services/gateway/helm/Chart.yaml \
             src/backend/services/identity-resolution/helm/Chart.yaml \
-            src/backend/services/insight-v3-core/helm/Chart.yaml \
             src/backend/services/git-cli-proxy/helm/Chart.yaml \
             src/backend/services/connectors/helm/Chart.yaml \
             src/frontend/helm/Chart.yaml \
@@ -796,7 +788,6 @@ jobs:
                   src/backend/services/authenticator/helm/Chart.yaml \
                   src/backend/services/gateway/helm/Chart.yaml \
                   src/backend/services/identity-resolution/helm/Chart.yaml \
-                  src/backend/services/insight-v3-core/helm/Chart.yaml \
                   src/backend/services/git-cli-proxy/helm/Chart.yaml \
                   src/backend/services/connectors/helm/Chart.yaml \
                   src/frontend/helm/Chart.yaml \

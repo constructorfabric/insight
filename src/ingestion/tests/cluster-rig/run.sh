@@ -14,7 +14,7 @@
 #
 #   RIG_TOPOLOGY=standalone|replicated  run.sh
 #   RIG_DBT_VENV=<venv>                 reuse a venv with the pinned dbt
-#   RIG_SERVICES_BIN=<dir>              reuse built identity-resolution + insight-v3-core
+#   RIG_SERVICES_BIN=<dir>              reuse built identity-resolution + analytics
 #   RIG_KEEP=1                          leave the containers up
 #
 # Needs Docker, helm, jq, yq, curl, a python3.12 (or the venv) and cargo (or

@@ -5,7 +5,7 @@
 #
 # identity-resolution's persons sync stages a snapshot of its MariaDB persons
 # log, counts it back, guards the published watermark and replaces the
-# partition of each tenant. insight-v3-core declares a
+# partition of each tenant. The insight-v3-core gear of analytics declares a
 # dataset into a table of its own, takes records into it from several callers
 # at once, pages them back and drops the table with the dataset. Its migration
 # heals a dataset table from before tenants.
@@ -20,9 +20,11 @@ source "${BACKEND}/services/insight-v3-core/tests/oidc-issuer.sh"
 SERVICES_BIN="${RIG_SERVICES_BIN:-${CARGO_TARGET_DIR:-${BACKEND}/target}/debug}"
 MARIADB_URL="mysql://insight:insight@127.0.0.1:18306"
 V3_CORE_PORT=18086
+# INVARIANT: the route_prefix of the insight-v3-core gear in analytics/config/insight.yaml.
+V3_PREFIX=/v3
 IDENTITY_STUB_PORT=18099
 ISSUER_PORT=18443
-# INVARIANT: the person of identity-stub.py; insight-v3-core refuses a token whose subject identity does not name.
+# INVARIANT: the person of identity-stub.py; the v3 gear refuses a token whose subject identity does not name.
 RIG_PERSON="00000000-0000-4000-8000-0000000000aa"
 V3_CORE_BEARER=""
 RIG_TENANT="a4d11000-0000-4000-8000-00000000c1a0"
@@ -35,15 +37,15 @@ UNSTAMPED_RECORDS=5
 
 services_build() {
   if [[ -n "${RIG_SERVICES_BIN:-}" ]]; then
-    if [[ ! -x "${SERVICES_BIN}/identity-resolution" || ! -x "${SERVICES_BIN}/insight-v3-core" ]]; then
-      echo "  RIG_SERVICES_BIN=${SERVICES_BIN} lacks identity-resolution or insight-v3-core" >&2
+    if [[ ! -x "${SERVICES_BIN}/identity-resolution" || ! -x "${SERVICES_BIN}/analytics" ]]; then
+      echo "  RIG_SERVICES_BIN=${SERVICES_BIN} lacks identity-resolution or analytics" >&2
       return 1
     fi
-    echo "  ${SERVICES_BIN}: identity-resolution + insight-v3-core"
+    echo "  ${SERVICES_BIN}: identity-resolution + analytics"
     return
   fi
-  echo "  building identity-resolution + insight-v3-core into ${SERVICES_BIN}"
-  cargo build --quiet --manifest-path "${BACKEND}/Cargo.toml" -p identity-resolution -p insight-v3-core
+  echo "  building identity-resolution + analytics into ${SERVICES_BIN}"
+  cargo build --quiet --manifest-path "${BACKEND}/Cargo.toml" -p identity-resolution -p analytics
 }
 
 # Every service reads its warehouse and topology the way the chart hands them
@@ -65,6 +67,14 @@ identity_env() {
 v3_core_env() {
   V3_CORE_ENV=(
     env
+    "APP__gears__analytics__config__database_url=${MARIADB_URL}/analytics"
+    "APP__gears__analytics__config__clickhouse_url=${RIG_PROXY}"
+    "APP__gears__analytics__config__clickhouse_database=${CLICKHOUSE_DATABASE}"
+    "APP__gears__analytics__config__clickhouse_user=presentation"
+    "APP__gears__analytics__config__clickhouse_password=${CLICKHOUSE_PRESENTATION_PASSWORD}"
+    "APP__gears__analytics__config__identity_url=http://127.0.0.1:${IDENTITY_STUB_PORT}"
+    "APP__gears__analytics__config__reports__temp_dir=${WORKDIR}/reports"
+    "APP__gears__insight_v3_core__config__enabled=true"
     "APP__gears__insight_v3_core__config__database_url=${MARIADB_URL}/insight_v3"
     "APP__gears__insight_v3_core__config__clickhouse_url=${RIG_PROXY}"
     "APP__gears__insight_v3_core__config__clickhouse_database=${CLICKHOUSE_DATABASE}"
@@ -77,7 +87,7 @@ v3_core_env() {
     "APP__gears__insight_v3_core__config__identity_url=http://127.0.0.1:${IDENTITY_STUB_PORT}"
     "APP__gears__insight_v3_core__config__tenant_id=${RIG_TENANT}"
     "APP__gears__api_gateway__config__bind_addr=127.0.0.1:${V3_CORE_PORT}"
-    "${SERVICES_BIN}/insight-v3-core" -c "${WORKDIR}/issuer/insight.yaml"
+    "${SERVICES_BIN}/analytics" -c "${WORKDIR}/issuer/insight.yaml"
   )
 }
 
@@ -137,7 +147,7 @@ start_v3_core() {
   mkdir -p "${issuer}"
   oidc_issuer_start "${issuer}" "${ISSUER_PORT}" || return 1
   oidc_issuer_config "${issuer}" "${ISSUER_PORT}" \
-    "${BACKEND}/services/insight-v3-core/config/insight.yaml" "${issuer}/insight.yaml"
+    "${BACKEND}/services/analytics/config/insight.yaml" "${issuer}/insight.yaml"
   V3_CORE_BEARER="Bearer $(oidc_issuer_mint "${issuer}" "${ISSUER_PORT}" "${RIG_PERSON}" "${RIG_TENANT}" user)"
   python3 "${BACKEND}/services/insight-v3-core/tests/identity-stub.py" "${IDENTITY_STUB_PORT}" &
   IDENTITY_STUB_PID=$!
@@ -155,7 +165,7 @@ start_v3_core() {
     fi
     sleep 0.5
   done
-  echo "  insight-v3-core did not come up on :${V3_CORE_PORT}" >&2
+  echo "  analytics with the insight-v3-core gear did not come up on :${V3_CORE_PORT}" >&2
   tail -n 30 "${log}" >&2
   return 1
 }
@@ -180,7 +190,7 @@ dataset_lifecycle() {
 }
 
 dataset_declared() {
-  local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}" total i statuses
+  local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}${V3_PREFIX}" total i statuses
   local name="rig_events_${round}"
   local admin=(--header "authorization: ${V3_CORE_BEARER}")
   v3_core_call 200 "declaring ${name}" --request PUT "${admin[@]}" \
@@ -214,7 +224,7 @@ dataset_declared() {
 }
 
 dataset_dropped() {
-  local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}" table
+  local round="$1" url="http://127.0.0.1:${V3_CORE_PORT}${V3_PREFIX}" table
   local name="rig_events_${round}"
   local admin=(--header "authorization: ${V3_CORE_BEARER}")
   table="$(curl -fs "${RIG_NODES%%,*}/?user=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}" \

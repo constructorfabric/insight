@@ -51,8 +51,9 @@ jobs:
   #   src/ingestion/            the deploy hook, its libraries and migrations,
   #                             the dbt project and every connector's models
   #   src/backend/libs/insight-clickhouse/   the services' DDL and consistency
-  #   src/backend/services/{identity-resolution,insight-v3-core}/{src,config,tests,Cargo.toml}
-  #                             the two services the rig runs from the tree, and their stubs
+  #   src/backend/services/{identity-resolution,analytics,insight-v3-core}/{src,config,tests,Cargo.toml}
+  #                             the two binaries the rig runs from the tree, the v3 gear of
+  #                             analytics, and their stubs
   #   charts/insight/           the Job the rig renders the hook from
   #   deploy/compose/           the server config and MariaDB init the rig mounts
   #   .github/workflows/scripts/warm-upgrade-sim.sh   the warm leg
@@ -97,7 +98,7 @@ jobs:
           IGNORED_PATHS='^src/backend/services/[^/]+/helm/|\.md$'
           # `|| true`: a grep selecting nothing exits 1 — set -e fails the step.
           changes_to_test="$(printf '%s\n' "$changed" | grep -vE "$IGNORED_PATHS" || true)"
-          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|insight-v3-core)/(src|config|tests)/|src/backend/services/(identity-resolution|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
+          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|analytics|insight-v3-core)/(src|config|tests)/|src/backend/services/(identity-resolution|analytics|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -171,7 +172,7 @@ jobs:
       - name: Build the services the rig runs
         if: ${{ matrix.services }}
         working-directory: src/backend
-        run: cargo build -p identity-resolution -p insight-v3-core
+        run: cargo build -p identity-resolution -p analytics
 
       - name: Resolve the installed-release commit
         if: ${{ matrix.script == 'warm-upgrade.sh' }}
@@ -239,7 +240,7 @@ jobs:
 
       - name: Build the services the rig runs
         working-directory: src/backend
-        run: cargo build -p identity-resolution -p insight-v3-core
+        run: cargo build -p identity-resolution -p analytics
 
   # The umbrella check of the legs. Keep the name stable: a ruleset can name it.
   cluster-rig:

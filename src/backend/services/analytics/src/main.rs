@@ -64,6 +64,10 @@ enum Commands {
     /// regenerate docs/components/backend/analytics/openapi.json and to
     /// drift-check it in CI.
     Openapi,
+    /// Print the `OpenAPI` document of the insight-v3-core gear and exit. Offline,
+    /// as `openapi`. Regenerates docs/components/backend/insight-v3-core/openapi.json.
+    #[command(name = "openapi-v3")]
+    OpenapiV3,
     /// Print the metric passports document to stdout and exit. Built offline
     /// from the embedded registry — no database, no config. Used to regenerate
     /// the committed passports.md next to the registry; a drift test guards it.
@@ -73,7 +77,6 @@ enum Commands {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    insight_v3_core::run_as_second_gear();
 
     let mut config = AppConfig::load_or_default(cli.config.as_ref())?;
     config.apply_cli_overrides(cli.verbose);
@@ -105,6 +108,7 @@ async fn main() -> Result<()> {
             insight_v3_core::check_config(&config)
         }
         Commands::Openapi => print_openapi(),
+        Commands::OpenapiV3 => print_v3_openapi(),
         Commands::Passports => {
             print_passports();
             Ok(())
@@ -129,6 +133,12 @@ fn print_openapi() -> Result<()> {
     Ok(())
 }
 
+fn print_v3_openapi() -> Result<()> {
+    let doc = insight_v3_core::openapi_document()?;
+    print!("{}", insight_openapi::canonical_json(&doc)?);
+    Ok(())
+}
+
 fn print_passports() {
     print!(
         "{}",
@@ -141,6 +151,11 @@ mod tests {
     #[test]
     fn print_openapi_writes_the_document() -> anyhow::Result<()> {
         super::print_openapi()
+    }
+
+    #[test]
+    fn print_v3_openapi_writes_the_document() -> anyhow::Result<()> {
+        super::print_v3_openapi()
     }
 
     #[test]

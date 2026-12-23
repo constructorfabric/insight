@@ -30,9 +30,9 @@ data:
   MARIADB_HOST:     {{ include "insight.mariadb.host" .     | quote }}
   MARIADB_PORT:     {{ include "insight.mariadb.port" .     | quote }}
   MARIADB_DATABASE: {{ include "insight.mariadb.database" . | quote }}
-  MARIADB_V3_DATABASE: {{ .Values.insightV3Core.databaseName | quote }}
+  MARIADB_V3_DATABASE: {{ .Values.analytics.v3.databaseName | quote }}
   {{- if (((.Values.global).insightV3Core).deploy) }}
-  # Not a secret: both pods that can run v3 load this map, so a chart upgrade sets it.
+  # Not a secret: the analytics pod loads this map, so a chart upgrade sets it.
   APP__gears__insight_v3_core__config__scoring_nightly__tenants: {{ include "insight.knownTenants" . | fromJsonArray | join "," | quote }}
   {{- end }}
   MARIADB_USERNAME: {{ required "mariadb.username is required" .Values.mariadb.username | quote }}

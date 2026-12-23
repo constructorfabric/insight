@@ -34,7 +34,7 @@ x-backend-env: &backend-env
   RUST_LOG: ${RUST_LOG:-info}
 
 # The source system of the seeded git data, on an example host. analytics and
-# insight-v3-core link drilldown rows to records through it. The id is the
+# its insight-v3-core gear link drilldown rows to records through it. The id is the
 # `insight_source_id` that the seed writes. The value is one inline list, which the
 # config loader reads from a single environment variable.
 x-external-sources: &external-sources '[{id = "74feab6d-c93d-5859-60c5-892b64471c08", provider = "github", web_base_url = "https://git.example.com"}]'
@@ -195,8 +195,21 @@ services:
       target: analytics
     depends_on:
       mariadb: {condition: service_healthy, required: false}
+      clickhouse: {condition: service_healthy, required: false}
     environment:
       APP__gears__analytics__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/analytics"
+      # `migrate` also migrates the insight-v3-core gear: its MariaDB database
+      # and the ClickHouse dataset database.
+      APP__gears__insight_v3_core__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
+      APP__gears__insight_v3_core__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
+      APP__gears__insight_v3_core__config__identity_database: "${CLICKHOUSE_IDENTITY_DATABASE:-identity}"
+      APP__gears__insight_v3_core__config__clickhouse_user: "insight_v3"
+      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"
+      APP__gears__insight_v3_core__config__clickhouse_query_user: "${CLICKHOUSE_V3_READER_USER:-insight_v3_reader}"
+      APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
+      APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
+      APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
+      APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
     volumes:
       - type: bind
         source: ./deploy/compose/build/analytics/analytics
@@ -227,6 +240,7 @@ services:
       mariadb: {condition: service_healthy, required: false}
       clickhouse: {condition: service_healthy, required: false}
       analytics-migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy, required: false}
     environment:
       !!merge <<: *backend-env
       # analytics runs on the gears-rust host: structural config
@@ -264,6 +278,49 @@ services:
       APP__gears__analytics__config__mcp__clickhouse_user: "insight_mcp"
       APP__gears__analytics__config__mcp__clickhouse_password: "${CLICKHOUSE_MCP_PASSWORD:-}"
       APP__gears__analytics__config__external_sources: *external-sources
+      # insight-v3-core runs as the second gear of this service (section
+      # `insight-v3-core` in analytics-fullauth.yaml). It serves /v3/v1/*.
+      APP__gears__insight_v3_core__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
+      APP__gears__insight_v3_core__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
+      APP__gears__insight_v3_core__config__identity_database: "${CLICKHOUSE_IDENTITY_DATABASE:-identity}"
+      APP__gears__insight_v3_core__config__clickhouse_user: "insight_v3"
+      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"
+      # deploy/compose/clickhouse-init.sql provisions this user on a fresh
+      # volume only - an older stand needs it created by hand.
+      APP__gears__insight_v3_core__config__clickhouse_query_user: "${CLICKHOUSE_V3_READER_USER:-insight_v3_reader}"
+      APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
+      APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
+      APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
+      APP__gears__insight_v3_core__config__analytics_url: "http://analytics:8081"
+      # The scoring run reads the tenant through a service principal. The
+      # authenticator registers `insight-v3` and dev-compose.sh generates the key.
+      APP__gears__insight_v3_core__config__service_name: "insight-v3"
+      APP__gears__insight_v3_core__config__service_token_endpoint: "http://authenticator:8093/internal/token"
+      APP__gears__insight_v3_core__config__service_private_key_path: "/keys/insight-v3.key.pem"
+      APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
+      APP__gears__insight_v3_core__config__scoring_nightly__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
+      APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
+      APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
+      # The same MCP_ENABLED that serves the warehouse server serves this one;
+      # the gateway reaches it at analytics:8087 on the compose network.
+      APP__gears__insight_v3_core__config__mcp__enabled: "${MCP_ENABLED:-false}"
+      APP__gears__insight_v3_core__config__mcp__bind_addr: "0.0.0.0:8087"
+      APP__gears__insight_v3_core__config__mcp__public_url: "${MCP_PUBLIC_URL:-}"
+      # The advertised origin is what the MCP client sees; it will not send
+      # credentials over http to anything but localhost, and localhost inside
+      # this container is not the gateway. Keys come over the compose network.
+      APP__gears__insight_v3_core__config__mcp__jwks_url: "http://gateway:8080/.well-known/jwks.json"
+      APP__gears__insight_v3_core__config__mcp__allow_insecure_private_network: "true"
+      # Metric alerts schedule their checks through the same Redis the
+      # authenticator keeps sessions in. A destination is a name rules refer
+      # to plus the provider's credentials, e.g. for a Discord webhook:
+      #   APP__gears__insight_v3_core__config__alerts__destinations__ops__provider: discord
+      #   APP__gears__insight_v3_core__config__alerts__destinations__ops__webhook_url: https://...
+      # Add them to a compose override; none ships here.
+      APP__gears__insight_v3_core__config__alerts__enabled: "${INSIGHT_V3_ALERTS_ENABLED:-true}"
+      APP__gears__insight_v3_core__config__alerts__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
+      APP__gears__insight_v3_core__config__scoring_nightly__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
+      APP__gears__insight_v3_core__config__external_sources: *external-sources
       # Gateway-JWT verification (NGINX_BFF R1) is done by the upstream
       # cf-gears-oidc-authn-plugin. Its config is nested/list-shaped (not
       # env-injectable) and resolves the JWKS via OIDC discovery over HTTPS ONLY,
@@ -281,6 +338,7 @@ services:
       # placeholder config so analytics verifies real gateway JWTs in dev.
       - ./deploy/compose/analytics-fullauth.yaml:/app/config/insight.yaml:ro
       - ./deploy/compose/authn-tls-certs:/certs:ro
+      - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro
     command:
       - "/app/analytics" # <watched path>
       - "--"
@@ -438,113 +496,6 @@ services:
     command: ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "run"]
     ports:
       - "127.0.0.1:${CONNECTORS_PORT:-8088}:8088"
-
-  insight-v3-core-migrate:
-    # backend-common supplies the insight network (without it the migrator lands
-    # on the default network, can't resolve `clickhouse`, and the server blocks
-    # forever on service_completed_successfully) + restart:no + init.
-    !!merge <<: *backend-common
-    image: ${INSIGHT_V3_CORE_IMAGE:-insight-v3-core:dev}
-    container_name: ${COMPOSE_PROJECT_NAME:-insight}-insight-v3-core-migrate
-    build:
-      context: src/backend
-      dockerfile: Dockerfile
-      target: insight-v3-core
-    depends_on:
-      clickhouse: {condition: service_healthy, required: false}
-      mariadb: {condition: service_healthy, required: false}
-    environment:
-      APP__gears__insight_v3_core__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
-      APP__gears__insight_v3_core__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
-      APP__gears__insight_v3_core__config__identity_database: "${CLICKHOUSE_IDENTITY_DATABASE:-identity}"
-      APP__gears__insight_v3_core__config__clickhouse_user: "insight_v3"
-      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"
-      APP__gears__insight_v3_core__config__clickhouse_query_user: "${CLICKHOUSE_V3_READER_USER:-insight_v3_reader}"
-      APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
-      # The metric, widget and dashboard definitions live here.
-      APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
-      APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
-      APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
-      APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
-      APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
-    command:
-      - "/app/insight-v3-core" # <watched path — unused, one-shot>
-      - "--"
-      - "/app/insight-v3-core"
-      - "-c"
-      - "/app/config/insight.yaml"
-      - "migrate"
-
-  insight-v3-core:
-    !!merge <<: *backend-common
-    image: ${INSIGHT_V3_CORE_IMAGE:-insight-v3-core:dev}
-    container_name: ${COMPOSE_PROJECT_NAME:-insight}-insight-v3-core
-    build:
-      context: src/backend
-      dockerfile: Dockerfile
-      target: insight-v3-core
-    depends_on:
-      clickhouse: {condition: service_healthy, required: false}
-      mariadb: {condition: service_healthy, required: false}
-      insight-v3-core-migrate: {condition: service_completed_successfully}
-      redis: {condition: service_healthy, required: false}
-    environment:
-      !!merge <<: *backend-env
-      APP__gears__insight_v3_core__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
-      APP__gears__insight_v3_core__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
-      APP__gears__insight_v3_core__config__identity_database: "${CLICKHOUSE_IDENTITY_DATABASE:-identity}"
-      APP__gears__insight_v3_core__config__clickhouse_user: "insight_v3"
-      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"
-      # deploy/compose/clickhouse-init.sql provisions this user on a fresh
-      # volume only - an older stand needs it created by hand.
-      APP__gears__insight_v3_core__config__clickhouse_query_user: "${CLICKHOUSE_V3_READER_USER:-insight_v3_reader}"
-      APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
-      APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
-      APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
-      APP__gears__insight_v3_core__config__analytics_url: "http://analytics:8081"
-      # The scoring run reads the tenant through a service principal. The
-      # authenticator registers `insight-v3` and dev-compose.sh generates the key.
-      APP__gears__insight_v3_core__config__service_name: "insight-v3"
-      APP__gears__insight_v3_core__config__service_token_endpoint: "http://authenticator:8093/internal/token"
-      APP__gears__insight_v3_core__config__service_private_key_path: "/keys/insight-v3.key.pem"
-      APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
-      APP__gears__insight_v3_core__config__scoring_nightly__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
-      APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
-      APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
-      # The same MCP_ENABLED that serves the warehouse server serves this one;
-      # the gateway reaches it at insight-v3-core:8087 on the compose network.
-      APP__gears__insight_v3_core__config__mcp__enabled: "${MCP_ENABLED:-false}"
-      APP__gears__insight_v3_core__config__mcp__bind_addr: "0.0.0.0:8087"
-      APP__gears__insight_v3_core__config__mcp__public_url: "${MCP_PUBLIC_URL:-}"
-      # The advertised origin is what the MCP client sees; it will not send
-      # credentials over http to anything but localhost, and localhost inside
-      # this container is not the gateway. Keys come over the compose network.
-      APP__gears__insight_v3_core__config__mcp__jwks_url: "http://gateway:8080/.well-known/jwks.json"
-      APP__gears__insight_v3_core__config__mcp__allow_insecure_private_network: "true"
-      # Metric alerts schedule their checks through the same Redis the
-      # authenticator keeps sessions in. A destination is a name rules refer
-      # to plus the provider's credentials, e.g. for a Discord webhook:
-      #   APP__gears__insight_v3_core__config__alerts__destinations__ops__provider: discord
-      #   APP__gears__insight_v3_core__config__alerts__destinations__ops__webhook_url: https://...
-      # Add them to a compose override; none ships here.
-      APP__gears__insight_v3_core__config__alerts__enabled: "${INSIGHT_V3_ALERTS_ENABLED:-true}"
-      APP__gears__insight_v3_core__config__alerts__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
-      APP__gears__insight_v3_core__config__scoring_nightly__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
-      APP__gears__insight_v3_core__config__external_sources: *external-sources
-    volumes:
-      - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro
-      # Full-auth plugin config (issuer + CA), as for analytics.
-      - ./deploy/compose/insight-v3-core-fullauth.yaml:/app/config/insight.yaml:ro
-      - ./deploy/compose/authn-tls-certs:/certs:ro
-    command:
-      - "/app/insight-v3-core" # <watched path>
-      - "--"
-      - "/app/insight-v3-core"
-      - "-c"
-      - "/app/config/insight.yaml"
-      - "run"
-    ports:
-      - "127.0.0.1:${INSIGHT_V3_CORE_PORT:-8087}:8086"
 
   authenticator-migrate:
     !!merge <<: *backend-common
@@ -752,7 +703,6 @@ services:
       analytics: {condition: service_started}
       connectors: {condition: service_started}
       identity-resolution: {condition: service_started}
-      insight-v3-core: {condition: service_started}
     environment:
       GATEWAY_AUTHENTICATOR_URL: "http://authenticator:8083"
       GATEWAY_MCP_PUBLIC_URL: "${MCP_PUBLIC_URL:-}"

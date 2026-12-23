@@ -200,7 +200,8 @@ ensure_one_service_key() {
     return 1
   fi
   openssl pkey -in "$key" -pubout -out "$pub" 2>/dev/null
-  # The insight-v3 container reads its private half as uid 10001. The directory
+  # The analytics container (its insight-v3-core gear) reads the insight-v3
+  # private half as uid 10001. The directory
   # is gitignored and the key is generated per checkout.
   chmod 644 "$key"
 }
@@ -814,11 +815,6 @@ YML
     if ! contains "$ghcr_list" connectors; then
       "${compose_cmd[@]}" build connectors
     fi
-    # WORKAROUND: `compose up` builds an image only when its tag is missing,
-    # and every checkout on this machine shares the :dev tags.
-    if [[ -z "${INSIGHT_V3_CORE_IMAGE:-}" ]]; then
-      "${compose_cmd[@]}" build insight-v3-core
-    fi
     if [[ "$no_frontend" != "true" && "$FRONTEND_MODE" == "built" ]]; then
       echo "--- Frontend: pnpm build"
       "${compose_cmd[@]}" --profile build run --rm build-frontend
@@ -1086,8 +1082,6 @@ Targets:
   authenticator        Rust authenticator binary only.
   identity-resolution  Rust identity-resolution binary only.
   connectors           connectors image.
-  insight-v3-core      insight-v3-core image (it runs from an image, not a
-                       bind-mounted binary like the three above).
   frontend             pnpm build → dist/.
   rust                 All Rust services.
   all                  Everything (Rust + frontend).
@@ -1148,27 +1142,23 @@ cmd_build() {
     "
   }
 
-  local rust_bins="" want_frontend=false want_v3_image=false want_connectors_image=false t
+  local rust_bins="" want_frontend=false want_connectors_image=false t
   for t in "$@"; do
     case "$t" in
       analytics)           rust_bins="$rust_bins analytics" ;;
       authenticator)       rust_bins="$rust_bins authenticator" ;;
       identity-resolution) rust_bins="$rust_bins identity-resolution" ;;
-      insight-v3-core)     want_v3_image=true ;;
       connectors)          want_connectors_image=true ;;
-      rust)                rust_bins="$rust_bins analytics authenticator identity-resolution"; want_v3_image=true; want_connectors_image=true ;;
+      rust)                rust_bins="$rust_bins analytics authenticator identity-resolution"; want_connectors_image=true ;;
       frontend)            want_frontend=true ;;
-      all)                 rust_bins="$rust_bins analytics authenticator identity-resolution"; want_v3_image=true; want_connectors_image=true; want_frontend=true ;;
+      all)                 rust_bins="$rust_bins analytics authenticator identity-resolution"; want_connectors_image=true; want_frontend=true ;;
       *) echo "ERROR: unknown target: $t" >&2; cmd_build_help; return 2 ;;
     esac
   done
   rust_bins="$(trim "$rust_bins")"
   # shellcheck disable=SC2086 # word-split the bin list intentionally
   [[ -n "$rust_bins" ]] && build_rust_bins $rust_bins
-  # insight-v3-core runs from its image (unlike the bind-mounted binaries
-  # above), so rebuilding it is a compose image build.
   [[ "$want_connectors_image" == true ]] && "${compose_cmd[@]}" build connectors
-  [[ "$want_v3_image" == true ]] && "${compose_cmd[@]}" build insight-v3-core
   [[ "$want_frontend" == true ]] && "${compose_cmd[@]}" run --rm build-frontend
   echo "Done. If a runtime container has ENABLE_AUTO_RELOAD=true it will restart automatically."
 }
@@ -1569,7 +1559,6 @@ TEST_STAND_PUBLISHED_PORTS=(
   AUTHENTICATOR_TOKEN_PORT=8093
   KEYCLOAK_PORT=8085
   IDENTITY_RESOLUTION_PORT=8086
-  INSIGHT_V3_CORE_PORT=8087
   CONNECTORS_PORT=8088
   FRONTEND_PORT=3000
   MARIADB_PORT=3306
@@ -1682,7 +1671,7 @@ instead, which is CI's mode.
           and every backend service reports ready on /health.
 
           By default the Rust services (analytics, authenticator,
-          identity-resolution, gateway, insight-v3-core) are compiled from
+          identity-resolution, gateway) are compiled from
           this tree (~28 min, measured across CI's build-path runs) and the
           SPA is built from it with pnpm, served by the front-built nginx.
           So a stand raised by hand runs the checkout it was raised from.
@@ -1703,10 +1692,9 @@ instead, which is CI's mode.
           --skip-build       With a source-built backend: mount binaries
                              already in deploy/compose/build/ instead of
                              compiling, over runtime images taken from the
-                             chart pins. The gateway and insight-v3-core run a
-                             locally loaded image named by GATEWAY_IMAGE /
-                             INSIGHT_V3_CORE_IMAGE, or bake from this tree when
-                             those are unset. The caller owns the binaries'
+                             chart pins. The gateway runs a locally
+                             loaded image named by GATEWAY_IMAGE, or bakes
+                             from this tree when it is unset. The caller owns the binaries'
                              and images' freshness.
   minimal Bring the stand up seeded with identity and the Keycloak realm
           only, and gate on the services answering rather than on gold
@@ -1788,7 +1776,6 @@ TEST_STAND_PINNED_BACKENDS=(
   "AUTHENTICATOR_IMAGE|src/backend/services/authenticator/helm/Chart.yaml|authenticator"
   "IDENTITY_RESOLUTION_IMAGE|src/backend/services/identity-resolution/helm/Chart.yaml|identity-resolution"
   "GATEWAY_IMAGE|src/backend/services/gateway/helm/Chart.yaml|gateway"
-  "INSIGHT_V3_CORE_IMAGE|src/backend/services/insight-v3-core/helm/Chart.yaml|v3-core"
 )
 
 # Fails rather than falling back to a build on purpose: a silent fallback is how
@@ -1818,16 +1805,16 @@ test_stand_pull_backends() {
 # With --skip-build the caller supplies the binaries, and compose must not
 # bake the dev images just to produce a compiled-in binary the bind-mount
 # shadows. Tag the chart-pinned images under the compose default names so
-# `up` finds them and skips the build. Gateway and insight-v3-core run from
-# their images rather than bind-mounted binaries, so a source change to either
-# is only exercised by an image built from this tree: they take a caller-loaded
-# image named by GATEWAY_IMAGE / INSIGHT_V3_CORE_IMAGE, or bake from source.
+# `up` finds them and skips the build. The gateway runs from its image rather
+# than a bind-mounted binary, so a source change to it is only exercised by an
+# image built from this tree: it takes a caller-loaded image named by
+# GATEWAY_IMAGE, or bakes from source.
 test_stand_prime_dev_images() {
   local entry var chart name image local_tag
   for entry in "${TEST_STAND_PINNED_BACKENDS[@]}"; do
     IFS='|' read -r var chart name <<<"$entry"
     case "$name" in
-      gateway|v3-core|connectors)
+      gateway|connectors)
         # INVARIANT: cmd_up sources the env file over the process env, so a
         # caller-supplied image only reaches compose written into the file.
         image="${!var:-}"
@@ -2110,7 +2097,6 @@ TEST_STAND_SERVICE_PROBES=(
   "analytics|ANALYTICS_PORT"
   "authenticator|AUTHENTICATOR_PORT"
   "identity-resolution|IDENTITY_RESOLUTION_PORT"
-  "insight-v3-core|INSIGHT_V3_CORE_PORT"
 )
 
 # A published port as the running stand has it: the env file where it names one,

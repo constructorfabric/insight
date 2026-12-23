@@ -11951,8 +11951,6 @@ alerting:
             refId: A
             expr: absent(target_info{job="insight-analytics"}) or absent(target_info{job="insight-authenticator"})
               or absent(target_info{job="insight-identity-resolution"})
-              or (absent(target_info{job="insight-v3-core"})
-                and on() count(kube_deployment_spec_replicas{namespace=~"${NS_APP}.*", deployment=~".+-v3-core"} > 0) > 0)
             instant: true
             range: false
         - refId: B

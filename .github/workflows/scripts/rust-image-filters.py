@@ -25,7 +25,6 @@ IMAGES = {
     "gateway": ("services/gateway", "tools/routegen"),
     "git_cli_proxy": ("services/git-cli-proxy", "services/git-cli-proxy"),
     "identity_resolution": ("services/identity-resolution", "services/identity-resolution"),
-    "insight_v3_core": ("services/insight-v3-core", "services/insight-v3-core"),
 }
 
 # INVARIANT: each Dockerfile copies the whole workspace and builds with

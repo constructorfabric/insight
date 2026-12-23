@@ -386,6 +386,10 @@ jobs:
           docker exec -i insight-maria mariadb -uroot -proot <<'SQL'
           GRANT ALL PRIVILEGES ON `${{ matrix.entry.live_db_name }}\_%`.* TO 'insight'@'%';
           SQL
+          for db in ${{ matrix.entry.live_db_extra }}; do
+            docker exec -i insight-maria mariadb -uroot -proot \
+              -e "CREATE DATABASE \`$db\`; GRANT ALL PRIVILEGES ON \`$db\`.* TO 'insight'@'%';"
+          done
 
       - name: Start ClickHouse (${{ matrix.entry.name }})
         if: ${{ matrix.entry.live_ch && (matrix.entry.cover || matrix.entry.test) }}
@@ -417,12 +421,16 @@ jobs:
           INTEGRATION_TESTS_CLICKHOUSE_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          MIGRATE: ${{ matrix.entry.migrate }}
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/coverage"
           feats=""
           if [ "${{ matrix.entry.all_features }}" = "true" ]; then feats="--all-features"; fi
-          if [ "${{ matrix.entry.live_db }}" = "true" ]; then
+          if [ -n "$MIGRATE" ]; then
+            "$MIGRATE"
+            cargo llvm-cov --no-report --package "${{ matrix.entry.package }}" $feats -- --include-ignored
+          elif [ "${{ matrix.entry.live_db }}" = "true" ]; then
             # The gear reads its DB URL from APP__gears__analytics__config__database_url
             # (the gear config key is "analytics" — dash-free, so the env var
             # survives sh/dash entrypoints and k8s envFrom).
@@ -461,25 +469,27 @@ jobs:
           INTEGRATION_TESTS_CLICKHOUSE_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
           # The insight-v3-core migrator stamps every row with the install tenant and refuses to run without one.
           INTEGRATION_TESTS_TENANT_ID: ${{ matrix.entry.name == 'insight-v3-core' && '00000000-0000-4000-8000-000000000001' || '' }}
+          MIGRATE: ${{ matrix.entry.migrate }}
         run: |
           set -euo pipefail
           feats=""
           if [ "${{ matrix.entry.all_features }}" = "true" ]; then feats="--all-features"; fi
-          if [ "${{ matrix.entry.live_db }}" = "true" ]; then
+          if [ -n "$MIGRATE" ]; then
+            "$MIGRATE"
+          elif [ "${{ matrix.entry.live_db }}" = "true" ]; then
             # Apply migrations once up front (a failed migration fails the
             # job); the live tests then re-run the migrator to prove
             # idempotency. The gear name may contain a dash
             # (identity-resolution), so the env override is passed via
             # `env` — a plain NAME=VALUE prefix is not a valid sh assignment.
-            # A service whose migrator also owns ClickHouse tables
-            # (insight-v3-core) validates both connections before it runs, so
-            # the URL goes in whenever the entry asked for a warehouse. Empty
-            # for an entry that did not, which leaves the config's own value.
+            # A service whose migrator also owns ClickHouse tables validates
+            # both connections before it runs, so the URL goes in whenever the
+            # entry asked for a warehouse. Empty for an entry that did not,
+            # which leaves the config's own value.
             env "APP__gears__${{ matrix.entry.name }}__config__database_url=$INTEGRATION_TESTS_MARIADB_URL" \
               ${INTEGRATION_TESTS_CLICKHOUSE_URL:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_url=$INTEGRATION_TESTS_CLICKHOUSE_URL"} \
               ${INTEGRATION_TESTS_CLICKHOUSE_USER:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_user=$INTEGRATION_TESTS_CLICKHOUSE_USER"} \
               ${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_password=$INTEGRATION_TESTS_CLICKHOUSE_PASSWORD"} \
-              ${INTEGRATION_TESTS_TENANT_ID:+"APP__gears__${{ matrix.entry.name }}__config__tenant_id=$INTEGRATION_TESTS_TENANT_ID"} \
               cargo run -p ${{ matrix.entry.package }} $feats -- \
                 -c "services/${{ matrix.entry.name }}/config/insight.yaml" migrate
           fi

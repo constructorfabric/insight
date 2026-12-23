@@ -1282,44 +1282,29 @@ fn a_disabled_nightly_job_keeps_a_redis_it_can_remove_its_schedule_from() {
     assert_eq!(info.redis_settings().password(), Some("apart"));
 }
 
-fn decide(section: Option<&serde_json::Value>, host: Host) -> Result<Decision, ConfigLoadError> {
-    GearConfig::decide(section, host)
-}
-
 #[test]
-fn the_section_decides_on_off_or_error_per_host() {
+fn the_section_decides_on_off_or_error() {
     let cases = [
-        (Host::Standalone, None, "error"),
-        (Host::SecondGear, None, "off"),
-        (Host::Standalone, Some(json!({ "enabled": false })), "off"),
-        (Host::SecondGear, Some(json!({ "enabled": false })), "off"),
-        (Host::Standalone, Some(json!({})), "on"),
-        (
-            Host::SecondGear,
-            Some(json!({ "route_prefix": "/v3" })),
-            "on",
-        ),
-        (Host::SecondGear, Some(json!({})), "error"),
-        (
-            Host::SecondGear,
-            Some(json!({ "route_prefix": "" })),
-            "error",
-        ),
+        (None, "off"),
+        (Some(json!({ "enabled": false })), "off"),
+        (Some(json!({ "route_prefix": "/v3" })), "on"),
+        (Some(json!({})), "error"),
+        (Some(json!({ "route_prefix": "" })), "error"),
     ];
 
-    for (host, section, expected) in cases {
-        let outcome = match decide(section.as_ref(), host) {
+    for (section, expected) in cases {
+        let outcome = match GearConfig::decide(section.as_ref()) {
             Ok(Decision::On(_)) => "on",
             Ok(Decision::Off) => "off",
             Err(_) => "error",
         };
-        assert_eq!(outcome, expected, "{host:?} with {section:?}");
+        assert_eq!(outcome, expected, "{section:?}");
     }
 }
 
 #[test]
 fn a_second_gear_without_a_prefix_is_refused_by_name() {
-    let refused = decide(Some(&json!({})), Host::SecondGear);
+    let refused = GearConfig::decide(Some(&json!({})));
 
     assert!(
         matches!(
