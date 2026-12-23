@@ -82,7 +82,6 @@ function metric(overrides: Record<string, unknown>) {
     direction: "neutral",
     dimensions: [],
     is_enabled: true,
-    origin: "builtin",
     schema_status: "ok",
     schema_error_code: null,
     last_observed_date: "2026-05-01",
@@ -286,9 +285,9 @@ describe("ReportBuilderView", () => {
     ).toBeNull();
   });
 
-  it("offers a custom person metric no person section shows", () => {
+  it("offers a personal metric no person section shows", () => {
     mocks.definitions.push(
-      metric({ metric_key: "custom.velocity", label: "Velocity", origin: "custom" })
+      metric({ metric_key: "personal.velocity", label: "Velocity" })
     );
     render(<ReportBuilderView />);
 

@@ -16,7 +16,6 @@ pub async fn list_metric_definitions(
     let tenant = ctx.subject_tenant_id();
     let response = listing::list_definition_views(
         &state.db,
-        tenant,
         state.config.effective(tenant).tenant_metrics_enabled,
     )
     .await?;
