@@ -42,8 +42,8 @@ class FakeClickHouse:
     rows: Rows
     ran: list[Step] = field(default_factory=list)
 
-    def count(self, step: Step) -> int:
-        return self.rows.held.get(step, 0)
+    def counts(self, steps: Sequence[Step]) -> dict[Step, int]:
+        return {step: self.rows.held.get(step, 0) for step in steps}
 
     def run(self, step: Step) -> None:
         self.ran.append(step)
