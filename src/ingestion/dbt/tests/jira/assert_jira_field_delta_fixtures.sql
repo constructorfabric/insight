@@ -26,6 +26,8 @@ WITH fixtures AS (
         t.10 AS exp_after_displays
     FROM (
         SELECT arrayJoin([
+            ('archive flag', 'archive_flag', 'false','','','true',
+                 ['false'], ['false'], ['true'], ['true']),
             ('scalar duration',   'scalar', '3600','3600','7200','7200',
                  ['3600'], ['3600'], ['7200'], ['7200']),
             -- scalar date: id side is the machine value, display side is rendered.

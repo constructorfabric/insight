@@ -143,6 +143,7 @@ are instance-specific; type constants are not. This is enforced by a test.
 | `option` | `schema_type = option` | `{"id","value"}` | Set |
 | `user` | `schema_type = user` | `{"accountId","displayName"}` | Set |
 | `scalar` | `schema_type` in string / number / date, not long text | `"text"`, `5`, `"2026-01-05"` | Set |
+| `archive_flag` | `schema_type = softArchived` | `{"isArchived": false}` | Set the boolean flag |
 | `duration` | `field_id` in timeestimate / timeoriginalestimate | `28800`, or `0`/`null` for none | Set, `0` for none (§3.5) |
 | `datetime` | `schema_type = datetime` | `"2026-01-05T07:00:00.000+0000"` | Set, same instant spelled without milliseconds |
 | `long_text` | `field_id` in description / environment, or `schema_custom` ends `:textarea` | ADF document | Set, rendered, possibly truncated |
@@ -625,6 +626,7 @@ There are eight normalizers, not one per kind, because the kinds that differ in
 | macro | kinds | notes |
 |---|---|---|
 | `jira_norm_scalar` | `scalar` | id and display are the same text |
+| `jira_norm_scalar` | `archive_flag` | extract `isArchived` from the issue object and keep `true` or `false` as text. A missing or null flag is empty |
 | `jira_norm_datetime` | `datetime` | the same, reduced to one canonical instant (§3.1) |
 | `jira_norm_duration` | `duration` | the same, with zero folded to the empty state (§3.5) |
 | `jira_norm_link_array` | `link_array` | the linked issue's key as both value and identifier (§3.7) |
@@ -663,7 +665,7 @@ forward-applies it. Both operate on the normalized pair.
 
 | kind | reverse (state before event) | forward (state after event) |
 |---|---|---|
-| `scalar`, `datetime`, `duration`, `option`, `user`, `obj`, `long_text` | the event's `from` side | the event's `to` side |
+| `scalar`, `archive_flag`, `datetime`, `duration`, `option`, `user`, `obj`, `long_text` | the event's `from` side | the event's `to` side |
 | `string_array`, `option_array`, `legacy_list` | the event's parsed `from` list | the event's parsed `to` list |
 | `obj_array`, `link_array` | element added → drop it; element removed → put it back | the mirror |
 
