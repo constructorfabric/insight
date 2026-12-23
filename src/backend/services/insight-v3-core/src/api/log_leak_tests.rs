@@ -8,7 +8,6 @@ type R = Result<(), Box<dyn std::error::Error>>;
 
 const SEEDED_BEARER: &str = "seeded-bearer-3192";
 const SEEDED_DB_PASSWORD: &str = "seeded-mariadb-password-3192";
-const SEEDED_ANTHROPIC_TOKEN: &str = "seeded-anthropic-token-3192";
 const SEEDED_CLICKHOUSE_PASSWORD: &str = "seeded-clickhouse-password-3192";
 
 #[test]
@@ -37,17 +36,12 @@ fn logging_the_config_renders_markers_rather_than_its_secrets() {
         database_url: format!("mysql://insight:{SEEDED_DB_PASSWORD}@mariadb:3306/insight_v3")
             .into(),
         clickhouse_password: Some(SEEDED_CLICKHOUSE_PASSWORD.to_owned().into()),
-        anthropic_token: SEEDED_ANTHROPIC_TOKEN.to_owned().into(),
         ..GearConfig::default()
     };
 
     let output = capture_output(|| tracing::info!(?config, "config loaded"));
 
-    for seeded in [
-        SEEDED_DB_PASSWORD,
-        SEEDED_CLICKHOUSE_PASSWORD,
-        SEEDED_ANTHROPIC_TOKEN,
-    ] {
+    for seeded in [SEEDED_DB_PASSWORD, SEEDED_CLICKHOUSE_PASSWORD] {
         assert!(!output.contains(seeded), "leaked: {seeded} in {output}");
     }
 

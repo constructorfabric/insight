@@ -15,7 +15,6 @@ const DEFAULT_DATASETS_DATABASE: &str = "insight_datasets";
 const DEFAULT_DATASET_PREVIEW_ROWS: u64 = 200;
 const MAX_DATASET_PREVIEW_ROWS: u64 = 500;
 const MAX_DATASET_LEASE_SECS: i64 = 3600;
-const DEFAULT_CHAT_MODEL: &str = "claude-sonnet-5";
 const DEFAULT_DELIVERY_ATTEMPTS: u32 = 5;
 const DEFAULT_DELIVERY_BACKOFF_SECS: u64 = 30;
 const DEFAULT_DELIVERY_TIMEOUT_SECS: u64 = 10;
@@ -290,8 +289,6 @@ pub(crate) struct GearConfig {
     pub(crate) clickhouse_query_user: Option<String>,
     pub(crate) clickhouse_query_password: Option<SecretString>,
     pub(crate) clickhouse_query: insight_clickhouse::QueryBounds,
-    pub(crate) anthropic_token: SecretString,
-    pub(crate) chat_model: String,
     pub(crate) database_url: SecretString,
     pub(crate) identity_url: String,
     pub(crate) service_name: String,
@@ -323,8 +320,6 @@ impl Default for GearConfig {
             clickhouse_query_user: None,
             clickhouse_query_password: None,
             clickhouse_query: insight_clickhouse::QueryBounds::default(),
-            anthropic_token: SecretString::from(String::new()),
-            chat_model: DEFAULT_CHAT_MODEL.to_owned(),
             database_url: SecretString::from(String::new()),
             identity_url: String::new(),
             service_name: "insight-v3".to_owned(),
@@ -384,8 +379,6 @@ pub(crate) struct ValidatedConfig {
     clickhouse_writer: Credentials,
     clickhouse_query: Credentials,
     query_bounds: insight_clickhouse::QueryBounds,
-    anthropic_token: SecretString,
-    chat_model: String,
     database_url: SecretString,
     identity_url: String,
     service_name: String,
@@ -419,14 +412,6 @@ impl ValidatedConfig {
                 );
 
         insight_clickhouse::Client::new(config)
-    }
-
-    pub(crate) fn anthropic_token(&self) -> &SecretString {
-        &self.anthropic_token
-    }
-
-    pub(crate) fn chat_model(&self) -> String {
-        self.chat_model.clone()
     }
 
     pub(crate) fn database_url(&self) -> &SecretString {
@@ -568,7 +553,6 @@ impl GearConfig {
         if self.dataset_lease_secs <= 0 || self.dataset_lease_secs > MAX_DATASET_LEASE_SECS {
             return Err(ConfigError::LeaseSecs(MAX_DATASET_LEASE_SECS));
         }
-        require_non_empty("chat_model", &self.chat_model)?;
         require_non_empty("database_url", self.database_url.expose_secret())?;
         require_non_empty("identity_url", &self.identity_url)?;
         let topology = self.topology();
@@ -609,8 +593,6 @@ impl GearConfig {
             clickhouse_writer,
             clickhouse_query,
             query_bounds: self.clickhouse_query,
-            anthropic_token: self.anthropic_token,
-            chat_model: self.chat_model,
             database_url: self.database_url,
             identity_url: self.identity_url,
             service_name: self.service_name,

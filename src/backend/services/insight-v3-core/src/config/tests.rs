@@ -22,8 +22,6 @@ fn valid_config() -> GearConfig {
         clickhouse_query_user: Some("reader".to_owned()),
         clickhouse_query_password: Some(SecretString::from("reader-secret")),
         clickhouse_query: insight_clickhouse::QueryBounds::default(),
-        anthropic_token: SecretString::from("test-anthropic-token"),
-        chat_model: "claude-sonnet-5".to_owned(),
         database_url: SecretString::from(
             "mysql://insight:secret@mariadb.example.test:3306/insight_v3",
         ),
@@ -457,24 +455,6 @@ fn a_migration_refuses_the_same_datasets_database_as_a_served_request() {
 }
 
 #[test]
-fn chat_model_must_not_be_empty() {
-    let mut config = valid_config();
-    config.chat_model.clear();
-
-    assert!(config.validate().is_err());
-}
-
-#[test]
-fn a_stand_without_an_anthropic_token_still_serves_everything_else() {
-    let mut config = valid_config();
-    config.anthropic_token = SecretString::from(String::new());
-    assert!(
-        config.validate().is_ok(),
-        "the assistant is one endpoint; the rest of the service does not wait on its key"
-    );
-}
-
-#[test]
 fn secrets_are_redacted_from_debug_output() {
     let mut config = valid_config();
     config.clickhouse_password = Some(SecretString::from("database-secret"));
@@ -483,7 +463,6 @@ fn secrets_are_redacted_from_debug_output() {
 
     assert!(!rendered.contains("test-ingest-token-0123456789abcdef"));
     assert!(!rendered.contains("database-secret"));
-    assert!(!rendered.contains("test-anthropic-token"));
 }
 
 const INCOMPLETE_CREDENTIALS: [(Option<&str>, Option<&str>); 5] = [
