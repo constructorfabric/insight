@@ -18,8 +18,54 @@ sources:
       - name: teams_activity
       - name: onedrive_activity
       - name: sharepoint_activity
+      - name: calendar_events
+        description: "Written by the outlook-calendar connector: event, removed and read rows per mailbox round."
+        # INVARIANT: absent or empty until the app holds a calendar role, so it carries
+        # no freshness check and never leaves its readers out of a run.
+        freshness: null
+        config:
+          meta:
+            optional_bronze: true
 
 models:
+  - name: m365__collab_calendar_activity
+    description: >
+      Calendar meeting time per person per UTC day from M365 calendar events →
+      staging, feeds class_collab_calendar_activity. A meeting is an accepted
+      invitation, or one the person organized with at least one other person
+      invited, shown as busy, not cancelled, not all-day and at most eight hours.
+      Tentative and unanswered invitations do not count. Overlapping meetings
+      count once, and a meeting across midnight is split between the two days.
+      Each finished mailbox-day takes the newest completed read round that
+      covers it, so a deleted or moved event leaves the day, and a covered day
+      with no meetings is zero. Keyed by mailbox id and day; rebuilt in full.
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+      - name: meetings
+        description: "Distinct meetings that took up part of this day"
+        tests:
+          - not_null
+      - name: meeting_seconds
+        description: "Seconds of this day covered by at least one meeting"
+        tests:
+          - not_null
+
   - name: m365__collab_chat_activity
     description: "M365 Teams chat activity → staging, feeds class_collab_chat_activity"
     columns:

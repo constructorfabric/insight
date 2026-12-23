@@ -16,6 +16,7 @@ Write = Callable[[Warehouse, str | None], None]
 
 STREAMS: dict[str, Write] = {
     "m365 reports": lambda case, tenant: test_m365._report(case, tenant, count=1),
+    "m365 calendar": lambda case, tenant: test_m365._calendar(case, tenant, hours=1),
     "slack users_details": lambda case, tenant: test_slack._details(case, tenant, 1),
     "slack messages": lambda case, tenant: test_slack._messages(case, tenant, 1),
     "slack users": lambda case, tenant: test_slack._member(case, tenant),

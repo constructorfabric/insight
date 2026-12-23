@@ -183,6 +183,9 @@
   already built whose bronze has since emptied: it is rebuilt to match, rather
   than left holding rows its bronze no longer has. With the var
   `skip_empty_bronze` set to 'false', empty bronze never leaves a model out.
+
+  A source table with `config.meta.optional_bronze: true` is never a gap: the
+  models that read it look it up with `adapter.get_relation` and build without it.
 -#}
 {% macro bronze_gap(node, bronze, built) %}
   {%- set absent = [] -%}
@@ -190,7 +193,8 @@
   {%- set fed = namespace(value=False) -%}
   {%- for dep in node.depends_on.nodes if dep in graph.sources -%}
     {%- set source = graph.sources[dep] -%}
-    {%- if source.schema.startswith('bronze_') -%}
+    {%- set optional = (source.config.get('meta') or {}).get('optional_bronze') or (source.meta or {}).get('optional_bronze') -%}
+    {%- if source.schema.startswith('bronze_') and not optional -%}
       {%- set key = source.schema ~ '.' ~ source.identifier -%}
       {%- if key not in bronze -%}
         {%- do absent.append(key) -%}
