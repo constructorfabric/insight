@@ -546,14 +546,15 @@ fn each_failed_change_is_logged_once_where_it_fails() -> R {
         .build()?;
     let cron = vec!["0 6 * * *".to_owned()];
     for (scenario, requested, expected) in [
-        (Scenario::Refuse(403), &cron, "schedule patch failed"),
+        (None, &cron, "Sync job read failed."),
+        (Some(Scenario::Refuse(403)), &cron, "schedule patch failed"),
         (
-            Scenario::Mismatch,
+            Some(Scenario::Mismatch),
             &cron,
             "The sync job did not take the accepted change.",
         ),
         (
-            Scenario::AnnotationAbsent,
+            Some(Scenario::AnnotationAbsent),
             &Vec::new(),
             "The sync job has no target for the change.",
         ),
@@ -561,9 +562,15 @@ fn each_failed_change_is_logged_once_where_it_fails() -> R {
         let mut result: R = Ok(());
         let output = insight_log_context::test_support::capture_output(|| {
             result = runtime.block_on(async {
-                let stub = Stub::start(scenario, "example-tracker", "main").await?;
+                let stub = match scenario {
+                    Some(scenario) => Some(Stub::start(scenario, "example-tracker", "main").await?),
+                    None => None,
+                };
+                let cluster = stub
+                    .as_ref()
+                    .map_or_else(Cluster::disabled, |stub| stub.cluster.clone());
                 let instance = Instance::parse("example-tracker", "main")?;
-                let (_, failure) = attempt(&stub.cluster, TENANT, &instance, requested, 7).await;
+                let (_, failure) = attempt(&cluster, TENANT, &instance, requested, 7).await;
                 assert!(failure.is_some(), "{expected}");
                 Ok(())
             });
@@ -576,9 +583,17 @@ fn each_failed_change_is_logged_once_where_it_fails() -> R {
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .filter(|line| line["level"] == "ERROR" || line["level"] == "WARN")
-            .map(|line| line["fields"]["message"].clone())
             .collect();
-        assert_eq!(problems, [expected], "{output}");
+        let [problem] = problems.as_slice() else {
+            return Err(format!("should log one problem for {expected:?}: {output}").into());
+        };
+        assert_eq!(problem["level"], "ERROR", "{output}");
+        assert_eq!(problem["fields"]["message"], expected, "{output}");
+        assert_eq!(
+            problem["fields"]["connector"], "example-tracker",
+            "{output}"
+        );
+        assert_eq!(problem["fields"]["source_id"], "main", "{output}");
     }
     Ok(())
 }

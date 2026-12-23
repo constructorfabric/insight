@@ -154,7 +154,7 @@ pub(super) async fn observe(
 ) -> Result<Observation, Error> {
     let result = async { observation(read(cluster, tenant, instance).await?.as_ref()) }.await;
     Ok(result.unwrap_or_else(|error: Error| {
-        tracing::warn!(%error, "Sync job read failed.");
+        tracing::warn!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read failed.");
         Observation {
             read_error: Some(LIVE_UNREADABLE.to_owned()),
             ..Observation::default()
@@ -168,7 +168,7 @@ pub(super) async fn require_reset_target(
     instance: &Instance,
 ) -> Result<(), Error> {
     let object = read(cluster, tenant, instance).await.map_err(|error| {
-        tracing::error!(%error, "Sync job read before a schedule reset failed.");
+        tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read before a schedule reset failed.");
         Error::NotChanged(error.to_string())
     })?;
     if object
@@ -357,11 +357,15 @@ async fn attempt_change(
     super::save_hooks::checkpoint(instance, "confirm").await;
     let object = read(cluster, tenant, instance).await;
     let confirmed = match &object {
-        Ok(object) => {
-            observation(object.as_ref()).unwrap_or_else(|error| unreadable(&error.to_string()).0)
+        Ok(object) => observation(object.as_ref()).map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+    .unwrap_or_else(|message| {
+        if !matches!(outcome, PatchOutcome::NotSent) {
+            log_unreadable(instance, &message);
         }
-        Err(error) => unreadable(&error.to_string()).0,
-    };
+        unreadable(&message).0
+    });
     if target
         .as_ref()
         .is_some_and(|target| target.matches(&confirmed))
@@ -386,6 +390,8 @@ async fn attempt_change(
         if matches!(outcome, PatchOutcome::Accepted(_)) {
             tracing::error!(
                 reason = failure,
+                connector = instance.connector.as_str(),
+                source_id = instance.source_id.as_str(),
                 "The sync job did not take the accepted change."
             );
         }
@@ -439,11 +445,17 @@ async fn attempt_once(
         let object = match read(cluster, tenant, instance).await {
             Ok(Some(object)) => object,
             Ok(None) => return (Observation::default(), None),
-            Err(error) => return unreadable(&error.to_string()),
+            Err(error) => {
+                tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read failed.");
+                return unreadable(&error.to_string());
+            }
         };
         let observed = match observation(Some(&object)) {
             Ok(observed) => observed,
-            Err(error) => return unreadable(&error.to_string()),
+            Err(error) => {
+                tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read failed.");
+                return unreadable(&error.to_string());
+            }
         };
         let Some(target) = intent.target(&observed) else {
             let message = match intent {
@@ -454,6 +466,8 @@ async fn attempt_once(
             };
             tracing::error!(
                 reason = message,
+                connector = instance.connector.as_str(),
+                source_id = instance.source_id.as_str(),
                 "The sync job has no target for the change."
             );
             return (observed, Some(message.to_owned()));
@@ -465,7 +479,7 @@ async fn attempt_once(
         let patch = match target.patch(&object) {
             Ok(patch) => patch,
             Err(error) => {
-                tracing::error!(%error, "The patch of the sync job is not valid.");
+                tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "The patch of the sync job is not valid.");
                 return (
                     observed,
                     Some(format!("the cluster refused the change: {error}")),
@@ -481,7 +495,7 @@ async fn attempt_once(
                 continue;
             }
             Err(error) => {
-                tracing::error!(error = %error, "schedule patch failed");
+                tracing::error!(error = %error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "schedule patch failed");
                 let message = if error.refused() {
                     *outcome = PatchOutcome::Refused;
                     format!("the cluster refused the change: {error}")
@@ -513,18 +527,31 @@ async fn attempt_once(
                         };
                         (observation, (!matched).then(|| mismatch.to_owned()))
                     }
-                    Err(error) => unreadable(&error.to_string()),
+                    Err(error) => unreadable_readback(instance, &error.to_string()),
                 }
             }
-            Ok(_) => unreadable(UNREADABLE),
-            Err(error) => unreadable(&error.to_string()),
+            Ok(_) => unreadable_readback(instance, UNREADABLE),
+            Err(error) => unreadable_readback(instance, &error.to_string()),
         };
     }
-    unreadable(UNREADABLE)
+    unreadable_readback(instance, UNREADABLE)
+}
+
+fn log_unreadable(instance: &Instance, message: &str) {
+    tracing::warn!(
+        error = message,
+        connector = instance.connector.as_str(),
+        source_id = instance.source_id.as_str(),
+        "Sync job read failed."
+    );
+}
+
+fn unreadable_readback(instance: &Instance, message: &str) -> (Observation, Option<String>) {
+    log_unreadable(instance, message);
+    unreadable(message)
 }
 
 fn unreadable(message: &str) -> (Observation, Option<String>) {
-    tracing::warn!(error = message, "Sync job read failed.");
     (
         Observation {
             read_error: Some(LIVE_UNREADABLE.to_owned()),
