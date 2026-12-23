@@ -7,6 +7,7 @@ import type {
   ConnectorInstance,
 } from "@/api/connector-instances-client";
 import { LOCALE } from "@/config/constants";
+import { settingsFailure } from "@/lib/portal/connector-health";
 
 export interface ConnectorRow extends ConnectorHealth {
   title: string;
@@ -148,7 +149,6 @@ export function offeredActions(
           : null,
     edit,
     remove: editable,
-    editAfterFailure:
-      edit && status?.state === "failing" && !accepts("sync_now"),
+    editAfterFailure: edit && settingsFailure({ status, actions }) !== null,
   };
 }

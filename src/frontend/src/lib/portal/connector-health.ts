@@ -11,14 +11,16 @@ import type {
 import i18n from "@/i18n";
 import { nextScheduledRun } from "@/lib/portal/connector-schedule";
 
-export function settingsBlockSync({
-  status,
-  actions,
-}: Pick<ConnectorHealth, "status" | "actions">): boolean {
-  return (
-    status?.state === "checking" ||
-    (status?.state === "failing" && actions?.includes("sync_now") !== true)
-  );
+type Decided = Pick<ConnectorHealth, "status" | "actions">;
+
+export function settingsFailure({ status, actions }: Decided): string | null {
+  return status?.state === "failing" && actions?.includes("sync_now") !== true
+    ? status.reason
+    : null;
+}
+
+export function settingsBlockSync(row: Decided): boolean {
+  return row.status?.state === "checking" || settingsFailure(row) !== null;
 }
 
 export function describeSchedule(schedule: AppliedSchedule): string {

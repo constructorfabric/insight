@@ -345,7 +345,56 @@ describe("ConnectorField", () => {
     });
   });
 
-  it("shows a set secret as Set, with Replace and Clear", async () => {
+  it("shows a saved secret as dots in the ordinary input, with no value in the page", async () => {
+    const user = userEvent.setup();
+    const seen: FieldDraft[] = [];
+    const { container } = render(
+      <Harness
+        of={field({ secret: true, required: true, title: "Token" })}
+        initial={{ kind: "secret", set: true, action: { kind: "keep" } }}
+        seen={seen}
+      />
+    );
+
+    const input = screen.getByLabelText(/Token/);
+    expect(container.querySelector("label")).toHaveTextContent("Token*");
+    expect(input).toHaveAttribute("type", "password");
+    expect(input).toHaveAttribute("placeholder", expect.stringMatching(/^•+$/));
+    expect(input).toHaveValue("");
+    expect(input).toHaveAccessibleDescription("Saved");
+    expect(screen.queryByRole("button")).toBeNull();
+
+    await user.type(input, "x");
+    expect(last(seen)).toEqual({
+      kind: "secret",
+      set: true,
+      action: { kind: "replace", value: "x" },
+    });
+    await user.clear(input);
+    expect(last(seen)).toEqual({
+      kind: "secret",
+      set: true,
+      action: { kind: "keep" },
+    });
+  });
+
+  it("empties the input of a saved secret that the service refuses to keep", () => {
+    render(
+      <Harness
+        of={field({ secret: true, required: true, title: "Token" })}
+        initial={{ kind: "secret", set: true, action: { kind: "keep" } }}
+        problem="Enter this value again."
+        seen={[]}
+      />
+    );
+
+    const input = screen.getByLabelText(/Token/);
+    expect(input).not.toHaveAttribute("placeholder");
+    expect(input).toBeRequired();
+    expect(input).toHaveAccessibleDescription("Enter this value again.");
+  });
+
+  it("clears an optional saved secret and leaves its input empty and focused", async () => {
     const user = userEvent.setup();
     const seen: FieldDraft[] = [];
     render(
@@ -356,55 +405,16 @@ describe("ConnectorField", () => {
       />
     );
 
-    expect(screen.getByText("Set")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Token")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Replace" }));
-    expect(screen.getByLabelText("Token")).toHaveAttribute("type", "password");
-    await user.click(screen.getByRole("button", { name: "Keep" }));
-
     await user.click(screen.getByRole("button", { name: "Clear" }));
+
     expect(last(seen)).toEqual({
       kind: "secret",
       set: true,
       action: { kind: "clear" },
     });
-    expect(screen.getByText("Cleared when you save")).toBeInTheDocument();
-  });
-
-  it("moves focus to the control each secret choice brings up", async () => {
-    const user = userEvent.setup();
-    render(
-      <Harness
-        of={field({ secret: true, title: "Token" })}
-        initial={{ kind: "secret", set: true, action: { kind: "keep" } }}
-        seen={[]}
-      />
-    );
-    expect(document.body).toHaveFocus();
-
-    await user.click(screen.getByRole("button", { name: "Replace" }));
-    expect(screen.getByLabelText("Token")).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Keep" }));
-    expect(screen.getByRole("button", { name: "Replace" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Clear" }));
-    expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Keep" }));
-    expect(screen.getByRole("button", { name: "Replace" })).toHaveFocus();
-  });
-
-  it("offers no Clear for a required secret", () => {
-    render(
-      <Harness
-        of={field({ secret: true, required: true, title: "Token" })}
-        initial={{ kind: "secret", set: true, action: { kind: "keep" } }}
-        seen={[]}
-      />
-    );
-
-    expect(screen.getByRole("button", { name: "Replace" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Clear" })
-    ).not.toBeInTheDocument();
+    const input = screen.getByLabelText("Token");
+    expect(input).not.toHaveAttribute("placeholder");
+    expect(input).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
 });

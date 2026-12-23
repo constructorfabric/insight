@@ -43,6 +43,7 @@ import {
   type FieldDraft,
   type SaveRefusal,
 } from "@/lib/portal/connector-form";
+import { settingsFailure } from "@/lib/portal/connector-health";
 import { bundledTitles } from "@/lib/portal/connector-rows";
 import {
   useConnectorInstances,
@@ -51,7 +52,6 @@ import {
 } from "@/queries/connector-instances";
 
 import { ConnectorField } from "./connector-field";
-import { ConnectorStatus } from "./connector-status";
 
 export function ConnectorForm({
   entry,
@@ -98,12 +98,7 @@ export function ConnectorForm({
       ([key]) => !edited.has(key)
     )
   );
-  const message =
-    refusal?.kind === "message"
-      ? refusal.text
-      : refusal?.kind === "stale"
-        ? t("connectors.manage.stale")
-        : null;
+  const failure = base.instance && settingsFailure(base.instance);
   const includes = bundledTitles(entry);
   const unsaved =
     name !== (base.instance?.display_name ?? "") ||
@@ -167,6 +162,7 @@ export function ConnectorForm({
     if (latest.display_name !== opened.instance?.display_name)
       others.add("display_name");
     setChanged(others);
+    if (advanced.some((field) => others.has(field.key))) setAdvancedOpen(true);
     setDrafts(rebaseDrafts(base.initial, drafts, latestDrafts));
     if (name === base.instance?.display_name) setName(latest.display_name);
     setBase({ instance: latest, initial: latestDrafts });
@@ -234,7 +230,9 @@ export function ConnectorForm({
       required={field.required || reentered(field)}
       note={
         [
-          reentered(field) ? t("connectors.manage.enter_again") : undefined,
+          reentered(field) && !problems[field.key]
+            ? t("connectors.manage.enter_again")
+            : undefined,
           changedNote(field.key),
         ]
           .filter(Boolean)
@@ -256,9 +254,7 @@ export function ConnectorForm({
               })
             : t("connectors.manage.add_title", { connector: entry.title })}
         </DialogTitle>
-        {base.instance && (
-          <ConnectorStatus status={base.instance.status} reasonInline />
-        )}
+        {failure && <p className="text-sm text-destructive">{failure}</p>}
         {includes.count > 0 && (
           <DialogDescription>
             {t("connectors.manage.includes", includes)}
@@ -267,6 +263,9 @@ export function ConnectorForm({
       </DialogHeader>
       {/* INVARIANT: the kit insets each direct child of DialogContent with its own padding, so the body sits in one wrapper. */}
       <div className="flex flex-col gap-4">
+        {refusal?.kind === "stale" && (
+          <Refusal text={t("connectors.manage.stale")} />
+        )}
         <form
           ref={form}
           id={formId}
@@ -335,12 +334,7 @@ export function ConnectorForm({
             )}
           </FieldGroup>
         </form>
-        {message && (
-          <Alert variant="destructive">
-            <TriangleAlert />
-            <AlertDescription>{message}</AlertDescription>
-          </Alert>
-        )}
+        {refusal?.kind === "message" && <Refusal text={refusal.text} />}
       </div>
       {/* INVARIANT: a press here leaves the focus in the field. A list item added on blur moves the buttons, and the click misses. */}
       <DialogFooter onMouseDown={(event) => event.preventDefault()}>
@@ -357,5 +351,14 @@ export function ConnectorForm({
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+function Refusal({ text }: { text: string }) {
+  return (
+    <Alert variant="destructive">
+      <TriangleAlert />
+      <AlertDescription>{text}</AlertDescription>
+    </Alert>
   );
 }

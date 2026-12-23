@@ -1,10 +1,4 @@
-import {
-  useId,
-  useState,
-  type ClipboardEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useId, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -21,11 +15,6 @@ import {
   FieldError,
   FieldLabel,
   Input,
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
 } from "@gears-frontx/ui-kit";
 import type { CatalogField } from "@/api/connector-instances-client";
 import { pickedDay, pickerDate } from "@/lib/picker-day";
@@ -61,7 +50,6 @@ export function ConnectorField({
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const [chosen, setChosen] = useState(false);
   const label = field.title ?? field.key;
   const help = [
     note,
@@ -95,22 +83,6 @@ export function ConnectorField({
       </Field>
     );
 
-  const choose = (next: FieldDraft) => {
-    setChosen(true);
-    onChange(next);
-  };
-
-  if (draft.kind === "secret" && draft.action.kind !== "replace")
-    return (
-      <SetSecret
-        field={field}
-        draft={draft}
-        problem={problem}
-        autoFocus={chosen}
-        onChange={choose}
-      />
-    );
-
   return (
     <Field data-invalid={problem ? true : undefined}>
       <FieldLabel htmlFor={id}>
@@ -135,9 +107,9 @@ export function ConnectorField({
         <SecretInput
           {...control}
           {...nativeLimits(field)}
-          autoFocus={chosen}
+          clearable={!field.required}
           draft={draft}
-          onChange={choose}
+          onChange={onChange}
         />
       ) : (
         <Input
@@ -156,6 +128,7 @@ export function ConnectorField({
   );
 }
 
+const SAVED_DOTS = "•".repeat(12);
 const INPUT_TYPE = { text: "text", number: "number" } as const;
 
 type NativeLimits = ReturnType<typeof nativeLimits>;
@@ -224,105 +197,67 @@ function DateInput({
 }
 
 function SecretInput({
+  clearable,
   draft,
   onChange,
   ...control
 }: Control &
   NativeLimits & {
-    autoFocus: boolean;
+    clearable: boolean;
     draft: Draft<"secret">;
     onChange: (draft: FieldDraft) => void;
   }) {
   const { t } = useTranslation();
-  const value = draft.action.kind === "replace" ? draft.action.value : "";
+  const input = useRef<HTMLInputElement>(null);
+  const kept = draft.set && draft.action.kind === "keep";
+  const saved = kept && !control["aria-invalid"];
+  const savedId = `${control.id}-saved`;
   const choose = (action: SecretAction) => onChange({ ...draft, action });
 
   return (
     <div className="flex items-center gap-2">
+      {/* SAFETY: the value is only what the admin types. The dots of a saved secret are a placeholder, so no secret reaches the page. */}
       <Input
         {...control}
+        ref={input}
         type="password"
-        autoComplete="off"
-        value={value}
-        onChange={(event) =>
-          choose({ kind: "replace", value: event.target.value })
+        autoComplete="new-password"
+        className="focus:placeholder:text-transparent"
+        placeholder={saved ? SAVED_DOTS : undefined}
+        required={control.required && !saved}
+        aria-describedby={
+          [saved && savedId, control["aria-describedby"]]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
+        value={draft.action.kind === "replace" ? draft.action.value : ""}
+        onChange={({ target: { value } }) =>
+          choose(
+            value === "" && draft.set
+              ? { kind: "keep" }
+              : { kind: "replace", value }
+          )
         }
       />
-      {draft.set && (
+      {saved && (
+        <span id={savedId} className="sr-only">
+          {t("connectors.manage.saved")}
+        </span>
+      )}
+      {kept && clearable && (
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => choose({ kind: "keep" })}
+          onClick={() => {
+            choose({ kind: "clear" });
+            input.current?.focus();
+          }}
         >
-          {t("connectors.manage.keep")}
+          {t("connectors.manage.clear")}
         </Button>
       )}
     </div>
-  );
-}
-
-function SetSecret({
-  field,
-  draft,
-  problem,
-  autoFocus,
-  onChange,
-}: {
-  field: CatalogField;
-  draft: Draft<"secret">;
-  problem: string | undefined;
-  autoFocus: boolean;
-  onChange: (draft: FieldDraft) => void;
-}) {
-  const { t } = useTranslation();
-  const errorId = useId();
-  const choose = (action: SecretAction) => onChange({ ...draft, action });
-  const clearing = draft.action.kind === "clear";
-  const action = (
-    name: string,
-    next: SecretAction,
-    focus = false
-  ): ReactNode => (
-    <Button
-      key={name}
-      type="button"
-      variant="outline"
-      size="sm"
-      autoFocus={focus}
-      aria-describedby={problem ? errorId : undefined}
-      onClick={() => choose(next)}
-    >
-      {t(`connectors.manage.${name}`)}
-    </Button>
-  );
-
-  return (
-    <Field data-invalid={problem ? true : undefined}>
-      <Item variant="outline" size="sm">
-        <ItemContent>
-          <ItemTitle>{field.title ?? field.key}</ItemTitle>
-          <ItemDescription>
-            {t(
-              clearing
-                ? "connectors.manage.clears_on_save"
-                : "connectors.manage.set"
-            )}
-          </ItemDescription>
-        </ItemContent>
-        <ItemActions>
-          {clearing ? (
-            action("keep", { kind: "keep" }, autoFocus)
-          ) : (
-            <>
-              {action("replace", { kind: "replace", value: "" }, autoFocus)}
-              {!field.required && action("clear", { kind: "clear" })}
-            </>
-          )}
-        </ItemActions>
-      </Item>
-      {problem && <FieldError id={errorId}>{problem}</FieldError>}
-    </Field>
   );
 }
 

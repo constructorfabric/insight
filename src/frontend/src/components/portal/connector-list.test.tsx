@@ -709,7 +709,7 @@ describe("adding and changing a connector", () => {
 
     const form = await openForm(user, row, "GitHub · Example Lab");
     expect(within(form).getByText(reason)).toBeVisible();
-    await user.click(within(form).getByRole("button", { name: "Replace" }));
+    expect(within(form).queryByText("Failing")).toBeNull();
     await user.type(within(form).getByLabelText(/Access token/), "good-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     await settleChecks();
@@ -721,7 +721,6 @@ describe("adding and changing a connector", () => {
 
   async function saveRefusedToken(user: UserEvent, row: RegExp) {
     const form = await openForm(user, row, "GitHub · Example Corp");
-    await user.click(within(form).getByRole("button", { name: "Replace" }));
     await user.type(within(form).getByLabelText(/Access token/), "bad-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     await settleChecks();
@@ -841,7 +840,6 @@ describe("adding and changing a connector", () => {
       ).getByRole("button", { name: "Sync now" })
     );
     const form = await openForm(user, row, "GitHub · Example Lab");
-    await user.click(within(form).getByRole("button", { name: "Replace" }));
     await user.type(within(form).getByLabelText(/Access token/), "bad-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     await settleChecks();
@@ -854,6 +852,18 @@ describe("adding and changing a connector", () => {
     ).toBeInTheDocument();
   });
 
+  it("says nothing about a failed sync or the status in the edit form", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const form = await openForm(
+      user,
+      /GitHub\s*Example Corp/,
+      "GitHub · Example Corp"
+    );
+
+    expect(within(form).queryByText(/Failing|last sync/)).toBeNull();
+  });
+
   it("asks for the saved token again when the address changes, and says why", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -862,19 +872,23 @@ describe("adding and changing a connector", () => {
       /Jira\s*Example Ops/,
       "Jira · Example Ops"
     );
-    expect(within(form).getByText("Set")).toBeInTheDocument();
+    expect(within(form).getByLabelText(/API token/)).toHaveAttribute(
+      "placeholder"
+    );
 
     const url = within(form).getByLabelText(/Jira Cloud URL/);
     await user.clear(url);
     await user.type(url, "https://new.example.com");
-    expect(within(form).queryByText("Set")).not.toBeInTheDocument();
     const token = within(form).getByLabelText(/API token/);
+    expect(token).not.toHaveAttribute("placeholder");
+    expect(token).toBeRequired();
     expect(token).toHaveValue("");
     expect(token).toHaveAccessibleDescription(
       expect.stringContaining("Enter it again. The address or account changed.")
     );
     await user.click(within(form).getByRole("button", { name: "Save" }));
     expect(token).toHaveAttribute("aria-invalid", "true");
+    expect(within(form).getAllByText(/^Enter it again/)).toHaveLength(1);
 
     await user.type(token, "example-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
@@ -883,7 +897,7 @@ describe("adding and changing a connector", () => {
     );
   });
 
-  it("keeps the token the admin typed after an address change, with nothing to keep", async () => {
+  it("keeps the token the admin typed after an address change", async () => {
     const user = userEvent.setup();
     renderPage();
     const form = await openForm(
@@ -896,9 +910,6 @@ describe("adding and changing a connector", () => {
     await user.type(url, "https://new.example.com");
     await user.type(within(form).getByLabelText(/API token/), "new-token");
 
-    expect(
-      within(form).queryByRole("button", { name: "Keep" })
-    ).not.toBeInTheDocument();
     expect(within(form).getByLabelText(/API token/)).toHaveValue("new-token");
   });
 
@@ -1409,9 +1420,12 @@ describe("adding and changing a connector", () => {
     await user.type(points, "customfield_1");
     await user.click(within(form).getByRole("button", { name: "Save" }));
 
-    expect(
-      await within(form).findByText(/Someone else changed this connector/)
-    ).toBeInTheDocument();
+    const notice = await within(form).findByText(
+      "Someone else changed this connector. Check the marked values and save again."
+    );
+    expect(notice.compareDocumentPosition(name)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
     expect(name).toHaveValue("Example Renamed");
     expect(points).toHaveValue("customfield_1");
     expect(within(form).getByLabelText(/Email/)).toHaveValue(
