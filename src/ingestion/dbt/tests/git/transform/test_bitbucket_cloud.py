@@ -328,6 +328,29 @@ def test_partial_squash_matches_paths_within_budget_despite_unrelated_files(case
     assert rows == [(TENANT, DATA_SOURCE, squash, "src/a.py")], rows
 
 
+def test_a_merge_result_resolves_within_budget_despite_unrelated_commits(case: Warehouse) -> None:
+    branch, squash = _sha("c0"), _sha("5a")
+    _commit(case, TENANT, branch, 4)
+    _commit(case, TENANT, squash, 4)
+    _pull_request(case, TENANT, [branch], merge=squash[:12])
+    case.build("+git_merge_results")
+
+    case.client.command(
+        "INSERT INTO silver.class_git_commits SELECT * EXCEPT number"
+        " REPLACE (toString(number) AS unique_key, lower(hex(SHA1(toString(number)))) AS commit_hash)"
+        " FROM (SELECT *, arrayJoin(range(1000000)) AS number FROM silver.class_git_commits"
+        " WHERE commit_hash = {branch:String})",
+        parameters={"branch": branch},
+    )
+    manifest = json.loads((DBT / "target/manifest.json").read_text())
+    model = manifest["nodes"]["model.ingestion.git_merge_results"]
+    settings = model["config"]["query_settings"] | {"max_memory_usage": 250_000_000}
+    results = list(case.client.query(model["compiled_code"], settings=settings).named_results())
+
+    resolved = [(row["pr_id"], row["commit_hash"], row["linked_hashes"], row["is_fully_collected"]) for row in results]
+    assert resolved == [(PR, squash, [branch], 1)], results
+
+
 def _pipeline(case: Warehouse, tenant: str, run: int, sha: str) -> None:
     case.insert(
         f"{BRONZE}.pipelines",
