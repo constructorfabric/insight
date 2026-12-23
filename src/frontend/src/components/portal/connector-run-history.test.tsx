@@ -185,3 +185,19 @@ it("lists a repeated scheduler reason once behind the withdrawal summary", async
   await userEvent.click(summary);
   expect(reason).toBeVisible();
 });
+
+it("collapses the scheduler reasons when another run opens and keeps them open on refresh", async () => {
+  const other = {
+    ...withdrawn,
+    sync_id: "other",
+    started_at: "2026-01-15T06:00:00Z",
+  };
+  const { rerender } = render(history([withdrawn, other]));
+  const reason = () => screen.getByText(/Insufficient memory/);
+  await userEvent.click(screen.getByText(/Load cancelled 8 times/));
+  rerender(history([{ ...withdrawn }, other]));
+  expect(reason()).toBeVisible();
+  await userEvent.click(segments()[1]);
+  expect(segments()[1]).toHaveAttribute("aria-pressed", "true");
+  expect(reason()).not.toBeVisible();
+});

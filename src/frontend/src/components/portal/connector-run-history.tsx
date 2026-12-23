@@ -253,6 +253,7 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
                     notes={
                       step === "bronze" && (
                         <WithdrawnLoads
+                          key={run.sync_id}
                           stages={run.stages.filter(
                             (stage) => stage.stage === "bronze"
                           )}

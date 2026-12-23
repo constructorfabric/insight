@@ -207,6 +207,11 @@ function SyncFactsHistory({
                       role="listitem"
                       tabIndex={-1}
                       aria-label={label}
+                      style={
+                        index === 0
+                          ? { gridColumnStart: MAX_RUNS - syncs.length + 1 }
+                          : undefined
+                      }
                       className={cn(
                         "h-3 min-w-0 border-background/50 not-last:border-r first:rounded-l-full last:rounded-r-full",
                         running &&

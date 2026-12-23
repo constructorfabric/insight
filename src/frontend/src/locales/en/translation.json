@@ -1306,7 +1306,7 @@
       "succeeded_counts": "{{succeeded}} of {{total}} finished syncs succeeded, {{failed}} failed",
       "latest": "Latest {{count}}",
       "heading": "Recent syncs",
-      "statuses_label": "Recorded sync statuses, latest on the right",
+      "statuses_label": "Recorded sync statuses, first table row on the right",
       "load_utc": "{{step}} (UTC)",
       "run_label": "Run {{index}}: {{state}}, started {{started}}",
       "empty": "No sync has been recorded for this connector.",

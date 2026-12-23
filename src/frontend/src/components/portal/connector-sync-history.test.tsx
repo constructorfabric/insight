@@ -67,7 +67,7 @@ it("labels every status cell and summarizes only finished outcomes", () => {
   );
 
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, latest on the right",
+    name: "Recorded sync statuses, first table row on the right",
   });
   const cells = within(strip).getAllByRole("listitem");
   const labels = [
@@ -161,7 +161,7 @@ it("selects a run from the status strip and shows its page", async () => {
   );
 
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, latest on the right",
+    name: "Recorded sync statuses, first table row on the right",
   });
   const older = within(strip).getByRole("button", { name: /11:49:00/ });
   await userEvent.click(older);
@@ -272,6 +272,7 @@ it("places the newest run on the right with status and UTC start in each label a
   syncs[0].status = "failed";
   history(syncs);
   const bars = within(screen.getByRole("list")).getAllByRole("listitem");
+  expect(bars[0]).toHaveStyle({ gridColumnStart: "48" });
   const labels = [
     "Run 3: Ready, started 15 Jan 2026 · 11:58:00",
     "Run 2: Ready, started 15 Jan 2026 · 11:59:00",
