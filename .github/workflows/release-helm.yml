@@ -349,6 +349,10 @@ jobs:
       && github.ref == 'refs/heads/main'
       && needs.validate-chart.result == 'success'
       && needs.validate-data.result == 'success'
+    # Shared with bump-descriptors: see the build-images.yml `concurrency` block.
+    concurrency:
+      group: commit-back-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && 'ubuntu-latest' || 'insight-small-vm' }}
     timeout-minutes: 20
     steps:
@@ -542,6 +546,9 @@ jobs:
         || fromJSON(inputs.build_results).changes.outputs.seed         == 'true'
         || fromJSON(inputs.build_results).changes.outputs.umbrella     == 'true'
       )
+    concurrency:
+      group: commit-back-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
     timeout-minutes: 60
     steps:
@@ -811,8 +818,8 @@ jobs:
           # detected on the subsequent run.
           git commit -m "chore(release): umbrella ${UMBRELLA_VERSION} (build ${BUILD_TAG}) [skip ci]"
 
-          # We re-anchored to the live branch tip at job start and runs are
-          # serialised per-ref (see the workflow `concurrency` block), so this
+          # We re-anchored to the live branch tip at job start and commit-backs
+          # are serialised per-ref (the `commit-back-*` job group), so this
           # push is expected to fast-forward. Do NOT rebase the bump commit on
           # failure: the only way the tip moves under us now is a direct human
           # push to ${GITHUB_REF_NAME}, and rebasing our bump onto it conflicts

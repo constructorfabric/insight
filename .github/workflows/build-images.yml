@@ -104,11 +104,15 @@ on:
 # push obsoletes the matrix in flight — cancel it rather than let a stale
 # build keep burning runners next to the fresh one it queues behind.
 #
+# A manual dispatch gets its own group and starts at once. The commit-back
+# jobs (bump-descriptors, publish-chart, publish-release-chart) take the
+# per-ref `commit-back-*` job group, so pushes still never race them.
+#
 # INVARIANT: at most one run is pending here, so a third push cancels the
 # waiting one and nothing ever diffs the merges it carried. Safe only while
 # `changes` diffs the last pinned commit rather than the previous push.
 concurrency:
-  group: build-images-${{ github.ref }}
+  group: build-images-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -2262,6 +2266,9 @@ jobs:
       && (needs.merge-connectors.result      == 'success' || needs.merge-connectors.result      == 'skipped')
       && (needs.merge-frontend.result      == 'success' || needs.merge-frontend.result      == 'skipped')
       && (needs.merge-toolbox.result       == 'success' || needs.merge-toolbox.result       == 'skipped')
+    concurrency:
+      group: commit-back-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
     outputs:
       # `committed` is set to 'true' when this job actually pushed a
