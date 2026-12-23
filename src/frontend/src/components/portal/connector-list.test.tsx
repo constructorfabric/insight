@@ -994,6 +994,7 @@ describe("adding and changing a connector", () => {
     for (const control of [
       within(form).getByLabelText(/^Name/),
       within(form).getByLabelText(/Access token/),
+      within(form).getByPlaceholderText("acme"),
       within(form).getByRole("group", { name: "Start date" }),
     ])
       await waitFor(() =>
