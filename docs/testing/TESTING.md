@@ -19,7 +19,7 @@ schedule reader, plus capacity tests through Airbyte.
 |---|---|---|---|
 | **Unit** | One function / module in isolation | `cargo test`, `pytest`, `vitest` | CI (every PR) |
 | **Integration** | Components against real stores; the API contract | Testcontainers · dbt tests · OpenAPI-drift + metric-coverage · API & metric rig | CI (every PR) |
-| **E2E** | The whole system through its real surfaces | ingestion (Airbyte → Argo) · chart install + smoke · compose-stand suite (API contract + UI journeys, Playwright) | CI (smoke, +2 non-required compose-stand checks) · Test (full) · Beta (shallow) |
+| **E2E** | The whole system through its real surfaces | ingestion (Airbyte → Argo) · chart install + smoke · compose-stand suite (API contract + UI journeys, Playwright) | CI (smoke, 2 required compose-stand checks, skipped on pull requests) · Test (full) · Beta (shallow) |
 | **Performance** | It stays fast under load | latency p50/95/99 · load · stress · soak | Test · Beta |
 
 **Push tests down** — write each check at the lowest level that gives confidence; higher levels exist only for what
@@ -59,8 +59,9 @@ A build is **promoted up** (CI → Test → Beta); a proven check is **gated dow
 
 - Line-coverage threshold is **80 %** per component, plus **80 % on new code** (diff-cover).
 - Enforced by `scripts/ci/coverage.py` over Cobertura reports: per-language jobs upload reports, the `coverage-gate`
-  job judges them and writes a job-summary. The required check is `CI gate`: it fails when `coverage-gate` or any
-  other job of `ci.yml` does not succeed. `ci.yml` runs on each pull request and each merge-queue group.
+  job judges them and writes a job-summary. The aggregate check is `CI gate`: it fails when `coverage-gate` or any
+  other job of `ci.yml` does not succeed. `ci.yml` runs on each pull request and each merge-queue group. The
+  `main` ruleset (Settings → Rules) lists the required checks.
 - Only **changed** components are measured on a PR (`scripts/ci/changed.py`).
 - A change to a CI file that no component owns (`ci.yml`, `scripts/ci/**`, the `ci-cache` action,
   `start-clickhouse.sh`) also runs the probe components listed in `CI_FILE_PROBES` in `scripts/ci/changed.py`,

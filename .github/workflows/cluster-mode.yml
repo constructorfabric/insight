@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           # No base to diff against (a manual dispatch): run rather than skip
-          # a required gate on a guess.
+          # on a guess.
           if [ -z "${BASE:-}" ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "no base sha — running"
@@ -264,7 +264,7 @@ jobs:
 
           # Fail closed. A `changes` job that did not succeed leaves `relevant`
           # empty, which would otherwise read as "irrelevant" and green a
-          # required check that proved nothing.
+          # check that proved nothing.
           if [ "$CHANGES" != "success" ]; then
             echo "::error::the changes job did not succeed ($CHANGES) — relevance is unknown, so the warehouse topologies are unproven."
             exit 1

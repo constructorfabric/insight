@@ -266,8 +266,8 @@ jobs:
       gateway_checks: ${{ needs.gateway-plan.outputs.gateway_checks == 'true' }}
       downstream_checks: ${{ needs.gateway-plan.outputs.downstream_checks == 'true' }}
 
-  # INVARIANT: the job name "Queue build and gateway" is a required context in
-  # the `main` ruleset. It is skipped on pull requests; a skipped check passes.
+  # INVARIANT: Keep the job name stable: a ruleset can name it. It is skipped on
+  # pull requests.
   queue-gate:
     name: Queue build and gateway
     needs: [changes, build-pr-images, gateway-plan, gateway]
