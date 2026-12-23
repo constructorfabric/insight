@@ -688,16 +688,19 @@ Compose stack doesn't ship Airbyte / Argo. Use the
 
 - **Enable the git hooks once** (needs [pre-commit](https://pre-commit.com):
   `pipx install pre-commit` or `brew install pre-commit`), then in the repo:
-  `pre-commit install`. Hooks run only on the files you stage: `cargo-fmt` +
-  `cargo-clippy` on backend Rust (the same checks CI's Rust job gates on),
-  `ruff` + `ruff-format` on Python, `yamlfmt` on YAML — so a formatting/lint
-  slip fails locally instead of in CI. Skip one with `SKIP=<hook-id> git
-  commit`, or all with `git commit --no-verify`. `pre-commit install` only
-  manages the `pre-commit` hook, so any personal `prepare-commit-msg` (e.g. DCO
-  sign-off) is left untouched.
+  `pre-commit install`. Run it again to add the `commit-msg` and `pre-push`
+  hooks to an existing checkout. File checks include Cargo for Rust and Ruff for Python.
+  Use `SKIP=<hook-id> git commit` to skip one check.
+  The installer leaves your `prepare-commit-msg` hook in place.
+- **Check for private references** with a local, case-insensitive extended regular expression.
+  For example, run `git config hooks.privateRefPattern '(^|[^[:alnum:]_])(EXAMPLE|SAMPLE)-[0-9]+'`.
+  The checks run only if you set a pattern. Use explicit `github.com` or `ssh.github.com` URLs.
+  If all push URLs point to GitHub, the hook checks the message at commit time.
+  For a GitHub push, it checks the commit range that pre-commit supplies.
+  Push one branch at a time.
 - Rust: `cargo fmt` + `cargo clippy --all-targets -- -D warnings`
 - Frontend: `pnpm lint` + `pnpm tsc --noEmit`
 - Always sign your commits: `git commit -s ...`
 - Push to your fork (`origin`), not to `cf` upstream
 
-CI runs the same checks on every PR.
+CI runs the code checks on every PR. The private reference checks run locally.
