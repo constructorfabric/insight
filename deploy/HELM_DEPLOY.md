@@ -531,6 +531,7 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
   ```
 
 - With `clickhouse.createDatabases: false`, no job creates that table before the upgrade. Silver builds fail from the upgrade until the `insight-clickhouse-migrate` hook creates it.
+- If you keep your own copy of the Grafana values, add the alert rule `insight-connector-removal-not-rebuilt` from [`deploy/gitops/system/grafana/values.yaml`](gitops/system/grafana/values.yaml) to it. The upgrade of this chart does not change your copy. This rule is the only alert for a removed connector that analytics still counts because its rebuild fails.
 - Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
