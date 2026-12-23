@@ -1156,9 +1156,12 @@
         "placement_reason": "Waiting for cluster capacity ({{reason}})"
       },
       "withdrawn": {
-        "waiting": "Load cancelled: no room on a node. Waiting to send again.",
-        "resent": "Load cancelled: no room on a node. Sent again.",
-        "closed": "Load cancelled: no room on a node."
+        "waiting_one": "Load cancelled: no room on a node. Waiting to send again.",
+        "waiting_other": "Load cancelled {{count}} times: no room on a node. Waiting to send again.",
+        "resent_one": "Load cancelled: no room on a node. Sent again.",
+        "resent_other": "Load cancelled {{count}} times: no room on a node. Sent again.",
+        "closed_one": "Load cancelled: no room on a node.",
+        "closed_other": "Load cancelled {{count}} times: no room on a node."
       },
       "reason": {
         "airbyte_launch_rejected": "Airbyte refused the sync request",
@@ -1303,7 +1306,7 @@
       "succeeded_counts": "{{succeeded}} of {{total}} finished syncs succeeded, {{failed}} failed",
       "latest": "Latest {{count}}",
       "heading": "Recent syncs",
-      "statuses_label": "Recorded sync statuses in table order",
+      "statuses_label": "Recorded sync statuses, latest on the right",
       "load_utc": "{{step}} (UTC)",
       "run_label": "Run {{index}}: {{state}}, started {{started}}",
       "empty": "No sync has been recorded for this connector.",

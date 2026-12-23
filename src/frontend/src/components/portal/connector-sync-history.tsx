@@ -192,11 +192,11 @@ function SyncFactsHistory({
                 gridTemplateColumns: `repeat(${MAX_RUNS}, 1fr)`,
               }}
             >
-              {syncs.map((sync, index) => {
+              {syncs.toReversed().map((sync, index) => {
                 const state = describeSync(sync);
                 const running = isRunningSync(sync);
                 const label = t("connectors.history.run_label", {
-                  index: index + 1,
+                  index: syncs.length - index,
                   state: state.label,
                   started: formatStarted(sync.started_at),
                 });
@@ -210,11 +210,11 @@ function SyncFactsHistory({
                       className={cn(
                         "h-3 min-w-0 border-background/50 not-last:border-r first:rounded-l-full last:rounded-r-full",
                         running &&
-                          "grid h-4 min-w-5 place-items-center text-primary-foreground",
+                          "grid min-w-3.5 place-items-center text-primary-foreground",
                         historySegmentStyle(sync.status, state.tone)
                       )}
                     >
-                      {running && <RunningSyncIndicator />}
+                      {running && <RunningSyncIndicator className="size-2.5" />}
                     </TooltipTrigger>
                     <TooltipContent role="tooltip">{label}</TooltipContent>
                   </Tooltip>

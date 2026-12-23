@@ -1353,7 +1353,9 @@ describe("a row expands to its recent syncs", () => {
       "brings a connector opened by %s to the top of the screen",
       async (gesture) => {
         mocks.summary.data = summary({
-          connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+          connectors: [
+            { connector: "alpha", configured: true, last_sync: null },
+          ],
         });
         render(<ConnectorHealthPane />);
 
@@ -1811,8 +1813,11 @@ describe("connector workflow runs", () => {
 
       const bronze = runSteps().getByText("Bronze").closest("li")!;
       expect(within(bronze).getByText(/Load cancelled/).textContent).toBe(
-        `${message} • Insufficient memory`
+        message
       );
+      expect(within(bronze).getByText("Insufficient memory")).not.toBeVisible();
+      await userEvent.click(within(bronze).getByText(message));
+      expect(within(bronze).getByText("Insufficient memory")).toBeVisible();
       expect(
         within(bronze).queryByRole("img", { name: /failed/i })
       ).not.toBeInTheDocument();
@@ -1840,7 +1845,7 @@ describe("connector workflow runs", () => {
     }
   );
 
-  it("shows a separate Bronze line for each withdrawal in the same execution", async () => {
+  it("sums up the withdrawals of one execution in a single Bronze line", async () => {
     const started_at = stamp(-600);
     await openRun({
       ...run(1),
@@ -1875,12 +1880,11 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Bronze").closest("li")!;
     const lines = within(bronze).getAllByText(/Load cancelled/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
-      "Load cancelled: no room on a node. Sent again.",
+      "Load cancelled 2 times: no room on a node. Sent again.",
     ]);
   });
 
-  it("remembers the first resend while the second withdrawal waits", async () => {
+  it("shows the wait of the last withdrawal after an earlier resend", async () => {
     const started_at = stamp(-600);
     await openRun({
       ...run(1),
@@ -1915,8 +1919,7 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Bronze").closest("li")!;
     const lines = within(bronze).getAllByText(/Load cancelled/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
-      "Load cancelled: no room on a node. Waiting to send again.",
+      "Load cancelled 2 times: no room on a node. Waiting to send again.",
     ]);
   });
 
@@ -2717,7 +2720,7 @@ describe("connector workflow runs", () => {
     const history = screen.getByRole("list", { name: /status/i });
     const marks = within(history).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks[0]).toHaveAttribute("aria-pressed", "true");
+    expect(marks.at(-1)).toHaveAttribute("aria-pressed", "true");
     const rows = () =>
       within(screen.getByRole("list", { name: "Run steps (UTC)" }));
     expect(rows().getByText("Bronze")).toBeVisible();
@@ -2774,11 +2777,11 @@ describe("connector workflow runs", () => {
       screen.getByRole("list", { name: /status/i })
     ).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks.at(-1)).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Ready");
-    expect(marks[1]).toHaveAccessibleName(
+    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Ready");
+    expect(marks.at(-2)).toHaveAccessibleName(
       "15 Jan 2026 · 11:58:00 · Failed"
     );
-    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Ready");
+    expect(marks.at(-1)).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Ready");
     const older = screen.getByRole("button", { name: "Older runs" });
     for (let page = 1; page < 10; page++) await userEvent.click(older);
     expect(screen.getByText("46–50 of 50")).toBeVisible();
