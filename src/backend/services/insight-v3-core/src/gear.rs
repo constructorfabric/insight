@@ -518,6 +518,7 @@ async fn migrate(config: crate::config::StoreConfig) -> anyhow::Result<()> {
     tracing::info!(
         rebuilt = healed.rebuilt.len(),
         restamped = healed.restamped.len(),
+        windowed = healed.windowed.len(),
         "datasets database migration complete"
     );
 

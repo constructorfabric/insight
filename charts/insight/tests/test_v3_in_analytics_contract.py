@@ -175,6 +175,15 @@ def test_the_flag_on_sends_both_v3_routes_to_analytics(umbrella: Path) -> None:
     assert routes["/mcp/v3"]["api_tokens"] is True
 
 
+@pytest.mark.parametrize("flags", [{}, IN_ANALYTICS], ids=["standalone", "in-analytics"])
+def test_only_the_batch_ingest_path_of_v3_takes_a_larger_body(umbrella: Path, flags: dict) -> None:
+    routes = gateway_routes(rendered(umbrella, **flags))
+
+    assert routes["/api/v3"]["body_limits"] == [{"path": "/v1/raw-data/batch", "max_bytes": 9437184}]
+    others = [prefix for prefix, route in routes.items() if "body_limits" in route and prefix != "/api/v3"]
+    assert others == []
+
+
 def test_the_gear_prefix_is_the_prefix_the_gateway_rewrites_to(umbrella: Path) -> None:
     docs = rendered(umbrella, **IN_ANALYTICS)
 

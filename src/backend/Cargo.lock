@@ -4003,6 +4003,7 @@ dependencies = [
  "insight-external-sources",
  "insight-http-client",
  "insight-http-metrics",
+ "insight-http-retry-after",
  "insight-identity",
  "insight-log-context",
  "insight-openapi",

@@ -14,7 +14,10 @@ pub(crate) async fn migrate(
     datasets.database = datasets_database.to_owned();
     let tables = DatasetTables::new(insight_clickhouse::Client::new(datasets));
 
-    Ok(tables.heal(install_tenant.and_then(Tenant::new)).await?)
+    let mut healed = tables.heal(install_tenant.and_then(Tenant::new)).await?;
+    healed.windowed = tables.keep_insert_tokens().await?;
+
+    Ok(healed)
 }
 
 #[derive(Debug, Error)]
@@ -40,7 +43,7 @@ mod tests {
     async fn a_database_of_the_right_engine_with_no_dataset_tables_needs_no_tenant() {
         let mock = Mock::new();
         mock.add(handlers::provide(vec![String::from("Atomic")]));
-        for _scratch_legacy_and_ingest_tables in 0..3 {
+        for _scratch_legacy_ingest_and_unwindowed_tables in 0..4 {
             mock.add(handlers::provide(Vec::<String>::new()));
         }
 

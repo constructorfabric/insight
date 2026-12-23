@@ -26,7 +26,7 @@ use crate::store::definitions::memory::MemoryDefinitions;
 
 const COLLECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-async fn collected(
+pub(super) async fn collected(
     recording: handlers::RecordControl<CapturedRawDataRow>,
 ) -> Vec<CapturedRawDataRow> {
     tokio::time::timeout(COLLECT_TIMEOUT, recording.collect())
@@ -35,22 +35,26 @@ async fn collected(
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
-struct CapturedRawDataRow {
+pub(super) struct CapturedRawDataRow {
     #[serde(with = "clickhouse::serde::uuid")]
-    insight_tenant_id: Uuid,
+    pub(super) insight_tenant_id: Uuid,
     #[serde(with = "clickhouse::serde::uuid")]
-    id: Uuid,
-    table_name: String,
-    raw_data: String,
+    pub(super) id: Uuid,
+    pub(super) table_name: String,
+    pub(super) raw_data: String,
     #[serde(with = "clickhouse::serde::chrono::datetime64::millis")]
-    received_at: DateTime<Utc>,
+    pub(super) received_at: DateTime<Utc>,
 }
 
 async fn a_ready_dataset(url: &str, table: &str) -> crate::api::Datasets {
     a_ready_dataset_in(url, table, &[TenantId::TEST]).await
 }
 
-async fn a_ready_dataset_in(url: &str, table: &str, tenants: &[TenantId]) -> crate::api::Datasets {
+pub(super) async fn a_ready_dataset_in(
+    url: &str,
+    table: &str,
+    tenants: &[TenantId],
+) -> crate::api::Datasets {
     let all = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
     let name = crate::domain::definition::DefinitionId::parse("synthetic_events")
         .unwrap_or_else(|error| panic!("the name parses: {error}"));
@@ -104,13 +108,13 @@ fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<
     ))
 }
 
-async fn app(mock: &Mock) -> Router {
+pub(super) async fn app(mock: &Mock) -> Router {
     let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
 
     with_datasets(mock, datasets)
 }
 
-fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
+pub(super) fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
     let openapi = OpenApiRegistryImpl::new();
 
     register_routes(
@@ -121,7 +125,7 @@ fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
     )
 }
 
-async fn app_as(mock: &Mock, is_admin: bool) -> Router {
+pub(super) async fn app_as(mock: &Mock, is_admin: bool) -> Router {
     let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
     let openapi = OpenApiRegistryImpl::new();
 
@@ -133,11 +137,11 @@ async fn app_as(mock: &Mock, is_admin: bool) -> Router {
     )
 }
 
-fn with_bearer(request: Request<Body>) -> Request<Body> {
+pub(super) fn with_bearer(request: Request<Body>) -> Request<Body> {
     with_context(request, crate::api::verified("user", &[]))
 }
 
-fn with_context(mut request: Request<Body>, ctx: SecurityContext) -> Request<Body> {
+pub(super) fn with_context(mut request: Request<Body>, ctx: SecurityContext) -> Request<Body> {
     request.headers_mut().insert(
         axum::http::header::AUTHORIZATION,
         HeaderValue::from_static(crate::api::TEST_BEARER),
@@ -209,7 +213,7 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
     assert!(rows[0].received_at <= Utc::now());
 }
 
-fn of_tenant(tenant: Uuid) -> SecurityContext {
+pub(super) fn of_tenant(tenant: Uuid) -> SecurityContext {
     SecurityContext::builder()
         .subject_id(crate::api::TEST_SUBJECT)
         .subject_type("user")

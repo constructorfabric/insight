@@ -13,6 +13,8 @@ use crate::domain::access::Caller;
 
 pub(crate) const MAX_CONCURRENT_WRITES: usize = 64;
 pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 1_048_576;
+pub(crate) const MAX_CONCURRENT_BATCHES: usize = 8;
+pub(crate) const MAX_BATCH_BODY_BYTES: usize = 8 * 1_048_576;
 
 #[resource_error("gts.cf.insight.insight_v3_core.admission.v1~")]
 struct AdmissionError;
@@ -20,27 +22,48 @@ struct AdmissionError;
 #[derive(Debug, Clone)]
 pub(crate) struct IngestAdmission {
     pub(crate) write_slots: Arc<tokio::sync::Semaphore>,
+    pub(crate) batch_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl IngestAdmission {
     pub(crate) fn new() -> Self {
         Self {
             write_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_WRITES)),
+            batch_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_BATCHES)),
         }
     }
 }
 
 #[derive(Debug, Clone)]
 struct Gate {
-    admission: IngestAdmission,
+    slots: Arc<tokio::sync::Semaphore>,
     state: Arc<AppState>,
 }
 
 pub(crate) fn protect(router: Router, admission: IngestAdmission, state: Arc<AppState>) -> Router {
+    gated(router, admission.write_slots, MAX_REQUEST_BODY_BYTES, state)
+}
+
+// INVARIANT: batches take slots of their own pool, so raw batch bodies hold at
+// most MAX_CONCURRENT_BATCHES * MAX_BATCH_BODY_BYTES; decoded records take more.
+pub(crate) fn protect_batch(
+    router: Router,
+    admission: IngestAdmission,
+    state: Arc<AppState>,
+) -> Router {
+    gated(router, admission.batch_slots, MAX_BATCH_BODY_BYTES, state)
+}
+
+fn gated(
+    router: Router,
+    slots: Arc<tokio::sync::Semaphore>,
+    body_bytes: usize,
+    state: Arc<AppState>,
+) -> Router {
     router
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(body_bytes))
         .layer(middleware::from_fn_with_state(
-            Gate { admission, state },
+            Gate { slots, state },
             authenticate,
         ))
 }
@@ -64,7 +87,7 @@ async fn authenticate(State(gate): State<Gate>, mut request: Request, next: Next
         Ok(auth) => auth,
         Err(refusal) => return no_store(refusal.into_response()),
     };
-    let Ok(permit) = gate.admission.write_slots.clone().try_acquire_owned() else {
+    let Ok(permit) = gate.slots.clone().try_acquire_owned() else {
         return no_store(capacity_error().into_response());
     };
     let caller = match admit_bearer(&gate, &auth).await {
