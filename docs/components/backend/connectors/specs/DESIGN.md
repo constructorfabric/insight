@@ -560,13 +560,14 @@ If the result contains no matching run, `holder_started_at` is null and the page
 
 The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock (`lock`).
 The Connectors page shows the scheduler reason and renders a generic label from the flag.
-The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
-If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+The Bronze step shows one summary for all withdrawn jobs, with their count. The last withdrawal decides whether it shows a wait to send again or a new job.
+The summary opens to list each distinct scheduler reason once.
+If the last wait closes without a new job, the summary shows only the cancellation for lack of capacity.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
 
 The page sorts the combined history before it applies the limit.
-The strip and table use this order.
+The table uses this order from top to bottom. The strip uses it from right to left.
 
 1. Active syncs with status `running`, `loading` or `transforming` and no open `connection` wait.
 2. All other active syncs without that wait, including syncs that start, wait for a writer or capacity, or cancel.
