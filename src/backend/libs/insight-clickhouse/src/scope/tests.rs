@@ -149,6 +149,15 @@ fn a_read_the_filter_cannot_bind_is_refused() {
 }
 
 #[test]
+fn a_job_names_no_nil_tenant() {
+    let client = Client::new(Config::new("http://localhost:8123", "insight"));
+
+    let refused = client.scoped_to(Uuid::nil());
+
+    assert!(matches!(refused, Err(Error::InvalidQuery(_))));
+}
+
+#[test]
 fn a_context_without_a_tenant_reads_nothing() {
     let client = Client::new(Config::new("http://localhost:8123", "insight"));
 
@@ -253,6 +262,13 @@ async fn a_scoped_read_sends_the_filters_and_the_tenant_as_quota_key() -> R {
         .fetch_all::<IdRow>()
         .await?;
 
+    client
+        .scoped_to(OTHER_TENANT)?
+        .query("SELECT id FROM gold.a")?
+        .with_setting("use_with_fill_by_sorting_prefix", "1")?
+        .fetch_all::<IdRow>()
+        .await?;
+
     for setting in ["additional_table_filters", "quota_key", "enable_analyzer"] {
         let refused = client
             .scoped(&ctx(TENANT)?)?
@@ -265,8 +281,8 @@ async fn a_scoped_read_sends_the_filters_and_the_tenant_as_quota_key() -> R {
     }
 
     let received = capture.received();
-    let [scoped, system] = received.as_slice() else {
-        panic!("two requests are sent: {received:?}");
+    let [scoped, system, job] = received.as_slice() else {
+        panic!("three requests are sent: {received:?}");
     };
     let tenant = TENANT.to_string();
     assert_eq!(scoped.pair("quota_key"), Some(tenant.as_str()));
@@ -276,6 +292,13 @@ async fn a_scoped_read_sends_the_filters_and_the_tenant_as_quota_key() -> R {
     );
     assert_eq!(system.pair("additional_table_filters"), None);
     assert_eq!(system.pair("quota_key"), None);
+    let other = OTHER_TENANT.to_string();
+    assert_eq!(job.pair("quota_key"), Some(other.as_str()));
+    assert_eq!(
+        job.pair("additional_table_filters"),
+        Some(format!("{{'gold.a': 'insight_tenant_id = \\'{other}\\''}}").as_str())
+    );
+    assert_eq!(job.pair("use_with_fill_by_sorting_prefix"), Some("1"));
     Ok(())
 }
 

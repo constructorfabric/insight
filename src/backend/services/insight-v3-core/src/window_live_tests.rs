@@ -19,9 +19,10 @@ async fn stand_or_skip(schema: &str) -> Option<Stand> {
     let client = live_client()?;
     let table = format!("window_{}", Uuid::now_v7().simple());
     execute(&client, &format!("CREATE TABLE {table} {schema}")).await;
+    own_by_test_tenant(&client, &table).await;
 
     Some(Stand {
-        runner: MetricRunner::new(
+        runner: MetricRunner::for_tests(
             insight_clickhouse::Client::new(client.config().clone()),
             People::new("identity"),
         ),
@@ -85,7 +86,7 @@ impl Stand {
         engine: TableEngine,
     ) -> (RunResult, UndatedCount) {
         let undated = match metric
-            .undated_query(engine, None)
+            .undated_query(engine, None, self.runner.scope())
             .unwrap_or_else(|error| panic!("the undated count compiles: {error}"))
         {
             Some(query) => self
@@ -100,7 +101,7 @@ impl Stand {
             .resolve(Utc::now())
             .unwrap_or_else(|error| panic!("the window resolves: {error}"));
         let compiled = metric
-            .compile_window(self.runner.people(), &window, engine, None)
+            .compile_window(self.runner.scope(), &window, engine, None)
             .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
         let result = self
             .runner
@@ -113,7 +114,7 @@ impl Stand {
 
     async fn every_row(&self, metric: &MetricQuery) -> RunResult {
         let compiled = metric
-            .compile(self.runner.people())
+            .compile(self.runner.scope())
             .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
 
         self.runner
@@ -129,6 +130,20 @@ impl Stand {
         )
         .await;
     }
+}
+
+pub(crate) const TEST_TENANT: &str = "7e570000-0000-4000-8000-000000000001";
+
+// INVARIANT: a scoped read refuses a relation without `insight_tenant_id`. A
+// MATERIALIZED column keeps the positional `INSERT ... VALUES` of a fixture valid.
+pub(crate) async fn own_by_test_tenant(client: &insight_clickhouse::Client, table: &str) {
+    execute(
+        client,
+        &format!(
+            "ALTER TABLE {table} ADD COLUMN insight_tenant_id UUID MATERIALIZED toUUID('{TEST_TENANT}')"
+        ),
+    )
+    .await;
 }
 
 pub(crate) async fn execute(client: &insight_clickhouse::Client, sql: &str) {
@@ -1705,6 +1720,7 @@ async fn a_person_key_fills_every_bucket_and_a_distinct_count_counts_people_not_
         ),
     )
     .await;
+    own_by_test_tenant(&stand.client, &format!("{people}.identity_persons")).await;
     execute(
         &stand.client,
         &format!(
@@ -1728,7 +1744,7 @@ async fn a_person_key_fills_every_bucket_and_a_distinct_count_counts_people_not_
         )
         .await;
 
-    let runner = MetricRunner::new(
+    let runner = MetricRunner::for_tests(
         insight_clickhouse::Client::new(stand.client.config().clone()),
         People::new(people.clone()),
     );
@@ -1745,7 +1761,7 @@ async fn a_person_key_fills_every_bucket_and_a_distinct_count_counts_people_not_
         .resolve(Utc::now())
         .unwrap_or_else(|error| panic!("the window resolves: {error}"));
     let compiled = metric
-        .compile_window(runner.people(), &window, TableEngine::MergeTree, None)
+        .compile_window(runner.scope(), &window, TableEngine::MergeTree, None)
         .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
     let result = runner
         .run(&compiled)

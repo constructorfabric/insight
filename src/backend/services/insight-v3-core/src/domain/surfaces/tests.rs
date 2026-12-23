@@ -43,7 +43,7 @@ impl Fixture {
 
         let fixture = Self {
             definitions: MemoryDefinitions::new(),
-            metrics: MetricRunner::new(client(), People::new("identity")),
+            metrics: MetricRunner::for_tests(client(), People::new("identity")),
             datasets: crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now()),
         };
 
@@ -92,7 +92,7 @@ impl Fixture {
             &self.definitions,
             &self.datasets,
             "insight_datasets",
-            self.metrics.people(),
+            self.metrics.scope(),
             Caller::admin(person),
         )
     }
