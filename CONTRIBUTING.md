@@ -704,8 +704,11 @@ Compose stack doesn't ship Airbyte / Argo. Use the
   the same arguments and input. Repeat the copy when the script changes.
   Without a pattern both checks are off. Use explicit `github.com` or
   `ssh.github.com` URLs. SSH aliases skip detection.
-  The commit check runs when all push URLs point to GitHub. The native hook
-  reads every ref in a GitHub push. It skips history tracked by remotes whose
+  The commit check runs when all push URLs point to GitHub. It uses the
+  configured editor cleanup mode. Git does not pass command-line `--cleanup`
+  overrides to the hook. With an automatic comment character the hook checks
+  comments too. The native push hook checks stored messages for every ref
+  in a GitHub push. It skips history tracked by remotes whose
   fetch and push URLs all point to GitHub, including private GitHub repositories.
   Use separate remotes for different hosts. Reusing a remote name with a new
   URL can leave old tracking refs that the hook trusts. Fetch upstream before

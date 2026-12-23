@@ -16,10 +16,16 @@ github_only() {
 if [[ $# -eq 1 ]]; then
     urls=$(git remote -v | awk '$3 == "(push)" {print $2}')
     github_only <<< "$urls" || exit 0
-    if [[ ${GIT_EDITOR:-} != : ]] && grep -q '^diff --git ' "$1"; then
-        message=$(sed '/^.* ------------------------ >8 ------------------------$/,$d' "$1")
-    else
-        message=$(cat "$1")
+    message=$(cat "$1")
+    if [[ ${GIT_EDITOR:-} != : ]]; then
+        cleanup=$(git config --default default --get commit.cleanup)
+        if [[ $cleanup == scissors || $message == *'diff --git '* ]]; then
+            message=$(sed '/^.* ------------------------ >8 ------------------------$/,$d' "$1")
+        fi
+        if [[ $cleanup == default || $cleanup == strip ]] &&
+            ! git config --get-regexp '^core\.comment(char|string)$' '^auto$' >/dev/null; then
+            message=$(git stripspace -s <<< "$message")
+        fi
     fi
     grep -Ei -- "$pattern" <<< "$message" >/dev/null || {
         [[ $? -eq 1 ]] && exit 0
