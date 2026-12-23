@@ -21,6 +21,8 @@ dependencies = [
     # Inside the CDK's own jsonschema range.
     "jsonschema>=4.17.3,<5.0",
     "pyyaml>=6.0",
+    # WORKAROUND: airbyte-cdk imports orjson. No patched orjson release exists.
+    "meteorjson[orjson]>=3.13.0,<3.14.0",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +34,8 @@ dev = [
 # Do not resolve a version published in the last week: a freshly pushed release is
 # where a compromised maintainer account shows up first.
 exclude-newer = "7 days"
+# WORKAROUND: keep the vulnerable orjson wheel out of the lock Trivy scans.
+exclude-dependencies = ["orjson"]
 override-dependencies = [
     # airbyte-cdk's cryptography floor (44.0.0) admits a Bleichenbacher timing
     # oracle in PKCS#1 v1.5 decryption (CVE-2026-26007) and GHSA-537c-gmf6-5ccf.

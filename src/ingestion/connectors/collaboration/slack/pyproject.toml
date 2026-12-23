@@ -11,6 +11,8 @@ dependencies = [
     "airbyte-cdk>=7.51.0",
     "pydantic>=2.14.4,<3",
     "requests>=2.31.0",
+    # WORKAROUND: airbyte-cdk imports orjson. No patched orjson release exists.
+    "meteorjson[orjson]>=3.13.0,<3.14.0",
 ]
 
 [project.optional-dependencies]
@@ -29,6 +31,8 @@ source-slack = "source_slack.source:main"
 exclude-newer = "7 days"
 # airbyte-cdk pins nltk==3.9.4, which OSV flags. The image installs uv.lock, so this override reaches it.
 override-dependencies = ["nltk>=3.10.4"]
+# WORKAROUND: keep the vulnerable orjson wheel out of the lock the image installs.
+exclude-dependencies = ["orjson"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

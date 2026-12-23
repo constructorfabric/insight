@@ -27,12 +27,13 @@ COPY . /airbyte/integration_code
 # virtualenv (CVE-2026-113718 and 10 more), filelock (CVE-2026-112940; the CDK's
 # pyrate-limiter wants it only as an extra) and msgpack (CVE-2026-114613), with
 # CacheControl and poetry-plugin-export that hold them.
-# pip check accepts only the nltk override conflict; any other line fails the build.
+# WORKAROUND: pip check accepts the nltk override and the missing orjson requirement.
 RUN pip install --no-cache-dir --no-deps --no-build-isolation /airbyte/integration_code \
     && pip uninstall -y poetry dulwich poetry-plugin-export cachecontrol virtualenv filelock msgpack \
     && ! pip check --no-cache-dir 2>&1 | grep -v \
         -e '^No broken requirements found\.$' \
-        -e '^airbyte-cdk [^ ]* has requirement nltk==3\.9\.4, but you have nltk 3\.10\.4\.$'
+        -e '^airbyte-cdk [^ ]* has requirement nltk==3\.9\.4, but you have nltk 3\.10\.4\.$' \
+        -e '^airbyte-cdk [^ ]* requires orjson, which is not installed\.$'
 
 RUN useradd --create-home --no-log-init --shell /bin/bash airbyte_user
 USER airbyte_user

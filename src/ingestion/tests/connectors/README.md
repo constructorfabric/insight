@@ -47,12 +47,12 @@ collected when the package has a `connector.yaml` and no `pyproject.toml`.
 
 ```bash
 cd src/ingestion/tests/connectors
-python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest                       # harness meta + all nocode suites
-.venv/bin/pytest --meta-only           # only the harness's own tests
-.venv/bin/pytest --suites-only         # only the connector suites
-.venv/bin/pytest ../../connectors/task-tracking/jira/tests   # one suite
-.venv/bin/pytest --cov=connector_tests --cov-report term-missing
+uv sync --locked --extra dev
+uv run pytest                       # harness meta + all nocode suites
+uv run pytest --meta-only           # only the harness's own tests
+uv run pytest --suites-only         # only the connector suites
+uv run pytest ../../connectors/task-tracking/jira/tests   # one suite
+uv run pytest --cov=connector_tests --cov-report term-missing
 ```
 
 Reference suite: [`task-tracking/jira/tests`](../../connectors/task-tracking/jira/tests)

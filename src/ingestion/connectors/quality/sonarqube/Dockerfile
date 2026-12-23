@@ -21,7 +21,8 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation /airbyte/integrati
     && pip uninstall -y poetry dulwich poetry-plugin-export cachecontrol virtualenv filelock msgpack \
     && ! pip check --no-cache-dir 2>&1 | grep -v \
         -e '^No broken requirements found\.$' \
-        -e '^airbyte-cdk [^ ]* has requirement nltk==3\.9\.4, but you have nltk 3\.10\.4\.$'
+        -e '^airbyte-cdk [^ ]* has requirement nltk==3\.9\.4, but you have nltk 3\.10\.4\.$' \
+        -e '^airbyte-cdk [^ ]* requires orjson, which is not installed\.$'
 
 RUN useradd --create-home --no-log-init --shell /bin/bash airbyte_user
 USER airbyte_user

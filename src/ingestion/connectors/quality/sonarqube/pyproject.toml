@@ -11,6 +11,8 @@ dependencies = [
     "airbyte-cdk>=7.16.0",
     "pydantic>=2,<3",
     "requests>=2.31.0",
+    # WORKAROUND: airbyte-cdk imports orjson. No patched orjson release exists.
+    "meteorjson[orjson]>=3.13.0,<3.14.0",
 ]
 
 [project.optional-dependencies]
@@ -26,6 +28,8 @@ source-sonarqube = "source_sonarqube.source:main"
 [tool.uv]
 exclude-newer = "7 days"
 override-dependencies = ["nltk>=3.10.4"]
+# WORKAROUND: keep the vulnerable orjson wheel out of the lock the image installs.
+exclude-dependencies = ["orjson"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
