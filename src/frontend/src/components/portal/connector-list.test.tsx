@@ -613,11 +613,7 @@ describe("the connector list", () => {
     );
     renderPage();
 
-    expect(
-      await screen.findByText(
-        "No connectors yet."
-      )
-    ).toBeInTheDocument();
+    expect(await screen.findByText("No connectors yet.")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Add connector" })
     ).toBeInTheDocument();
@@ -880,7 +876,7 @@ describe("adding and changing a connector", () => {
     );
     expect(within(form).getByText("Set")).toBeInTheDocument();
 
-    const url = within(form).getByLabelText(/Jira URL/);
+    const url = within(form).getByLabelText(/Jira Cloud URL/);
     await user.clear(url);
     await user.type(url, "https://new.example.com");
     expect(within(form).queryByText("Set")).not.toBeInTheDocument();
@@ -907,7 +903,7 @@ describe("adding and changing a connector", () => {
       /Jira\s*Example Ops/,
       "Jira · Example Ops"
     );
-    const url = within(form).getByLabelText(/Jira URL/);
+    const url = within(form).getByLabelText(/Jira Cloud URL/);
     await user.clear(url);
     await user.type(url, "https://new.example.com");
     await user.type(within(form).getByLabelText(/API token/), "new-token");
@@ -1437,7 +1433,7 @@ describe("adding and changing a connector", () => {
       expect.stringContaining("Someone else changed this value.")
     );
     expect(
-      within(form).getByLabelText(/Jira URL/)
+      within(form).getByLabelText(/Jira Cloud URL/)
     ).not.toHaveAccessibleDescription(
       expect.stringContaining("Someone else changed this value.")
     );
