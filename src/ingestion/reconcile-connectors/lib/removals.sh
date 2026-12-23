@@ -25,8 +25,8 @@ removals_record() {
 }
 
 # removals_forget <connector> <source_id>
-# INVARIANT: each pass over a configured instance calls this. With a record, the
-# data of the running connector stays out of analytics.
+# INVARIANT: each pass over an instance that has its source calls this. With a
+# record, the data of the running connector stays out of analytics.
 removals_forget() {
   local connector="$1" source_id="$2" out
   if ! out="$(python3 "${_REMOVALS_PY}" forget --connector "${connector}" --source-id "${source_id}" \

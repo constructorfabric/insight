@@ -1766,8 +1766,6 @@ _reconcile_one_connector() {
     return 1
   fi
 
-  removals_forget "${name}" "${source_id_label}" || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
-
   local outcome=configured
   _reconcile_provision_instance "${name}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" "${ns_format}" \
     "${source_id_label}" "${secret_name}" "${cfg_hash}" "${def_id}" "${def_action}" "${def_bump_kind}" \
@@ -1817,6 +1815,12 @@ _reconcile_provision_instance() {
     return 0
   fi
   [[ "${src_action}" != "noop" ]] && data_changed=1
+
+  # INVARIANT: after the source exists and before the first sync. Without a source, no later removal
+  # finds the instance, so nothing writes the record again.
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    removals_forget "${name}" "${source_id_label}" || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  fi
 
   # Two outcomes are data-affecting and trigger a sync afterwards:
   #   1. `created` — first-time bootstrap of the connection.

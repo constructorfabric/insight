@@ -173,14 +173,30 @@ def test_a_new_instance_is_checked_then_provisioned_and_recorded_for_its_revisio
         "CHECK",
         "LOCK",
         "LIFT",
-        FORGET,
         "SOURCE",
+        FORGET,
         "CONNECTION",
         "APPLY",
         "RESULT 4711 configured",
         "LABEL insight.cyberfabric.com/secret-revision=4711",
         "UNLOCK",
     ]
+
+
+@pytest.mark.parametrize("source_step", ["return 1", "printf 'create\\t\\n'"], ids=["create-failed", "no-source-id"])
+def test_an_instance_without_a_source_keeps_its_removal_record(run: Run, source_step: str) -> None:
+    _, calls = run(stubs=f'reconcile_sources() {{ calls "SOURCE"; {source_step}; }}')
+
+    assert "SOURCE" in calls
+    assert FORGET not in calls
+
+
+def test_a_dry_run_keeps_the_removal_record(run: Run) -> None:
+    code, calls = run(dry_run=True)
+
+    assert code == 0
+    assert "SOURCE" in calls
+    assert FORGET not in calls
 
 
 def test_a_removal_record_that_stays_is_a_failure_of_the_tick_and_does_not_stop_the_instance(run: Run) -> None:
@@ -218,10 +234,10 @@ def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run, v
 @pytest.mark.parametrize(
     ("stub", "calls"),
     [
-        ('reconcile_sources() { calls "SOURCE"; return 3; }', ["CHECK", "LOCK", "LIFT", FORGET, "SOURCE", "UNLOCK"]),
+        ('reconcile_sources() { calls "SOURCE"; return 3; }', ["CHECK", "LOCK", "LIFT", "SOURCE", "UNLOCK"]),
         (
             'reconcile_connections() { calls "CONNECTION"; return 3; }',
-            ["CHECK", "LOCK", "LIFT", FORGET, "SOURCE", "CONNECTION", "UNLOCK"],
+            ["CHECK", "LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", "UNLOCK"],
         ),
     ],
     ids=["source-step", "connection-step"],
@@ -313,8 +329,8 @@ def test_a_later_passed_check_lifts_the_settings_unapplied_mark_and_provisions_i
         "CHECK",
         "LOCK",
         "LIFT",
-        FORGET,
         "SOURCE",
+        FORGET,
         "CONNECTION",
         "REFRESH",
         "APPLY",
@@ -679,7 +695,7 @@ def test_a_check_that_fails_after_another_run_configured_the_revision_keeps_it_c
     code, calls = run(source_id=source_id, stubs=other_run_configures)
 
     assert code == 0
-    assert calls == ["CHECK", "LOCK", "LIFT", FORGET, "SOURCE", "CONNECTION", *tail]
+    assert calls == ["CHECK", "LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", *tail]
 
 
 def test_an_unreadable_airbyte_after_a_failed_check_records_nothing(run: Run) -> None:
@@ -861,7 +877,7 @@ def test_a_tick_owes_no_result_for_the_revision_its_cronworkflow_carries(run: Ru
     code, calls = run(source_id="")
 
     assert code == 0
-    assert calls == ["LOCK", "LIFT", FORGET, "SOURCE", "CONNECTION", "APPLY", "UNLOCK"]
+    assert calls == ["LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", "APPLY", "UNLOCK"]
 
 
 @pytest.mark.parametrize("applied", ["4700", None], ids=["older-revision", "no-cronworkflow"])
