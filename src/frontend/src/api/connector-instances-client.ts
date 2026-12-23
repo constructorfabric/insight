@@ -12,7 +12,6 @@ export interface CatalogField {
   key: string;
   title?: string | null;
   description?: string | null;
-  placeholder?: string | null;
   type: "string" | "integer" | "boolean" | "array";
   items?: "string" | "integer" | null;
   required: boolean;

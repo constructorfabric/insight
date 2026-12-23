@@ -135,7 +135,6 @@ export function ConnectorField({
         <SecretInput
           {...control}
           {...nativeLimits(field)}
-          placeholder={field.placeholder ?? undefined}
           autoFocus={chosen}
           draft={draft}
           onChange={choose}
@@ -144,7 +143,6 @@ export function ConnectorField({
         <Input
           {...control}
           {...nativeLimits(field)}
-          placeholder={field.placeholder ?? undefined}
           type={INPUT_TYPE[draft.kind]}
           inputMode={draft.kind === "number" ? "numeric" : undefined}
           value={draft.value}
@@ -232,7 +230,6 @@ function SecretInput({
 }: Control &
   NativeLimits & {
     autoFocus: boolean;
-    placeholder: string | undefined;
     draft: Draft<"secret">;
     onChange: (draft: FieldDraft) => void;
   }) {
@@ -388,11 +385,6 @@ function ListInput({
         ))}
         <ComboboxChipsInput
           {...control}
-          placeholder={
-            draft.value.length === 0
-              ? (field.placeholder ?? undefined)
-              : undefined
-          }
           inputMode={field.items === "integer" ? "numeric" : undefined}
           onKeyDown={handleKey}
           onPaste={addPastedLines}

@@ -296,46 +296,6 @@ describe("ConnectorField", () => {
     });
   });
 
-  it.each([
-    [
-      "a text field",
-      field({ placeholder: "acme" }),
-      { kind: "text", value: "" },
-      true,
-    ],
-    [
-      "a secret field",
-      field({ placeholder: "acme", secret: true }),
-      {
-        kind: "secret",
-        set: false,
-        action: { kind: "replace", value: "" },
-      },
-      true,
-    ],
-    [
-      "an empty list",
-      field({ placeholder: "acme", type: "array", items: "string" }),
-      { kind: "list", value: [], typed: "" },
-      true,
-    ],
-    [
-      "a list with an item",
-      field({ placeholder: "acme", type: "array", items: "string" }),
-      { kind: "list", value: ["example"], typed: "" },
-      false,
-    ],
-  ] satisfies [string, CatalogField, FieldDraft, boolean][])(
-    "shows the example as a placeholder while the field is empty: %s",
-    (_name, of, initial, shown) => {
-      render(<Harness of={of} initial={initial} seen={[]} />);
-
-      const example = screen.queryByPlaceholderText("acme");
-      expect(example !== null).toBe(shown);
-      if (example) expect(example).toHaveValue("");
-    }
-  );
-
   it("tells how to add more than one value on a list field only", () => {
     render(
       <>
