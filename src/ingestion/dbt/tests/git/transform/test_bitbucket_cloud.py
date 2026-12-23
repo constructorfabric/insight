@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from git_rows import EMAIL, GOLD, ci_measures, commits, expected, key, measures, pull_requests
-from two_tenants import OTHER_TENANT, TENANT, TENANTS, Warehouse
+from two_tenants import DBT, OTHER_TENANT, TENANT, TENANTS, Warehouse
 
 BRONZE = "bronze_bitbucket_cloud"
 DATA_SOURCE = "insight_bitbucket_cloud"
@@ -262,6 +263,28 @@ def test_a_shortened_squash_result_is_derived_only_in_the_tenant_whose_request_p
         OTHER_TENANT: expected(commit_count=2, lines_added=10),
         TENANT: expected(commit_count=1, lines_added=4),
     }
+
+
+def test_partial_squash_matches_paths_within_budget_despite_unrelated_files(case: Warehouse) -> None:
+    branch, missing, squash = _sha("c0"), _sha("c1"), _sha("5a")
+    _commit(case, TENANT, branch, 4)
+    _commit(case, TENANT, squash, 6)
+    _pull_request(case, TENANT, [branch, missing], merge=squash[:12])
+    case.build("+git_superseded_file_changes")
+
+    case.client.command(
+        "INSERT INTO silver.class_git_file_changes (unique_key, insight_tenant_id, data_source, commit_hash, file_path)"
+        " SELECT toString(number), {tenant:String}, {source:String}, lower(hex(SHA1(toString(number)))),"
+        " concat('src/', toString(number), '.py') FROM numbers(1000000)",
+        parameters={"tenant": TENANT, "source": DATA_SOURCE},
+    )
+    manifest = json.loads((DBT / "target/manifest.json").read_text())
+    model = manifest["nodes"]["model.ingestion.git_superseded_file_changes"]
+    settings = model["config"]["query_settings"]
+    assert settings["query_plan_join_swap_table"] == "false"
+    rows = case.client.query(model["compiled_code"], settings=settings | {"max_memory_usage": 100_000_000}).result_rows
+
+    assert rows == [(TENANT, DATA_SOURCE, squash, "src/a.py")], rows
 
 
 def _pipeline(case: Warehouse, tenant: str, run: int, sha: str) -> None:
