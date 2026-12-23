@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use anyhow::Context as _;
 use clap::Parser;
-use routegen::Settings;
+use routegen::{Settings, parse_set_real_ip_from};
 
 /// Compile a reviewable `routes.yaml` into the full gateway `nginx.conf`.
 #[derive(Debug, Parser)]
@@ -63,7 +63,7 @@ struct Cli {
     listen: u16,
 
     /// Trusted ingress-hop CIDR(s) for `set_real_ip_from` (repeatable).
-    #[arg(long = "set-real-ip-from")]
+    #[arg(long = "set-real-ip-from", value_parser = parse_set_real_ip_from)]
     set_real_ip_from: Vec<String>,
 
     /// Requests per second one tenant may send through one gateway pod (0 = no limit).
