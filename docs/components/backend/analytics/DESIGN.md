@@ -371,11 +371,11 @@ A reader can ask for a plain-language explanation of one reading.
 
 ##### Responsibility scope
 
-Build a prompt from the reading the client sends, the tenant's system prompt and its context entries; call the Anthropic API with a stand-wide key or the caller's own key, sealed at rest with AES-256-GCM; bound in-flight calls and output length.
+Build a prompt from the reading the client sends, the tenant's system prompt and its context entries; call the Anthropic API with a stand-wide key or the caller's own key, sealed at rest with AES-256-GCM; bound in-flight calls and output length. Call the model for the v3 chat: the chat of the insight-v3-core gear sends each Messages request to the host trait `AiModel`, and analytics adds the deployment key `ai_assist.api_key` and the model `ai_assist.model`. The chat uses only the deployment key, never a personal key. Explanation and chat share one Anthropic client and one cap on calls in flight (`ai_calls`).
 
 ##### Responsibility boundaries
 
-Does not read the warehouse. Every route but its configuration answers 404 when the feature is off for the tenant of the caller (`cpt-insightspec-constraint-analytics-tenant-settings`).
+Does not read the warehouse. Every route but its configuration answers 404 when the feature is off for the tenant of the caller (`cpt-insightspec-constraint-analytics-tenant-settings`). The same per-tenant switch applies to the v3 chat: a chat call of a tenant with AI off does not reach the model, and `/v3/v1/chat` answers 404. A chat call with no deployment key does not reach the model. A call with no free slot answers 429.
 
 ##### Related components (by ID)
 
@@ -391,7 +391,7 @@ People author their own metrics, widgets and dashboards, load their own datasets
 
 ##### Responsibility scope
 
-Store the authored definitions in the MariaDB database `insight_v3`. Accept dataset records, single or in batches, into the tables of `insight_datasets`. Compile `MetricQuery` JSON into tenant-filtered ClickHouse SQL and run metrics, widgets and drilldowns. Schedule alert checks and deliveries, and the nightly scoring run, on BullMQ queues in Redis. Score roles from v3 metrics and from built-in metrics, which it reads in process from the metric results compiler. Give its authoring tools to the MCP server. Answer chat requests.
+Store the authored definitions in the MariaDB database `insight_v3`. Accept dataset records, single or in batches, into the tables of `insight_datasets`. Compile `MetricQuery` JSON into tenant-filtered ClickHouse SQL and run metrics, widgets and drilldowns. Schedule alert checks and deliveries, and the nightly scoring run, on BullMQ queues in Redis. Score roles from v3 metrics and from built-in metrics, which it reads in process from the metric results compiler. Give its authoring tools to the MCP server. Answer chat requests; the model call goes through the host trait `AiModel` to the AI component of analytics (`cpt-insightspec-component-analytics-ai-explain`).
 
 ##### Responsibility boundaries
 
@@ -467,7 +467,7 @@ One service has two public APIs, and each API has one document. The gateway forw
 
 The SQL explorer listens separately, on the MCP port. One MCP server there serves the tool `query_sql` at `/mcp` and the tools of the insight-v3-core gear at `/mcp/v3`. A token reaches a path only when its audience names that path, and it lists and calls only the tools its scopes allow: `query_sql` needs `mcp:query`, and the v3 tools need `mcp:author`. The server mounts a path only when a tool set serves it. The same port serves an HTTP query endpoint authenticated by a static bearer token.
 
-**Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for AI routes while the feature is off; 415 for a body that is not JSON; 429 when export, drilldown or explanation capacity is exhausted; 500 when identity cannot answer an authorization question.
+**Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for AI routes, and for the v3 chat, while the feature is off; 415 for a body that is not JSON; 429 when export, drilldown, explanation or chat capacity is exhausted; 500 when identity cannot answer an authorization question.
 
 **Audit events**: a successful write to `/v1/ai/settings` or to a tenant-scope entry of `/v1/ai/context` emits one event to the Redpanda topic `insight.audit.events` through the shared crate `insight-audit`. A refused or failed write emits nothing. The tenant, the actor and the view-as impersonator come from the caller's `SecurityContext`, never from the request body. Details never hold a system prompt or the text of a context entry, only their lengths. [Audit events](../audit/AUDIT-EVENTS.md) gives the envelope and the action names. `/v1/ai/credentials` and person-scope context entries emit no event.
 
@@ -506,7 +506,7 @@ The SQL explorer listens separately, on the MCP port. One MCP server there serve
 
 | Dependency Module | Interface Used | Purpose |
 |-------------------|----------------|---------|
-| reqwest | Messages API | AI explanation of one reading |
+| reqwest | Messages API | AI explanation of one reading; the model calls of the v3 chat |
 
 ### 3.6 Interactions & Sequences
 

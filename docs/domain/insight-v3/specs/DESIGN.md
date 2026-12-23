@@ -161,7 +161,7 @@ Answers questions, and creates metrics, widgets, dashboards and alerts.
 
 ##### Responsibility boundaries
 
-TBD
+Does not hold a model key or a model name. Each Messages request goes to the host trait `AiModel`; the analytics service adds its deployment key and model, applies the per-tenant AI switch and the shared cap on calls in flight ([analytics design](../../../components/backend/analytics/DESIGN.md)).
 
 ##### Related components (by ID)
 
