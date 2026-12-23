@@ -85,8 +85,8 @@ _INSERT_WIDGET: Final = (
 )
 _INSERT_DASHBOARD: Final = (
     "INSERT INTO dashboards "
-    "(insight_tenant_id, id, name, body, updated_at, folder_id, owner_person_id) "
-    "VALUES (%s, %s, %s, %s, %s, NULL, %s)"
+    "(insight_tenant_id, id, name, body, updated_at, owner_person_id) "
+    "VALUES (%s, %s, %s, %s, %s, %s)"
 )
 _INSERT_FOLDER: Final = (
     "INSERT INTO folders (insight_tenant_id, id, name, created_at, updated_at, owner_person_id) "
