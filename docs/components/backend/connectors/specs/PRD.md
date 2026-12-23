@@ -74,8 +74,8 @@ request gets 401.
 3. Before saving, the editor shows the cron that will be stored and the next three runs.
 4. An invalid value shows an error next to the field, and Save stays disabled.
 5. Save stores the schedule and applies it to the sync job at once, or changes nothing. If the sync job
-   cannot take it, the saved schedule and the sync job keep their previous values, and the editor says
-   the schedule was not changed and why. An instance that has no sync job yet keeps the saved schedule,
+   cannot take it, the saved schedule and the sync job keep their previous values. The editor says
+   that the schedule did not change, and the service logs the cause. An instance that has no sync job yet keeps the saved schedule,
    and the next reconcile pass creates the sync job with it.
 6. The badge says Applied only after the service has read the sync job back and found the saved schedule on it.
 7. If another admin changed the schedule in the meantime, the save is refused, and the editor
@@ -85,7 +85,7 @@ request gets 401.
 
 1. "Reset to default" removes the saved schedule.
 2. The sync job returns to the default schedule at once, and the badge says Default. If it cannot,
-   nothing changes, and the editor says why.
+   nothing changes, and the editor says so.
 3. Reset needs the default schedule recorded on the sync job by a reconcile pass; until then it is
    refused with that reason, and nothing changes.
 
