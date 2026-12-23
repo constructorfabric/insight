@@ -101,46 +101,57 @@ class Seeded:
     owned: Mapping[uuid.UUID, str] = field(default_factory=dict)
 
 
-def _whole(
-    cfg: InstanceConfig, ch_tables: Sequence[tr.TenantTable], maria_tables: Sequence[tr.TenantTable]
-) -> dict[str, int]:
-    found = {
-        f"clickhouse:{table.name}": int(
-            ch.query(cfg, f"SELECT count() FROM `{table.database}`.`{table.table}`")[0][0]
-        )
-        for table in ch_tables
-    }
-    found.update(
-        {f"mariadb:{name}": count for name, count in tr.mariadb_counts(cfg, maria_tables).items()}
-    )
-    return found
-
-
-def _by_tenant(
+def _count(
     cfg: InstanceConfig,
-    seeded_ch: Sequence[tr.TenantTable],
-    seeded_maria: Sequence[tr.TenantTable],
-    tenant: uuid.UUID,
-) -> dict[str, int]:
-    found = {
-        f"clickhouse:{table.name}": tr.clickhouse_count(cfg, table, tenant) for table in seeded_ch
-    }
-    found.update(
-        {
-            f"mariadb:{table.name}": tr.mariadb_count(cfg, table, tenant)
-            for table in seeded_maria
-            if table.column
+    ch_tables: Sequence[tr.TenantTable],
+    maria_tables: Sequence[tr.TenantTable],
+    tenant_a: uuid.UUID,
+    tenant_b: uuid.UUID,
+) -> Counts:
+    """Rows of A, of B and of every tenant: one scan per table. A MariaDB child counts in `whole` only."""
+    tenants = (tenant_a, tenant_b)
+    with ch.client(cfg) as client:
+        rows = {
+            f"clickhouse:{table.name}": tr.clickhouse_rows(client, table, tenants)
+            for table in ch_tables
         }
+    with mariadb.connection(cfg) as connection:
+        rows.update(
+            {
+                f"mariadb:{table.name}": tr.mariadb_rows(connection, table, tenants)
+                for table in maria_tables
+            }
+        )
+
+    return Counts(
+        tenant_a={
+            name: found.of_tenant[tenant_a] for name, found in rows.items() if found.of_tenant
+        },
+        tenant_b={
+            name: found.of_tenant[tenant_b] for name, found in rows.items() if found.of_tenant
+        },
+        whole={name: found.whole for name, found in rows.items()},
     )
-    return found
 
 
 def _counts(cfg: InstanceConfig, seeded: Seeded) -> Counts:
-    return Counts(
-        tenant_a=_by_tenant(cfg, seeded.clickhouse, seeded.mariadb, seeded.tenant_a),
-        tenant_b=_by_tenant(cfg, seeded.clickhouse, seeded.mariadb, seeded.tenant_b),
-        whole=_whole(cfg, seeded.clickhouse, seeded.mariadb),
-    )
+    return _count(cfg, seeded.clickhouse, seeded.mariadb, seeded.tenant_a, seeded.tenant_b)
+
+
+def _remove(
+    cfg: InstanceConfig,
+    ch_tables: Sequence[tr.TenantTable],
+    maria_tables: Sequence[tr.TenantTable],
+    tenants: Sequence[uuid.UUID],
+    seed: tr.MariaSeed,
+) -> None:
+    """Delete the rows of A and B without the tool: a tool failure fails a test, not the teardown."""
+    with ch.client(cfg) as client:
+        for table in ch_tables:
+            tr.delete_clickhouse_rows(client, table, tenants)
+    with mariadb.connection(cfg) as connection:
+        for table in reversed(maria_tables):
+            tr.delete_mariadb_rows(connection, table, tenants, seed)
 
 
 def _create_dataset_table(cfg: InstanceConfig, prefix: str) -> str:
@@ -200,8 +211,11 @@ def seeded(
     tenant_a = uuid.uuid4()
     tenant_b = uuid.uuid4()
     ch_tables = tr.clickhouse_tenant_tables(instance_cfg, catalogue)
-    maria_tables = tr.parents_first(instance_cfg, tr.mariadb_tenant_tables(instance_cfg, catalogue))
-    start = _whole(instance_cfg, ch_tables, maria_tables)
+    with mariadb.connection(instance_cfg) as connection:
+        maria_tables = tr.parents_first(
+            connection, tr.mariadb_tenant_tables(instance_cfg, catalogue)
+        )
+    start = _count(instance_cfg, ch_tables, maria_tables, tenant_a, tenant_b).whole
 
     registry = next(
         table
@@ -212,23 +226,22 @@ def seeded(
     seed = tr.MariaSeed()
     owned: dict[uuid.UUID, str] = {}
     try:
-        for tenant in (tenant_a, tenant_b):
-            for table in ch_tables:
-                tr.insert_clickhouse_row(instance_cfg, table, tenant)
-            for table in maria_tables:
-                tr.insert_mariadb_row(instance_cfg, table, tenant, seed)
-            owned[tenant] = _own_dataset_table(instance_cfg, registry, tenant, seed)
+        with ch.client(instance_cfg) as client, mariadb.connection(instance_cfg) as connection:
+            for tenant in (tenant_a, tenant_b):
+                for table in ch_tables:
+                    tr.insert_clickhouse_row(client, table, tenant)
+                for table in maria_tables:
+                    tr.insert_mariadb_row(connection, table, tenant, seed)
+                owned[tenant] = _own_dataset_table(instance_cfg, registry, tenant, seed)
 
-        partial = Seeded(tenant_a, tenant_b, ch_tables, maria_tables, Counts({}, {}, {}))
-        yield Seeded(
-            tenant_a, tenant_b, ch_tables, maria_tables, _counts(instance_cfg, partial), owned
-        )
+        before = _count(instance_cfg, ch_tables, maria_tables, tenant_a, tenant_b)
+        yield Seeded(tenant_a, tenant_b, ch_tables, maria_tables, before, owned)
     finally:
-        _delete(instance_cfg, tenant_a, [tenant_a, tenant_b], apply=True)
-        _delete(instance_cfg, tenant_b, [tenant_a, tenant_b], apply=True)
+        _remove(instance_cfg, ch_tables, maria_tables, (tenant_a, tenant_b), seed)
         for name in owned.values():
             ch.execute(instance_cfg, f"DROP TABLE IF EXISTS insight_datasets.`{name}`")
-    assert _whole(instance_cfg, ch_tables, maria_tables) == start, "the test left rows behind"
+    left = _count(instance_cfg, ch_tables, maria_tables, tenant_a, tenant_b).whole
+    assert left == start, "the test left rows behind"
 
 
 @pytest.fixture(scope="module")
@@ -283,13 +296,7 @@ def test_the_dry_run_changes_nothing(
 def test_apply_deletes_every_row_of_the_tenant(
     instance_cfg: InstanceConfig, seeded: Seeded, applied: dict[str, int]
 ) -> None:
-    left = {
-        name: count
-        for name, count in _by_tenant(
-            instance_cfg, seeded.clickhouse, seeded.mariadb, seeded.tenant_a
-        ).items()
-        if count
-    }
+    left = {name: count for name, count in _counts(instance_cfg, seeded).tenant_a.items() if count}
 
     assert not left, f"rows of tenant A left: {left}"
 
