@@ -298,16 +298,25 @@ for the details and for resume.
 
 ## Delete a tenant
 
-Do not plan to delete a tenant in an install with more than one tenant. The
-tenant delete refuses to run there, and changes nothing. The relations in
-`insight_datasets` and `presentation` hold tenant data without a tenant
-column (#4379, #4390), so the delete cannot separate the tenants.
+The tenant delete removes every ClickHouse and MariaDB row of one suspended
+tenant, the insight-v3-core tables and datasets included (#4481). The rows of
+the other tenants stay.
+
+In an install with more than one tenant, the delete refuses to run, and
+changes nothing, when a relation in `presentation` with no tenant column
+holds rows (#4390). The delete cannot separate the tenants in it. A relation
+with a filled `insight_tenant_id` column does not block the delete. So create
+each blocking relation again with that column, and run the delete again. Drop
+a relation only when no other tenant needs its rows: a drop deletes the rows
+of every tenant.
 
 To stop the service for a tenant now, keep the tenant suspended. See
 [Suspend a tenant](#suspend-a-tenant).
 
-Do not remove the entry of the tenant from `tenants`. When you remove it,
-these things occur:
+Do not remove the entry of the tenant from `tenants` while its connector
+Secrets, CronWorkflows or Airbyte sources stay. Keep the tenant suspended
+until the runbook step that deletes them is done. When you remove the entry
+too early, these things occur:
 
 - The suspend stops. Reconcile finds the tenants from the labels of the
   connector Secrets, not from `tenants`. Thus it syncs the connectors of the
@@ -317,7 +326,7 @@ these things occur:
 - The data, the Keycloak realm, the Airbyte objects and the CronWorkflows of
   the tenant stay.
 
-In an install with one tenant, read "Delete the data of a tenant" in
+For the steps, read "Delete the data of a tenant" in
 [`deploy/gitops/README.md`](../../deploy/gitops/README.md#delete-the-data-of-a-tenant).
 The delete keeps no export. It does not remove the Keycloak realm, the Airbyte
 objects, the CronWorkflows or the Redis keys of the tenant.

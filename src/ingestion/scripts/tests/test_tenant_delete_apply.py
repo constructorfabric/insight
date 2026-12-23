@@ -14,6 +14,7 @@ PEOPLE = Step(Server.CLICKHOUSE, "silver.class_people", Action.DELETE, "1")
 AUDIT = Step(Server.CLICKHOUSE, "dbt_test__audit", Action.DROP, "1")
 SCORES = Step(Server.CLICKHOUSE, "presentation.scores", Action.BLOCKER, "1")
 SOURCES = Step(Server.MARIADB, "insight.sources", Action.DELETE, "1")
+DATASET = Step(Server.CLICKHOUSE, "insight_datasets.ds_orders_1", Action.REMOVE, "1")
 
 
 @dataclass
@@ -39,11 +40,13 @@ class Rows:
 @dataclass
 class FakeClickHouse:
     rows: Rows
+    ran: list[Step] = field(default_factory=list)
 
     def count(self, step: Step) -> int:
         return self.rows.held.get(step, 0)
 
     def run(self, step: Step) -> None:
+        self.ran.append(step)
         self.rows.write_late()
         self.rows.remove(step)
 
@@ -82,3 +85,25 @@ def test_a_row_the_delete_cannot_remove_fails_the_run(stuck: Step) -> None:
         _apply(
             FakeClickHouse(rows), FakeMariaDB(rows), _lines(rows, [SYNC_EVENTS, PEOPLE, AUDIT]), _lines(rows, [SOURCES])
         )
+
+
+def test_an_owned_dataset_table_is_removed_also_when_it_holds_no_row_of_the_tenant() -> None:
+    rows = Rows(held={PEOPLE: 1})
+    ch = FakeClickHouse(rows)
+
+    _apply(ch, FakeMariaDB(rows), _lines(rows, [PEOPLE, DATASET]), [])
+
+    assert DATASET in ch.ran
+
+
+def test_a_failed_dataset_table_drop_leaves_the_mariadb_rows_for_the_next_run() -> None:
+    rows = Rows(held={SOURCES: 1, DATASET: 1})
+
+    class FailingClickHouse(FakeClickHouse):
+        def run(self, step: Step) -> None:
+            raise RuntimeError(f"{step.relation}: ClickHouse refused the statement")
+
+    with pytest.raises(RuntimeError, match=DATASET.relation):
+        _apply(FailingClickHouse(rows), FakeMariaDB(rows), _lines(rows, [DATASET]), _lines(rows, [SOURCES]))
+
+    assert rows.held[SOURCES] == 1

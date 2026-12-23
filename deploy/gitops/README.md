@@ -530,14 +530,23 @@ The delete refuses to run, and changes nothing, when:
 
 - the tenant is not in `tenants`, or it is not `suspended: true`;
 - the install has more than one tenant (the install tenant and each
-  `tenants[].tenantId`). The relations in `insight_datasets` and
-  `presentation` hold tenant data without a tenant column (#4379, #4390),
-  so the delete cannot separate the tenants.
+  `tenants[].tenantId`), and a relation in `presentation` with no
+  tenant column holds rows (#4390). The delete cannot separate the
+  tenants in it.
 
-The delete does not change a relation with no tenant column:
-`insight_datasets` and `presentation` (`class: blocker` in
-`src/ingestion/config/tenant-stores.yaml`). The report lists each one that
-holds rows under "Kept".
+To let the delete run, do one of these steps for each relation that the
+refusal names, then run the delete again:
+
+- Create the relation again with an `insight_tenant_id` column, and fill
+  the column for each row. The delete then removes the rows of the tenant
+  from it, as from any tenant relation.
+- Drop the relation, but only when no other tenant needs its rows. A drop
+  deletes the rows of every tenant.
+
+The delete does not change a relation with no tenant column: the
+relations in `presentation` (`class: blocker` in
+`src/ingestion/config/tenant-stores.yaml`). In an install with one
+tenant, the report lists each one that holds rows under "Kept".
 
 Do these steps:
 
@@ -551,7 +560,19 @@ Do these steps:
    A sync that runs can write rows during the delete.
 5. Set `tenantDelete.apply: true` and deploy. The Job deletes the rows
    and prints the same report with the deleted counts.
-6. Remove `tenantDelete` and the tenant from `tenants`, and deploy.
+6. Remove the connectors of the tenant. Keep the tenant suspended until
+   this step is done. The suspend is the only thing that stops the
+   schedules of the tenant: reconcile finds the tenants from the labels
+   of the connector Secrets, not from `tenants`.
+   - Delete the connector Secrets of the tenant:
+     `kubectl -n <namespace>-connector-secrets delete secret -l insight.cyberfabric.com/tenant=<tenant>`.
+   - Delete the sync CronWorkflows of the tenant:
+     `kubectl -n <namespace> delete cronworkflow -l insight.cyberfabric.com/tenant=<tenant>`.
+   - In Airbyte, delete each source whose name ends with `-<tenant>`.
+     Airbyte deletes its connections.
+   - Run the two commands again with `get` instead of `delete`. Make sure
+     that they find nothing.
+7. Remove `tenantDelete` and the tenant from `tenants`, and deploy.
 
 What the delete does, for each relation in the catalogue:
 
@@ -560,6 +581,10 @@ What the delete does, for each relation in the catalogue:
 - `child`: delete the rows whose parent row is a row of the tenant.
 - `transient` (`dbt_test__audit`): drop the table. The next data quality
   run makes it again.
+- The insight-v3-core dataset tables of the tenant (`remove` in the
+  report): delete the rows of the tenant, then drop the table. The
+  `datasets` registry row of the tenant names each table. The Job fails,
+  and keeps the table, when rows of another tenant stay in it.
 - `install` and `external`: no change. The Keycloak realm, the Airbyte
   objects, the CronWorkflows and the Redis keys of the tenant stay.
 
