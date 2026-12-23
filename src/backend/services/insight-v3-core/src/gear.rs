@@ -321,22 +321,20 @@ impl Gear for InsightV3CoreGear {
             .set(GearState::Running(runtime))
             .map_err(|_| anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME))?;
 
-        if config.mcp().enabled {
-            let Some(tenant) = config.install_tenant() else {
-                anyhow::bail!("MCP needs gears.insight-v3-core.config.tenant_id");
-            };
-            crate::mcp::start(
-                config.mcp(),
-                crate::mcp::tools::CustomSurfaces::new(Arc::clone(&app), tenant),
-                ctx.cancellation_token().child_token(),
-            )
-            .await?;
-        }
+        serve_mcp(ctx, &app);
 
         start_workers(&config, &app, ctx.cancellation_token()).await?;
 
         Ok(())
     }
+}
+
+fn serve_mcp(ctx: &GearCtx, app: &Arc<crate::api::AppState>) {
+    let tools: Arc<dyn insight_mcp::ToolSet> =
+        Arc::new(crate::mcp::tools::CustomSurfaces::new(Arc::clone(app)));
+    // INVARIANT: the analytics gear lists this gear in `deps`, so it reads
+    // this registration after this init returns.
+    ctx.client_hub().register::<dyn insight_mcp::ToolSet>(tools);
 }
 
 impl InsightV3CoreGear {

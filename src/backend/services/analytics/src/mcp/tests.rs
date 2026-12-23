@@ -1,92 +1,26 @@
+use std::error::Error;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use authn_resolver_sdk::{
     AuthNResolverClient, AuthNResolverError, AuthenticationResult, ClientCredentialsRequest,
 };
-use axum::Json;
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
+use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderValue, Request, Response, StatusCode};
-use axum::routing::{any, get};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use p256::SecretKey;
-use p256::elliptic_curve::Generate as _;
-use p256::elliptic_curve::sec1::ToSec1Point as _;
-use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
+use axum::routing::any;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 
+use insight_mcp::test_support::Issuer;
+
 use crate::config::SqlApiConfig;
 use crate::sql_explorer::executor::{MAX_RESULT_BYTES, MAX_SQL_BYTES, QueryExecutor, QueryFailure};
 use crate::sql_explorer::{start, validate_config};
 
-use super::{
-    McpConfig, QuerySqlRequest, SqlExplorer, TokenVerifier, bearer_token, validate_public_url,
-};
-
-struct SigningMaterial {
-    key: EncodingKey,
-    jwks: Value,
-}
-
-fn signing_material() -> anyhow::Result<SigningMaterial> {
-    let secret = SecretKey::generate();
-    let pem = secret.to_pkcs8_pem(LineEnding::LF)?;
-    let key = EncodingKey::from_ec_pem(pem.as_bytes())?;
-    let point = secret.public_key().to_sec1_point(false);
-    let x = point
-        .x()
-        .ok_or_else(|| anyhow::anyhow!("public key has no x coordinate"))?;
-    let y = point
-        .y()
-        .ok_or_else(|| anyhow::anyhow!("public key has no y coordinate"))?;
-
-    Ok(SigningMaterial {
-        key,
-        jwks: json!({
-            "keys": [{
-                "kty": "EC",
-                "crv": "P-256",
-                "use": "sig",
-                "alg": "ES256",
-                "kid": "test-key",
-                "x": B64.encode(x),
-                "y": B64.encode(y),
-            }]
-        }),
-    })
-}
-
-fn claims(issuer: &str) -> anyhow::Result<Value> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-
-    Ok(json!({
-        "sub": "test-user",
-        "tenant_id": "test-tenant",
-        "roles": "user admin",
-        "sub_type": "user",
-        "sid": "test-session",
-        "iss": issuer,
-        "aud": format!("{issuer}/mcp"),
-        "scope": "openid mcp:query",
-        "iat": now,
-        "exp": now + 600,
-        "jti": "test-token",
-    }))
-}
-
-fn sign(material: &SigningMaterial, claims: &Value) -> anyhow::Result<String> {
-    let mut header = Header::new(Algorithm::ES256);
-    header.kid = Some("test-key".to_owned());
-
-    Ok(encode(&header, claims, &material.key)?)
-}
+use super::{McpConfig, QuerySqlRequest, SqlExplorer, router};
 
 async fn spawn_app(app: axum::Router) -> anyhow::Result<(String, JoinHandle<()>)> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -120,6 +54,7 @@ async fn spawn_clickhouse(
 fn mcp_config() -> McpConfig {
     McpConfig {
         enabled: true,
+        query_sql_enabled: true,
         bind_addr: "127.0.0.1:0".to_owned(),
         public_url: "http://localhost:3000".to_owned(),
         jwks_url: String::new(),
@@ -167,8 +102,6 @@ async fn query_sql_returns_structured_clickhouse_json() -> anyhow::Result<()> {
             .map(|value| &value["rows"][0]["answer"]),
         Some(&json!(1))
     );
-    let info = rmcp::ServerHandler::get_info(&explorer);
-    assert_eq!(info.server_info.name, "insight-sql-explorer");
     let direct = explorer
         .query_sql(rmcp::handler::server::wrapper::Parameters(
             QuerySqlRequest {
@@ -246,6 +179,9 @@ fn configuration_requires_a_complete_safe_origin_and_credentials() {
     config.bind_addr = "not-an-address".to_owned();
     assert!(validate_config(&config, &SqlApiConfig::default()).is_err());
     config = mcp_config();
+    config.public_url = "http://insight.example".to_owned();
+    assert!(validate_config(&config, &SqlApiConfig::default()).is_err());
+    config = mcp_config();
     config.max_concurrent_queries = 0;
     assert!(validate_config(&config, &SqlApiConfig::default()).is_err());
     config = mcp_config();
@@ -254,22 +190,16 @@ fn configuration_requires_a_complete_safe_origin_and_credentials() {
     config = mcp_config();
     config.clickhouse_password = SecretString::from(String::new());
     assert!(validate_config(&config, &SqlApiConfig::default()).is_err());
+}
 
-    assert!(validate_public_url("https://insight.example", false).is_ok());
-    assert!(validate_public_url("http://127.0.0.1:3000", false).is_ok());
-    assert!(validate_public_url("http://10.0.0.2:3000", true).is_ok());
-    for invalid in [
-        "http://insight.example",
-        "https://user@insight.example",
-        "https://insight.example/path",
-        "https://insight.example?query=true",
-        "https://insight.example#fragment",
-    ] {
-        assert!(
-            validate_public_url(invalid, false).is_err(),
-            "should reject {invalid}"
-        );
-    }
+#[test]
+fn an_mcp_server_without_query_sql_needs_no_clickhouse_credentials() {
+    let mut config = mcp_config();
+    config.query_sql_enabled = false;
+    config.clickhouse_password = SecretString::from(String::new());
+
+    assert!(validate_config(&config, &SqlApiConfig::default()).is_ok());
+    assert!(validate_config(&config, &SqlApiConfig { enabled: true }).is_err());
 }
 
 struct NoAuthN;
@@ -296,6 +226,7 @@ async fn start_accepts_valid_configuration_and_cancellation() -> anyhow::Result<
         &mcp_config(),
         &SqlApiConfig::default(),
         Arc::new(NoAuthN),
+        None,
         "http://127.0.0.1:1",
         "gold",
         cancellation.clone(),
@@ -303,215 +234,6 @@ async fn start_accepts_valid_configuration_and_cancellation() -> anyhow::Result<
     .await?;
     cancellation.cancel();
     tokio::task::yield_now().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn verifier_accepts_admin_tokens_and_rejects_other_claims() -> anyhow::Result<()> {
-    let material = signing_material()?;
-    let app = axum::Router::new().route(
-        "/.well-known/jwks.json",
-        get({
-            let jwks = material.jwks.clone();
-            move || {
-                let jwks = jwks.clone();
-                async move { Json(jwks) }
-            }
-        }),
-    );
-    let (issuer, server) = spawn_app(app).await?;
-    let verifier = TokenVerifier::new(&issuer, "", false)?;
-
-    let valid = sign(&material, &claims(&issuer)?)?;
-    assert!(verifier.verify(&valid, "").await.is_ok());
-
-    let mut insufficient = claims(&issuer)?;
-    insufficient["roles"] = json!("user");
-    let insufficient = sign(&material, &insufficient)?;
-    assert!(matches!(
-        verifier.verify(&insufficient, "").await,
-        Err(super::AuthFailure::InsufficientScope)
-    ));
-
-    let mut future_issued = claims(&issuer)?;
-    future_issued["iat"] = json!(future_issued["exp"].as_u64().unwrap_or_default() + 1);
-    let future_issued = sign(&material, &future_issued)?;
-    assert!(matches!(
-        verifier.verify(&future_issued, "").await,
-        Err(super::AuthFailure::InsufficientScope)
-    ));
-
-    assert!(matches!(
-        verifier.verify("not-a-token", "").await,
-        Err(super::AuthFailure::Unauthorized)
-    ));
-    let token_without_kid = encode(
-        &Header::new(Algorithm::ES256),
-        &claims(&issuer)?,
-        &material.key,
-    )?;
-    assert!(matches!(
-        verifier.verify(&token_without_kid, "").await,
-        Err(super::AuthFailure::Unauthorized)
-    ));
-    let wrong_algorithm = encode(
-        &Header::new(Algorithm::HS256),
-        &claims(&issuer)?,
-        &EncodingKey::from_secret(b"test-secret"),
-    )?;
-    assert!(matches!(
-        verifier.verify(&wrong_algorithm, "").await,
-        Err(super::AuthFailure::Unauthorized)
-    ));
-    server.abort();
-    Ok(())
-}
-
-#[tokio::test]
-async fn keys_come_from_the_configured_jwks_url_while_tokens_still_name_the_public_origin()
--> anyhow::Result<()> {
-    let material = signing_material()?;
-    let app = axum::Router::new().route(
-        "/.well-known/jwks.json",
-        get({
-            let jwks = material.jwks.clone();
-            move || {
-                let jwks = jwks.clone();
-                async move { Json(jwks) }
-            }
-        }),
-    );
-    let (internal, server) = spawn_app(app).await?;
-    let public = "https://insight.example.invalid";
-    let token = sign(&material, &claims(public)?)?;
-
-    let configured =
-        TokenVerifier::new(public, &format!("{internal}/.well-known/jwks.json"), false)?;
-    assert!(configured.verify(&token, "").await.is_ok());
-    let issued_for_internal = sign(&material, &claims(&internal)?)?;
-    assert!(matches!(
-        configured.verify(&issued_for_internal, "").await,
-        Err(super::AuthFailure::Unauthorized)
-    ));
-
-    let derived = TokenVerifier::new(public, "", false)?;
-    assert!(matches!(
-        derived.verify(&token, "").await,
-        Err(super::AuthFailure::Unavailable)
-    ));
-    server.abort();
-    Ok(())
-}
-
-#[tokio::test]
-async fn auth_middleware_returns_oauth_challenges() -> anyhow::Result<()> {
-    let material = signing_material()?;
-    let app = axum::Router::new().route(
-        "/.well-known/jwks.json",
-        get({
-            let jwks = material.jwks.clone();
-            move || {
-                let jwks = jwks.clone();
-                async move { Json(jwks) }
-            }
-        }),
-    );
-    let (issuer, server) = spawn_app(app).await?;
-    let verifier = TokenVerifier::new(&issuer, "", false)?;
-    let protected = axum::Router::new()
-        .route("/", get(|| async { StatusCode::NO_CONTENT }))
-        .layer(axum::middleware::from_fn_with_state(
-            verifier.clone(),
-            super::authenticate,
-        ));
-
-    let missing = protected
-        .clone()
-        .oneshot(Request::get("/").body(Body::empty())?)
-        .await?;
-    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
-    assert!(
-        missing
-            .headers()
-            .contains_key(axum::http::header::WWW_AUTHENTICATE)
-    );
-
-    let valid = sign(&material, &claims(&issuer)?)?;
-    let allowed = protected
-        .clone()
-        .oneshot(
-            Request::get("/")
-                .header("authorization", format!("Bearer {valid}"))
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(allowed.status(), StatusCode::NO_CONTENT);
-
-    let mut claims = claims(&issuer)?;
-    claims["scope"] = json!("openid");
-    let denied = sign(&material, &claims)?;
-    let denied = protected
-        .oneshot(
-            Request::get("/")
-                .header("authorization", format!("Bearer {denied}"))
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-    server.abort();
-    Ok(())
-}
-
-#[test]
-fn bearer_tokens_are_strictly_parsed() {
-    let mut headers = axum::http::HeaderMap::new();
-    headers.insert(
-        axum::http::header::AUTHORIZATION,
-        "Bearer token"
-            .parse()
-            .unwrap_or(HeaderValue::from_static("")),
-    );
-    assert_eq!(bearer_token(&headers), Some("token"));
-
-    for value in ["bearer token", "Bearer ", "Bearer two tokens"] {
-        headers.insert(
-            axum::http::header::AUTHORIZATION,
-            value.parse().unwrap_or(HeaderValue::from_static("")),
-        );
-        assert_eq!(bearer_token(&headers), None);
-    }
-}
-
-#[tokio::test]
-async fn concurrent_jwks_misses_share_one_refresh() -> anyhow::Result<()> {
-    let requests = Arc::new(AtomicUsize::new(0));
-    let app = axum::Router::new().route(
-        "/.well-known/jwks.json",
-        get({
-            let requests = requests.clone();
-            move || {
-                let requests = requests.clone();
-                async move {
-                    requests.fetch_add(1, Ordering::SeqCst);
-                    Json(serde_json::json!({ "keys": [] }))
-                }
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let address = listener.local_addr()?;
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let verifier = TokenVerifier::new(&format!("http://{address}"), "", false)?;
-
-    let (first, second) = tokio::join!(verifier.cached_jwks(), verifier.cached_jwks());
-
-    assert!(first.is_ok());
-    assert!(second.is_ok());
-    assert_eq!(requests.load(Ordering::SeqCst), 1);
-    assert!(verifier.refresh_jwks(Some("missing-key")).await.is_ok());
-    assert!(verifier.refresh_jwks(Some("missing-key")).await.is_ok());
-    assert_eq!(requests.load(Ordering::SeqCst), 1);
-    server.abort();
     Ok(())
 }
 
@@ -549,58 +271,215 @@ fn bounded_query_failures_have_stable_public_messages() {
     assert_eq!(QueryFailure::Timeout.public_message(), "query timed out");
 }
 
-#[test]
-fn decode_errors_split_backend_outage_from_bad_tokens() {
-    use jsonwebtoken::errors::{Error, ErrorKind};
-    let outage = Error::from(ErrorKind::Provider("backend down".to_owned()));
-    assert!(matches!(
-        super::decode_failure(&outage),
-        super::AuthFailure::Unavailable
+type R = Result<(), Box<dyn Error>>;
+
+fn one_server(issuer: &Issuer, query_sql: bool) -> Result<axum::Router, Box<dyn Error>> {
+    let client = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+        "http://127.0.0.1:1",
+        "gold",
     ));
-    for kind in [
-        ErrorKind::InvalidSignature,
-        ErrorKind::ExpiredSignature,
-        ErrorKind::InvalidAlgorithm,
-    ] {
-        assert!(matches!(
-            super::decode_failure(&Error::from(kind)),
-            super::AuthFailure::Unauthorized
-        ));
+    let mut sets: Vec<Arc<dyn insight_mcp::ToolSet>> =
+        vec![insight_v3_core::test_support::offline_mcp_tools()?];
+    if query_sql {
+        sets.push(Arc::new(SqlExplorer::new(QueryExecutor::new(client, 1))));
     }
+    let config = McpConfig {
+        public_url: issuer.origin.clone(),
+        allow_insecure_private_network: true,
+        ..mcp_config()
+    };
+
+    Ok(router(&config, sets, &CancellationToken::new())?)
+}
+
+async fn listed_tools(
+    router: &axum::Router,
+    path: &str,
+    token: &str,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("host", "localhost")
+        .header(CONTENT_TYPE, "application/json")
+        .header(ACCEPT, "application/json, text/event-stream")
+        .header(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}"))?,
+        )
+        .body(Body::from(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        ))?;
+    let response = router.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    let body = to_bytes(response.into_body(), 512 * 1024).await?;
+    let listed: Value = serde_json::from_slice(&body)?;
+
+    Ok(listed["result"]["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 #[tokio::test]
-async fn verifier_accepts_a_token_only_on_the_host_its_audience_names() -> anyhow::Result<()> {
-    let material = signing_material()?;
-    let app = axum::Router::new().route(
-        "/.well-known/jwks.json",
-        get({
-            let jwks = material.jwks.clone();
-            move || {
-                let jwks = jwks.clone();
-                async move { Json(jwks) }
-            }
-        }),
+async fn one_server_serves_query_sql_at_mcp_and_the_v3_tools_at_mcp_v3() -> R {
+    let issuer = Issuer::start().await;
+    let router = one_server(&issuer, true)?;
+    let for_analytics = issuer.sign(&issuer.claims(insight_mcp::ANALYTICS));
+    let for_v3 = issuer.sign(&issuer.claims(insight_mcp::V3));
+
+    let at_analytics = listed_tools(&router, "/mcp", &for_analytics).await?;
+    let at_v3 = listed_tools(&router, "/mcp/v3", &for_v3).await?;
+
+    assert_eq!(at_analytics, ["query_sql"]);
+    assert!(at_v3.iter().any(|tool| tool == "put_metric"), "{at_v3:?}");
+    assert!(!at_v3.iter().any(|tool| tool == "query_sql"), "{at_v3:?}");
+    issuer.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_existing_v3_api_token_client_works_unchanged() -> R {
+    let issuer = Issuer::start().await;
+    let router = one_server(&issuer, true)?;
+    let mut claims = issuer.claims(insight_mcp::V3);
+    claims["sub_type"] = json!("api_token");
+    claims["scope"] = json!("mcp:author v3:data-write");
+    let token = issuer.sign(&claims);
+
+    let at_v3 = listed_tools(&router, "/mcp/v3", &token).await?;
+
+    assert!(at_v3.iter().any(|tool| tool == "put_dataset"), "{at_v3:?}");
+    issuer.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn with_query_sql_off_only_the_v3_path_is_mounted() -> R {
+    let issuer = Issuer::start().await;
+    let router = one_server(&issuer, false)?;
+    let for_v3 = issuer.sign(&issuer.claims(insight_mcp::V3));
+    let for_analytics = issuer.sign(&issuer.claims(insight_mcp::ANALYTICS));
+
+    let at_v3 = listed_tools(&router, "/mcp/v3", &for_v3).await?;
+    let unmounted = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("host", "localhost")
+                .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json, text/event-stream")
+                .header(
+                    AUTHORIZATION,
+                    HeaderValue::from_str(&format!("Bearer {for_analytics}"))?,
+                )
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+                ))?,
+        )
+        .await?;
+
+    assert!(at_v3.iter().any(|tool| tool == "put_metric"), "{at_v3:?}");
+    assert_eq!(unmounted.status(), StatusCode::NOT_FOUND);
+    issuer.stop();
+    Ok(())
+}
+
+async fn rpc(
+    router: &axum::Router,
+    path: &str,
+    token: &str,
+    payload: &Value,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("host", "localhost")
+        .header(CONTENT_TYPE, "application/json")
+        .header(ACCEPT, "application/json, text/event-stream")
+        .header(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}"))?,
+        )
+        .body(Body::from(payload.to_string()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 512 * 1024).await?;
+    let answered = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body)?
+    };
+
+    Ok((status, answered))
+}
+
+#[tokio::test]
+async fn a_client_at_mcp_reads_the_query_sql_instructions_and_calls_the_tool() -> R {
+    let issuer = Issuer::start().await;
+    let router = one_server(&issuer, true)?;
+    let token = issuer.sign(&issuer.claims(insight_mcp::ANALYTICS));
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}
+        }
+    });
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "query_sql", "arguments": {"sql": "DROP TABLE gold.events"}}
+    });
+
+    let (_, initialized) = rpc(&router, "/mcp", &token, &initialize).await?;
+    let (_, called) = rpc(&router, "/mcp", &token, &call).await?;
+
+    let instructions = initialized["result"]["instructions"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(instructions.contains("query_sql"), "{initialized}");
+    assert!(!instructions.contains("put_metric"), "{initialized}");
+    assert_eq!(called["result"]["isError"], true, "{called}");
+    assert!(
+        called["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("SELECT or WITH"),
+        "{called}"
     );
-    let (issuer, server) = spawn_app(app).await?;
-    let verifier = TokenVerifier::new(&issuer, "", false)?;
-    let mut on_a = claims(&issuer)?;
-    on_a["aud"] = json!(verifier.audience_on("tenant-a.example"));
-    let token = sign(&material, &on_a)?;
-    let cases = [
-        ("tenant-a.example", true),
-        ("tenant-b.example", false),
-        ("", false),
-    ];
+    issuer.stop();
+    Ok(())
+}
 
-    for (host, accepted) in cases {
-        assert_eq!(
-            verifier.verify(&token, host).await.is_ok(),
-            accepted,
-            "host {host:?}"
-        );
+#[tokio::test]
+async fn a_server_with_no_tool_set_mounts_no_path() -> R {
+    let issuer = Issuer::start().await;
+    let config = McpConfig {
+        public_url: issuer.origin.clone(),
+        allow_insecure_private_network: true,
+        ..mcp_config()
+    };
+    let router = router(&config, Vec::new(), &CancellationToken::new())?;
+    let token = issuer.sign(&issuer.claims(insight_mcp::V3));
+    let listing = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+
+    for path in ["/mcp", "/mcp/v3"] {
+        let (status, _) = rpc(&router, path, &token, &listing).await?;
+
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
-
-    server.abort();
+    issuer.stop();
     Ok(())
 }

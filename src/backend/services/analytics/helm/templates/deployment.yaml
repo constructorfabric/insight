@@ -74,12 +74,7 @@ spec:
               containerPort: {{ .Values.mcp.port }}
               protocol: TCP
             {{- end }}
-            {{- if and $v3 .Values.global.mcp.enabled }}
-            - name: mcp-v3
-              containerPort: {{ include "insight-analytics.v3McpPort" . }}
-              protocol: TCP
-            {{- end }}
-          {{- $sqlExplorer := or .Values.global.mcp.enabled .Values.global.sqlApi.enabled }}
+          {{- $sqlExplorer := or (and .Values.global.mcp.enabled .Values.global.mcp.querySql) .Values.global.sqlApi.enabled }}
           {{- $aiAssistSecret := .Values.aiAssist.credentialsSecret }}
           {{- $clickhouseLogin := include "insight-analytics.clickhouseLoginEnv" . }}
           {{- $v3Env := "" }}

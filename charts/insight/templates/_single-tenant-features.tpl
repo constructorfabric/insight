@@ -9,7 +9,7 @@ every tenant when the install has more than one tenant.
   {{- $features := list
         (list (dig "insightV3Core" "deploy" false $global) "insight-v3-core (global.insightV3Core.deploy)" "#4379")
         (list (dig "sqlApi" "enabled" false $global) "the SQL explorer and SQL API (global.sqlApi.enabled)" "#4590")
-        (list (dig "mcp" "enabled" false $global) "the analytics MCP server and the insight-v3-core MCP server (global.mcp.enabled)" "#4593") -}}
+        (list (and (dig "mcp" "enabled" false $global) (dig "mcp" "querySql" true $global)) "the MCP tool query_sql (global.mcp.querySql)" "#4590") -}}
   {{- $on := list -}}
   {{- range $f := $features -}}
     {{- if index $f 0 -}}

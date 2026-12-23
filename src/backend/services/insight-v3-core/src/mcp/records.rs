@@ -9,11 +9,10 @@ use serde_json::{Value, json};
 
 use insight_audit::{Action, Target};
 
-use super::auth::{McpAdministrator, McpDataWrite};
-use super::tools::{CustomSurfaces, refuse};
+use super::tools::{CustomSurfaces, refuse, subject, writes_data};
 use crate::api::TenantState;
 use crate::api::audit::{Audit, DATASET};
-use crate::domain::access::{Caller, PersonId, TenantId};
+use crate::domain::access::TenantId;
 use crate::domain::dataset_ingest::{Batch, IngestError, Submitted};
 use crate::domain::definition::DefinitionId;
 use crate::store::dataset_tables::Tenant;
@@ -48,23 +47,19 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<PutRecordsRequest>,
     ) -> CallToolResult {
-        let Some(caller) = parts
-            .extensions
-            .get::<McpAdministrator>()
-            .and_then(|McpAdministrator(subject)| PersonId::parse(subject))
-            .map(|person| Caller::administrator(person, self.tenant()))
-        else {
-            return refuse("only an administrator stores records");
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
         };
-        if parts.extensions.get::<McpDataWrite>().is_none() {
+        if !writes_data(&parts) {
             return refuse("a personal API token stores records only with the v3:data-write scope");
         }
 
-        tracing::info!(caller = %caller.person, dataset = request.dataset, "storing records over MCP");
+        tracing::info!(person = %caller.person, dataset = request.dataset, "storing records over MCP");
 
         put_records(
-            &self.view(),
-            self.tenant(),
+            &self.view(caller.tenant),
+            caller.tenant,
             self.audit(&parts, caller),
             request,
         )

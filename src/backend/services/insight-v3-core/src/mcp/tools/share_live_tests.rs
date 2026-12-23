@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::{CustomSurfaces, GranteeRequest, MetricRequest, WriteRequest};
 use crate::api::AppState;
 use crate::chat::ChatClient;
+use crate::domain::access::TenantId;
 use crate::domain::query::metric_query::{People, Warehouse};
 use crate::store::catalog::Catalog;
 use crate::store::definitions::memory::MemoryDefinitions;
@@ -73,6 +74,10 @@ async fn stand_or_skip() -> Option<Stand> {
 
 impl Stand {
     fn surfaces(&self) -> CustomSurfaces {
+        self.surfaces_in(&[TenantId::TEST])
+    }
+
+    fn surfaces_in(&self, tenants: &[TenantId]) -> CustomSurfaces {
         let identity = IdentityClient::new("http://identity.invalid")
             .unwrap_or_else(|error| panic!("a plain http base URL builds a client: {error}"));
         let state = Arc::new(AppState::new(
@@ -83,8 +88,9 @@ impl Stand {
             Arc::new(MemoryDefinitions::new()),
             ChatClient::keyless(),
             identity,
-            crate::api::Datasets::holding(
+            crate::api::Datasets::holding_in(
                 "http://offline.invalid",
+                tenants,
                 &[(
                     "commits",
                     json!({
@@ -102,7 +108,7 @@ impl Stand {
             Catalog::fixed(Vec::new()),
         ));
 
-        CustomSurfaces::new(state, crate::domain::access::TenantId::TEST)
+        CustomSurfaces::new(state)
     }
 
     async fn drop_database(&self) {
@@ -123,13 +129,24 @@ async fn execute(client: &insight_clickhouse::Client, sql: &str) {
 }
 
 fn administrator() -> Extension<Parts> {
+    administrator_of(TenantId::TEST.uuid())
+}
+
+fn administrator_of(tenant: Uuid) -> Extension<Parts> {
     let Ok(request) = axum::http::Request::builder().body(()) else {
         panic!("an empty request builds");
     };
     let (mut parts, ()) = request.into_parts();
-    parts
-        .extensions
-        .insert(crate::mcp::auth::McpAdministrator(ADMIN.to_owned()));
+    let Some(grant) = insight_mcp::Grant::new(
+        ADMIN.to_owned(),
+        insight_mcp::SubjectType::User,
+        tenant,
+        "mcp:author",
+        "admin",
+    ) else {
+        panic!("a real tenant makes a grant");
+    };
+    parts.extensions.insert(grant);
 
     Extension(parts)
 }
@@ -214,6 +231,48 @@ async fn an_mcp_share_finds_a_known_person_in_the_warehouse_and_refuses_a_strang
     let grants = structured(&listed)["grants"].clone();
     assert_eq!(grants.as_array().map(Vec::len), Some(1), "{grants}");
     assert_eq!(grants[0]["grantee"], ALICE);
+
+    stand.drop_database().await;
+}
+
+#[tokio::test]
+async fn an_mcp_share_in_another_tenant_does_not_find_a_person_of_this_one() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    let tenant_b = Uuid::now_v7();
+    let Some(tenant) = TenantId::new(tenant_b) else {
+        panic!("a v7 UUID is a tenant");
+    };
+    let surfaces = stand.surfaces_in(&[TenantId::TEST, tenant]);
+    let written = surfaces
+        .put_metric(
+            administrator_of(tenant_b),
+            Parameters(WriteRequest {
+                id: None,
+                name: "Lines".to_owned(),
+                body: json!({
+                    "dataset": "commits",
+                    "fields": [
+                        { "field": "author", "type": "string", "as_name": "author" },
+                        { "field": "lines", "type": "int", "agg": "sum", "as_name": "lines" }
+                    ],
+                    "group_by": ["author"]
+                }),
+            }),
+        )
+        .await;
+    let metric = structured(&written)["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a write answers its id"))
+        .to_owned();
+
+    let refused = surfaces
+        .share_metric(administrator_of(tenant_b), to_grantee(&metric, ALICE))
+        .await;
+
+    let said = refusal(&refused);
+    assert!(said.contains(ALICE), "{said}");
 
     stand.drop_database().await;
 }

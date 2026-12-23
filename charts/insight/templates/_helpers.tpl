@@ -202,7 +202,7 @@ true
 {{- end }}
 {{- end }}
 - name: MCP_ENABLED
-  value: {{ .Values.global.mcp.enabled | quote }}
+  value: {{ and .Values.global.mcp.enabled (dig "mcp" "querySql" true .Values.global) | quote }}
 - name: SQL_API_ENABLED
   value: {{ .Values.global.sqlApi.enabled | quote }}
 # Whether the custom assistant's ClickHouse reader is provisioned at all. Its
@@ -214,7 +214,7 @@ true
 # when no such Job runs.
 - name: CLICKHOUSE_STRIP_DISABLED_ACCESS
   value: {{ or (not $.preUpgrade) (not (and .Values.clickhouse.runMigrations .Values.ingestion.toolboxImage)) | quote }}
-{{- if or .Values.global.mcp.enabled .Values.global.sqlApi.enabled }}
+{{- if or (and .Values.global.mcp.enabled (dig "mcp" "querySql" true .Values.global)) .Values.global.sqlApi.enabled }}
 - name: CLICKHOUSE_MCP_PASSWORD
   valueFrom:
     secretKeyRef:
@@ -362,6 +362,7 @@ Invoked from NOTES.txt so they fire on every install.
 {{- define "insight.validate" -}}
   {{- include "insight.validateTenantRoutes" . -}}
   {{- include "insight.validateSingleTenantFeatures" . -}}
+  {{- include "insight.validateMcpToolSets" . -}}
   {{- include "insight.validateV3Host" . -}}
   {{- /* GitOps + autoGenerate guard.
          Under ArgoCD/Flux, charts are rendered with `helm template` where

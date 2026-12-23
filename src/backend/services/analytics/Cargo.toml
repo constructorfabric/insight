@@ -49,7 +49,7 @@ types_registry = { workspace = true }
 reqwest = { workspace = true }
 insight-http-client = { workspace = true }
 insight-identity = { workspace = true }
-jsonwebtoken = { workspace = true }
+insight-mcp = { workspace = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -83,10 +83,10 @@ insight-audit = { workspace = true, features = ["test-support"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }
 insight-v3-core = { workspace = true, features = ["test-support"] }
+insight-mcp = { workspace = true, features = ["test-support"] }
 sea-orm = { workspace = true, features = ["mock"] }
 tower = { version = "0.5", features = ["util"] }
 clickhouse = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3.27"
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
-p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }
