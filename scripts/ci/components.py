@@ -262,7 +262,8 @@ COMPONENTS = [
         "live_db": True,
         "live_db_name": "authenticator",
         # Not include_ignored: the tests/e2e_* suites need the run-e2e.sh stack.
-        "live_test": "cargo test -p authenticator --bin authenticator -- --include-ignored api_tokens:: api::log_leak_tests::",
+        # INVARIANT: every #[ignore]d test of the binary needs only MariaDB and Redis.
+        "live_test": "E2E_REDIS_URL=$INTEGRATION_TESTS_REDIS_URL MCP_TEST_REDIS_URL=$INTEGRATION_TESTS_REDIS_URL cargo test -p authenticator --bin authenticator -- --ignored",
         "paths": ["src/backend/services/authenticator", "docs/components/backend/authenticator/openapi.json"],
     },
     # authenticator-sdk is the inter-gear contract crate (a trait + models, no
