@@ -117,12 +117,9 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
         | Error::NotChanged(_)
         | Error::ResourcesNotChanged(_)
         | Error::RestoreFailed(_)
-        | Error::ResourceRestoreFailed(_) => {
-            tracing::error!(?error, "The change of the sync job did not complete.");
-            CanonicalError::service_unavailable()
-                .with_detail(error.to_string())
-                .create()
-        }
+        | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
+            .with_detail(error.to_string())
+            .create(),
         Error::Database(error) => unavailable(&error),
         Error::SyncHistory(error) => crate::api::error::quota_refusal("connector schedule", &error)
             .unwrap_or_else(|| unavailable(&error)),
@@ -130,19 +127,21 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
         Error::Cluster(error) => unavailable(&error),
         Error::Lock(error) => unavailable(&error),
         Error::LockBusy => {
-            let canonical = CanonicalError::service_unavailable()
-                .with_detail(
-                    "The schedule did not change because another change is running. Try again.",
-                )
-                .create();
-            let mut response = ScheduleError::from(canonical);
-            response.problem.context["reason"] = "INSTANCE_BUSY".into();
-            return response;
+            return busy("The schedule did not change because Insight is busy. Try again.");
         }
         Error::Task(error) => unavailable(&error),
         Error::ClusterIdentity | Error::WorkflowName => unavailable(&error),
     };
     error.into()
+}
+
+pub(super) fn busy(detail: &str) -> ScheduleError {
+    let canonical = CanonicalError::service_unavailable()
+        .with_detail(detail)
+        .create();
+    let mut response = ScheduleError::from(canonical);
+    response.problem.context["reason"] = "INSTANCE_BUSY".into();
+    response
 }
 
 pub(super) fn unavailable(error: &dyn std::fmt::Display) -> CanonicalError {
@@ -180,9 +179,9 @@ mod tests {
     #[test]
     fn the_editor_knows_the_sentence_of_each_refusal() {
         let sentences: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../../frontend/src/components/portal/connector-schedule-editor/service-refusals.json"
+            "../../../../../../../tests/fixtures/connector-schedule-refusals.json"
         ))
-        .unwrap_or_else(|error| panic!("service-refusals.json parses: {error}"));
+        .unwrap_or_else(|error| panic!("connector-schedule-refusals.json parses: {error}"));
 
         for (name, error) in [
             ("busy", Error::LockBusy),

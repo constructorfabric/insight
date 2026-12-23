@@ -146,9 +146,9 @@ async fn patch(
     )
     .await
     .map_err(|error| match error {
-        domain::Error::LockBusy => domain_error(domain::Error::ResourcesNotChanged(
-            "the instance is busy or no save slot is free. Try again.".to_owned(),
-        )),
+        domain::Error::LockBusy => {
+            error::busy("The resource settings did not change because Insight is busy. Try again.")
+        }
         error => domain_error(error),
     })?;
     audit(

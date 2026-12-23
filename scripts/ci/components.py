@@ -222,7 +222,6 @@ COMPONENTS = [
             "docs/components/backend/connectors/openapi.json",
             "src/ingestion/scripts/migrations/20260827000000_connector-sync-history.sql",
             "deploy/gitops/system/grafana/values.yaml",
-            "src/frontend/src/components/portal/connector-schedule-editor/service-refusals.json",
             CONNECTOR_RESOURCE_FIXTURE,
         ],
     },
@@ -410,7 +409,14 @@ COMPONENTS = [
     },
     # `src/frontend/helm` falls under this path but has no measured lines, so it
     # never moves the number.
-    {"name": "frontend", "lang": "js", "root": "src/frontend", "paths": ["src/frontend"]},
+    # INVARIANT: one component owns a path. A changed service sentence already runs the
+    # connectors tests, so the frontend owns the fixture that repeats the sentence.
+    {
+        "name": "frontend",
+        "lang": "js",
+        "root": "src/frontend",
+        "paths": ["src/frontend", "tests/fixtures/connector-schedule-refusals.json"],
+    },
 ]
 
 

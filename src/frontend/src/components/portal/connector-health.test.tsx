@@ -1024,7 +1024,7 @@ describe("the pane prints what it was served", () => {
   });
 
   it("keeps the connector list visible when managed history is unavailable", () => {
-    const note = "Sync run history is unavailable.";
+    const note = "The sync history cannot be read now.";
     mocks.summary.data = summary({
       history_read_error: note,
       connectors: [{ connector: "alpha", configured: true }],

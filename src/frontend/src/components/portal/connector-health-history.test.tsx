@@ -57,7 +57,7 @@ afterEach(() => {
 });
 
 it("reports a history read error inside the expanded connector row", async () => {
-  const note = "Sync run history is unavailable.";
+  const note = "The sync history cannot be read now.";
   vi.mocked(getConnectorSyncs).mockResolvedValue({
     connector: INSTANCE.connector,
     window: 50,

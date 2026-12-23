@@ -272,8 +272,9 @@ saved but not in use yet, and the service logs the failure. The detail names no 
 An accepted or unknown patch whose verification cannot be read keeps the saved request and returns
 200 with `status: null` and `read_error` (Unavailable). A readable job running a different schedule
 keeps the request as Waiting for reconcile unless a successful fence establishes that the previous schedule remains in effect. The editor
-reloads after a failed save and displays a short message for refusals, timeouts, server errors and
-restoration failures. It says when to try a Reset again. Initial loading uses a neutral label; Unavailable requires a completed failed read.
+reloads after a failed save and shows one sentence. The sentence says that the schedule did not change,
+or that the schedule is saved but not in use yet. If the default schedule is not known, the sentence says when
+to try a Reset again. The editor shows any other service sentence as it is. Initial loading uses a neutral label; Unavailable requires a completed failed read.
 
 **Audit events.** Each successful admin write emits one event to the `insight.audit.events` topic.
 These are the writes:

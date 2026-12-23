@@ -63,7 +63,7 @@ fn validate_sizes(
     {
         return Err(Violation::new(
             "airbyte",
-            "No machine has this much CPU and memory. Enter smaller values.",
+            "No available machine can fit this. Enter smaller values.",
         ));
     }
     Ok(())
@@ -80,7 +80,7 @@ fn validate_pair(
     {
         return Err(Violation::new(
             stage,
-            "No machine has this much CPU and memory. Enter smaller values.",
+            "No available machine can fit this. Enter smaller values.",
         ));
     }
     Ok(())

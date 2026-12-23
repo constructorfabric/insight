@@ -167,9 +167,10 @@ pub(super) async fn require_reset_target(
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<(), Error> {
-    let object = read(cluster, tenant, instance)
-        .await
-        .map_err(|error| Error::NotChanged(error.to_string()))?;
+    let object = read(cluster, tenant, instance).await.map_err(|error| {
+        tracing::error!(%error, "Sync job read before a schedule reset failed.");
+        Error::NotChanged(error.to_string())
+    })?;
     if object
         .as_ref()
         .is_some_and(|object| workflow::inherited(object).is_none())
@@ -382,6 +383,12 @@ async fn attempt_change(
         return (confirmed, None);
     };
     if fence(cluster, &object).await.is_ok() {
+        if matches!(outcome, PatchOutcome::Accepted(_)) {
+            tracing::error!(
+                reason = failure,
+                "The sync job did not take the accepted change."
+            );
+        }
         return (confirmed, failure);
     }
     let observed = observe(cluster, tenant, instance).await.unwrap_or_default();
@@ -445,6 +452,10 @@ async fn attempt_once(
                 }
                 Intent::Resources(_) => "the deployment resource settings are invalid",
             };
+            tracing::error!(
+                reason = message,
+                "The sync job has no target for the change."
+            );
             return (observed, Some(message.to_owned()));
         };
         let target = attempted_target.insert(target);
@@ -454,6 +465,7 @@ async fn attempt_once(
         let patch = match target.patch(&object) {
             Ok(patch) => patch,
             Err(error) => {
+                tracing::error!(%error, "The patch of the sync job is not valid.");
                 return (
                     observed,
                     Some(format!("the cluster refused the change: {error}")),

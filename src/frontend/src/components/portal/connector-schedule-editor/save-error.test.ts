@@ -1,9 +1,21 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { expect, it } from "vitest";
 
 import { ConnectorsApiError } from "@/api/connectors-client";
 import i18n from "@/i18n";
 import { saveError } from "./save-error";
-import refusals from "./service-refusals.json";
+
+const refusals = JSON.parse(
+  readFileSync(
+    join(
+      __dirname,
+      "../../../../../../tests/fixtures/connector-schedule-refusals.json"
+    ),
+    "utf8"
+  )
+) as Record<"busy" | "not_changed" | "not_in_use" | "no_default", string>;
 
 const answer = (detail: string) => new ConnectorsApiError(503, { detail });
 

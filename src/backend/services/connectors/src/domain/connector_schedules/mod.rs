@@ -395,11 +395,11 @@ async fn save_locked(
             )
             .await
             {
-                tracing::error!(error = %error, restore = %restore, "schedule rollback failed");
                 let reason = match error {
                     Error::NotChanged(reason) | Error::ResourcesNotChanged(reason) => reason,
                     error => error.to_string(),
                 };
+                tracing::error!(error = reason, restore = %restore, "schedule rollback failed");
                 Err(if resources_only {
                     Error::ResourceRestoreFailed(reason)
                 } else {
