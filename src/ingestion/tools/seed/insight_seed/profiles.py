@@ -70,6 +70,11 @@ def lead_tenant_fixture(index: int) -> str:
     return f"lead_tenant_{index:02d}"
 
 
+def lead_tenant_operator_fixture(index: int) -> str:
+    """The manifest fixture name of the admin operator of tenant `index`."""
+    return f"lead_tenant_{index:02d}_operator"
+
+
 DEV_LEAD_UUID = "00000000-0000-0000-0000-000000000010"
 
 CEO_UUID = "aaaaaaaa-0000-0000-0000-000000000001"
@@ -445,6 +450,30 @@ def build_lead_tenant_roster() -> list[tuple[str, Person]]:
                 role="lead",
                 parent_uuid=None,
                 first_name="Lead",
+                last_name=f"Tenant {index:02d}",
+            ),
+        )
+        for index in range(1, LEAD_TENANT_COUNT + 1)
+    ]
+
+
+def build_lead_tenant_operator_roster() -> list[tuple[str, Person]]:
+    """Each lead tenant with its one admin operator, in index order.
+
+    The operator makes a spec's account bindings in its own tenant. Like the
+    stand's admin operator, it has no team and no org-chart edge, so it moves
+    no metric and no visibility.
+    """
+    return [
+        (
+            lead_tenant(index),
+            Person(
+                uuid=f"1ead0000-0000-0000-0001-{index:012d}",
+                email=build_email(f"email_lead_tenant_{index:02d}_operator"),
+                team=None,
+                role="admin",
+                parent_uuid=None,
+                first_name="Operator",
                 last_name=f"Tenant {index:02d}",
             ),
         )

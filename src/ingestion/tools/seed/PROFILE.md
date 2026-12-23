@@ -17,7 +17,7 @@ builder that writes `manifest.json`, so the two cannot disagree.
 | realm | `insight` |
 | anchor_date | `2026-06-30` |
 | data_window | `2026-05-02..2026-06-30` |
-| seed_revision | `5abace469587f49d` |
+| seed_revision | `e521cd08256da169` |
 | manifest_version | 2 |
 
 `anchor_date` is the last day carrying seeded activity. It is resolved
@@ -29,7 +29,7 @@ page was rendered against, not necessarily the one on your stand.
 
 ## Roster
 
-44 people who sign in. Two are in the second tenant.
+60 people who sign in. Two are in the second tenant.
 `other_tenant_lead` has no team, no org-chart edge and no activity: the
 product must refuse it. `other_tenant_reader` is the lead above the
 8 twins of the second tenant. A twin has the email
@@ -37,6 +37,8 @@ and the connector sources of a demo person, but its own person ID and
 activity. Twins do not sign in, so they are not in this table.
 
 16 lead tenants hold one lead each and no activity.
+Each lead tenant also holds one admin operator, who makes the account
+bindings of a data-path module in that tenant.
 A data-path test module seeds and reads its rows under a lead tenant of its own.
 
 `uuid` is both the Keycloak user id and the
@@ -89,6 +91,22 @@ person.
 | `email_lead_tenant_14@company.nonpresent` | Lead Tenant 14 | — | lead | insight-lead | `1ead0000-0000-0000-0000-000000000014` |
 | `email_lead_tenant_15@company.nonpresent` | Lead Tenant 15 | — | lead | insight-lead | `1ead0000-0000-0000-0000-000000000015` |
 | `email_lead_tenant_16@company.nonpresent` | Lead Tenant 16 | — | lead | insight-lead | `1ead0000-0000-0000-0000-000000000016` |
+| `email_lead_tenant_01_operator@company.nonpresent` | Operator Tenant 01 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000001` |
+| `email_lead_tenant_02_operator@company.nonpresent` | Operator Tenant 02 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000002` |
+| `email_lead_tenant_03_operator@company.nonpresent` | Operator Tenant 03 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000003` |
+| `email_lead_tenant_04_operator@company.nonpresent` | Operator Tenant 04 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000004` |
+| `email_lead_tenant_05_operator@company.nonpresent` | Operator Tenant 05 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000005` |
+| `email_lead_tenant_06_operator@company.nonpresent` | Operator Tenant 06 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000006` |
+| `email_lead_tenant_07_operator@company.nonpresent` | Operator Tenant 07 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000007` |
+| `email_lead_tenant_08_operator@company.nonpresent` | Operator Tenant 08 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000008` |
+| `email_lead_tenant_09_operator@company.nonpresent` | Operator Tenant 09 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000009` |
+| `email_lead_tenant_10_operator@company.nonpresent` | Operator Tenant 10 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000010` |
+| `email_lead_tenant_11_operator@company.nonpresent` | Operator Tenant 11 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000011` |
+| `email_lead_tenant_12_operator@company.nonpresent` | Operator Tenant 12 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000012` |
+| `email_lead_tenant_13_operator@company.nonpresent` | Operator Tenant 13 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000013` |
+| `email_lead_tenant_14_operator@company.nonpresent` | Operator Tenant 14 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000014` |
+| `email_lead_tenant_15_operator@company.nonpresent` | Operator Tenant 15 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000015` |
+| `email_lead_tenant_16_operator@company.nonpresent` | Operator Tenant 16 | — | admin | insight-admin | `1ead0000-0000-0000-0001-000000000016` |
 
 No password appears here or in `manifest.json`. Personas are referenced
 by identity; the shared local login secret lives in the compose env and
@@ -109,21 +127,37 @@ renaming one breaks every test that declares it.
 | `hr_ic` | `email_hr_01@company.nonpresent` | hr | ic | `bbbbbbbb-0000-0000-0000-000000030001` |
 | `hr_lead` | `email_hr_lead@company.nonpresent` | hr | lead | `aaaaaaaa-0000-0000-0000-000000000030` |
 | `lead_tenant_01` | `email_lead_tenant_01@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000001` |
+| `lead_tenant_01_operator` | `email_lead_tenant_01_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000001` |
 | `lead_tenant_02` | `email_lead_tenant_02@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000002` |
+| `lead_tenant_02_operator` | `email_lead_tenant_02_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000002` |
 | `lead_tenant_03` | `email_lead_tenant_03@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000003` |
+| `lead_tenant_03_operator` | `email_lead_tenant_03_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000003` |
 | `lead_tenant_04` | `email_lead_tenant_04@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000004` |
+| `lead_tenant_04_operator` | `email_lead_tenant_04_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000004` |
 | `lead_tenant_05` | `email_lead_tenant_05@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000005` |
+| `lead_tenant_05_operator` | `email_lead_tenant_05_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000005` |
 | `lead_tenant_06` | `email_lead_tenant_06@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000006` |
+| `lead_tenant_06_operator` | `email_lead_tenant_06_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000006` |
 | `lead_tenant_07` | `email_lead_tenant_07@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000007` |
+| `lead_tenant_07_operator` | `email_lead_tenant_07_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000007` |
 | `lead_tenant_08` | `email_lead_tenant_08@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000008` |
+| `lead_tenant_08_operator` | `email_lead_tenant_08_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000008` |
 | `lead_tenant_09` | `email_lead_tenant_09@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000009` |
+| `lead_tenant_09_operator` | `email_lead_tenant_09_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000009` |
 | `lead_tenant_10` | `email_lead_tenant_10@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000010` |
+| `lead_tenant_10_operator` | `email_lead_tenant_10_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000010` |
 | `lead_tenant_11` | `email_lead_tenant_11@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000011` |
+| `lead_tenant_11_operator` | `email_lead_tenant_11_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000011` |
 | `lead_tenant_12` | `email_lead_tenant_12@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000012` |
+| `lead_tenant_12_operator` | `email_lead_tenant_12_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000012` |
 | `lead_tenant_13` | `email_lead_tenant_13@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000013` |
+| `lead_tenant_13_operator` | `email_lead_tenant_13_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000013` |
 | `lead_tenant_14` | `email_lead_tenant_14@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000014` |
+| `lead_tenant_14_operator` | `email_lead_tenant_14_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000014` |
 | `lead_tenant_15` | `email_lead_tenant_15@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000015` |
+| `lead_tenant_15_operator` | `email_lead_tenant_15_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000015` |
 | `lead_tenant_16` | `email_lead_tenant_16@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000016` |
+| `lead_tenant_16_operator` | `email_lead_tenant_16_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000016` |
 | `other_tenant_lead` | `email_other_tenant_lead@company.nonpresent` | — | lead | `dddddddd-0000-0000-0000-000000000001` |
 | `other_tenant_reader` | `email_other_tenant_reader@company.nonpresent` | — | lead | `dddddddd-0000-0000-0000-000000000002` |
 | `sales_ic` | `email_sales_01@company.nonpresent` | sales | ic | `bbbbbbbb-0000-0000-0000-000000020001` |
