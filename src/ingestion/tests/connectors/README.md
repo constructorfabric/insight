@@ -48,11 +48,11 @@ collected when the package has a `connector.yaml` and no `pyproject.toml`.
 ```bash
 cd src/ingestion/tests/connectors
 uv sync --locked --extra dev
-uv run pytest                       # harness meta + all nocode suites
-uv run pytest --meta-only           # only the harness's own tests
-uv run pytest --suites-only         # only the connector suites
-uv run pytest ../../connectors/task-tracking/jira/tests   # one suite
-uv run pytest --cov=connector_tests --cov-report term-missing
+uv run python -m pytest                       # harness meta + all nocode suites
+uv run python -m pytest --meta-only           # only the harness's own tests
+uv run python -m pytest --suites-only         # only the connector suites
+uv run python -m pytest ../../connectors/task-tracking/jira/tests   # one suite
+uv run python -m pytest --cov=connector_tests --cov-report term-missing
 ```
 
 Reference suite: [`task-tracking/jira/tests`](../../connectors/task-tracking/jira/tests)

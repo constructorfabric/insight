@@ -158,7 +158,7 @@ stringData:
 
 ```bash
 cd src/ingestion/connectors/collaboration/slack
-uv venv && uv pip install -e ".[dev]"
-.venv/bin/python -m pytest
-.venv/bin/source-slack check --config config.json
+uv sync --locked --extra dev --python 3.12
+uv run --locked --extra dev python -m pytest
+uv run --locked source-slack check --config config.json
 ```

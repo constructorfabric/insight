@@ -1076,13 +1076,14 @@ Gotchas:
 - Use exact `query_params` matchers when the request content IS the assertion (pagination offsets, resume-read cursor filters); `ANY_QUERY_PARAMS` otherwise. Matching is exact-equality, not subset.
 - CDK interpolation literal-evals rendered Jinja values: `{{ record['id'] }}` over a numeric-string id emits an **int** (schemas generated from real data reflect this — e.g. `jira_projects.project_id: number`).
 
-Run (deterministic — no credentials, no Docker, no network; an unmatched HTTP request fails the test). One-time venv setup, then pytest:
+Run (deterministic — no credentials, no Docker, no network; an unmatched HTTP request fails the test). Install the harness from the committed lock, then run pytest:
 
 ```bash
-cd src/ingestion/tests/connectors && python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest ../../connectors/<category>/<name>/tests/    # one suite
-.venv/bin/pytest                                              # harness meta + all nocode suites
-.venv/bin/pytest --cov=connector_tests --cov-report term      # with the CI coverage measure
+cd src/ingestion/tests/connectors
+uv sync --locked --extra dev
+uv run python -m pytest ../../connectors/<category>/<name>/tests/    # one suite
+uv run python -m pytest                                              # harness meta + all nocode suites
+uv run python -m pytest --cov=connector_tests --cov-report term      # with the CI coverage measure
 ```
 
 Coverage counts toward the `connector-mock-tests` component (`scripts/ci/components.py`) via the shared 80% gate; when adding a suite for a connector not yet listed there, append the connector's package dir to that component's `paths`.

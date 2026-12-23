@@ -52,13 +52,14 @@ cp src/ingestion/secrets/connectors/bamboohr.yaml.example src/ingestion/secrets/
 kubectl apply -f src/ingestion/secrets/connectors/bamboohr.yaml
 ```
 
-Run the connector directly against a config file:
+Run the connector from its directory against a config file:
 
 ```bash
-pip install -e src/ingestion/connectors/hr-directory/bamboohr
-source-bamboohr spec
-source-bamboohr check --config config.json
-source-bamboohr discover --config config.json
+cd src/ingestion/connectors/hr-directory/bamboohr
+uv sync --locked --extra dev --python 3.12
+uv run --locked source-bamboohr spec
+uv run --locked source-bamboohr check --config config.json
+uv run --locked source-bamboohr discover --config config.json
 ```
 
 ## Streams

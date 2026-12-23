@@ -24,8 +24,8 @@ If either fails, fix the reported per-path errors before proceeding with the che
 Then run the mock-server test suite (L1 of the test ladder):
 
 ```bash
-# one-time env: cd src/ingestion/tests/connectors && python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-src/ingestion/tests/connectors/.venv/bin/pytest src/ingestion/connectors/<category>/<name>/tests/
+# one-time env: cd src/ingestion/tests/connectors && uv sync --locked --extra dev
+cd src/ingestion/tests/connectors && uv run python -m pytest ../../connectors/<category>/<name>/tests/
 ```
 
 Must exit 0. If `tests/` does not exist, this check FAILS: report the connector as non-compliant with the mock-test spec (see `create.md` §5.7) — a missing suite is a validation failure to fix by authoring the suite, not a skippable gap.
