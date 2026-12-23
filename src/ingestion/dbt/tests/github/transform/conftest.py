@@ -134,5 +134,6 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
 def case(warehouse: Warehouse) -> Warehouse:
     for table in sorted(warehouse.tables):
         warehouse.client.command(f"TRUNCATE TABLE {table}")
+    warehouse.client.command("TRUNCATE TABLE ingestion_history.connector_removals")
     warehouse.client.command("DROP TABLE IF EXISTS staging.github__item_events")
     return warehouse

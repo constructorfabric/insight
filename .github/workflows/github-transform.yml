@@ -16,6 +16,7 @@ on:
       - src/ingestion/dbt/tests/github/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
+      - src/ingestion/dbt/macros/without_removed_instances.sql
       - src/ingestion/dbt/tests/bronze.py
       - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/dbt_project.yml
@@ -38,6 +39,7 @@ on:
       - src/ingestion/dbt/tests/github/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
+      - src/ingestion/dbt/macros/without_removed_instances.sql
       - src/ingestion/dbt/tests/bronze.py
       - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/dbt_project.yml
