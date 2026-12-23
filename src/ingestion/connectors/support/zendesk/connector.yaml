@@ -841,17 +841,17 @@ spec:
       zendesk_subdomain:
         type: string
         title: Subdomain
-        description: For example, acme in acme.zendesk.com.
+        description: For example, acme.
         pattern: ^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$
         order: 2
       zendesk_client_id:
         type: string
         title: OAuth client identifier
-        description: An administrator creates a confidential OAuth client with the permission read.
         order: 3
       zendesk_secret:
         type: string
         title: OAuth client secret
+        description: Needs the permission read.
         airbyte_secret: true
         order: 4
       zendesk_start_date:
@@ -863,9 +863,7 @@ spec:
       zendesk_jira_external_id:
         type: string
         title: Jira integration external ID
-        description: >-
-          Only for the Jira integration V2. Copy it from Admin Center > Apps and integrations >
-          Integrations > Jira > Edit.
+        description: If empty, Insight skips links from the Jira integration V2.
         order: 6
     additionalProperties: true
 

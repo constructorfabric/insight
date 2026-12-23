@@ -36,14 +36,13 @@
       "slack_user_token": {
         "type": "string",
         "title": "User OAuth token",
-        "description": "A token that starts with xoxp-, installed by an organization owner or admin, with the permissions team.billing:read, users:read and users:read.email. Add admin.analytics:read on Business+ and Enterprise, or read and history for channels, groups, im and mpim on Free and Pro.",
+        "description": "Needs an organization owner or admin to install it, with the permissions team.billing:read, users:read and users:read.email. Needs admin.analytics:read on Business+ and Enterprise, or read and history for channels, groups, im and mpim on Free and Pro.",
         "airbyte_secret": true,
         "order": 2
       },
       "slack_bot_token": {
         "type": "string",
         "title": "Previous user token",
-        "description": "Leave it empty and enter the user OAuth token.",
         "airbyte_secret": true,
         "airbyte_hidden": true,
         "order": 4

@@ -4024,7 +4024,6 @@ spec:
       allure_api_token:
         type: string
         title: API token
-        description: Create it in your Allure TestOps profile under API tokens.
         airbyte_secret: true
         order: 3
       allure_project_ids:

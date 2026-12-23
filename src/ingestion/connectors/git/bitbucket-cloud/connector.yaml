@@ -2896,15 +2896,14 @@ spec:
       bitbucket_username:
         type: string
         title: Email or username
-        description: "Only for an API token: the Atlassian account that owns it."
+        description: If empty, Insight treats the token as an access token.
         order: 2
       bitbucket_token:
         type: string
         title: API or access token
         description: >-
-          An API token needs the permissions read:repository:bitbucket and
-          read:pullrequest:bitbucket. A workspace, project or repository access token needs
-          repository and pullrequest.
+          Needs the permissions read:repository:bitbucket and read:pullrequest:bitbucket for an
+          API token, or repository and pullrequest for an access token.
         airbyte_secret: true
         order: 4
       bitbucket_workspaces:
@@ -2912,7 +2911,7 @@ spec:
         items:
           type: string
         title: Workspaces
-        description: For example, acme in bitbucket.org/acme.
+        description: For example, acme.
         order: 5
       git_proxy_url:
         type: string
@@ -2936,8 +2935,8 @@ spec:
         items:
           type: string
         default: []
-        title: Excluded repositories
-        description: Regular expressions, for example -archive$.
+        title: Excluded repository patterns
+        description: For example, -archive$.
         examples:
           - ['\.rospecs$', '\.vhispecs$']
         order: 11

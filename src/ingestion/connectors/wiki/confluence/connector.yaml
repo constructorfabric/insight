@@ -717,12 +717,10 @@ spec:
       confluence_email:
         type: string
         title: Email
-        description: The Atlassian account that owns the API token.
         order: 3
       confluence_api_token:
         type: string
         title: API token
-        description: Create it at id.atlassian.com under Security > API tokens.
         airbyte_secret: true
         order: 4
       confluence_start_date:

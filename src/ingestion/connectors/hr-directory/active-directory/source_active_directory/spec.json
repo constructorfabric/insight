@@ -58,7 +58,7 @@
       "ad_bind_dn": {
         "type": "string",
         "title": "Bind account",
-        "description": "A read-only account: its full DN or user principal name, for example svc-insight@corp.example.com.",
+        "description": "For example, svc-insight@corp.example.com.",
         "examples": ["svc-insight@corp.example.com"],
         "order": 6
       },

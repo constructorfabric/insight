@@ -27,7 +27,7 @@
       "hubspot_access_token": {
         "type": "string",
         "title": "Access token",
-        "description": "Create a private app in HubSpot under Settings > Integrations > Private Apps. Give it read permission for CRM objects, CRM schemas and tickets.",
+        "description": "Needs a private app with read permission for CRM objects, CRM schemas and tickets.",
         "airbyte_secret": true,
         "order": 2
       },

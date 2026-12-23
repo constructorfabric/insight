@@ -30,7 +30,6 @@
       "bamboohr_api_key": {
         "type": "string",
         "title": "API key",
-        "description": "Create it in BambooHR under Account > API Keys.",
         "airbyte_secret": true,
         "minLength": 1,
         "order": 2
@@ -38,7 +37,7 @@
       "bamboohr_domain": {
         "type": "string",
         "title": "Subdomain",
-        "description": "For example, acme in acme.bamboohr.com.",
+        "description": "For example, acme.",
         "examples": ["acme"],
         "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?$",
         "minLength": 1,

@@ -1170,14 +1170,14 @@ spec:
       zoom_client_id:
         type: string
         title: Client ID
-        description: >-
-          From a Server-to-Server OAuth app with the permissions dashboard:read:chat:admin,
-          dashboard:read:list_meetings:admin, dashboard:read:list_meeting_participants:admin,
-          user:read:list_users:admin and report:read:user:admin.
         order: 3
       zoom_client_secret:
         type: string
         title: Client secret
+        description: >-
+          Needs a Server-to-Server OAuth app with the permissions dashboard:read:chat:admin,
+          dashboard:read:list_meetings:admin, dashboard:read:list_meeting_participants:admin,
+          user:read:list_users:admin and report:read:user:admin.
         airbyte_secret: true
         order: 4
       page_size:

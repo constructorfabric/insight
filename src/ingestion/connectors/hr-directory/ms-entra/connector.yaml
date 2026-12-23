@@ -221,7 +221,6 @@ spec:
         type: string
         order: 2
         title: Application (client) ID
-        description: The app needs the application permission User.Read.All, with admin consent.
       azure_tenant_id:
         type: string
         order: 3
@@ -230,6 +229,7 @@ spec:
         type: string
         order: 4
         title: Client secret
+        description: Needs the application permission User.Read.All, with admin consent.
         airbyte_secret: true
     additionalProperties: true
 
