@@ -232,7 +232,7 @@ pub(crate) struct AppState {
     alerts: Option<Alerts>,
     record_links: RecordLinks,
     scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
-    analytics_url: String,
+    host: crate::host::Host,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
     scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
@@ -355,7 +355,7 @@ impl AppState {
             alerts: None,
             record_links: RecordLinks::default(),
             scoring: Arc::new(crate::store::scoring::MemoryScoringTenants::default()),
-            analytics_url: String::new(),
+            host: crate::host::Host::default(),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
             scoring_today: std::sync::Mutex::new(None),
@@ -455,8 +455,8 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {
-        self.analytics_url = analytics_url;
+    pub(crate) fn with_host(mut self, host: Arc<toolkit::ClientHub>) -> Self {
+        self.host = crate::host::Host::new(host);
         self
     }
 
@@ -477,8 +477,8 @@ impl AppState {
         self
     }
 
-    pub(crate) fn analytics_url(&self) -> &str {
-        &self.analytics_url
+    pub(crate) fn metric_results(&self) -> Option<Arc<dyn crate::host::MetricResults>> {
+        self.host.metric_results()
     }
 
     pub(crate) fn scoring_service(&self) -> Option<&scoring::ScoringService> {

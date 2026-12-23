@@ -29,7 +29,6 @@ fn valid_config() -> GearConfig {
             "mysql://insight:secret@mariadb.example.test:3306/insight_v3",
         ),
         identity_url: "http://identity-resolution.example.test:8082".to_owned(),
-        analytics_url: "http://analytics.example.test:8081".to_owned(),
         service_name: "insight-v3".to_owned(),
         service_token_endpoint: String::new(),
         service_private_key_path: String::new(),

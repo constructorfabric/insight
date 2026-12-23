@@ -134,7 +134,6 @@ AUDIT_BROKERS=$(yq -r '.redpanda.brokers // ""' "$VALUES")
 AUDIT_RETENTION_MS=$(yq -r '.audit.topicRetentionMs // 604800000' "$VALUES")
 AUDIT_REPLICATION_FACTOR=$(yq -r '.audit.topicReplicationFactor // 1' "$VALUES")
 [ -n "$IDENTITY_URL" ] && [ "$IDENTITY_URL" != "null" ] || IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
-ANALYTICS_URL="http://${RELEASE}-analytics:8081"
 
 # The authenticator's login-bootstrap resolve
 # (GET /internal/persons/by-external-id / by-email-override) only exists on
@@ -470,7 +469,6 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_name="${CH_CLUSTER_NAME}" \
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
     --from-literal=APP__gears__insight_v3_core__config__identity_url="${IDENTITY_URL}" \
-    --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
     --from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_url="redis://${RD_HOST}:${RD_PORT}" \
     ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}" \

@@ -319,7 +319,6 @@ pub(crate) struct GearConfig {
     pub(crate) chat_model: String,
     pub(crate) database_url: SecretString,
     pub(crate) identity_url: String,
-    pub(crate) analytics_url: String,
     pub(crate) service_name: String,
     pub(crate) service_token_endpoint: String,
     pub(crate) service_private_key_path: String,
@@ -353,7 +352,6 @@ impl Default for GearConfig {
             chat_model: DEFAULT_CHAT_MODEL.to_owned(),
             database_url: SecretString::from(String::new()),
             identity_url: String::new(),
-            analytics_url: String::new(),
             service_name: "insight-v3".to_owned(),
             service_token_endpoint: String::new(),
             service_private_key_path: String::new(),
@@ -415,7 +413,6 @@ pub(crate) struct ValidatedConfig {
     chat_model: String,
     database_url: SecretString,
     identity_url: String,
-    analytics_url: String,
     service_name: String,
     service_token_endpoint: String,
     service_private_key_path: String,
@@ -488,10 +485,6 @@ impl ValidatedConfig {
 
     pub(crate) fn identity_url(&self) -> &str {
         &self.identity_url
-    }
-
-    pub(crate) fn analytics_url(&self) -> &str {
-        self.analytics_url.trim_end_matches('/')
     }
 
     pub(crate) fn service_credential(&self) -> Option<ServiceCredential<'_>> {
@@ -654,7 +647,6 @@ impl GearConfig {
             chat_model: self.chat_model,
             database_url: self.database_url,
             identity_url: self.identity_url,
-            analytics_url: self.analytics_url,
             service_name: self.service_name,
             service_token_endpoint: self.service_token_endpoint,
             service_private_key_path: self.service_private_key_path,

@@ -32,32 +32,51 @@ use crate::infra::query::{QueryFetchError, fetch_json_rows};
 
 const QUERY_CONCURRENCY: usize = 4;
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Requester<'a> {
+    Http(&'a HeaderMap),
+    // SAFETY: an in-process service caller sees every person of its tenant;
+    // the caller checks who may see the answer.
+    Service,
+}
+
 pub async fn query_metric_results(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
     Json(req): Json<MetricResultsRequest>,
 ) -> Result<Json<MetricResultsResponse>, CanonicalError> {
-    authorize_tenant_request(&state, &ctx, &req)?;
-    let req = validate_request(&state.db, &ctx, req).await?;
-    authorize_person_request(&state, &ctx, &headers, &req).await?;
-    authorize_unattributed_request(&state, &headers, &req).await?;
+    metric_results(&state, &ctx, Requester::Http(&headers), req)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn metric_results(
+    state: &Arc<AppState>,
+    ctx: &SecurityContext,
+    requester: Requester<'_>,
+    req: MetricResultsRequest,
+) -> Result<MetricResultsResponse, CanonicalError> {
+    authorize_tenant_request(state, ctx, &req)?;
+    let req = validate_request(&state.db, ctx, req).await?;
+    authorize_person_request(state, ctx, requester, &req).await?;
+    authorize_unattributed_request(state, requester, &req).await?;
 
     let (metrics, absence_context) = tokio::join!(
-        compute_metrics(&state, &req, &headers),
+        compute_metrics(state, &req, requester),
         crate::domain::person_absences::load(&state.ch, &req),
     );
 
-    Ok(Json(MetricResultsResponse {
+    Ok(MetricResultsResponse {
         metrics: metrics?,
         absence_context,
-    }))
+    })
 }
 
 async fn compute_metrics(
     state: &Arc<AppState>,
     req: &ValidatedMetricResultsRequest,
-    headers: &HeaderMap,
+    requester: Requester<'_>,
 ) -> Result<Vec<MetricResultDto>, CanonicalError> {
     let metric_keys = req
         .metrics
@@ -89,7 +108,7 @@ async fn compute_metrics(
         .flatten()
         .filter(|view| matches!(view, Some(Err(ViewAbsence::Failed(_)))))
         .count();
-    let admin = failed_views > 0 && admin_for_error_detail(state, headers).await;
+    let admin = failed_views > 0 && admin_for_error_detail(state, requester).await;
     if failed_views > 0 {
         tracing::warn!(
             failed_views,
@@ -180,10 +199,13 @@ fn authorize_tenant_request(
 async fn authorize_person_request(
     state: &AppState,
     ctx: &SecurityContext,
-    headers: &HeaderMap,
+    requester: Requester<'_>,
     req: &ValidatedMetricResultsRequest,
 ) -> Result<(), CanonicalError> {
     let Some(person_ids) = req.entity.person_ids() else {
+        return Ok(());
+    };
+    let Requester::Http(headers) = requester else {
         return Ok(());
     };
 
@@ -198,14 +220,17 @@ async fn authorize_person_request(
 
 async fn authorize_unattributed_request(
     state: &AppState,
-    headers: &HeaderMap,
+    requester: Requester<'_>,
     req: &ValidatedMetricResultsRequest,
 ) -> Result<(), CanonicalError> {
     if !req.asks_unattributed() || !unattributed_needs_admin(state.config.visibility_policy) {
         return Ok(());
     }
 
-    super::require_admin(state, headers, unattributed_denied).await
+    match requester {
+        Requester::Http(headers) => super::require_admin(state, headers, unattributed_denied).await,
+        Requester::Service => Err(unattributed_denied()),
+    }
 }
 
 fn unattributed_needs_admin(visibility_policy: VisibilityPolicy) -> bool {
@@ -464,7 +489,10 @@ fn assembly_failure(error: &CanonicalError, comment: &str) -> ViewAbsence {
     ViewFailure::from_assembly_error(comment).into()
 }
 
-async fn admin_for_error_detail(state: &AppState, headers: &HeaderMap) -> bool {
+async fn admin_for_error_detail(state: &AppState, requester: Requester<'_>) -> bool {
+    let Requester::Http(headers) = requester else {
+        return false;
+    };
     match super::is_admin_caller(state, headers).await {
         Ok(admin) => admin,
         Err(error) => {

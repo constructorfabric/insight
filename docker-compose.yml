@@ -291,7 +291,6 @@ services:
       APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
       APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
       APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
-      APP__gears__insight_v3_core__config__analytics_url: "http://analytics:8081"
       # The scoring run reads the tenant through a service principal. The
       # authenticator registers `insight-v3` and dev-compose.sh generates the key.
       APP__gears__insight_v3_core__config__service_name: "insight-v3"
