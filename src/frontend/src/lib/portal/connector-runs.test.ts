@@ -21,146 +21,55 @@ const at = (minute: number) =>
   new Date(Date.parse(run.started_at) + minute * 60_000).toISOString();
 
 describe("connector run state", () => {
-  it("excludes a superseded Bronze attempt from an observed retry", () => {
-    const stages: ConnectorRun["stages"] = [
-      {
-        stage: "bronze",
-        attempt: 1,
-        status: "cancelled",
-        finished_at: at(100),
-        waits: [],
-      },
-      {
-        stage: "bronze",
-        attempt: 2,
-        status: "succeeded",
-        started_at: at(100),
-        finished_at: at(160),
-      },
-      {
-        stage: "transform-legacy",
-        attempt: 1,
-        status: "succeeded",
-        started_at: at(160),
-        finished_at: at(165),
-      },
-    ];
-    for (const attempts of [stages, stages.toReversed()]) {
-      const retry = {
-        ...run,
-        status: "succeeded",
-        execution_started_at: at(100),
-        finished_at: at(165),
-        stages: attempts,
-      };
-      expect(runDuration(retry, at(180))).toBe("1h 5m");
-      expect(projectRun(retry).duration_ms).toBe(3_900_000);
-    }
-  });
-
   it.each([
-    [0, "1h 5m", 3_900_000],
-    [10, "55m 0s", 3_300_000],
-  ] as const)(
-    "includes an unobserved Bronze start before a transformation after %i minutes queued",
-    (minutes, text, duration) => {
-      const finished: ConnectorRun = {
-        ...run,
-        status: "succeeded",
-        finished_at: at(65),
-        duration_ms: 300_000,
-        stages: [
-          {
-            stage: "bronze",
-            attempt: 1,
-            status: "succeeded",
-            finished_at: at(60),
-            waits: minutes
-              ? [
-                  {
-                    kind: "connection",
-                    started_at: run.started_at,
-                    ended_at: at(minutes),
-                  },
-                ]
-              : [],
-          },
-          {
-            stage: "transform-staging",
-            attempt: 1,
-            status: "succeeded",
-            started_at: at(60),
-            finished_at: at(65),
-          },
-        ],
-      };
-      expect(runDuration(finished, at(90))).toBe(text);
-      expect(projectRun(finished).duration_ms).toBe(duration);
-    }
-  );
-
-  it("omits duration when cancelled during the initial wait", () => {
-    const queued = new Date(Date.parse(run.started_at) + 2_000).toISOString();
-    const cancelled: ConnectorRun = {
+    ["the wait before the first step", 10],
+    ["no wait", 0],
+  ])("measures the whole run from its start, with %s", (_case, minutes) => {
+    const finished: ConnectorRun = {
       ...run,
-      status: "cancelled",
-      finished_at: now,
-      duration_ms: 2_000,
+      status: "succeeded",
+      finished_at: at(65),
+      duration_ms: (65 - minutes) * 60_000,
       stages: [
         {
-          stage: "bronze",
+          stage: "transform-staging",
           attempt: 1,
-          status: "cancelled",
-          queued_at: queued,
-          finished_at: now,
-          waits: [{ kind: "connection", started_at: queued, ended_at: now }],
+          status: "succeeded",
+          queued_at: run.started_at,
+          started_at: at(minutes),
+          finished_at: at(65),
         },
       ],
     };
-    expect(runDuration(cancelled, now)).toBe("—");
-    expect(projectRun(cancelled).duration_ms).toBeNull();
+
+    expect(runDuration(finished, at(90))).toBe("1h 5m");
   });
 
-  it.each([
-    [0, "3m 0s", 180_000],
-    [60_000, "2m 0s", 120_000],
-  ] as const)(
-    "keeps elapsed time without stage starts and excludes %i ms of initial wait",
-    (wait, text, duration) => {
-      const waits = wait
-        ? [
-            {
-              kind: "lock" as const,
-              started_at: run.started_at,
-              ended_at: new Date(
-                Date.parse(run.started_at) + wait
-              ).toISOString(),
-            },
-          ]
-        : [];
-      const finished = {
-        ...run,
-        status: "succeeded",
-        finished_at: now,
-        duration_ms: 180_000,
-        stages: [
-          {
-            stage: "transform-legacy",
-            attempt: 1,
-            status: "succeeded",
-            finished_at: now,
-            waits,
-          },
-        ],
-      };
-      expect(runDuration(finished, now)).toBe(text);
-      expect(projectRun(finished).duration_ms).toBe(duration);
-      expect(runDuration(projectRun(finished), now)).toBe(text);
-      expect(runDuration({ ...finished, finished_at: null }, now)).toBe(
-        "3m 0s"
-      );
-    }
-  );
+  it("ends the duration when the metrics are ready, not when the checks end", () => {
+    const checked = projectRun({
+      ...run,
+      status: "succeeded",
+      finished_at: at(90),
+      stages: [
+        {
+          stage: "transform-legacy",
+          attempt: 1,
+          status: "succeeded",
+          started_at: run.started_at,
+          finished_at: at(65),
+        },
+        {
+          stage: "connector-checks",
+          attempt: 1,
+          status: "succeeded",
+          started_at: at(65),
+          finished_at: at(90),
+        },
+      ],
+    });
+
+    expect(runDuration(checked, at(120))).toBe("1h 5m");
+  });
 
   it.each([
     [
@@ -358,14 +267,11 @@ describe("connector run state", () => {
     expect(isActiveRun({ ...run, status: "not_started" })).toBe(false);
   });
 
-  it("uses the observation clock for an open run and the measured duration for a closed one", () => {
+  it("uses the observation clock for an open run and the finish for a closed one", () => {
     expect(runDuration(run, now)).toBe("3m 0s so far");
-    expect(runDuration({ ...run, duration_ms: 45_000 }, now)).toBe(
-      "45s so far"
-    );
     expect(
-      runDuration({ ...run, status: "failed", duration_ms: 12_000 }, now)
-    ).toBe("12s");
+      runDuration({ ...run, status: "failed", finished_at: at(1) }, now)
+    ).toBe("1m 0s");
     expect(runDuration({ ...run, status: "succeeded" }, now)).toBe("—");
     expect(runDuration({ ...run, status: "unknown" }, now)).toBe("—");
     expect(runDuration({ ...run, started_at: "garbage" }, now)).toBe("—");

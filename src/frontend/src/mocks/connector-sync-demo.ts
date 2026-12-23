@@ -80,6 +80,8 @@ function view(run: DemoRun, now: number): ConnectorRun {
           index === 0 && observed < started
             ? [{ kind: "placement", started_at: iso(run.started) }]
             : [],
+        reason:
+          status === "failed" ? "clickhouse_query_error:62:SYNTAX_ERROR" : null,
       },
     ];
   });

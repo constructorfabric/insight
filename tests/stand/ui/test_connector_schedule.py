@@ -56,9 +56,8 @@ def test_a_refused_schedule_shows_the_server_reason_and_preserves_the_saved_valu
     )
     row = row.filter(has=page.get_by_text(instance.source_id, exact=True))
     row.click()
-    page.get_by_role("button", name="Edit", exact=True).click()
     page.get_by_role("combobox", name="Runs", exact=True).click()
-    page.get_by_role("option", name="Custom (UTC)", exact=True).click()
+    page.get_by_role("option", name="Custom", exact=True).click()
     while page.get_by_role("button", name="Remove expression 2", exact=True).count():
         page.get_by_role("button", name="Remove expression 2", exact=True).click()
     cron = page.get_by_role("textbox", name="Expression 1", exact=True)
@@ -75,4 +74,4 @@ def test_a_refused_schedule_shows_the_server_reason_and_preserves_the_saved_valu
     assert current.status == 200
     assert current.headers["etag"] == original.headers["etag"]
     assert SavedSchedule.model_validate(current.json()) == saved
-    expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+    expect(page.get_by_role("button", name="Save", exact=True)).to_have_count(0)

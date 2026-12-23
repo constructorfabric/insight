@@ -13,7 +13,9 @@ const history = (runs = [waiting, running]) => (
 );
 
 const rows = () =>
-  within(screen.getByRole("table")).getAllByRole("row").slice(1);
+  within(screen.getByRole("table"))
+    .getAllByRole("row")
+    .filter((row) => within(row).queryByRole("button"));
 const segments = () =>
   within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
 
@@ -51,7 +53,7 @@ it("keeps a seven-hour connection wait neutral", () => {
   render(
     <AppTooltips>
       <ConnectorRunHistory
-        runs={[waiting]}
+        runs={[waiting, { ...waiting, sync_id: "older" }]}
         syncs={[]}
         limit={50}
         asOf="2026-01-15T18:40:00Z"
@@ -101,7 +103,7 @@ it("marks only running rows and segments with the motion-safe indicator", () => 
   }
 });
 
-it("includes the holder date across UTC midnight in the row and selected run", async () => {
+it("includes the holder date across UTC midnight in the row", async () => {
   const lock = {
     kind: "connection" as const,
     started_at: waiting.started_at,
@@ -114,8 +116,6 @@ it("includes the holder date across UTC midnight in the row and selected run", a
   render(history([next]));
   const text = "after 14 Jan · 22:30:00";
   const hint = within(rows()[0]).getByText(text);
-  const selected = screen.getByRole("region", { name: "Selected sync" });
-  expect(within(selected).getByText(text)).toBeVisible();
   await userEvent.hover(hint);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
     "Waiting for the sync that started at 14 Jan 2026 · 22:30:00 UTC"
@@ -143,7 +143,7 @@ it("separates the initial wait from duration and names the holder in UTC", async
   expect(within(queued).getAllByRole("cell")[2]).toHaveTextContent(
     "Queued 20m 0s"
   );
-  expect(active).toHaveTextContent("45m 0s so far");
+  expect(active).toHaveTextContent("50m 0s so far");
   const reason =
     "Waiting for the sync that started at 15 Jan 2026 · 11:10:00 UTC";
   const hint = within(queued).getByText("after 11:10:00");
@@ -154,12 +154,19 @@ it("separates the initial wait from duration and names the holder in UTC", async
   await userEvent.unhover(hint);
 
   await userEvent.click(segments()[1]);
-  const selected = screen.getByRole("region", { name: "Selected sync" });
+  const selected = screen.getByRole("region", { name: "Steps" });
   expect(within(selected).getAllByText(/20m 0s/)).toHaveLength(1);
   expect(selected).not.toHaveTextContent("so far");
-  expect(within(selected).getByText("after 11:10:00")).toBeVisible();
   expect(selected).not.toHaveTextContent(/Waiting/);
-  const steps = within(selected).getByRole("list", { name: "Steps (UTC)" });
+  const steps = within(selected).getByRole("list", { name: "Steps" });
   expect(within(steps).getByRole("listitem")).toHaveTextContent("Queued20m 0s");
   expect(steps).not.toHaveTextContent("Bronze");
+});
+
+it("shows the status strip only when there is more than one run", () => {
+  const view = render(history([running]));
+  expect(screen.queryByRole("list", { name: /statuses/ })).toBeNull();
+
+  view.rerender(history([waiting, running]));
+  expect(segments()).toHaveLength(2);
 });

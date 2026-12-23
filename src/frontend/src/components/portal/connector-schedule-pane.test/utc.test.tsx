@@ -1,4 +1,4 @@
-import { mocks, pane, read } from "./fixtures";
+import { mocks, pane, pickTimePart, read } from "./fixtures";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
@@ -11,7 +11,7 @@ it("shows UTC next chips and UTC-only exact attribution and badge tooltips", asy
   schedule.requested!.updated_at = "2026-01-15T11:58:00Z";
   const { container } = render(pane());
   const times = screen
-    .getByText("Next (UTC)")
+    .getByText("Next")
     .parentElement!.querySelectorAll("time");
   expect(Array.from(times, (time) => time.textContent)).toEqual([
     "23:30",
@@ -19,7 +19,7 @@ it("shows UTC next chips and UTC-only exact attribution and badge tooltips", asy
     "Sat 23:30",
   ]);
   expect(container.textContent).not.toMatch(/your time|01:30|13:58|14:00/);
-  expect(screen.getByText("Saved by you at 11:58 UTC.")).toBeInTheDocument();
+  expect(screen.getByText("Saved by you at 11:58.")).toBeInTheDocument();
   const user = userEvent.setup();
   for (const [trigger, exact] of [
     [times[0], "23:30 UTC"],
@@ -34,11 +34,11 @@ it("shows UTC next chips and UTC-only exact attribution and badge tooltips", asy
 });
 
 it("keeps editor preview chips and their exact tooltip in UTC", async () => {
-  mocks.query.data!.schedule.requested!.crons = ["30 23 * * *"];
+  mocks.query.data!.schedule.requested!.crons = ["30 22 * * *"];
   const { container } = render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await pickTimePart("Hour", "23");
   const times = screen
-    .getByText("Preview (UTC)")
+    .getByText("Next")
     .parentElement!.querySelectorAll("time");
   expect(Array.from(times, (time) => time.textContent)).toEqual([
     "23:30",
@@ -74,7 +74,7 @@ it("shows reconcile hints and their exact badge tooltip in UTC", async () => {
   mocks.query.data!.schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
   const { container } = render(pane());
   expect(
-    screen.getByText("The default schedule shows after 12:15 UTC.")
+    screen.getByText("The default schedule shows after 12:15.")
   ).toBeInTheDocument();
   await userEvent.hover(screen.getByText("Pending").closest("[tabindex]")!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -93,13 +93,12 @@ it("dates a conflict reload in UTC", async () => {
   mocks.query.refetch.mockResolvedValue({ data: next });
   mocks.save.mockRejectedValue(new ConnectorsApiError(412, null));
   const { container } = render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   fireEvent.change(screen.getByRole("spinbutton", { name: "Minute" }), {
     target: { value: "30" },
   });
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "You changed this schedule in another tab on 14 Jan 2026 · 12:29:34 UTC."
+    "You changed this schedule in another tab on 14 Jan 2026 · 12:29:34."
   );
   expect(container.textContent).not.toMatch(/your time|14:29/);
 });
@@ -112,8 +111,8 @@ it("dates both the pane and badge attribution on another UTC day", async () => {
   schedule.live!.origin = "api";
   render(pane());
 
-  const message = "Saved by you on 12 Nov 2025 · 16:48:00 UTC.";
-  expect(screen.getByText(message)).toBeInTheDocument();
+  const message = "Saved by you on 12 Nov 2025 · 16:48:00";
+  expect(screen.getByText(`${message}.`)).toBeInTheDocument();
   await userEvent.hover(
     screen.getByText("Set by admin").closest("[tabindex]")!
   );

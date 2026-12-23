@@ -574,14 +574,14 @@ The strip and table use this order.
 
 Each active group shows the oldest sync first.
 The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
-The timeline starts at the workflow start time and includes the initial wait.
-The run duration starts at the earliest stage start time and excludes post-sync checks.
-If no stage starts before the run ends in the initial queue, the run duration is null.
+The page measures the duration of a run from the workflow start time. It includes the initial wait and excludes post-sync checks.
+The API field `duration_ms` excludes the initial wait. It starts at the earliest stage start time and excludes post-sync checks.
+If no stage starts before the run ends in the initial queue, `duration_ms` is null.
 If the observer misses the start of the latest Bronze attempt or all stage starts, the service uses elapsed workflow time.
 It subtracts recorded waits on the first attempt.
 A later transformation start cannot replace a missing Bronze start.
 Before the first stage starts, the table shows **Queued** with the elapsed wait time.
-The selected sync shows this time once in **Steps**.
+The steps of the run show the total wait time once.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
 If the holder started on an earlier UTC day, the hint includes the day and month.
 The tooltip shows the full date and time in UTC.

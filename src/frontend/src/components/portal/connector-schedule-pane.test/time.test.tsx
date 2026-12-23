@@ -1,4 +1,4 @@
-import { presetLabel } from "./preset";
+import { pickPreset, presetLabel } from "./preset";
 import { mocks, pane, read } from "./fixtures";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -58,7 +58,6 @@ it.each([
     mocks.query.data!.schedule.requested!.crons = [stored];
     mocks.save.mockResolvedValue(read());
     const { container } = render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(
       within(screen.getByRole("combobox", { name: "Runs" })).getByText(
         presetLabel(preset),
@@ -73,7 +72,7 @@ it.each([
     expect(hour).toHaveClass("tabular-nums");
     expect(minute).toHaveClass("tabular-nums");
     expect(container.querySelector('input[type="time"]')).toBeNull();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 
     await userEvent.click(hour);
     const hours = within(await screen.findByRole("listbox")).getAllByRole(
@@ -87,7 +86,7 @@ it.each([
     expect(minute).toHaveTextContent("19");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     expect(
-      screen.getByText("Preview (UTC)").parentElement!.querySelector("time")
+      screen.getByText("Next").parentElement!.querySelector("time")
     ).toHaveAttribute("datetime", nextAfterHour);
 
     await userEvent.click(minute);
@@ -101,7 +100,7 @@ it.each([
     expect(hour).toHaveTextContent("14");
     expect(minute).toHaveTextContent("30");
     const times = screen
-      .getByText("Preview (UTC)")
+      .getByText("Next")
       .parentElement!.querySelectorAll("time");
     expect(Array.from(times, (time) => time.dateTime)).toEqual(nextRuns);
     expect(times[0]).toHaveTextContent(nextRuns[0].slice(11, 16));
@@ -117,21 +116,22 @@ it.each(["{Enter}", " ", "{ArrowDown}"])(
   "opens time choices with %s and Escape closes only the popup",
   async (key) => {
     render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await pickPreset("hours-2");
     const hour = screen.getByRole("combobox", { name: "Hour" });
     hour.focus();
     await userEvent.keyboard(key);
     expect(screen.getByRole("listbox")).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Runs" })).toHaveTextContent(
+      "Every 2 hours"
+    );
     expect(hour).toHaveFocus();
   }
 );
 
 it("uses the kit type-ahead to choose an hour", async () => {
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const hour = screen.getByRole("combobox", { name: "Hour" });
   hour.focus();
   await userEvent.keyboard("{Enter}14{Enter}");

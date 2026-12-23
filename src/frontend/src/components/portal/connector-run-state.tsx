@@ -9,18 +9,9 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  Badge,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@gears-frontx/ui-kit";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@gears-frontx/ui-kit";
 
-import type {
-  ConnectorHealth,
-  ConnectorRun,
-} from "@/api/connector-health-client";
-import i18n from "@/i18n";
+import type { ConnectorHealth } from "@/api/connector-health-client";
 import {
   UNMEASURED,
   connectorTimestamp,
@@ -31,7 +22,6 @@ import {
   holderStartTime,
   type ConnectorTone,
 } from "@/lib/portal/connector-health";
-import type { RunTiming } from "@/lib/portal/connector-run-timing";
 import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   describeQueued,
@@ -41,10 +31,9 @@ import {
   queueDetails,
   queueReason,
   type ConnectionWait,
-  stageFailureReason,
 } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
-import { TONE_BADGE, TONE_STYLE } from "./connector-health-tone";
+import { TONE_STYLE } from "./connector-health-tone";
 
 export function RunTooltip({
   children,
@@ -102,70 +91,6 @@ export function ConnectionHint({
           : t("connectors.runs.after_another_sync")}
       </span>
     </RunTooltip>
-  );
-}
-
-export function ConnectorRunState({
-  run,
-  asOf,
-  timing,
-  inlineReason = false,
-}: {
-  run: ConnectorRun;
-  asOf: string;
-  timing?: RunTiming;
-  inlineReason?: boolean;
-}) {
-  const view = describeRunState(run, asOf, timing);
-  const detail =
-    view.kind === "queued" ? queueDetails(view.queueReasons, view.tone) : [];
-  const reason =
-    view.kind !== "failed"
-      ? null
-      : view.failure
-        ? stageFailureReason(view.failure)
-        : view.state === "wait_timeout"
-          ? i18n.t("connectors.runs.reason.wait_timeout")
-          : null;
-
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1",
-        inlineReason && "sm:flex-nowrap"
-      )}
-    >
-      {!(inlineReason && view.kind === "failed") && (
-        <RunTooltip lines={inlineReason && view.connectionWait ? [] : detail}>
-          <Badge
-            variant={TONE_BADGE[view.tone]}
-            data-tone={view.tone}
-            className={
-              inlineReason ? "sm:whitespace-nowrap" : "whitespace-normal"
-            }
-          >
-            {view.kind === "running" && <RunningSyncIndicator />}
-            {view.label}
-          </Badge>
-        </RunTooltip>
-      )}
-      {inlineReason && view.connectionWait && (
-        <ConnectionHint
-          wait={view.connectionWait}
-          runStartedAt={run.started_at}
-        />
-      )}
-      {reason && (
-        <span
-          className={cn(
-            "basis-full text-xs whitespace-normal text-muted-foreground",
-            inlineReason && "sm:basis-auto"
-          )}
-        >
-          {reason}
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -231,7 +156,8 @@ export function ConnectorLastSync({
   const startedAt = (row.latest_run ?? row.last_sync)?.started_at;
   const started = connectorTimestamp(startedAt);
   const active = hasActiveSync(row);
-  if (!active && !started) return UNMEASURED;
+  if (!active && !started)
+    return <span className="text-muted-foreground">{UNMEASURED}</span>;
 
   const queued = describeQueued(row, asOf);
   const run =

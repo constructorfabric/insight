@@ -10,33 +10,29 @@ import {
   DropdownMenuTrigger,
   toast,
 } from "@gears-frontx/ui-kit";
-import type { CatalogEntry } from "@/api/connector-instances-client";
 import { refusalSentence } from "@/api/connectors-client";
 import {
-  canEdit,
   rowLabel,
   type ConnectorRow,
+  type OfferedActions,
 } from "@/lib/portal/connector-rows";
 import { useConnectorScheduleSuspension } from "@/queries/connector-health";
 
 export function ConnectorRowMenu({
   row,
-  entry,
+  offered,
   onEdit,
   onRemove,
 }: {
   row: ConnectorRow;
-  entry: CatalogEntry | undefined;
+  offered: OfferedActions;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
   const pause = useConnectorScheduleSuspension(row);
-  const pauses = row.actions?.includes("pause") === true;
-  const resumes = row.actions?.includes("resume") === true;
-  const editable = row.instance !== null && !row.instance.read_only;
-  const edits = canEdit(row, entry);
-  if (!pauses && !resumes && !editable) return null;
+  const { edit, remove, suspension } = offered;
+  if (!edit && !suspension && !remove) return null;
 
   return (
     <DropdownMenu>
@@ -52,17 +48,17 @@ export function ConnectorRowMenu({
         }
       />
       <DropdownMenuContent align="end" className="w-max">
-        {edits && (
+        {edit && (
           <DropdownMenuItem onClick={onEdit}>
             {t("common.actions.edit")}
           </DropdownMenuItem>
         )}
-        {(pauses || resumes) && (
+        {suspension && (
           <DropdownMenuItem
             disabled={pause.isPending}
             onClick={() =>
               pause.mutate(
-                { suspended: pauses },
+                { suspended: suspension === "pause" },
                 {
                   onError: (error) =>
                     toast.add({
@@ -75,16 +71,12 @@ export function ConnectorRowMenu({
               )
             }
           >
-            {t(
-              pauses
-                ? "connectors.schedule.pause"
-                : "connectors.schedule.resume"
-            )}
+            {t(`connectors.schedule.${suspension}`)}
           </DropdownMenuItem>
         )}
-        {editable && (
+        {remove && (
           <>
-            {(edits || pauses || resumes) && <DropdownMenuSeparator />}
+            {(edit || suspension) && <DropdownMenuSeparator />}
             <DropdownMenuItem variant="destructive" onClick={onRemove}>
               {t("connectors.manage.remove")}
             </DropdownMenuItem>

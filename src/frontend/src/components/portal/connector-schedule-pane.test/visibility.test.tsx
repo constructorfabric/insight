@@ -26,8 +26,8 @@ it.each(["no_cronworkflow", "awaiting_reconcile"] as const)(
       const copy = screen.getByText(
         known
           ? reason === "awaiting_reconcile"
-            ? "The default schedule shows after 12:15 UTC."
-            : "Starts by 12:15 UTC."
+            ? "The default schedule shows after 12:15."
+            : "Starts by 12:15."
           : reason === "awaiting_reconcile"
             ? "The default schedule shows after the next check."
             : "Takes effect after the next check."
@@ -63,6 +63,7 @@ it("uses the measured reconcile interval for a delayed request when the API esti
   mocks.query.data!.schedule.requested!.updated_at = "2026-01-15T11:40:00Z";
   render(
     <ConnectorSchedulePane
+      changeable
       row={row}
       polling={false}
       reconcileIntervalSecs={600}
@@ -78,6 +79,7 @@ it("uses the API reconcile interval before the measured interval", () => {
   schedule.reconcile_interval_secs = 30;
   render(
     <ConnectorSchedulePane
+      changeable
       row={row}
       polling={false}
       reconcileIntervalSecs={600}
@@ -113,7 +115,7 @@ it("shows the next check for a saved schedule", async () => {
   expect(
     within(
       view.container.querySelector<HTMLElement>('[data-slot="schedule-hint"]')!
-    ).getByText("Starts by 12:01 UTC.")
+    ).getByText("Starts by 12:01.")
   ).toBeInTheDocument();
   schedule.next_reconcile_at = null;
   view.rerender(pane());
@@ -129,14 +131,14 @@ it("confirms an immediate application and previews three live runs in UTC", () =
   const view = render(pane());
   expect(screen.getByText("Set by admin")).toBeInTheDocument();
   expect(screen.queryByText(/Saved and applied at/)).not.toBeInTheDocument();
-  const preview = screen.getByText("Next (UTC)").parentElement!;
+  const preview = screen.getByText("Next").parentElement!;
   expect(within(preview).getAllByRole("listitem")).toHaveLength(3);
   const first = preview.querySelector("time")!;
   expect(first).toHaveAttribute("datetime", "2026-01-15T12:05:00.000Z");
   expect(first).toHaveTextContent("12:05");
   schedule.live!.suspended = true;
   view.rerender(pane());
-  expect(screen.queryByText("Next (UTC)")).not.toBeInTheDocument();
+  expect(screen.queryByText("Next")).not.toBeInTheDocument();
   expect(screen.queryByText(/Suspended/)).not.toBeInTheDocument();
 });
 
@@ -158,13 +160,12 @@ it("replaces the hourly minute, previews the draft and sends a numeric minute cr
   mocks.query.data!.schedule.requested!.crons = ["0 * * * *"];
   mocks.save.mockResolvedValue(read());
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const minute = screen.getByRole("spinbutton", { name: "Minute" });
   expect(minute).toHaveValue("00");
   await userEvent.type(minute, "22");
   expect(minute).toHaveValue("22");
   expect(
-    screen.getByText("Preview (UTC)").parentElement!.querySelector("time")
+    screen.getByText("Next").parentElement!.querySelector("time")
   ).toHaveTextContent("12:22");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(mocks.save).toHaveBeenCalledWith({
@@ -176,7 +177,6 @@ it("replaces the hourly minute, previews the draft and sends a numeric minute cr
 it("rejects out of range and empty minutes and wraps keyboard steps", async () => {
   mocks.query.data!.schedule.requested!.crons = ["0 * * * *"];
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const minute = screen.getByRole("spinbutton", { name: "Minute" });
   await userEvent.type(minute, "75");
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -207,7 +207,6 @@ it.each(["daily", "hours-2", "weekdays"])(
   async (preset) => {
     mocks.query.data!.schedule.requested!.crons = ["0 * * * *"];
     const { container } = render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     await userEvent.clear(screen.getByRole("spinbutton", { name: "Minute" }));
     const runs = screen.getByRole("combobox", { name: "Runs" });
     await pickPreset(preset);
@@ -226,7 +225,7 @@ it.each(["daily", "hours-2", "weekdays"])(
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await pickTimePart("Minute", "30");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(screen.getAllByText("Preview (UTC)")).toHaveLength(1);
+    expect(screen.getAllByText("Next")).toHaveLength(1);
     expect(screen.queryByText(/your time/)).not.toBeInTheDocument();
   }
 );

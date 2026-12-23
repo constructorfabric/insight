@@ -1,5 +1,4 @@
 import { useTranslation } from "react-i18next";
-import type { ReactNode } from "react";
 
 import type {
   ConnectorSchedule,
@@ -15,12 +14,10 @@ export function ConnectorScheduleHeader({
   schedule,
   status,
   loading = false,
-  children,
 }: {
   schedule: ConnectorSchedule | undefined;
   status?: InstanceStatus | null;
   loading?: boolean;
-  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const person = useConnectorScheduleAuthor(schedule?.requested?.updated_by);
@@ -32,7 +29,9 @@ export function ConnectorScheduleHeader({
   const tooltip = scheduleTooltip(schedule, person, status);
   const badge = (
     <Badge variant={variant} title={label} className="max-w-full min-w-0">
-      <Icon aria-hidden="true" className={iconClass} />
+      {variant !== "secondary" && (
+        <Icon aria-hidden="true" className={iconClass} />
+      )}
       <span className="truncate">{label}</span>
     </Badge>
   );
@@ -58,7 +57,6 @@ export function ConnectorScheduleHeader({
           badge
         )}
       </div>
-      {children}
     </header>
   );
 }

@@ -1,4 +1,7 @@
-import type { ConnectorHealth } from "@/api/connector-health-client";
+import type {
+  ConnectorAction,
+  ConnectorHealth,
+} from "@/api/connector-health-client";
 import type {
   CatalogEntry,
   ConnectorInstance,
@@ -116,13 +119,34 @@ function byTitleThenName(left: ConnectorRow, right: ConnectorRow): number {
   );
 }
 
-export function canEdit(
-  row: ConnectorRow,
+export interface OfferedActions {
+  syncNow: boolean;
+  suspension: "pause" | "resume" | null;
+  edit: boolean;
+  remove: boolean;
+  schedule: boolean;
+}
+
+export function offeredActions(
+  { status, actions, instance }: ConnectorRow,
   entry: CatalogEntry | undefined
-): boolean {
-  return (
-    row.instance !== null &&
-    !row.instance.read_only &&
-    entry?.ui_supported === true
-  );
+): OfferedActions {
+  const accepts = (action: ConnectorAction) =>
+    actions?.includes(action) === true;
+  const pausedByOthers = status?.state === "paused" && status.cause !== "admin";
+  const editable = instance !== null && !instance.read_only;
+
+  return {
+    syncNow: accepts("sync_now"),
+    suspension: pausedByOthers
+      ? null
+      : accepts("resume")
+        ? "resume"
+        : accepts("pause")
+          ? "pause"
+          : null,
+    edit: editable && entry?.ui_supported === true,
+    remove: editable,
+    schedule: !pausedByOthers,
+  };
 }

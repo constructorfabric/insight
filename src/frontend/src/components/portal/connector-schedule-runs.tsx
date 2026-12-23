@@ -9,25 +9,19 @@ import {
 
 export function ConnectorScheduleRuns({
   crons,
-  timezone = "UTC",
-  suspended = false,
-  preview = false,
+  timezone,
 }: {
   crons: string[];
-  timezone?: string;
-  suspended?: boolean;
-  preview?: boolean;
+  timezone: string;
 }) {
   const { t } = useTranslation();
   const now = new Date();
-  const runs = suspended ? [] : scheduleRuns(crons, timezone, now);
+  const runs = scheduleRuns(crons, timezone, now);
   if (!runs.length) return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
       <span className="text-muted-foreground">
-        {preview
-          ? t("connectors.editor.proposed_runs_utc")
-          : t("connectors.schedule.next_utc")}
+        {t("connectors.schedule.next")}
       </span>
       <ol className="flex min-w-0 flex-wrap gap-2">
         {runs.map((run) => (

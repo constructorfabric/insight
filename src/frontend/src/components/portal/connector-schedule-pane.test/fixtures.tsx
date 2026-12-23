@@ -16,16 +16,6 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   save: vi.fn(),
-  suspend: vi.fn(),
-  resetSuspension: vi.fn(),
-  suspension: {
-    isPending: false,
-    isError: false,
-    isRefused: false,
-    error: null as Error | null,
-    submittedAt: 0,
-    variables: undefined as { suspended: boolean; etag: string } | undefined,
-  },
   write: { isPending: false },
   toast: vi.fn(),
 }));
@@ -39,18 +29,37 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
   toast: { add: mocks.toast },
 }));
-vi.mock("@/queries/connector-health", () => ({
-  useConnectorSchedule: () => mocks.query,
-  useConnectorScheduleSuspension: () => ({
-    ...mocks.suspension,
-    mutate: mocks.suspend,
-    reset: mocks.resetSuspension,
-  }),
-  useWriteConnectorSchedule: () => ({
-    ...mocks.write,
-    mutateAsync: mocks.save,
-  }),
-}));
+vi.mock("@/queries/connector-health", async () => {
+  const { useReducer } = await import("react");
+  const store = (data: ScheduleRead | undefined, render: () => void) => {
+    if (data) mocks.query.data = data;
+    render();
+  };
+  return {
+    useConnectorSchedule: () => {
+      const [, render] = useReducer((count: number) => count + 1, 0);
+      return {
+        ...mocks.query,
+        refetch: async () => {
+          const result = await mocks.query.refetch();
+          store(result?.data, render);
+          return result ?? {};
+        },
+      };
+    },
+    useWriteConnectorSchedule: () => {
+      const [, render] = useReducer((count: number) => count + 1, 0);
+      return {
+        ...mocks.write,
+        mutateAsync: async (request: unknown) => {
+          const result = await mocks.save(request);
+          store(result, render);
+          return result;
+        },
+      };
+    },
+  };
+});
 vi.mock("@/queries/identity-me", () => ({
   useMe: () => ({
     data: { person_id: "00000000-0000-4000-8000-000000000001" },
@@ -106,30 +115,25 @@ beforeEach(() => {
   mocks.query.dataUpdatedAt = 0;
   mocks.query.refetch.mockReset();
   mocks.save.mockReset();
-  mocks.suspend.mockReset();
-  mocks.resetSuspension.mockReset();
-  mocks.suspension.isPending = false;
-  mocks.suspension.isError = false;
-  mocks.suspension.isRefused = false;
-  mocks.suspension.error = null;
-  mocks.suspension.submittedAt = 0;
-  mocks.suspension.variables = undefined;
   mocks.write.isPending = false;
   mocks.toast.mockReset();
 });
 
 afterEach(() => vi.useRealTimers());
 
-export function pane(instance = row) {
+export function pane(instance = row, changeable = true) {
   return (
     <AppTooltips>
-      <ConnectorSchedulePane row={instance} polling={false} />
+      <ConnectorSchedulePane
+        changeable={changeable}
+        row={instance}
+        polling={false}
+      />
     </AppTooltips>
   );
 }
 
 export async function editCustom(text = "0 7 * * *") {
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await pickPreset("custom");
   const field = screen.getByRole("textbox", { name: "Expression 1" });
   await userEvent.clear(field);

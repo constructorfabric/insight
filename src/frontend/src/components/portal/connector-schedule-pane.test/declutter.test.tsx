@@ -44,11 +44,11 @@ it.each([
     null,
     "Default",
     "secondary",
-    "lucide-minus",
+    null,
     "The default schedule of this connector.",
   ],
 ] as const)(
-  "uses one %s %s badge with an icon and details only in its tooltip",
+  "uses one %s %s badge with details only in its tooltip",
   async (status, reason, label, variant, icon, detail) => {
     const schedule = mocks.query.data!.schedule;
     schedule.status = status;
@@ -62,10 +62,8 @@ it.each([
       container.querySelectorAll('[data-slot="schedule-header-status"]')
     ).toHaveLength(1);
     expect(badge).toHaveClass(...badgeVariants({ variant }).split(" "));
-    expect(badge.querySelector(`.${icon}`)).toHaveAttribute(
-      "aria-hidden",
-      "true"
-    );
+    expect(badge.querySelectorAll("svg")).toHaveLength(icon ? 1 : 0);
+    if (icon) expect(badge.querySelector(`.${icon}`)).not.toBeNull();
     expect(screen.queryByRole("list")).toBe(
       status === "applied" || status === "inherited"
         ? screen.getByRole("list")
@@ -94,7 +92,7 @@ it.each([
     "pending",
     "awaiting_reconcile",
     true,
-    "The default schedule shows after 12:15 UTC.",
+    "The default schedule shows after 12:15.",
   ],
   ["pending", "no_cronworkflow", false, "Takes effect after the next check."],
   ["pending", null, false, "Takes effect after the next check."],
@@ -149,7 +147,6 @@ it("does not toast initial applied data, and announces immediate saves while the
   mocks.query.data!.schedule.status = "applied";
   const view = render(pane());
   expect(mocks.toast).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   mocks.save.mockImplementation(async () => {
     const next = read();
     next.schedule.status = "applied";
@@ -161,7 +158,7 @@ it("does not toast initial applied data, and announces immediate saves while the
   await pickPreset("hours-1");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(mocks.toast).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
+  expect(screen.getByRole("combobox", { name: "Runs" })).toHaveFocus();
 });
 
 it("puts exact dates behind the short UTC Next chips and shows the save time", async () => {
@@ -169,10 +166,10 @@ it("puts exact dates behind the short UTC Next chips and shows the save time", a
   mocks.query.data!.schedule.live!.crons = ["*/5 * * * *"];
   mocks.query.data!.schedule.requested!.updated_at = "2026-01-15T11:59:20Z";
   render(pane());
-  expect(screen.getByText("Saved by you at 11:59 UTC.")).toHaveClass(
+  expect(screen.getByText("Saved by you at 11:59.")).toHaveClass(
     "text-muted-foreground"
   );
-  const preview = screen.getByText("Next (UTC)").parentElement!;
+  const preview = screen.getByText("Next").parentElement!;
   expect(within(preview).getAllByRole("listitem")).toHaveLength(3);
   const first = preview.querySelector("time")!;
   expect(first).toHaveTextContent("12:05");
@@ -199,6 +196,8 @@ it("keeps drift waiting without a toast and reports unreadable jobs", () => {
     screen.getByText("The schedule in use cannot be read now.")
   ).toBeInTheDocument();
   expect(screen.queryByText("example service error")).toBeNull();
-  expect(screen.getByText("Every day at 06:00")).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Hour" })).toHaveTextContent(
+    "06"
+  );
   expect(mocks.toast).not.toHaveBeenCalled();
 });

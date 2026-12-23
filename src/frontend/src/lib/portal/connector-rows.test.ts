@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 
-import type { ConnectorHealth } from "@/api/connector-health-client";
+import type {
+  ConnectorAction,
+  ConnectorHealth,
+  InstanceStatus,
+} from "@/api/connector-health-client";
 import type {
   CatalogEntry,
   ConnectorInstance,
@@ -8,7 +12,13 @@ import type {
 
 import i18n from "@/i18n";
 
-import { bundledTitles, joinConnectorRows } from "./connector-rows";
+import {
+  bundledTitles,
+  joinConnectorRows,
+  offeredActions,
+  type ConnectorRow,
+  type OfferedActions,
+} from "./connector-rows";
 
 const CATALOG: CatalogEntry[] = [
   {
@@ -375,5 +385,113 @@ it.each([
     expect(i18n.t("connectors.manage.removes_too", bundledTitles(entry))).toBe(
       removes
     );
+  }
+);
+
+const FULL: OfferedActions = {
+  syncNow: true,
+  suspension: "pause",
+  edit: true,
+  remove: true,
+  schedule: true,
+};
+const HELD: OfferedActions = {
+  ...FULL,
+  syncNow: false,
+  suspension: null,
+  schedule: false,
+};
+
+it.each([
+  ["working", { state: "working" }, ["sync_now", "pause"], FULL],
+  [
+    "failing because of a sync",
+    { state: "failing", reason: "The last sync failed." },
+    ["sync_now", "pause"],
+    FULL,
+  ],
+  [
+    "failing because of its settings",
+    { state: "failing", reason: "GitHub refused the credentials." },
+    ["pause"],
+    { ...FULL, syncNow: false },
+  ],
+  ["checking", { state: "checking" }, ["pause"], { ...FULL, syncNow: false }],
+  [
+    "checking with an admin pause",
+    { state: "checking" },
+    ["resume"],
+    { ...FULL, syncNow: false, suspension: "resume" },
+  ],
+  [
+    "paused by an admin",
+    { state: "paused", cause: "admin" },
+    ["resume"],
+    { ...FULL, syncNow: false, suspension: "resume" },
+  ],
+  [
+    "paused by the operator",
+    { state: "paused", cause: "operator" },
+    ["pause"],
+    HELD,
+  ],
+  [
+    "paused by an upgrade",
+    { state: "paused", cause: "upgrade" },
+    ["resume"],
+    HELD,
+  ],
+  [
+    "a status that cannot be read",
+    null,
+    null,
+    { ...FULL, syncNow: false, suspension: null },
+  ],
+] satisfies [
+  string,
+  InstanceStatus | null,
+  ConnectorAction[] | null,
+  OfferedActions,
+][])(
+  "offers only what the status allows: %s",
+  (_case, status, actions, expected) => {
+    const row: ConnectorRow = {
+      ...health("github", "a", { status, actions }),
+      title: "GitHub",
+      name: "a",
+      includedWith: null,
+      instance: instance("github", "a"),
+    };
+
+    expect(offeredActions(row, CATALOG[1])).toEqual(expected);
+  }
+);
+
+it.each([
+  [
+    "an operator's connector",
+    instance("github", "a", { read_only: true }),
+    true,
+    false,
+    false,
+  ],
+  ["a bundled connector", null, true, false, false],
+  ["a connector with no form", instance("github", "a"), false, false, true],
+] as const)(
+  "offers Edit and Remove only where the portal holds the settings: %s",
+  (_case, own, ui_supported, edit, remove) => {
+    const row: ConnectorRow = {
+      ...health("github", "a"),
+      title: "GitHub",
+      name: "a",
+      includedWith: null,
+      instance: own,
+    };
+
+    expect(offeredActions(row, { ...CATALOG[1], ui_supported })).toEqual({
+      ...FULL,
+      edit,
+      remove,
+    });
   }
 );

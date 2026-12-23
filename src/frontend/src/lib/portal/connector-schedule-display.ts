@@ -15,20 +15,26 @@ export function inheritedScheduleSentence(origin: ScheduleOrigin): string {
   return i18n.t(`connectors.schedule.deployment_inherited.${origin}`);
 }
 
-export function deploymentScheduleAvailability(nextCheck?: string | null) {
+export function deploymentScheduleAvailability(
+  nextCheck?: string | null,
+  format: (value: string) => string = scheduleTime
+) {
   return nextCheck
     ? i18n.t("connectors.schedule.shown_after", {
-        time: scheduleTime(nextCheck),
+        time: format(nextCheck),
       })
     : i18n.t("connectors.schedule.deployment_unrecorded");
 }
 
-export function scheduleStartHint(schedule: ConnectorSchedule) {
+export function scheduleStartHint(
+  schedule: ConnectorSchedule,
+  format: (value: string) => string = scheduleTime
+) {
   if (schedule.pending_reason === "awaiting_reconcile")
-    return deploymentScheduleAvailability(schedule.next_reconcile_at);
+    return deploymentScheduleAvailability(schedule.next_reconcile_at, format);
   return schedule.next_reconcile_at
     ? i18n.t("connectors.schedule.starts_by", {
-        time: scheduleTime(schedule.next_reconcile_at),
+        time: format(schedule.next_reconcile_at),
       })
     : i18n.t("connectors.schedule.next_pass");
 }
@@ -38,7 +44,7 @@ export function scheduleUntilThen(live: ConnectorSchedule["live"]) {
   const words = lowerFirst(describeCrons(live.crons));
   const schedule =
     live.timezone === "UTC"
-      ? i18n.t("connectors.schedule.with_utc", { words })
+      ? words
       : i18n.t("connectors.schedule.with_timezone", {
           words,
           timezone: live.timezone ?? i18n.t("connectors.controller_time"),

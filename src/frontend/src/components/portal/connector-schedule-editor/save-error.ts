@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { ConnectorsApiError } from "@/api/connectors-client";
-import { scheduleTime } from "@/lib/portal/connector-schedule-time";
+import { scheduleObservationTime } from "@/lib/portal/connector-schedule-time";
 
 export function saveError(error: unknown, nextCheck?: string | null): string {
   const body =
@@ -13,7 +13,7 @@ export function saveError(error: unknown, nextCheck?: string | null): string {
   if (detail.startsWith("The default schedule is not known yet"))
     return nextCheck
       ? i18n.t("connectors.save_error.reset_error_at", {
-          time: scheduleTime(nextCheck),
+          time: scheduleObservationTime(nextCheck),
         })
       : i18n.t("connectors.save_error.reset_error");
   if (detail.startsWith("The schedule did not change"))

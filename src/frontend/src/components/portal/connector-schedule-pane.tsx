@@ -2,59 +2,46 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 
 import type {
-  AppliedSchedule,
   ConnectorHealth,
   ScheduleRead,
 } from "@/api/connector-health-client";
-import {
-  ConnectorsApiError,
-  isScheduleBusy,
-  refusalSentence,
-} from "@/api/connectors-client";
+import { ConnectorsApiError } from "@/api/connectors-client";
 import { Alert, Button, toast } from "@gears-frontx/ui-kit";
 import { ConnectorScheduleHeader } from "./connector-schedule-header";
 import { ConnectorScheduleStatus } from "./connector-schedule-status";
 import { ConnectorScheduleEditor } from "./connector-schedule-editor";
-import { ConnectorScheduleRuns } from "./connector-schedule-runs";
 import { saveError } from "./connector-schedule-editor/save-error";
-import {
-  describeCrons,
-  scheduleTransitionMessage,
-} from "@/lib/portal/connector-schedule-display";
-import { scheduleWords } from "@/lib/portal/connector-schedule-editor";
-import { scheduleTimePhrase } from "@/lib/portal/connector-schedule-time";
+import { scheduleTransitionMessage } from "@/lib/portal/connector-schedule-display";
+import { scheduleClockPhrase } from "@/lib/portal/connector-schedule-time";
 import { instanceKey, settingsBlockSync } from "@/lib/portal/connector-health";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import {
   useConnectorSchedule,
-  useConnectorScheduleSuspension,
   useWriteConnectorSchedule,
 } from "@/queries/connector-health";
 import { useConnectorScheduleAuthor } from "@/queries/connector-schedule-author";
-import { useHeightTransition } from "@/hooks/use-height-transition";
 
 export function ConnectorSchedulePane({
   row,
+  changeable,
   polling,
   reconcileIntervalSecs,
 }: {
   row: ConnectorHealth;
+  changeable: boolean;
   polling: boolean;
   reconcileIntervalSecs?: number | null;
 }) {
   const { t } = useTranslation();
   const query = useConnectorSchedule(row, polling);
   const write = useWriteConnectorSchedule(row);
-  const suspension = useConnectorScheduleSuspension(row);
   const [failedRevision, setFailedRevision] = useState<number>();
-  const [editing, setEditing] = useState(false);
-  const [scheduleBody, captureScheduleHeight] = useHeightTransition(editing);
   const [retryError, setRetryError] = useState<{
     message: string;
     read: ScheduleRead;
   } | null>(null);
   const retrying = useRef(false);
-  const editButton = useRef<HTMLButtonElement>(null);
+  const runsControl = useRef<HTMLButtonElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const focusedRequest = useRef(0);
   const observed = query.data?.schedule;
@@ -109,17 +96,13 @@ export function ConnectorSchedulePane({
   }, [seen]);
 
   useEffect(() => {
-    if (editing || write.isPending || focusRequest === focusedRequest.current)
-      return;
-    editButton.current?.focus({ preventScroll: true });
+    if (write.isPending || focusRequest === focusedRequest.current) return;
+    runsControl.current?.focus({ preventScroll: true });
     focusedRequest.current = focusRequest;
-  }, [editing, focusRequest, write.isPending]);
+  }, [focusRequest, write.isPending]);
 
-  function close() {
-    captureScheduleHeight();
-    setFocusRequest((request) => request + 1);
-    setEditing(false);
-  }
+  const focusRuns = () => setFocusRequest((request) => request + 1);
+
   async function reload(): Promise<ScheduleRead> {
     const result = await query.refetch();
     if (result.error || !result.data)
@@ -152,7 +135,7 @@ export function ConnectorSchedulePane({
         etag: read.etag,
         crons: isScheduleOverride(request) ? request.crons : null,
       });
-      setFocusRequest((request) => request + 1);
+      focusRuns();
     } catch (error) {
       if (error instanceof ConnectorsApiError && error.status === 412) {
         const { data, error: reloadError } = await query.refetch();
@@ -173,231 +156,81 @@ export function ConnectorSchedulePane({
   }
 
   const request = schedule?.requested;
-  const override = isScheduleOverride(request);
-  const differs = schedule?.status === "pending" || schedule?.status === null;
-  const live = schedule ? schedule.live : row.schedule;
-  const pauseState = schedule?.suspension;
   const paused = row.status?.state === "paused" ? row.status : null;
   const blocked = settingsBlockSync(row);
-  const listed = schedule?.actions;
-  const manualPaused = listed?.includes("resume")
-    ? true
-    : listed?.includes("pause")
-      ? false
-      : undefined;
-  const suspensionETag = pauseState?.etag ?? schedule?.live?.suspension_etag;
-  const suspensionObserved =
-    !query.isError &&
-    suspensionETag &&
-    (query.dataUpdatedAt > suspension.submittedAt ||
-      suspensionETag !== suspension.variables?.etag);
-  const suspensionConfirmed =
-    suspensionObserved &&
-    !suspension.isRefused &&
-    manualPaused !== undefined &&
-    suspension.variables?.suspended === manualPaused;
-  const suspensionNeedsRead =
-    suspension.isError &&
-    suspension.variables !== undefined &&
-    !suspensionObserved;
-  const suspensionConflict =
-    suspension.error instanceof ConnectorsApiError &&
-    suspension.error.status === 412;
-  const { isError: suspensionFailed, reset: resetSuspension } = suspension;
-  useEffect(() => {
-    if (suspensionFailed && suspensionConfirmed) resetSuspension();
-  }, [suspensionFailed, suspensionConfirmed, resetSuspension]);
-
-  const displayed = differs
-    ? override
-      ? { crons: request.crons, timezone: "UTC", suspended: false }
-      : schedule?.inherited
-        ? { ...schedule.inherited, timezone: "UTC", suspended: false }
-        : null
-    : live;
+  const pausePending = schedule?.suspension?.pending === true;
   const person = useConnectorScheduleAuthor(request?.updated_by);
 
   return (
     <div
-      ref={scheduleBody}
       data-slot="connector-schedule-pane"
-      className="min-w-0"
+      className="min-w-0 space-y-2 [overflow-wrap:anywhere] whitespace-normal"
     >
       <div aria-live="polite" className="sr-only">
         <span key={`${seen.identity}/${seen.revision}/${seen.status}`}>
           {seen.message}
         </span>
       </div>
-      {editing && schedule && query.data ? (
+      <ConnectorScheduleHeader
+        schedule={schedule}
+        status={row.status}
+        loading={query.isPending && !schedule && row.source_id != null}
+      />
+      {(paused || pausePending) && (
+        <div
+          className="space-y-1 text-sm text-muted-foreground"
+          aria-live="polite"
+        >
+          {paused && <p>{t(`connectors.status.cause.${paused.cause}`)}</p>}
+          {pausePending && <p>{t("connectors.schedule.pause_pending")}</p>}
+        </div>
+      )}
+      {isScheduleOverride(request) && (
+        <p className="text-xs text-muted-foreground">
+          {t("connectors.schedule.request_author", {
+            person,
+            time: scheduleClockPhrase(request.updated_at),
+          })}
+        </p>
+      )}
+      {schedule && query.data && (
         <ConnectorScheduleEditor
           read={query.data}
-          status={row.status}
+          changeable={changeable}
+          saving={write.isPending}
+          syncs={!paused && !blocked}
+          runsControl={runsControl}
           save={save}
           reload={reload}
-          onClose={close}
+          onSettled={focusRuns}
         />
-      ) : (
-        <div className="min-w-0 space-y-2 [overflow-wrap:anywhere] whitespace-normal">
-          <ConnectorScheduleHeader
-            schedule={schedule}
-            status={row.status}
-            loading={query.isPending && !schedule && row.source_id != null}
-          >
-            {schedule && (
-              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-                {suspensionETag &&
-                  manualPaused !== undefined &&
-                  schedule.status !== null &&
-                  !query.isError && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={
-                        write.isPending ||
-                        suspension.isPending ||
-                        suspensionNeedsRead
-                      }
-                      onClick={() =>
-                        suspension.mutate({
-                          suspended: !manualPaused,
-                          etag: suspensionETag,
-                        })
-                      }
-                    >
-                      {t(
-                        manualPaused
-                          ? "connectors.schedule.resume"
-                          : "connectors.schedule.pause"
-                      )}
-                    </Button>
-                  )}
-                <Button
-                  ref={editButton}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={write.isPending}
-                  onClick={() => {
-                    captureScheduleHeight();
-                    setEditing(true);
-                  }}
-                >
-                  {t("common.actions.edit")}
-                </Button>
-              </div>
-            )}
-          </ConnectorScheduleHeader>
-          {(paused || pauseState?.pending) && (
-            <div
-              className="space-y-1 text-sm text-muted-foreground"
-              aria-live="polite"
-            >
-              {paused && <p>{t(`connectors.status.cause.${paused.cause}`)}</p>}
-              {pauseState?.pending && (
-                <p>{t("connectors.schedule.pause_pending")}</p>
-              )}
-            </div>
-          )}
-          {override && (
-            <p className="text-xs text-muted-foreground">
-              {t("connectors.schedule.request_author", {
-                person,
-                time: scheduleTimePhrase(request.updated_at),
-              })}
-            </p>
-          )}
-          <div
-            className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm"
-            data-slot="schedule-value"
-          >
-            <ScheduleValue
-              schedule={displayed}
-              defaultUnknown={differs && !override}
-            />
-          </div>
-          {!differs && live?.timezone && (
-            <ConnectorScheduleRuns
-              crons={live.crons}
-              timezone={live.timezone}
-              suspended={live.suspended || paused !== null || blocked}
-            />
-          )}
-          {schedule && (schedule.read_error || !blocked) && (
-            <ConnectorScheduleStatus
-              schedule={schedule}
-              reconcileIntervalSecs={reconcileIntervalSecs}
-              onSaveAgain={() => void saveAgain()}
-              saving={write.isPending}
-            />
-          )}
-          {visibleRetryError && (
-            <Alert role="alert" variant="destructive">
-              {visibleRetryError.message}
-            </Alert>
-          )}
-          {suspension.isError && !suspensionConfirmed && (
-            <Alert role="alert" variant="destructive">
-              {(suspension.isRefused && refusalSentence(suspension.error)) ||
-                t(
-                  suspensionConflict
-                    ? "connectors.schedule.suspension_conflict"
-                    : isScheduleBusy(suspension.error)
-                      ? "connectors.schedule.suspension_busy"
-                      : "connectors.schedule.suspension_error"
-                )}
-            </Alert>
-          )}
-          {query.isPending && row.source_id != null && (
-            <p className="text-sm text-muted-foreground">
-              {t("connectors.schedule.loading")}
-            </p>
-          )}
-          {query.isError && (
-            <div className="text-sm text-destructive">
-              {t("connectors.schedule.load_error")}{" "}
-              <Button
-                variant="link"
-                size="sm"
-                onClick={() => void query.refetch()}
-              >
-                {t("common.actions.retry")}
-              </Button>
-            </div>
-          )}
+      )}
+      {schedule && (schedule.read_error || !blocked) && (
+        <ConnectorScheduleStatus
+          schedule={schedule}
+          reconcileIntervalSecs={reconcileIntervalSecs}
+          onSaveAgain={() => void saveAgain()}
+          saving={write.isPending}
+        />
+      )}
+      {visibleRetryError && (
+        <Alert role="alert" variant="destructive">
+          {visibleRetryError.message}
+        </Alert>
+      )}
+      {query.isPending && row.source_id != null && (
+        <p className="text-sm text-muted-foreground">
+          {t("connectors.schedule.loading")}
+        </p>
+      )}
+      {query.isError && (
+        <div className="text-sm text-destructive">
+          {t("connectors.schedule.load_error")}{" "}
+          <Button variant="link" size="sm" onClick={() => void query.refetch()}>
+            {t("common.actions.retry")}
+          </Button>
         </div>
       )}
     </div>
-  );
-}
-
-function ScheduleValue({
-  schedule,
-  defaultUnknown,
-}: {
-  schedule: AppliedSchedule | null | undefined;
-  defaultUnknown: boolean;
-}) {
-  const { t } = useTranslation();
-  if (!schedule)
-    return (
-      <span>
-        {defaultUnknown ? t("connectors.schedule.default_schedule") : "—"}
-      </span>
-    );
-  if (!schedule.crons.length)
-    return <span>{t("connectors.schedule.default_schedule")}</span>;
-  return (
-    <>
-      <span className="font-medium">{describeCrons(schedule.crons)}</span>
-      {scheduleWords(schedule.crons) === null && (
-        <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-          {schedule.crons.join("; ")}
-        </code>
-      )}
-      <span className="text-xs text-muted-foreground">
-        {schedule.timezone ?? t("connectors.controller_time")}
-      </span>
-    </>
   );
 }

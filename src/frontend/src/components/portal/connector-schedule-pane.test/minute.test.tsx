@@ -7,7 +7,6 @@ async function hourly() {
   mocks.query.data!.schedule.requested!.crons = ["22 * * * *"];
   mocks.save.mockResolvedValue(read());
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const input = screen.getByRole<HTMLInputElement>("spinbutton", {
     name: "Minute",
   });

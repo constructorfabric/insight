@@ -49,7 +49,6 @@ it("announces a newer revision becoming Applied after a failed save", async () =
   await editCustom();
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByRole("alert");
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   const newer = read();
   newer.schedule.revision = 3;
   mocks.query.data = newer;
@@ -131,7 +130,7 @@ it.each([true, false])(
     if (!override) schedule.requested = null;
     render(pane());
     expect(screen.getByText("Paused")).toBeInTheDocument();
-    expect(screen.queryByText("Next (UTC)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Next")).not.toBeInTheDocument();
     expect(mocks.toast).not.toHaveBeenCalled();
   }
 );

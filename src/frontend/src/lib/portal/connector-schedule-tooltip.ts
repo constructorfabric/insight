@@ -17,7 +17,7 @@ import {
 import {
   scheduleObservationTime,
   scheduleTimePhrase,
-  scheduleTooltipTimePhrase,
+  scheduleClockPhrase,
 } from "./connector-schedule-time";
 
 interface ScheduleTooltipRow {
@@ -83,7 +83,7 @@ function pendingTooltip(
         "target",
         i18n.t("connectors.schedule.tooltip.saved_by", {
           person,
-          time: scheduleTooltipTimePhrase(requested.updated_at),
+          time: scheduleClockPhrase(requested.updated_at),
         }),
         requested.crons
       )

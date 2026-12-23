@@ -325,7 +325,7 @@ describe("the connector list", () => {
     ).toEqual(["Pause schedule"]);
   });
 
-  it("offers only the schedule action the service lists", async () => {
+  it("offers neither Pause nor Resume while the operator holds the pause", async () => {
     const user = userEvent.setup();
     renderPage();
 
@@ -334,7 +334,7 @@ describe("the connector list", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent)
-    ).toEqual(["Edit", "Pause schedule", "Remove"]);
+    ).toEqual(["Edit", "Remove"]);
   });
 
   it("pauses and resumes a connector from its row", async () => {
@@ -361,31 +361,28 @@ describe("the connector list", () => {
     ).toBeInTheDocument();
   });
 
-  it("pauses from the schedule pane and the row, its menu and Sync now follow", async () => {
+  it("pauses from the row menu, and the row, the card and Sync now follow", async () => {
     const user = userEvent.setup();
     renderPage();
     const row = /GitHub\s*Example Corp/;
     await user.click(await rowOf(row));
+    const pane = (await screen.findByText("Schedule")).closest(
+      "[data-slot=connector-schedule-pane]"
+    )!;
 
     await user.click(
-      await screen.findByRole("button", { name: "Pause schedule" })
+      within(await menuOf(user, row)).getByRole("menuitem", {
+        name: "Pause schedule",
+      })
     );
 
-    await waitFor(async () =>
-      expect(within(await rowOf(row)).getByText("Paused")).toBeInTheDocument()
-    );
-    await expectStatusCell(row, "Paused", "Paused by an admin.");
+    await waitFor(() => expect(pane).toHaveTextContent("Paused by an admin."));
     expect(
-      document.querySelector("[data-slot=connector-schedule-pane]")
-    ).toHaveTextContent("Paused by an admin.");
+      within(pane as HTMLElement).getByRole("combobox", { name: "Runs" })
+    ).toBeEnabled();
     expect(
       within(await rowOf(row)).queryByRole("button", { name: "Sync now" })
     ).not.toBeInTheDocument();
-    expect(
-      within(await menuOf(user, row)).getByRole("menuitem", {
-        name: "Resume schedule",
-      })
-    ).toBeInTheDocument();
   });
 
   it("says Paused in one way in the row and the pane, with no next sync", async () => {
@@ -413,16 +410,18 @@ describe("the connector list", () => {
       /Default|Suspended|suspended|Manual pause/
     );
     expect(details.querySelector("time")).toBeNull();
+    expect(
+      within(details as HTMLElement).getByRole("combobox", { name: "Runs" })
+    ).toBeDisabled();
 
     const admin = /GitHub\s*Example Corp/;
     await user.click(await rowOf(operator));
     await user.click(await rowOf(admin));
     await user.click(
-      await screen.findByRole("button", { name: "Pause schedule" })
+      within(await menuOf(user, admin)).getByRole("menuitem", {
+        name: "Pause schedule",
+      })
     );
-    expect(
-      await screen.findByRole("button", { name: "Resume schedule" })
-    ).toBeInTheDocument();
     await waitFor(async () =>
       expect(await nextSync(admin)).toHaveTextContent(/^—$/)
     );
@@ -775,10 +774,7 @@ describe("adding and changing a connector", () => {
     ).toEqual(["Edit", "Pause schedule", "Remove"]);
     await user.keyboard("{Escape}");
 
-    const pane = await expectPaneFailing(user, row);
-    expect(
-      within(pane).getByRole("button", { name: "Pause schedule" })
-    ).toBeInTheDocument();
+    await expectPaneFailing(user, row);
   });
 
   it("shows an admin pause whose new settings fail as Failing with the reason, and offers Resume", async () => {
@@ -803,13 +799,10 @@ describe("adding and changing a connector", () => {
         .map((item) => item.textContent)
     ).toEqual(["Edit", "Resume schedule", "Remove"]);
     await user.keyboard("{Escape}");
-    const pane = await expectPaneFailing(user, row);
-    expect(
-      within(pane).getByRole("button", { name: "Resume schedule" })
-    ).toBeInTheDocument();
+    await expectPaneFailing(user, row);
   });
 
-  it("offers Edit in place of Sync now on a row that fails and cannot sync", async () => {
+  it("offers Edit only in the menu of a row that fails and cannot sync", async () => {
     const user = fakeTimers();
     renderPage();
     await addGitHub(user, "Example Lab", "bad-token");
@@ -822,13 +815,8 @@ describe("adding and changing a connector", () => {
     expect(
       within(await rowOf(row)).queryByRole("button", { name: "Sync now" })
     ).not.toBeInTheDocument();
-    expect(
-      within(await rowOf(/GitHub\s*Example Corp/)).queryByRole("button", {
-        name: "Edit",
-      })
-    ).not.toBeInTheDocument();
     await user.click(
-      within(await rowOf(row)).getByRole("button", { name: "Edit" })
+      within(await menuOf(user, row)).getByRole("menuitem", { name: "Edit" })
     );
     expect(
       await screen.findByRole("dialog", { name: "GitHub · Example Lab" })
@@ -861,9 +849,6 @@ describe("adding and changing a connector", () => {
     expect(
       within(await rowOf(row)).getByRole("button", { name: "Cancel sync" })
     ).toBeInTheDocument();
-    expect(
-      within(await rowOf(row)).queryByRole("button", { name: "Edit" })
-    ).not.toBeInTheDocument();
   });
 
   it("asks for the saved token again when the address changes, and says why", async () => {

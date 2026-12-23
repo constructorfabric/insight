@@ -38,11 +38,7 @@ import {
 } from "@/components/portal/connector-instances";
 import { ConnectorStatus } from "@/components/portal/connector-instances/connector-status";
 import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
-import {
-  isActiveRun,
-  hasActiveSync,
-  projectRun,
-} from "@/lib/portal/connector-runs";
+import { hasActiveSync, projectRun } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
 import { ConnectorSyncAction } from "./connector-sync-action";
 import { ConnectorLastSync } from "./connector-run-state";
@@ -57,7 +53,7 @@ import {
   settingsBlockSync,
 } from "@/lib/portal/connector-health";
 import { describeCrons } from "@/lib/portal/connector-schedule-display";
-import { canEdit, type ConnectorRow } from "@/lib/portal/connector-rows";
+import { offeredActions, type ConnectorRow } from "@/lib/portal/connector-rows";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 import { useConnectorList } from "@/queries/connector-list";
 import { rowActivation } from "@/lib/identities/row-activation";
@@ -206,11 +202,7 @@ export function ConnectorHealthPane() {
                   if (entry && row.instance)
                     setDialog({ kind: "form", entry, instance: row.instance });
                 };
-                const editInsteadOfSync =
-                  row.status?.state === "failing" &&
-                  settingsBlockSync(row) &&
-                  !(run && isActiveRun(run)) &&
-                  canEdit(row, entry);
+                const offered = offeredActions(row, entry);
                 const key = instanceKey(row);
                 const open = expanded === key;
                 const panelId = panelIdFor(row);
@@ -289,24 +281,16 @@ export function ConnectorHealthPane() {
                       onClick={(event) => event.stopPropagation()}
                     >
                       <div className="flex items-center justify-end gap-1">
-                        {editInsteadOfSync ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="w-24"
-                            onClick={edit}
-                          >
-                            {t("common.actions.edit")}
-                          </Button>
-                        ) : (
-                          syncActions && (
-                            <ConnectorSyncAction row={row} run={run} />
-                          )
+                        {syncActions && (
+                          <ConnectorSyncAction
+                            row={row}
+                            run={run}
+                            startable={offered.syncNow}
+                          />
                         )}
                         <ConnectorRowMenu
                           row={row}
-                          entry={entry}
+                          offered={offered}
                           onEdit={edit}
                           onRemove={() => {
                             if (row.instance)
@@ -351,6 +335,7 @@ export function ConnectorHealthPane() {
                             row.configured ? (
                               <ConnectorSchedulePane
                                 row={row}
+                                changeable={offered.schedule}
                                 polling={polling}
                                 reconcileIntervalSecs={
                                   data.typical_read_interval_ms == null
@@ -473,7 +458,7 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
         className="flex items-center gap-1.5 leading-5 whitespace-nowrap"
       >
         {schedule == null ? (
-          UNMEASURED
+          <span className="text-muted-foreground">{UNMEASURED}</span>
         ) : (
           <Tooltip>
             <TooltipTrigger

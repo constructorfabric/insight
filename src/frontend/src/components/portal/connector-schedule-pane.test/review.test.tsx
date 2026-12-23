@@ -48,7 +48,6 @@ it.each(["pending"] as const)(
       .mockRejectedValueOnce(new ConnectorsApiError(412, null))
       .mockResolvedValueOnce(next);
     render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Minute" }), {
       target: { value: "58" },
     });
@@ -59,7 +58,7 @@ it.each(["pending"] as const)(
     expect(minute).toHaveAttribute("aria-valuenow", "45");
     expect(minute).toHaveAttribute("aria-invalid", "false");
     if (status === "pending") {
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
       fireEvent.change(minute, { target: { value: "46" } });
     }
     await userEvent.click(screen.getByRole("button", { name: "Save" }));

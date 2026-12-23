@@ -221,7 +221,6 @@ it.each<{
   mocks.query.data!.schedule.next_reconcile_at = nextCheck;
   render(pane());
 
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const reset = screen.getByRole("button", { name: "Reset to default" });
   await userEvent.hover(reset.closest("[tabindex]")!);
 

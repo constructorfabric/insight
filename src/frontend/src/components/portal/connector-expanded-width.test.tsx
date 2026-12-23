@@ -30,7 +30,6 @@ vi.mock("@/queries/connector-health", () => ({
   useConnectorHealth: () => ({ data: mocks.health }),
   useConnectorSchedule: () => ({ data: mocks.schedule }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
-  useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
   useConnectorSyncs: () => ({
     data: {
       ...instance,
@@ -117,7 +116,6 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     for (const card of panel.children) expect(card).toHaveClass("min-w-0");
   }
   expectBounds();
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await pickPreset("custom");
   const input = screen.getByRole("textbox", { name: "Expression 1" });
   expect(input).toHaveClass("max-w-full", "min-w-0");

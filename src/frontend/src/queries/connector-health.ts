@@ -200,14 +200,8 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
   const pending = useIsMutating({ mutationKey, exact: true });
   const mutation = useMutation({
     mutationKey,
-    mutationFn: async ({
-      etag: knownEtag,
-      suspended,
-    }: {
-      etag?: string;
-      suspended: boolean;
-    }) => {
-      const etag = knownEtag ?? (await suspensionEtag());
+    mutationFn: async ({ suspended }: { suspended: boolean }) => {
+      const etag = await suspensionEtag();
       const result = await putConnectorScheduleSuspension(
         instance,
         etag,
@@ -281,11 +275,7 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
     if (!etag) throw new Error("The schedule serves no pause revision.");
     return etag;
   }
-  return {
-    ...mutation,
-    isPending: pending > 0,
-    isRefused: isSuspensionRefusal(mutation.error),
-  };
+  return { ...mutation, isPending: pending > 0 };
 }
 
 function isSuspensionRefusal(error: unknown): boolean {

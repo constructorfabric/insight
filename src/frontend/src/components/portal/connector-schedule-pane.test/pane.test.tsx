@@ -1,5 +1,13 @@
 import { pickPreset, presetLabel } from "./preset";
-import { mocks, row, NOW, read, pane, editCustom } from "./fixtures";
+import {
+  mocks,
+  row,
+  NOW,
+  read,
+  pane,
+  editCustom,
+  pickTimePart,
+} from "./fixtures";
 
 import {
   fireEvent,
@@ -19,13 +27,14 @@ import { ConnectorsApiError } from "@/api/connectors-client";
 import { scheduleClock } from "@/lib/portal/connector-schedule-time";
 import { ConnectorSchedulePane } from "../connector-schedule-pane";
 
-it("shows Edit when the loaded schedule response has no editable field", async () => {
-  expect(mocks.query.data!.schedule).not.toHaveProperty("editable");
-  render(pane());
-
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-  expect(screen.getByRole("combobox", { name: "Runs" })).toHaveFocus();
-});
+function expectDaily(hour: string) {
+  expect(screen.getByRole("combobox", { name: "Runs" })).toHaveTextContent(
+    "Every day"
+  );
+  expect(screen.getByRole("combobox", { name: "Hour" })).toHaveTextContent(
+    hour
+  );
+}
 
 it("wraps schedule values, attribution and status inside a nowrap table cell", () => {
   const { container } = render(
@@ -39,10 +48,6 @@ it("wraps schedule values, attribution and status inside a nowrap table cell", (
     "[overflow-wrap:anywhere]"
   );
   expect(content).not.toHaveClass("whitespace-nowrap");
-  expect(container.querySelector('[data-slot="schedule-value"]')).toHaveClass(
-    "min-w-0",
-    "flex-wrap"
-  );
   expect(content).toContainElement(screen.getByText(/Saved by you/));
   expect(content.querySelector("header")).toHaveClass("min-w-0", "flex-wrap");
   expect(container.querySelector("[aria-live]")).not.toHaveClass(
@@ -93,8 +98,6 @@ it.each([
   "shows a compact inline field for %s",
   async (value, connector, label, type) => {
     render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByRole("combobox", { name: "Runs" })).toHaveFocus();
     await pickPreset(value);
     const input =
       type === "text"
@@ -130,15 +133,15 @@ it("keeps recorded and requested schedules separate with compact attribution", (
   expect(screen.getByText(/Until then:/)).toHaveTextContent(
     "Until then: every day at 03:00"
   );
-  expect(screen.getByText("Every day at 06:00")).toBeInTheDocument();
-  expect(screen.getByText("Saved by you at 12:00 UTC.")).toBeInTheDocument();
+  expectDaily("06");
+  expect(screen.getByText("Saved by you at 12:00.")).toBeInTheDocument();
   expect(
     container.querySelector('[aria-live="polite"] > span')
   ).toBeEmptyDOMElement();
 });
 
 it.each([false, true])(
-  "keeps an unchanged waiting schedule disabled, cleared: %s",
+  "offers no Save for an unchanged waiting schedule, cleared: %s",
   async (cleared) => {
     mocks.query.data!.schedule.status = "pending";
     if (cleared) mocks.query.data!.schedule.requested!.crons = [];
@@ -163,8 +166,7 @@ it.each([false, true])(
     expect(screen.getByRole("tooltip")).toHaveTextContent(
       `In use · as of ${scheduleClock(NOW)}`
     );
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(mocks.save).not.toHaveBeenCalled();
   }
 );
@@ -211,14 +213,21 @@ it("keeps applied confirmation visible when the pane reopens", () => {
   expect(screen.getByText("Set by admin")).toBeInTheDocument();
 });
 
-it("renders no recorded schedule as unknown and hides requested once inherited", () => {
+it("names an unrecorded schedule the default one, with no time to change", () => {
   mocks.query.data!.schedule.status = "inherited";
   mocks.query.data!.schedule.requested = null;
   mocks.query.data!.schedule.live = null;
   render(
-    <ConnectorSchedulePane row={{ ...row, schedule: null }} polling={false} />
+    <ConnectorSchedulePane
+      changeable
+      row={{ ...row, schedule: null }}
+      polling={false}
+    />
   );
-  expect(screen.getAllByText("—")).toHaveLength(1);
+  expect(screen.getByRole("combobox", { name: "Runs" })).toHaveTextContent(
+    "Default schedule"
+  );
+  expect(screen.queryByRole("combobox", { name: "Hour" })).toBeNull();
   expect(screen.queryByText("Requested")).not.toBeInTheDocument();
 });
 
@@ -231,9 +240,7 @@ it("shows the running schedule without override attribution after an inherited c
   };
   render(pane());
 
-  expect(
-    screen.getByText("Every day at 03:00").parentElement
-  ).toHaveTextContent("UTC");
+  expectDaily("03");
   expect(screen.queryByText("Set by")).not.toBeInTheDocument();
   expect(screen.queryByText("Requested")).not.toBeInTheDocument();
   expect(
@@ -257,8 +264,10 @@ it.each([
     render(pane());
 
     expect(
-      screen.getByText("Every day at 02:00; every day at 14:00")
-    ).toBeInTheDocument();
+      screen
+        .getAllByRole<HTMLInputElement>("textbox")
+        .map((input) => input.value)
+    ).toEqual(["0 2 * * *", "0 14 * * *"]);
     const badge = screen.getByText("Pending");
     await userEvent.hover(badge.closest("[tabindex]")!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(source);
@@ -302,7 +311,7 @@ it("submits the custom list with the last ETag, then closes and restores focus",
       crons: ["0 9 * * *", "0 18 * * *"],
     })
   );
-  expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
+  expect(screen.getByRole("combobox", { name: "Runs" })).toHaveFocus();
   expect(
     screen.getByText("Takes effect after the next check.")
   ).toBeInTheDocument();
@@ -349,7 +358,7 @@ it("reloads a 412 into the open editor and uses the reloaded ETag on the next sa
     await screen.findByText(/Another admin changed this schedule at/)
   ).toHaveTextContent("It is reloaded below; check it and save again.");
   expect(screen.getByRole("textbox")).toHaveValue("0 9 * * 0");
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   fireEvent.change(screen.getByRole("textbox"), {
     target: { value: "0 10 * * 0" },
   });
@@ -376,7 +385,7 @@ it("keeps input when a conflict reload fails", async () => {
   expect(screen.getByRole("textbox")).toHaveValue("0 8 * * *");
 });
 
-it("restores the live schedule when a failed save cannot be reloaded", async () => {
+it("restores the saved schedule when a failed save cannot be reloaded", async () => {
   mocks.save.mockRejectedValue(new ConnectorsApiError(500, null));
   render(pane());
   await editCustom();
@@ -384,24 +393,21 @@ it("restores the live schedule when a failed save cannot be reloaded", async () 
   expect(
     await screen.findByText(/Could not save the schedule/)
   ).toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "Hour" })).toHaveTextContent(
-    "03"
-  );
+  expectDaily("06");
 });
 
 it("resets with If-Match and closes after success", async () => {
   mocks.save.mockResolvedValue(read());
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await userEvent.click(
     screen.getByRole("button", { name: "Reset to default" })
   );
   expect(mocks.save).toHaveBeenCalledWith({ etag: '"2"', crons: null });
-  expect(await screen.findByRole("button", { name: "Edit" })).toHaveFocus();
+  expect(await screen.findByRole("combobox", { name: "Runs" })).toHaveFocus();
 });
 
 it.each(["Cancel", "Escape"])(
-  "%s cancels without writing and returns focus to Edit",
+  "%s cancels without writing and returns focus to Runs",
   async (method) => {
     render(pane());
     const field = await editCustom();
@@ -409,14 +415,13 @@ it.each(["Cancel", "Escape"])(
       await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     else fireEvent.keyDown(field, { key: "Escape" });
     expect(mocks.save).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
+    expect(screen.getByRole("combobox", { name: "Runs" })).toHaveFocus();
   }
 );
 
 it("prefills the compiled request", async () => {
   mocks.query.data!.schedule.requested!.crons = ["0 0,6,12,18 * * *"];
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(
     within(screen.getByRole("combobox", { name: "Runs" })).getByText(
       presetLabel("hours-6"),
@@ -428,14 +433,13 @@ it("prefills the compiled request", async () => {
 it("prefills the recorded schedule without a request and hides Reset", async () => {
   mocks.query.data!.schedule.requested = null;
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(
     within(screen.getByRole("combobox", { name: "Runs" })).getByText(
       presetLabel("daily"),
       { exact: true }
     )
   ).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Reset to default" })
   ).not.toBeInTheDocument();
@@ -475,7 +479,6 @@ it.each([true, false])(
       ? { crons: ["0 2 * * *"], origin: "descriptor" }
       : null;
     render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const reset = screen.getByRole("button", { name: "Reset to default" });
     await userEvent.hover(reset.closest("[tabindex]")!);
     const tooltip = await screen.findByRole("tooltip");
@@ -497,7 +500,6 @@ it("shows the built-in reset schedule once in the editor tooltip", async () => {
   };
   render(pane());
 
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const reset = screen.getByRole("button", { name: "Reset to default" });
   await userEvent.hover(reset.closest("[tabindex]")!);
   const tooltip = await screen.findByRole("tooltip");
@@ -534,24 +536,47 @@ it.each([
     render(pane());
 
     expect(screen.getByText(/Until then:/)).toHaveTextContent(
-      `Until then: ${words} UTC.`
+      `Until then: ${words}.`
     );
   }
 );
 
-it("states a schedule in words, and shows its code only when no words exist", () => {
-  const requested = mocks.query.data!.schedule.requested!;
-  requested.crons = ["0 3 * * *", "0 14 * * *"];
+it("follows a schedule that changes elsewhere while the admin changes nothing", () => {
   const view = render(pane());
-  const value = () =>
-    view.container.querySelector('[data-slot="schedule-value"]');
-  expect(value()).toHaveTextContent(
-    /^Every day at 03:00; every day at 14:00UTC$/
-  );
+  expectDaily("06");
 
-  requested.crons = ["H * * * *"];
+  mocks.query.data = read();
+  mocks.query.data.etag = '"3"';
+  mocks.query.data.schedule.requested!.crons = ["0 9 * * *"];
   view.rerender(pane());
-  expect(value()).toHaveTextContent(/^Custom scheduleH \* \* \* \*UTC$/);
+
+  expectDaily("09");
+});
+
+it("offers Save and Cancel only while a value differs from the saved one", async () => {
+  render(pane());
+  const actions = () =>
+    screen.queryAllByRole("button", { name: /Save|Cancel/ });
+  expect(actions()).toHaveLength(0);
+
+  await pickTimePart("Hour", "09");
+  expect(actions()).toHaveLength(2);
+
+  await pickTimePart("Hour", "06");
+  expect(actions()).toHaveLength(0);
+});
+
+it.each([
+  ["UTC", "UTC"],
+  ["Example/Zone", "Example/Zone"],
+])("names the zone %s once on the card", (timezone, zone) => {
+  const schedule = mocks.query.data!.schedule;
+  schedule.status = "inherited";
+  schedule.requested = null;
+  schedule.live!.timezone = timezone;
+  const { container } = render(pane());
+
+  expect(container.textContent!.split(zone)).toHaveLength(2);
 });
 
 it.each([
@@ -580,7 +605,7 @@ it.each([
     const schedule = mocks.query.data!.schedule;
     schedule.status = "applied";
     const view = render(pane({ ...row, status, actions }));
-    expect(screen.queryAllByText("Next (UTC)")).toHaveLength(listed ? 1 : 0);
+    expect(screen.queryAllByText("Next")).toHaveLength(listed ? 1 : 0);
 
     schedule.status = "pending";
     view.rerender(pane({ ...row, status, actions }));
@@ -597,7 +622,6 @@ it("states every time of the default schedule in the editor reset tooltip", asyn
   };
   render(pane());
 
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const reset = screen.getByRole("button", { name: "Reset to default" });
   await userEvent.hover(reset.closest("[tabindex]")!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -610,7 +634,7 @@ it("does not present the summary schedule as live when no CronWorkflow exists", 
   mocks.query.data!.schedule.pending_reason = "no_cronworkflow";
   render(pane());
   expect(screen.queryByText(/Until then:/)).not.toBeInTheDocument();
-  expect(screen.getByText("Every day at 06:00")).toBeInTheDocument();
+  expectDaily("06");
 });
 
 it.each(["initial query error", "no data", "no source id"] as const)(
@@ -626,7 +650,7 @@ it.each(["initial query error", "no data", "no source id"] as const)(
     expect(screen.getByText("Not loaded")).toBeInTheDocument();
     expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Edit" })
+      screen.queryByRole("combobox", { name: "Runs" })
     ).not.toBeInTheDocument();
   }
 );

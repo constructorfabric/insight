@@ -16,9 +16,11 @@ import { useConnectorSyncAction } from "@/queries/connector-health";
 export function ConnectorSyncAction({
   row,
   run,
+  startable,
 }: {
   row: ConnectorRow;
   run?: ConnectorRun | null;
+  startable: boolean;
 }) {
   const { t } = useTranslation();
   const mutation = useConnectorSyncAction(row, run?.sync_id);
@@ -28,7 +30,6 @@ export function ConnectorSyncAction({
     mutation.isPending ||
     mutation.awaitingObservation ||
     activeRun?.status === "cancelling";
-  const startable = row.actions?.includes("sync_now") === true;
 
   if (!row.source_id || (!activeRun && !startable)) return null;
 

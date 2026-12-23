@@ -17,7 +17,6 @@ import {
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { ConnectorRunHistory } from "./connector-run-history";
-import { ConnectorRunSummary } from "./connector-run-summary";
 import { RunningSyncIndicator } from "./connector-run-state";
 import { ConnectorSyncTable } from "./connector-sync-table";
 import { historySegmentStyle } from "./connector-health-tone";
@@ -28,7 +27,6 @@ import {
   formatStarted,
 } from "@/lib/portal/connector-health";
 import {
-  compareHistory,
   historyPriority,
   isRunningSync,
   projectRun,
@@ -70,7 +68,6 @@ export function ConnectorSyncHistory({
 }) {
   const { data, isPending, isError, refetch } = useConnectorSyncs(instance);
   let history: ReactNode;
-  let summary: ReactNode;
 
   if (isPending) {
     history = <CenteredSpinner className="min-h-24" />;
@@ -85,31 +82,11 @@ export function ConnectorSyncHistory({
     (instance.latest_run ||
       (data.runs && (data.runs.length > 0 || data.syncs.length === 0)))
   ) {
-    const recent = instance.latest_run && projectRun(instance.latest_run);
-    const recordedSuccess =
-      instance.last_successful_run && projectRun(instance.last_successful_run);
     const runs = (data.runs ?? []).map(projectRun);
-    if (recent && !runs.some((run) => run.sync_id === recent.sync_id))
-      runs.unshift(recent);
-    const newestSuccess = runs.find((run) => run.status === "succeeded");
-    const successful =
-      newestSuccess &&
-      (!recordedSuccess ||
-        Date.parse(newestSuccess.started_at) >
-          Date.parse(recordedSuccess.started_at))
-        ? newestSuccess
-        : recordedSuccess;
+    const latest = instance.latest_run;
+    if (latest && !runs.some((run) => run.sync_id === latest.sync_id))
+      runs.unshift(projectRun(latest));
 
-    summary = (
-      <ConnectorRunSummary
-        current={runs.toSorted(compareHistory)[0]}
-        successful={successful}
-        asOf={asOf}
-        className={
-          schedule ? "divide-y border-t pt-1" : "mb-2 divide-y border-b"
-        }
-      />
-    );
     history = (
       <ConnectorRunHistory
         runs={runs}
@@ -136,7 +113,6 @@ export function ConnectorSyncHistory({
           className="@container min-w-0 gap-3 px-3 py-2 @min-[58rem]:rounded-none @min-[58rem]:border-0 @min-[58rem]:border-r @min-[58rem]:bg-muted/40 @min-[58rem]:p-4 @min-[58rem]:shadow-none"
         >
           {schedule}
-          {summary}
         </Card>
       )}
       <Card
@@ -147,7 +123,6 @@ export function ConnectorSyncHistory({
             "@min-[58rem]:rounded-none @min-[58rem]:border-0 @min-[58rem]:bg-transparent @min-[58rem]:p-4 @min-[58rem]:shadow-none"
         )}
       >
-        {!schedule && summary}
         {history}
       </Card>
     </div>
@@ -183,7 +158,7 @@ function SyncFactsHistory({
         <h3 id={`${id}-heading`} className="shrink-0 text-sm font-semibold">
           {t("connectors.history.heading")}
         </h3>
-        {syncs.length > 0 && (
+        {syncs.length > 1 && (
           <>
             <ol
               aria-label={t("connectors.history.statuses_label")}

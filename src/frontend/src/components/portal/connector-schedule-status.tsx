@@ -7,6 +7,7 @@ import {
   scheduleStartHint,
   scheduleUntilThen,
 } from "@/lib/portal/connector-schedule-display";
+import { scheduleObservationTime } from "@/lib/portal/connector-schedule-time";
 
 export function ConnectorScheduleStatus({
   schedule,
@@ -31,7 +32,7 @@ export function ConnectorScheduleStatus({
   return (
     <>
       <p data-slot="schedule-hint" className="text-sm text-muted-foreground">
-        <span>{scheduleStartHint(schedule)}</span>{" "}
+        <span>{scheduleStartHint(schedule, scheduleObservationTime)}</span>{" "}
         {scheduleUntilThen(schedule.live)}
       </p>
       {interval != null && scheduleIsOverdue(schedule, interval) && (

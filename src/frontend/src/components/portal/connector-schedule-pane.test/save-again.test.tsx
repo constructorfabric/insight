@@ -61,7 +61,7 @@ it("blocks a second click and shows loading while Save again is in progress", as
     await promise;
     mocks.write.isPending = false;
     view.rerender(pane());
-    return read();
+    return mocks.query.data;
   });
 
   const button = screen.getByRole("button", { name: "Save again" });
@@ -73,14 +73,14 @@ it("blocks a second click and shows loading while Save again is in progress", as
   view.rerender(pane());
   expect(button).toHaveAttribute("aria-busy", "true");
   expect(button).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Runs" })).toBeDisabled();
   await userEvent.click(button);
   expect(mocks.save).toHaveBeenCalledTimes(1);
 
   await act(async () => resolve(undefined));
   expect(button).not.toHaveAttribute("aria-busy");
   expect(button).not.toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+  expect(screen.getByRole("combobox", { name: "Runs" })).toBeEnabled();
 });
 
 it("reloads the schedule after a stale retry", async () => {
@@ -130,7 +130,7 @@ it.each([
     status: 409,
     detail:
       "The default schedule is not known yet. Try again after the next check.",
-    summary: "Can't reset yet. Try after 12:15 UTC.",
+    summary: "Can't reset yet. Try after 12:15.",
   },
   {
     status: 503,
@@ -254,7 +254,7 @@ it("announces application after a successful retry at the revision of a failed e
   });
 });
 
-it("focuses Edit after a successful retry", async () => {
+it("focuses Runs after a successful retry", async () => {
   overdueRequest();
   const view = render(pane());
   const { promise, resolve } = Promise.withResolvers<ReturnType<typeof read>>();
@@ -268,7 +268,7 @@ it("focuses Edit after a successful retry", async () => {
   await userEvent.click(retry);
   mocks.write.isPending = true;
   view.rerender(pane());
-  const edit = screen.getByRole("button", { name: "Edit" });
+  const edit = screen.getByRole("combobox", { name: "Runs" });
   expect(edit).toBeDisabled();
 
   await act(async () => resolve(appliedRequest()));
@@ -286,13 +286,12 @@ it("keeps the loaded pending schedule and actions above a background read error"
   const retry = await screen.findByRole("button", { name: "Save again" });
   const badge = screen.getByText("Pending");
   const alert = screen.getByRole("alert");
-  const edit = screen.getByRole("button", { name: "Edit" });
+  const edit = screen.getByRole("combobox", { name: "Runs" });
   mocks.query.isError = true;
   view.rerender(pane());
 
   expect(screen.queryByText("Not loaded")).not.toBeInTheDocument();
   expect(badge).toBeVisible();
-  expect(screen.getByText("Every day at 06:00")).toBeVisible();
   expect(alert).toBeVisible();
   expect(retry).toBeEnabled();
   expect(edit).toBeEnabled();
@@ -304,15 +303,15 @@ it("keeps the loaded pending schedule and actions above a background read error"
   expect(mocks.query.refetch).toHaveBeenCalledOnce();
 });
 
-it("keeps the retry error when the editor closes without changing the request", async () => {
+it("keeps the retry error when a draft is cancelled without changing the request", async () => {
   overdueRequest();
   mocks.save.mockRejectedValue(new Error("Synthetic write failure"));
   render(pane());
+  await editCustom();
 
   await userEvent.click(screen.getByRole("button", { name: "Save again" }));
   const message = "Could not save the schedule. Try again.";
   expect(await screen.findByText(message)).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
   expect(screen.getByText(message)).toBeInTheDocument();

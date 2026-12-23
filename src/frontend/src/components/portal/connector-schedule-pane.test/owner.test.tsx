@@ -165,7 +165,7 @@ it.each([true, false])(
     await userEvent.unhover(scheduleButton);
     if (!expanded) await userEvent.click(row);
     await screen.findByText(/Saved by Example Admin/);
-    expect(screen.getByText("At 09:00, only on Sunday")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("0 9 * * 0");
     expect(screen.queryByText(/overrides default/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(OTHER);
     expect(searchPersons).toHaveBeenCalledTimes(1);
@@ -179,7 +179,7 @@ it("preserves a draft's revision through summary refresh and reloads the other s
   );
   openPage();
   await userEvent.click(await screen.findByRole("row", { expanded: false }));
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await screen.findByRole("combobox", { name: "Runs" });
   await pickPreset("custom");
   fireEvent.change(screen.getByRole("textbox", { name: "Expression 1" }), {
     target: { value: "0 8 * * *" },
@@ -205,7 +205,6 @@ it("preserves a draft's revision through summary refresh and reloads the other s
     ["0 8 * * *"]
   );
   expect(screen.getByRole("textbox")).toHaveValue("0 9 * * 0");
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await screen.findByText(/Saved by Example Admin/);
   expect(document.body.textContent).not.toContain(OTHER);
 });

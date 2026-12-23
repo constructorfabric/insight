@@ -46,7 +46,9 @@ beforeEach(() => mutation.mutate.mockClear());
 
 describe("connector sync actions", () => {
   it("starts a sync when the connection is ready", async () => {
-    render(<ConnectorSyncAction row={row} />, { wrapper: AppTooltips });
+    render(<ConnectorSyncAction startable row={row} />, {
+      wrapper: AppTooltips,
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
 
@@ -65,23 +67,16 @@ describe("connector sync actions", () => {
     );
   });
 
-  it.each([
-    { rule: "paused", listed: paused },
-    {
-      rule: "checking",
-      listed: { ...row, status: { state: "checking" }, actions: ["pause"] },
-    },
-  ] satisfies { rule: string; listed: ConnectorRow }[])(
-    "offers no start while the service does not list sync now ($rule)",
-    ({ listed }) => {
-      render(<ConnectorSyncAction row={listed} />, { wrapper: AppTooltips });
+  it("offers no start that the status refuses", () => {
+    render(<ConnectorSyncAction startable={false} row={row} />, {
+      wrapper: AppTooltips,
+    });
 
-      expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
-    }
-  );
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+  });
 
   it("cancels the visible active run even when the schedule is paused", async () => {
-    render(<ConnectorSyncAction row={paused} run={active} />, {
+    render(<ConnectorSyncAction startable row={paused} run={active} />, {
       wrapper: AppTooltips,
     });
 
@@ -103,12 +98,16 @@ describe("connector sync actions", () => {
 
   it("disables confirmation if a different run becomes active", async () => {
     const { rerender } = render(
-      <ConnectorSyncAction row={row} run={active} />,
+      <ConnectorSyncAction startable row={row} run={active} />,
       { wrapper: AppTooltips }
     );
     await userEvent.click(screen.getByRole("button", { name: "Cancel sync" }));
     rerender(
-      <ConnectorSyncAction row={row} run={{ ...active, sync_id: "new-run" }} />
+      <ConnectorSyncAction
+        startable
+        row={row}
+        run={{ ...active, sync_id: "new-run" }}
+      />
     );
 
     const dialog = within(screen.getByRole("dialog"));
@@ -119,6 +118,7 @@ describe("connector sync actions", () => {
   it("disables the action while cancellation is confirmed", () => {
     render(
       <ConnectorSyncAction
+        startable
         row={row}
         run={{ ...active, status: "cancelling" }}
       />,

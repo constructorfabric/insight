@@ -41,8 +41,8 @@ request gets 401.
 
 ### 4.2 Viewing a schedule
 
-1. Each instance shows its schedule in words and as cron, with times in UTC.
-2. It shows the next three runs, in UTC.
+1. The schedule card shows the saved schedule in the controls that change it, with times in UTC.
+2. It shows the next three runs below the controls, in UTC.
 3. A saved schedule shows who set it, by the admin's name ("you" for the viewer), and when.
 4. One status badge shows the state:
 
@@ -71,8 +71,10 @@ request gets 401.
    - every day, or every weekday, at a chosen time;
    - custom: 1 to 10 cron expressions, five fields, UTC.
 2. Any frequency is allowed.
-3. Before saving, the editor shows the next three runs. It shows cron only in the custom choice.
-4. An invalid value shows an error next to the field, and Save stays disabled.
+3. The card has no separate edit mode. While a value differs from the saved one, the card shows the
+   next three runs of the new schedule, Save and Cancel. It shows cron only in the custom choice.
+   While the operator or an upgrade holds the pause, the controls are disabled and one line says why.
+4. An invalid value shows an error next to the field, and Save is disabled.
 5. Save stores the schedule and applies it to the sync job at once, or changes nothing. If the sync job
    cannot take it, the saved schedule and the sync job keep their previous values, and the editor says
    the schedule did not change. The service log holds the cause. An instance that has no sync job yet keeps the saved schedule,
@@ -113,30 +115,31 @@ request gets 401.
    - a table of the latest 10 syncs with column headers (status, start in UTC, duration,
      records), which expands to show the rest.
    The row shows **Ready** after a successful load when run history is absent.
-3. For workflows that connectors observes, the row shows the current run and the last successful run.
-   Each shows the wait time, load time and transformation time.
+3. For workflows that connectors observes, the table lists each run once.
+   The strip appears when there are two or more syncs.
    The table and the **Recent syncs** strip show the same order.
    Active syncs without a connection wait come first, with running syncs first in that group.
    Syncs that wait for the connection come next. Finished syncs follow, newest first.
-   The page selects the first sync by default. Select a row or a bar to open its timeline.
+   The page selects the first sync by default. Select a row or a bar to show its steps below its row.
    The page keeps the selection during a refresh if the sync stays in the list.
    Only a sync in progress has the progress indicator in its row and bar.
    The indicator stays still when the user requests less motion.
 
    Before the first stage starts, the table shows **Queued** with the wait time.
-   **Selected sync** shows the wait time once in **Steps**.
-   The run duration starts when the first stage starts.
+   The duration of a run starts when the run starts and includes the wait time.
+   The steps show the wait time once as **Queued**. Each step shows its duration and no date.
+   A failed step shows why it failed when the service gives a known reason.
    For a connection lock, the page shows the earlier sync's UTC start time when available.
    The tooltip includes the date and time in UTC.
    Reports become available when the final transformation succeeds. The row shows **Ready**.
 4. The strip includes older loads and multiple runs on the same day, up to 50 in total.
-   A load associated with a managed run by Airbyte Job ID appears once. Selecting an older
-   load shows the measurements that Airbyte recorded.
+   A load associated with a managed run by Airbyte Job ID appears once. An older load has no
+   recorded steps.
 5. For instances with only legacy loads, the heading states how many loads the table shows,
    for example "Latest 10 of 50 recorded".
-6. The timeline shows four steps: Load data, Prepare data, Match people, and Compute metrics.
+6. A run shows four steps: Load data, Prepare data, Match people, and Compute metrics.
    It distinguishes a connection lock, a writer lock and a wait for cluster capacity.
-   The timeline counts capacity waits before and between Airbyte submissions as queued time.
+   The **Queued** time counts capacity waits before and between Airbyte submissions.
    The page does not show the scheduler reason. It says when another sync holds the capacity.
    The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
    For a writer lock, the warning starts after three hours of waiting.
