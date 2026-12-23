@@ -24,8 +24,8 @@ impl Turn {
     }
 }
 
-fn people() -> People {
-    People::new("identity")
+fn people() -> QueryScope {
+    QueryScope::test()
 }
 
 #[test]

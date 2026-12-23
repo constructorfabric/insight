@@ -35,11 +35,22 @@ pub(crate) trait ApiErrors {
                 Self::oversized("body", "metric result exceeded the size limit")
             }
             MetricRunError::ClickHouse(source) => {
+                if let Some(quota) = insight_clickhouse::QuotaExceeded::from_error(&source) {
+                    return insight_http_retry_after::quota_refusal(
+                        "metric_run",
+                        quota.retry_after(),
+                    );
+                }
                 tracing::error!(error = ?source, "metric query execution failed");
                 CanonicalError::internal("metric query execution failed").create()
             }
             MetricRunError::InvalidResponse(source) => {
                 tracing::error!(error = ?source, "metric query result deserialization failed");
+                CanonicalError::internal("metric query execution failed").create()
+            }
+            MetricRunError::Untenanted(_) => Self::invalid_field("body", error.to_string()),
+            MetricRunError::Scope(reason) => {
+                tracing::error!(%reason, "the tenant scope refused a metric query");
                 CanonicalError::internal("metric query execution failed").create()
             }
         }

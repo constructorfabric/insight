@@ -42,7 +42,7 @@ use crate::domain::alerts::schedule::AlertSchedule;
 use crate::domain::alerts::{Destinations, Limits};
 use crate::domain::folders::{DefinitionStore, Folders};
 use crate::domain::pins::Pins;
-use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::query::metric_query::{MetricRunner, Warehouse};
 use crate::domain::record_link::RecordLinks;
 use crate::domain::tags::Tags;
 use crate::store::Tenants;
@@ -219,7 +219,7 @@ pub(crate) async fn require_admin(
 
 #[derive(Debug)]
 pub(crate) struct AppState {
-    metrics: MetricRunner,
+    metrics: Warehouse,
     definitions: Arc<dyn Tenants<dyn DefinitionStore>>,
     chat: ChatClient,
     identity: IdentityClient,
@@ -330,7 +330,7 @@ impl Datasets {
 
 impl AppState {
     pub(crate) fn new(
-        metrics: MetricRunner,
+        metrics: Warehouse,
         definitions: Arc<dyn Tenants<dyn DefinitionStore>>,
         chat: ChatClient,
         identity: IdentityClient,
@@ -389,6 +389,7 @@ impl AppState {
             datasets: self.datasets.rows.of(tenant),
             scoring: self.scoring.of(tenant),
             alerts: self.alerts.as_ref().map(|alerts| alerts.store.of(tenant)),
+            metrics: Arc::new(self.metrics.of(tenant)),
         }
     }
 
@@ -398,7 +399,7 @@ impl AppState {
     ) -> crate::domain::metric_run::MetricRuns<'a> {
         crate::domain::metric_run::MetricRuns::new(
             stores.definitions.as_ref(),
-            &self.metrics,
+            &stores.metrics,
             stores.datasets.as_ref(),
             &self.datasets.database,
         )
@@ -551,10 +552,6 @@ impl AppState {
         &self.identity
     }
 
-    pub(crate) fn metrics(&self) -> &MetricRunner {
-        &self.metrics
-    }
-
     pub(crate) fn chat(&self) -> &ChatClient {
         &self.chat
     }
@@ -574,9 +571,14 @@ pub(crate) struct TenantStores {
     datasets: Arc<dyn crate::domain::datasets::Datasets>,
     scoring: Arc<dyn crate::store::scoring::ScoringStore>,
     alerts: Option<Arc<dyn AlertStore>>,
+    metrics: Arc<MetricRunner>,
 }
 
 impl TenantState<'_> {
+    pub(crate) fn metrics(&self) -> &MetricRunner {
+        &self.stores.metrics
+    }
+
     pub(crate) fn scoring(&self) -> &dyn crate::store::scoring::ScoringStore {
         self.stores.scoring.as_ref()
     }
@@ -627,7 +629,7 @@ impl TenantState<'_> {
             self.stores.definitions.as_ref(),
             self.datasets(),
             &self.state.datasets.database,
-            self.state.metrics.people(),
+            self.stores.metrics.scope(),
             caller,
         )
     }
@@ -668,7 +670,7 @@ impl TenantState<'_> {
     pub(crate) fn metric_runs(&self) -> crate::domain::metric_run::MetricRuns<'_> {
         crate::domain::metric_run::MetricRuns::new(
             self.stores.definitions.as_ref(),
-            &self.state.metrics,
+            &self.stores.metrics,
             self.stores.datasets.as_ref(),
             &self.state.datasets.database,
         )
@@ -688,7 +690,7 @@ impl TenantState<'_> {
     pub(crate) fn drilldowns(&self) -> crate::domain::drilldown::Drilldowns<'_> {
         crate::domain::drilldown::Drilldowns::new(
             self.metric_runs(),
-            &self.state.metrics,
+            &self.stores.metrics,
             &self.state.record_links,
         )
     }
@@ -715,9 +717,10 @@ pub(crate) fn offline_state() -> anyhow::Result<Arc<AppState>> {
         "insight",
     ));
     Ok(Arc::new(AppState::new(
-        MetricRunner::new(
+        Warehouse::new(
             offline,
             crate::domain::query::metric_query::People::new("identity"),
+            "insight_datasets",
         ),
         Arc::new(crate::store::ByTenant(|tenant| {
             Arc::new(crate::store::definitions::MariaDefinitions::new(
@@ -821,7 +824,11 @@ pub(crate) fn register_routes(
     let api = metric_run::register_routes(api, openapi, state.clone());
     let api = metric_drilldown::register_routes(api, openapi, state.clone());
     let api = alerts::register_routes(api, openapi, &state);
+    // A spent tenant quota answers 429 on every route that reads the warehouse.
     let api = chat::register_routes(api, openapi, state)
+        .layer(axum::middleware::map_response(
+            insight_http_retry_after::retry_after_header,
+        ))
         .layer(insight_http_metrics::ServerMetricsLayer::new(
             "insight-v3-core",
         ))

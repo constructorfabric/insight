@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::access::PersonId;
+use crate::domain::access::TenantId;
 use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel, Definitions as _};
 use crate::domain::drilldown::{Page, Records};
 use crate::domain::kinds::dataset::declaration::Declaration;
@@ -22,12 +23,14 @@ use crate::domain::personal::{
 };
 use crate::domain::query::metric_query::over::Over;
 use crate::domain::query::metric_query::{
-    FieldLabel, MetricQuery, MetricRunner, People, PersonalRead, RecordKeys, RunResult, TableEngine,
+    FieldLabel, MetricQuery, MetricRunner, People, PersonalRead, RecordKeys, RunResult,
+    TableEngine, Warehouse,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 use crate::domain::record_link::RecordLinks;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
+use crate::window_live_tests::own_by_test_tenant;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
 const DATASET_TABLE: &str = "ds_commits_1";
@@ -69,6 +72,7 @@ async fn stand_or_skip() -> Option<Stand> {
         ),
     )
     .await;
+    own_by_test_tenant(&client, &format!("{database}.identity_persons")).await;
     execute(
         &client,
         &format!(
@@ -78,12 +82,14 @@ async fn stand_or_skip() -> Option<Stand> {
         ),
     )
     .await;
+    own_by_test_tenant(&client, &format!("{database}.observations")).await;
 
     Some(Stand {
-        runner: MetricRunner::new(
+        runner: Warehouse::for_tests(
             insight_clickhouse::Client::new(client.config().clone()),
             People::new(database.clone()),
-        ),
+        )
+        .of(TenantId::TEST),
         client,
         database,
     })
@@ -171,6 +177,7 @@ impl Stand {
             ),
         )
         .await;
+        own_by_test_tenant(&self.client, &format!("{}.{DATASET_TABLE}", self.database)).await;
 
         let records: Vec<String> = [
             (1, 1, "alice", 10, "main", "2026-09-02 10:00:00"),
@@ -273,7 +280,7 @@ impl Stand {
             .unwrap_or_else(|error| panic!("the settings are stored: {error}"));
 
         AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(self.client.config().clone()),
                 People::new(self.database.clone()),
             ),
@@ -296,6 +303,7 @@ impl Stand {
             ),
         )
         .await;
+        own_by_test_tenant(&self.client, &format!("{}.task_issue_state", self.database)).await;
 
         let issues: Vec<String> = rows
             .iter()
@@ -470,7 +478,7 @@ async fn a_ratio_value_divides_each_persons_own_sums() {
             &personal_metric("pass_rate"),
             &[person(1), person(2)],
             &september_week(),
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::MergeTree,
             None,
         )
@@ -480,7 +488,7 @@ async fn a_ratio_value_divides_each_persons_own_sums() {
             &personal_metric("pass_rate"),
             &[person(1), person(2)],
             &september_week(),
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::MergeTree,
             None,
         )
@@ -521,7 +529,7 @@ async fn a_person_without_a_display_name_still_has_a_value() {
                 &personal_metric("lines"),
                 &[person(5)],
                 &september_week(),
-                stand.runner.people(),
+                stand.runner.scope(),
                 TableEngine::MergeTree,
                 None,
             )
@@ -545,7 +553,7 @@ async fn a_person_without_a_display_name_still_has_a_value() {
                     window: &september_week(),
                     keys: &RecordKeys::default(),
                 },
-                stand.runner.people(),
+                stand.runner.scope(),
                 TableEngine::MergeTree,
                 None,
             )
@@ -587,7 +595,7 @@ async fn a_person_with_two_emails_has_one_value_over_both() {
             &personal_metric("lines"),
             &[person(1)],
             &september_week(),
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::MergeTree,
             None,
         )
@@ -618,7 +626,7 @@ async fn a_team_average_is_the_average_over_every_row_of_its_persons() {
             &personal_metric("average"),
             &persons,
             &september_week(),
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::MergeTree,
             None,
         )
@@ -628,7 +636,7 @@ async fn a_team_average_is_the_average_over_every_row_of_its_persons() {
             &personal_metric("average"),
             &persons,
             &september_week(),
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::MergeTree,
             None,
         )
@@ -669,7 +677,7 @@ async fn personal_records_of_a_ratio_list_only_the_rows_either_side_reads() {
                 window: &september_week(),
                 keys: &RecordKeys::default(),
             },
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::MergeTree,
             None,
         )
@@ -705,7 +713,7 @@ async fn a_team_with_no_rows_answers_null_for_every_aggregate() {
                 &personal_metric(value_field),
                 &[person(4)],
                 &september_week(),
-                stand.runner.people(),
+                stand.runner.scope(),
                 TableEngine::MergeTree,
                 None,
             )
@@ -1189,7 +1197,7 @@ async fn personal_and_team_values_over_a_dataset_read_the_declared_person_and_cl
                 &personal_metric("lines"),
                 &persons,
                 &september_week(),
-                stand.runner.people(),
+                stand.runner.scope(),
                 TableEngine::Other,
                 Some(stand.over(&declaration)),
             )
@@ -1199,7 +1207,7 @@ async fn personal_and_team_values_over_a_dataset_read_the_declared_person_and_cl
                 &personal_metric("lines"),
                 &[person(1), person(2)],
                 &september_week(),
-                stand.runner.people(),
+                stand.runner.scope(),
                 TableEngine::Other,
                 Some(stand.over(&declaration)),
             )
@@ -1237,7 +1245,7 @@ async fn personal_records_over_a_dataset_carry_each_records_id() {
                 window: &september_week(),
                 keys: &RecordKeys::default(),
             },
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::Other,
             Some(stand.over(&declaration)),
         )
@@ -1289,7 +1297,7 @@ async fn personal_values_by_person_id_answer_each_person_asked_for() {
             &personal_metric("lines"),
             &[person(1), person(2), person(3), person(4)],
             &september_week(),
-            stand.runner.people(),
+            stand.runner.scope(),
             TableEngine::MergeTree,
             None,
         )
@@ -1322,7 +1330,7 @@ async fn an_admin_run_shows_each_person_read_by_id_once_by_name() {
 
     let compiled = by_id
         .compile_window(
-            stand.runner.people(),
+            stand.runner.scope(),
             &september_week(),
             TableEngine::MergeTree,
             None,

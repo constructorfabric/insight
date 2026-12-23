@@ -10,7 +10,7 @@ use tower::ServiceExt as _;
 use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
-use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::query::metric_query::Warehouse;
 use crate::store::catalog::{Catalog, Column, Layer};
 use crate::store::definitions::memory::MemoryDefinitions;
 
@@ -52,7 +52,7 @@ fn router(is_admin: bool) -> Router {
         ))
     };
     let state = Arc::new(AppState::new(
-        MetricRunner::new(
+        Warehouse::for_tests(
             client(),
             crate::domain::query::metric_query::People::new("identity"),
         ),

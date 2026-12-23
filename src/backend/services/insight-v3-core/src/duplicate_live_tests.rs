@@ -8,7 +8,7 @@ use crate::domain::definition::{
 };
 use crate::domain::folders::{self, FolderName, Folders};
 use crate::domain::pins::{self, Pins};
-use crate::domain::query::metric_query::People;
+use crate::domain::query::metric_query::QueryScope;
 use crate::domain::surfaces::Surfaces;
 use crate::domain::tags::{self, TagSet, Tags};
 use crate::live_mariadb::{store_or_skip, unique};
@@ -91,7 +91,7 @@ async fn a_copy_is_the_callers_with_the_body_their_folder_and_tags_and_no_pins()
     };
     let _serial = ONE_AT_A_TIME.lock().await;
     let anna = Caller::admin(PersonId::new(Uuid::now_v7()));
-    let people = People::new("identity");
+    let people = QueryScope::test();
     let datasets = MemoryDatasets::at(chrono::Utc::now());
     let surfaces = Surfaces::new(&store, &datasets, "insight_datasets", &people, anna);
     let label = unique("Platform");

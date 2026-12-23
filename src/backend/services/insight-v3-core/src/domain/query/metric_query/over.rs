@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use super::MetricQueryError;
+use super::QueryScope;
 use super::people::PersonHandle;
 use crate::domain::kinds::dataset::declaration::{Declaration, Field, FieldType};
 use crate::domain::kinds::dataset::read::{Form, PAYLOAD_COLUMN, collapsed, read};
@@ -13,8 +14,13 @@ pub(crate) struct Over<'a> {
 }
 
 impl<'a> Over<'a> {
-    pub(crate) fn relation(self, qualifier: Option<&str>) -> String {
-        let mut from = collapsed(self.declaration, self.database, self.table);
+    pub(crate) fn relation(self, qualifier: Option<&str>, scope: &QueryScope) -> String {
+        let mut from = collapsed(
+            self.declaration,
+            self.database,
+            self.table,
+            &scope.rows_predicate(),
+        );
 
         if let Some(alias) = qualifier {
             let _ = write!(from, " AS `{alias}`");

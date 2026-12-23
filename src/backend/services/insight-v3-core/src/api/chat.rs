@@ -102,6 +102,7 @@ pub(crate) fn register_routes(
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
+        .error_429(openapi)
         .error_500(openapi)
         .error_504(openapi)
         .handler(handle_chat)
@@ -136,7 +137,7 @@ async fn handle_chat(
             catalogue: &briefing.catalogue,
             allowed: &briefing.allowed,
             schemas: &schemas,
-            people: state.metrics().people(),
+            people: view.metrics().scope(),
         })
         .await
         .map_err(chat_error)?;

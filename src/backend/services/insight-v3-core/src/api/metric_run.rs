@@ -61,6 +61,7 @@ pub(crate) fn register_routes(
         .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
+        .error_429(openapi)
         .error_500(openapi)
         .error_504(openapi)
         .handler(run_metric)

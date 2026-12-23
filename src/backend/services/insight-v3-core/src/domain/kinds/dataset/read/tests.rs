@@ -2,6 +2,8 @@ use serde_json::json;
 
 use super::*;
 
+const TENANT_ROWS: &str = "`insight_tenant_id` = '7e570000-0000-4000-8000-000000000001'";
+
 fn declaration(value: serde_json::Value) -> Declaration {
     serde_json::from_value(value).unwrap_or_else(|error| panic!("the fixture parses: {error}"))
 }
@@ -101,8 +103,8 @@ fn a_dataset_naming_no_identity_leaves_every_record_its_own() {
     }));
 
     assert_eq!(
-        collapsed(&declared, "insight_datasets", "ds_commits_1"),
-        "`insight_datasets`.`ds_commits_1`"
+        collapsed(&declared, "insight_datasets", "ds_commits_1", TENANT_ROWS),
+        "(SELECT * FROM `insight_datasets`.`ds_commits_1` WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001')"
     );
 }
 
@@ -117,7 +119,7 @@ fn records_sharing_an_identity_collapse_to_the_one_received_last() {
         "row_identity": ["sha", "repo"]
     }));
 
-    let relation = collapsed(&declared, "insight_datasets", "ds_commits_1");
+    let relation = collapsed(&declared, "insight_datasets", "ds_commits_1", TENANT_ROWS);
 
     assert!(
         relation.contains("ORDER BY received_at DESC, id DESC"),
@@ -138,7 +140,7 @@ fn a_record_whose_identity_is_incomplete_is_collapsed_with_nothing() {
         "row_identity": ["sha"]
     }));
 
-    let relation = collapsed(&declared, "insight_datasets", "ds_commits_1");
+    let relation = collapsed(&declared, "insight_datasets", "ds_commits_1", TENANT_ROWS);
 
     assert!(relation.contains("isNotNull("), "{relation}");
     assert!(relation.contains("'', toString(id))"), "{relation}");
@@ -154,7 +156,7 @@ fn identity_reads_the_record_and_not_what_a_reader_is_shown() {
         "row_identity": ["author"]
     }));
 
-    let relation = collapsed(&declared, "insight_datasets", "ds_commits_1");
+    let relation = collapsed(&declared, "insight_datasets", "ds_commits_1", TENANT_ROWS);
 
     assert!(
         !relation.contains("unknown"),

@@ -1,7 +1,7 @@
 use super::anthropic::{Message, MessagesResponse};
 use super::proposal::Proposal;
 use super::{ChatError, Schemas, Turn};
-use crate::domain::query::metric_query::People;
+use crate::domain::query::metric_query::QueryScope;
 
 const MAX_LOOKUPS: usize = 3;
 
@@ -32,7 +32,7 @@ pub(super) async fn converse(
     system: &str,
     mut messages: Vec<Message>,
     allowed: &[String],
-    people: &People,
+    people: &QueryScope,
 ) -> Result<Proposal, ChatError> {
     for _ in 0..=MAX_LOOKUPS {
         let response = transport.send(system, &messages).await?;

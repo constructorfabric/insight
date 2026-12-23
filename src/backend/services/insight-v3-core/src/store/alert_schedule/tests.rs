@@ -174,7 +174,7 @@ mod worker {
 
         Arc::new(
             AppState::new(
-                crate::domain::query::metric_query::MetricRunner::new(
+                crate::domain::query::metric_query::Warehouse::for_tests(
                     client,
                     crate::domain::query::metric_query::People::new("identity"),
                 ),

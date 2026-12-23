@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::ChatError;
-use crate::domain::query::metric_query::{MetricQuery, People};
+use crate::domain::query::metric_query::{MetricQuery, QueryScope};
 
 const DATASETS_NAMED_IN_A_REFUSAL: usize = 12;
 
@@ -39,7 +39,7 @@ impl Proposal {
     pub(super) fn checked(
         reply: &str,
         allowed: &[String],
-        people: &People,
+        people: &QueryScope,
     ) -> Result<Self, ChatError> {
         let proposal = Self::parse(reply, people)?;
         let known = || {
@@ -88,7 +88,7 @@ impl Proposal {
         }
     }
 
-    pub(super) fn parse(reply: &str, people: &People) -> Result<Self, ChatError> {
+    pub(super) fn parse(reply: &str, people: &QueryScope) -> Result<Self, ChatError> {
         let wire: ProposalWire = serde_json::from_str(extract_json_object(reply))?;
 
         Ok(match wire {
@@ -120,7 +120,7 @@ impl Proposal {
     }
 }
 
-fn readable_metric(proposed: Proposed, _people: &People) -> Result<Proposed, ChatError> {
+fn readable_metric(proposed: Proposed, _people: &QueryScope) -> Result<Proposed, ChatError> {
     let _: MetricQuery = serde_json::from_value(proposed.body.clone())?;
 
     Ok(proposed)

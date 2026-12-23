@@ -2229,7 +2229,7 @@ mod tests {
     use crate::api::AppState;
     use crate::chat::ChatClient;
     use crate::domain::access::{Caller, PersonId};
-    use crate::domain::query::metric_query::{MetricRunner, People};
+    use crate::domain::query::metric_query::{People, Warehouse};
     use crate::domain::scoring::roles::{PersonRole, RoleKind, RoleSource};
     use crate::domain::scoring::{Formula, InputPerson, PresetReadings};
     use crate::store::catalog::Catalog;
@@ -2257,7 +2257,7 @@ mod tests {
         let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
         let stranger = Uuid::parse_str(STRANGER).unwrap_or(Uuid::nil());
         AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                     "http://clickhouse.invalid",
                     "insight",
@@ -4857,7 +4857,7 @@ mod tests {
         let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
         let state = Arc::new(
             AppState::new(
-                MetricRunner::new(
+                Warehouse::for_tests(
                     insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                         "http://clickhouse.invalid",
                         "insight",
@@ -5062,7 +5062,7 @@ mod tests {
         let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
         let report = Uuid::parse_str(REPORT).unwrap_or(Uuid::nil());
         AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                     "http://clickhouse.invalid",
                     "insight",
@@ -5125,7 +5125,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("the grant is stored: {error}"));
 
         let state = AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                     "http://clickhouse.invalid",
                     "insight",
@@ -5181,7 +5181,7 @@ mod tests {
 
     fn member_state(identity: IdentityClient) -> AppState {
         AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                     "http://clickhouse.invalid",
                     "insight",

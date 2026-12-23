@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Provision the custom assistant's query path: the `insight_v3_ro` role
+# Provision the query path of insight-v3-core metrics: the `insight_v3_ro` role
 # (v3-role.sql) + the grant-less `insight_v3_reader` user that carries it.
-# Called by create-databases.sh, and only where insight-v3-core is deployed —
-# the role reads every table, so an installation without the assistant gets
-# neither. Idempotent.
+# Called by create-databases.sh, and only where insight-v3-core is deployed.
+# Idempotent.
 # Guarded: skips (non-fatal) without access_management or without a password.
 # Env: CLICKHOUSE_{URL,USER,PASSWORD} (admin), CLICKHOUSE_V3_READER_{USER,PASSWORD}.
 set -euo pipefail

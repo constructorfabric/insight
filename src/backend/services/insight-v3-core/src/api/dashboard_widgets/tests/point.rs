@@ -14,7 +14,7 @@ use crate::api::dashboard_widgets::register_routes;
 use crate::api::metric_drilldown::tests::no_table_found;
 use crate::chat::ChatClient;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::domain::record_link::RecordLinks;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
@@ -203,7 +203,7 @@ impl Harness {
         let definitions = Arc::new(MemoryDefinitions::new());
         let state = Arc::new(
             AppState::new(
-                MetricRunner::new(
+                Warehouse::for_tests(
                     insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                         &url, "insight",
                     )),

@@ -9,8 +9,7 @@ outside that test — the role would still read as read-only while the account
 querying with it could write. So this reads the script's statements and refuses
 any grant to the user that is not the role itself.
 
-The role reads every table, so it is provisioned only where insight-v3-core is
-deployed (#3558). That gate is a deploy-time fact no SQL file can state, so it
+The role is provisioned only where insight-v3-core is deployed (#3558). That gate is a deploy-time fact no SQL file can state, so it
 is asserted here, at both ends: the deploy must consult it, and the chart must
 supply it.
 """
@@ -88,14 +87,41 @@ def test_the_role_itself_only_reads() -> None:
             assert privilege not in privileges, f"the assistant's role must not be able to write: {grant}"
 
 
-def test_the_deploy_provisions_the_reader_only_where_the_assistant_runs() -> None:
-    """A role that reads every table follows the service that needs it.
+#: Closed to every metric (#4600): bronze and staging may hold uncleaned data,
+#: and the system databases hold no tenant's rows.
+CLOSED = {"BRONZE*.*", "STAGING.*", "SYSTEM.*", "INFORMATION_SCHEMA.*"}
 
-    Gating it is the whole decision (#3558): the grant stays `*.*` because an
-    assistant metric may name any warehouse table and a connector adds a bronze
-    database between deploys, so what an installation gets instead is an off
-    switch.
-    """
+
+def _role_statements() -> list[str]:
+    lines = [line for line in ROLE_SQL.read_text().splitlines() if not line.strip().startswith("--")]
+    return [" ".join(part.split()).upper() for part in " ".join(lines).split(";") if part.strip()]
+
+
+def test_the_role_reads_every_database_but_bronze_staging_and_the_system_ones() -> None:
+    statements = _role_statements()
+    granted = {s.split(" ON ")[1].split(" TO ")[0] for s in statements if s.startswith("GRANT SELECT ON")}
+    revoked = {s.split(" ON ")[1].split(" FROM ")[0] for s in statements if s.startswith("REVOKE SELECT ON")}
+
+    assert granted == {"*.*"}, f"{ROLE_SQL.name} grants other than SELECT ON *.*: {granted}"
+    assert CLOSED <= revoked, f"{ROLE_SQL.name} leaves open: {CLOSED - revoked}"
+    last_grant = max(i for i, s in enumerate(statements) if s.startswith("GRANT SELECT"))
+    first_revoke = min(i for i, s in enumerate(statements) if s.startswith("REVOKE SELECT"))
+    assert last_grant < first_revoke, "a grant after a partial revoke opens it again"
+
+
+def test_the_role_loses_a_wider_grant_an_older_install_gave_it() -> None:
+    """A GRANT adds to what a role holds. An install provisioned when the role
+    read `*.*` keeps that grant unless the file revokes it first."""
+    lines = [line for line in ROLE_SQL.read_text().splitlines() if not line.strip().startswith("--")]
+    body = " ".join(" ".join(lines).split()).upper()
+    revoke = body.find(f"REVOKE ALL ON *.* FROM {READER_ROLE.upper()}")
+
+    assert revoke != -1, f"{ROLE_SQL.name} must revoke the wildcard grant of an older install"
+    assert revoke < body.find("GRANT SELECT"), "the revoke must come before the narrow grants, or it removes them"
+
+
+def test_the_deploy_provisions_the_reader_only_where_the_assistant_runs() -> None:
+    """The role follows the service that needs it (#3558)."""
     deploy = CREATE_DATABASES.read_text()
     call = deploy.index(PROVISION_SCRIPT.name)
     guard = deploy.rindex("if [[", 0, call)

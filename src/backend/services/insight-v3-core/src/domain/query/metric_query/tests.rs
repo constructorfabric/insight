@@ -9,8 +9,8 @@ fn query(value: serde_json::Value) -> MetricQuery {
     serde_json::from_value(value).unwrap_or_else(|error| panic!("valid metric: {error}"))
 }
 
-fn people() -> People {
-    People::new("identity")
+fn people() -> QueryScope {
+    QueryScope::test()
 }
 
 #[test]
@@ -485,7 +485,7 @@ fn final_follows_the_fact_alias_when_identity_joins_require_one() {
     assert!(
         compiled
             .sql
-            .contains("FROM `events` AS `__f` FINAL LEFT JOIN"),
+            .contains("FROM (SELECT * FROM `events` FINAL WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1) AS `__f` LEFT JOIN"),
         "{}",
         compiled.sql
     );
@@ -496,13 +496,13 @@ fn an_undated_query_counts_the_rows_without_a_clock() {
     let metric = timed_metric(&json!({ "column": "occurred_at" }));
 
     let undated = metric
-        .undated_query(TableEngine::MergeTree, None)
+        .undated_query(TableEngine::MergeTree, None, &people())
         .unwrap_or_else(|error| panic!("the undated count compiles: {error}"))
         .unwrap_or_else(|| panic!("a clocked metric has an undated count"));
 
     assert_eq!(
         undated.sql,
-        "SELECT countIf(isNull(`occurred_at`)) AS undated FROM `events`"
+        "SELECT countIf(isNull(`occurred_at`)) AS undated FROM (SELECT * FROM `events` WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1)"
     );
 }
 
@@ -516,12 +516,12 @@ fn an_undated_query_reads_the_same_rows_the_metric_does() {
     }));
 
     let undated = metric
-        .undated_query(TableEngine::ReplacingMergeTree, None)
+        .undated_query(TableEngine::ReplacingMergeTree, None, &people())
         .unwrap_or_else(|error| panic!("the undated count compiles: {error}"))
         .unwrap_or_else(|| panic!("a clocked metric has an undated count"));
 
     assert!(
-        undated.sql.contains("FROM `events` FINAL WHERE `repo` = ?"),
+        undated.sql.contains("FROM (SELECT * FROM `events` FINAL WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1) WHERE `repo` = ?"),
         "{}",
         undated.sql
     );
@@ -533,7 +533,7 @@ fn a_clockless_metric_has_no_undated_count_to_read() {
     let metric = timed_metric(&serde_json::Value::Null);
 
     let undated = metric
-        .undated_query(TableEngine::MergeTree, None)
+        .undated_query(TableEngine::MergeTree, None, &people())
         .unwrap_or_else(|error| panic!("a clockless metric is not an error: {error}"));
 
     assert!(undated.is_none());
@@ -830,7 +830,7 @@ fn a_person_column_selects_the_name_identity_knows() {
     assert!(
         compiled
             .sql
-            .contains("FROM `silver`.`class_git_pull_requests` AS `__f`"),
+            .contains("FROM (SELECT * FROM `silver`.`class_git_pull_requests` WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1) AS `__f`"),
         "{}",
         compiled.sql
     );
@@ -844,7 +844,7 @@ fn the_latest_name_wins_before_anything_joins_to_it() {
 
     assert!(
         compiled.sql.starts_with(
-            "WITH __person_name AS (SELECT `person_id`, argMax(`value_effective`, `created_at`) AS `display_name` FROM `identity`.`identity_persons` WHERE `value_type` = 'display_name' GROUP BY `person_id`)"
+            "WITH __person_name AS (SELECT `person_id`, argMax(`value_effective`, (`created_at`, `value_effective`)) AS `display_name` FROM `identity`.`identity_persons` WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' AND `value_type` = 'display_name' GROUP BY `person_id`)"
         ),
         "{}",
         compiled.sql
@@ -967,7 +967,7 @@ fn a_person_inside_the_payload_resolves_the_same_way() {
 #[test]
 fn the_identity_database_is_whatever_the_stand_configured() {
     let compiled = merged_by_author("email")
-        .compile(&People::new("identity_two"))
+        .compile(&crate::domain::query::metric_query::QueryScope::over_identity("identity_two"))
         .unwrap_or_else(|error| panic!("compiles: {error}"));
 
     assert!(
@@ -980,7 +980,11 @@ fn the_identity_database_is_whatever_the_stand_configured() {
 #[test]
 fn an_identity_database_outside_the_charset_is_refused() {
     assert!(matches!(
-        merged_by_author("email").compile(&People::new("identity`; DROP TABLE x; --")),
+        merged_by_author("email").compile(
+            &crate::domain::query::metric_query::QueryScope::over_identity(
+                "identity`; DROP TABLE x; --"
+            )
+        ),
         Err(MetricQueryError::Identifier(_))
     ));
 }
@@ -1006,7 +1010,8 @@ fn a_grouped_count_compiles_to_json_extraction_over_the_payload() {
         compiled.sql,
         "SELECT JSONExtractString(raw_data, 'day') AS `day`, \
          sum(JSONExtractInt(raw_data, 'lines')) AS `lines` \
-         FROM `events` GROUP BY `day` ORDER BY `day` LIMIT 100"
+         FROM (SELECT * FROM `events` WHERE `insight_tenant_id` = \
+         '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1) GROUP BY `day` ORDER BY `day` LIMIT 100"
     );
     assert!(compiled.binds.is_empty());
 }
@@ -1121,7 +1126,7 @@ fn ordering_by_a_column_the_query_does_not_select_is_refused() {
 #[test]
 fn counting_rows_needs_no_column() {
     let metric = query(json!({
-        "table": "bronze_github.commits",
+        "table": "insight.commits",
         "fields": [{ "agg": "count", "type": "int", "as_name": "rows" }],
         "group_by": [],
         "filters": []
@@ -1176,7 +1181,7 @@ fn an_aggregate_that_is_not_count_still_needs_a_source() {
 #[test]
 fn a_table_written_with_its_database_is_read_as_both() {
     let metric = query(json!({
-        "table": "bronze_github.commits",
+        "table": "insight.commits",
         "fields": [{ "column": "sha", "type": "string", "as_name": "sha" }],
         "group_by": [],
         "filters": []
@@ -1187,11 +1192,11 @@ fn a_table_written_with_its_database_is_read_as_both() {
         .unwrap_or_else(|error| panic!("the query compiles: {error}"));
 
     assert!(
-        compiled.sql.contains("FROM `bronze_github`.`commits`"),
+        compiled.sql.contains("FROM `insight`.`commits`"),
         "{}",
         compiled.sql
     );
-    assert_eq!(metric.database(), Some("bronze_github"));
+    assert_eq!(metric.database(), Some("insight"));
 }
 
 #[test]
@@ -2281,7 +2286,7 @@ fn personal_values_read_the_final_rows_of_a_replacing_table() {
     assert!(
         compiled
             .sql
-            .contains("FROM `silver`.`class_git_pull_requests` AS `__f` FINAL LEFT JOIN"),
+            .contains("FROM (SELECT * FROM `silver`.`class_git_pull_requests` FINAL WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1) AS `__f` LEFT JOIN"),
         "{}",
         compiled.sql
     );
@@ -3482,7 +3487,7 @@ fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
     assert!(
         compiled
             .sql
-            .contains(", count() AS `__rows` FROM `silver`.`ci_runs` WHERE "),
+            .contains(", count() AS `__rows` FROM (SELECT * FROM `silver`.`ci_runs` WHERE `insight_tenant_id` = '7e570000-0000-4000-8000-000000000001' SETTINGS asterisk_include_materialized_columns = 1, asterisk_include_alias_columns = 1) WHERE "),
         "{}",
         compiled.sql
     );

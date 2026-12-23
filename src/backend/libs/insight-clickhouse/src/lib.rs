@@ -80,6 +80,16 @@ impl Client {
         Scoped::new(self, ctx)
     }
 
+    /// Returns this connection bound to `tenant`, for a read that names its
+    /// tenant without a caller's [`SecurityContext`]: a background job.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidQuery`] for the nil tenant.
+    pub fn scoped_to(&self, tenant: Uuid) -> Result<Scoped<'_>, Error> {
+        Scoped::for_tenant(self, tenant)
+    }
+
     /// Returns a statement that no tenant bounds: a write, DDL, a metadata
     /// probe, or a batch job over every tenant. A read on behalf of one
     /// tenant uses [`scoped`](Self::scoped) instead.

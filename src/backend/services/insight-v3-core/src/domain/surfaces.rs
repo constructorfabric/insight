@@ -20,7 +20,9 @@ use crate::domain::kinds::{self, KindError};
 use crate::domain::personal::SettingsError;
 use crate::domain::query::composite::{Composite, CompositeError};
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::{MetricQuery, MetricQueryError, MetricRunError, People};
+use crate::domain::query::metric_query::{
+    MetricQuery, MetricQueryError, MetricRunError, QueryScope,
+};
 use crate::domain::query::time_window::WindowError;
 use crate::domain::violation::Violation;
 
@@ -118,7 +120,7 @@ impl<'a> Surfaces<'a> {
         definitions: &'a dyn DefinitionStore,
         datasets: &'a dyn Datasets,
         datasets_database: &'a str,
-        people: &'a People,
+        people: &'a QueryScope,
         caller: Caller,
     ) -> Self {
         Self {

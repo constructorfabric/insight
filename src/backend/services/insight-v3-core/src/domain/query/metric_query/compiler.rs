@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
+use super::QueryScope;
 use super::agg::Agg;
 use super::clock::{
     TimeField, add_window_predicates, bucket_expression, clock_expression, fill_clause,
@@ -9,7 +10,7 @@ use super::field::{Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
 use super::money::Currency;
 use super::over::Over;
-use super::people::{People, PersonHandle};
+use super::people::PersonHandle;
 use super::{
     ColumnKind, CompiledQuery, FACT_ALIAS, FieldLabel, FillTo, GroupKey, MetricQuery,
     MetricQueryError, PersonalRead, RECORD_COLUMN, RECORD_DATE_LABEL, RECORD_NAME_LABEL,
@@ -360,39 +361,39 @@ impl MetricQuery {
     }
 
     #[cfg(test)]
-    pub(crate) fn compile(&self, people: &People) -> Result<CompiledQuery, MetricQueryError> {
-        self.compile_window(people, &Window::legacy(), TableEngine::Other, None)
+    pub(crate) fn compile(&self, scope: &QueryScope) -> Result<CompiledQuery, MetricQueryError> {
+        self.compile_window(scope, &Window::legacy(), TableEngine::Other, None)
     }
 
     pub(crate) fn compile_over(
         &self,
-        people: &People,
+        scope: &QueryScope,
         window: &Window,
         over: Over<'_>,
     ) -> Result<CompiledQuery, MetricQueryError> {
-        self.compile_window(people, window, TableEngine::Other, Some(over))
+        self.compile_window(scope, window, TableEngine::Other, Some(over))
     }
 
     pub(crate) fn compile_window(
         &self,
-        people: &People,
+        scope: &QueryScope,
         window: &Window,
         engine: TableEngine,
         over: Option<Over<'_>>,
     ) -> Result<CompiledQuery, MetricQueryError> {
-        self.assemble(people, window, engine, over, Bound::Whole, &[])
+        self.assemble(scope, window, engine, over, Bound::Whole, &[])
     }
 
     pub(crate) fn compile_subquery(
         &self,
-        people: &People,
+        scope: &QueryScope,
         window: &Window,
         engine: TableEngine,
         over: Option<Over<'_>>,
         read_by: Option<u32>,
     ) -> Result<CompiledQuery, MetricQueryError> {
         self.assemble(
-            people,
+            scope,
             window,
             engine,
             over,
@@ -403,18 +404,18 @@ impl MetricQuery {
 
     pub(crate) fn compile_paged(
         &self,
-        people: &People,
+        scope: &QueryScope,
         window: &Window,
         engine: TableEngine,
         over: Option<Over<'_>>,
         carried: &[&str],
     ) -> Result<CompiledQuery, MetricQueryError> {
-        self.assemble(people, window, engine, over, Bound::Paged, carried)
+        self.assemble(scope, window, engine, over, Bound::Paged, carried)
     }
 
     fn assemble(
         &self,
-        people: &People,
+        scope: &QueryScope,
         window: &Window,
         engine: TableEngine,
         over: Option<Over<'_>>,
@@ -425,7 +426,7 @@ impl MetricQuery {
             return Err(MetricQueryError::NoFields);
         }
         if over.is_none() {
-            self.validate_shape(self.table_name())?;
+            self.validate_shape(self.table_name(), scope)?;
         }
         let window = &window.clone().grained(self.pinned_grain());
 
@@ -470,11 +471,11 @@ impl MetricQuery {
         )?;
         self.add_filters(over, qualifier, &mut where_parts, &mut binds)?;
 
-        let from = self.table_source(over, qualifier, engine);
+        let from = self.table_source(over, qualifier, engine, scope);
         let prelude = if handles.is_empty() {
             String::new()
         } else {
-            people.prelude(&handles)?
+            scope.prelude(&handles)?
         };
         let mut sql = format!("SELECT {} FROM {from}{joins}", parts.join(", "));
         if !where_parts.is_empty() {
@@ -691,22 +692,24 @@ impl MetricQuery {
         over: Option<Over<'_>>,
         qualifier: Option<&str>,
         engine: TableEngine,
+        scope: &QueryScope,
     ) -> String {
         if let Some(over) = over {
-            return over.relation(qualifier);
+            return over.relation(qualifier, scope);
         }
 
         let (database, table) = self.split();
-        let mut from = match database {
+        let mut relation = match database {
             Some(database) => format!("`{database}`.`{table}`"),
             None => format!("`{table}`"),
         };
+        if engine.requires_final() {
+            relation.push_str(" FINAL");
+        }
 
+        let mut from = scope.rows_of(&relation);
         if let Some(alias) = qualifier {
             let _ = write!(from, " AS `{alias}`");
-        }
-        if engine.requires_final() {
-            from.push_str(" FINAL");
         }
 
         from
@@ -716,10 +719,11 @@ impl MetricQuery {
         &self,
         engine: TableEngine,
         over: Option<Over<'_>>,
+        scope: &QueryScope,
     ) -> Result<Option<UndatedQuery>, MetricQueryError> {
         let (_, table) = self.split();
         if over.is_none() {
-            self.validate_shape(table)?;
+            self.validate_shape(table, scope)?;
         }
 
         let Some(clock) = self.undated_clock(over)? else {
@@ -732,7 +736,7 @@ impl MetricQuery {
 
         let mut sql = format!(
             "SELECT countIf(isNull({clock})) AS undated FROM {}",
-            self.table_source(over, None, engine)
+            self.table_source(over, None, engine, scope)
         );
         if !where_parts.is_empty() {
             sql.push_str(" WHERE ");
@@ -756,11 +760,11 @@ impl MetricQuery {
             .transpose()
     }
 
-    pub(crate) fn check_table(&self) -> Result<(), MetricQueryError> {
-        self.validate_shape(self.split().1)
+    pub(crate) fn check_table(&self, scope: &QueryScope) -> Result<(), MetricQueryError> {
+        self.validate_shape(self.split().1, scope)
     }
 
-    fn validate_shape(&self, table: &str) -> Result<(), MetricQueryError> {
+    fn validate_shape(&self, table: &str, scope: &QueryScope) -> Result<(), MetricQueryError> {
         if table.is_empty() {
             return Err(MetricQueryError::NoTable);
         }
@@ -772,6 +776,7 @@ impl MetricQuery {
         {
             return Err(MetricQueryError::Identifier(database.to_owned()));
         }
+        scope.admits(self.database())?;
         if self.fields.is_empty() {
             return Err(MetricQueryError::NoFields);
         }
@@ -829,7 +834,7 @@ impl MetricQuery {
         settings: &PersonalSettings,
         persons: &[PersonId],
         window: &Window,
-        people: &People,
+        scope: &QueryScope,
         engine: TableEngine,
         over: Option<Over<'_>>,
     ) -> Result<CompiledQuery, MetricQueryError> {
@@ -837,7 +842,7 @@ impl MetricQuery {
             settings,
             persons,
             window,
-            people,
+            scope,
             engine,
             over,
             Spread::PerPerson,
@@ -849,7 +854,7 @@ impl MetricQuery {
         settings: &PersonalSettings,
         persons: &[PersonId],
         window: &Window,
-        people: &People,
+        scope: &QueryScope,
         engine: TableEngine,
         over: Option<Over<'_>>,
     ) -> Result<CompiledQuery, MetricQueryError> {
@@ -857,7 +862,7 @@ impl MetricQuery {
             settings,
             persons,
             window,
-            people,
+            scope,
             engine,
             over,
             Spread::Together,
@@ -867,7 +872,7 @@ impl MetricQuery {
     pub(crate) fn personal_records(
         &self,
         read: &PersonalRead<'_>,
-        people: &People,
+        scope: &QueryScope,
         engine: TableEngine,
         over: Option<Over<'_>>,
     ) -> Result<CompiledQuery, MetricQueryError> {
@@ -877,7 +882,7 @@ impl MetricQuery {
             window,
             keys,
         } = *read;
-        let personal = self.personal(settings, over)?;
+        let personal = self.personal(settings, over, scope)?;
         let qualifier = Some(FACT_ALIAS);
         let window = window.clone().unbucketed();
         let time = self.time_expression(&window, over, qualifier, &HashSet::new())?;
@@ -935,9 +940,9 @@ impl MetricQuery {
 
         let sql = format!(
             "{}SELECT {} FROM {}{joins} WHERE {}",
-            people.prelude(&handles)?,
+            scope.prelude(&handles)?,
             parts.join(", "),
-            self.table_source(over, qualifier, engine),
+            self.table_source(over, qualifier, engine, scope),
             where_parts.join(" AND ")
         );
 
@@ -1102,7 +1107,7 @@ impl MetricQuery {
         settings: &PersonalSettings,
         persons: &[PersonId],
         window: &Window,
-        people: &People,
+        scope: &QueryScope,
         engine: TableEngine,
         over: Option<Over<'_>>,
         spread: Spread,
@@ -1110,7 +1115,7 @@ impl MetricQuery {
         if persons.is_empty() {
             return Err(MetricQueryError::NoPersons);
         }
-        let personal = self.personal(settings, over)?;
+        let personal = self.personal(settings, over, scope)?;
         let qualifier = Some(FACT_ALIAS);
         let window = window.clone().unbucketed();
         let alias = person_alias(personal.person);
@@ -1139,7 +1144,7 @@ impl MetricQuery {
         let mut counted = format!(
             "SELECT {} FROM {}{joins} WHERE {}",
             inner.join(", "),
-            self.table_source(over, qualifier, engine),
+            self.table_source(over, qualifier, engine, scope),
             where_parts.join(" AND ")
         );
         let valued = &self.fields[personal.value];
@@ -1159,7 +1164,7 @@ impl MetricQuery {
         };
         let sql = format!(
             "{}SELECT {outer} FROM ({counted})",
-            people.prelude(&handles)?
+            scope.prelude(&handles)?
         );
 
         let mut column_types = HashMap::from([(
@@ -1255,9 +1260,10 @@ impl MetricQuery {
         &self,
         settings: &PersonalSettings,
         over: Option<Over<'_>>,
+        scope: &QueryScope,
     ) -> Result<Personal, MetricQueryError> {
         if over.is_none() {
-            self.validate_shape(self.split().1)?;
+            self.validate_shape(self.split().1, scope)?;
         }
         settings.check(self, over.map(|over| over.declaration))?;
 

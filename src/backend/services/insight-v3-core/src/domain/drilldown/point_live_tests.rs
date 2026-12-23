@@ -9,7 +9,7 @@ use super::{Point, Sort, columns_of};
 use crate::domain::kinds::widget::Role;
 use crate::domain::query::metric_query::{MetricQuery, MetricRunner, People, TableEngine};
 use crate::domain::query::time_window::Window;
-use crate::window_live_tests::{execute, live_client};
+use crate::window_live_tests::{execute, live_client, own_by_test_tenant};
 
 const SCHEMA: &str = "(label String, amount Decimal(38, 9), ratio Float64, quantity Int64, \
                       share Float32, code String) ENGINE = MergeTree ORDER BY label";
@@ -45,7 +45,7 @@ async fn labels(
 ) -> Vec<String> {
     let window = Window::legacy();
     let compiled = metric
-        .compile_paged(runner.people(), &window, TableEngine::Other, None, &[])
+        .compile_paged(runner.scope(), &window, TableEngine::Other, None, &[])
         .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
     let columns = columns_of(
         &metric.column_kinds(None, false),
@@ -92,8 +92,9 @@ async fn a_point_matches_the_number_the_read_shows_whatever_type_stores_it() {
     };
     let table = format!("point_{}", Uuid::now_v7().simple());
     execute(&client, &format!("CREATE TABLE {table} {SCHEMA}")).await;
+    own_by_test_tenant(&client, &table).await;
     execute(&client, &format!("INSERT INTO {table} VALUES {ROWS}")).await;
-    let runner = MetricRunner::new(
+    let runner = MetricRunner::for_tests(
         insight_clickhouse::Client::new(client.config().clone()),
         People::new("identity"),
     );

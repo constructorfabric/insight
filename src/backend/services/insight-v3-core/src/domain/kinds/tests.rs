@@ -6,8 +6,8 @@ fn datasets() -> crate::store::datasets::memory::MemoryDatasets {
     crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now())
 }
 
-fn nowhere() -> crate::domain::query::metric_query::People {
-    crate::domain::query::metric_query::People::new("identity")
+fn nowhere() -> crate::domain::query::metric_query::QueryScope {
+    crate::domain::query::metric_query::QueryScope::test()
 }
 
 #[test]

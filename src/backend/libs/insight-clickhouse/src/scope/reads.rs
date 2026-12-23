@@ -30,8 +30,11 @@ const IN_FUNCTIONS: &[&str] = &[
 
 // SAFETY: an inline SETTINGS clause overrides the request's settings for the
 // reads under it, `additional_table_filters` among them. Only resource limits
-// and join semantics pass: they cannot widen the rows a read returns.
+// and join semantics pass: they cannot widen the rows a read returns. The
+// `asterisk_include_*` pair only adds the computed columns of those rows to `*`.
 const INLINE_SETTINGS: &[&str] = &[
+    "asterisk_include_alias_columns",
+    "asterisk_include_materialized_columns",
     "join_use_nulls",
     "max_bytes_to_read",
     "max_execution_time",

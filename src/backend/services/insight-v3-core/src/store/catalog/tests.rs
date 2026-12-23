@@ -25,6 +25,38 @@ fn held_by(database: &str, table: &str, name: &str, kind: &str, engine: &str) ->
     }
 }
 
+/// `rows` with the tenant column after the last column of each table, as a
+/// table a metric may read carries it.
+fn tenant_owned(rows: Vec<ColumnFixture>) -> Vec<ColumnFixture> {
+    let mut owned: Vec<ColumnFixture> = Vec::with_capacity(rows.len() * 2);
+    for row in rows {
+        let next_table = owned
+            .last()
+            .is_some_and(|last| (&last.database, &last.table) != (&row.database, &row.table));
+        if next_table {
+            owned.push(tenant_column_of(owned.last()));
+        }
+        owned.push(row);
+    }
+    if !owned.is_empty() {
+        owned.push(tenant_column_of(owned.last()));
+    }
+    owned
+}
+
+fn tenant_column_of(last: Option<&ColumnFixture>) -> ColumnFixture {
+    let Some(last) = last else {
+        panic!("a tenant column follows a table's columns");
+    };
+    held_by(
+        &last.database,
+        &last.table,
+        "insight_tenant_id",
+        "UUID",
+        &last.engine,
+    )
+}
+
 fn catalog_over(rows: Vec<ColumnFixture>) -> (Mock, Catalog) {
     let mock = Mock::new();
     mock.add(handlers::provide(rows));
@@ -77,22 +109,19 @@ fn the_gold_layer_follows_the_configured_database() {
 
 #[tokio::test]
 async fn each_table_becomes_one_schema_carrying_its_columns_in_position_order() {
-    let (_mock, catalog) = catalog_over(vec![
-        column("bronze_github", "issues", "number", "Int64"),
-        column("bronze_github", "issues", "title", "String"),
+    let (_mock, catalog) = catalog_over(tenant_owned(vec![
+        column("silver", "issues", "number", "Int64"),
+        column("silver", "issues", "title", "String"),
         column("silver", "fct_commit", "sha", "String"),
-    ]);
+    ]));
 
     let tables = listing(&catalog).await;
 
-    assert_eq!(
-        names(&tables),
-        vec!["bronze_github.issues", "silver.fct_commit"]
-    );
+    assert_eq!(names(&tables), vec!["silver.issues", "silver.fct_commit"]);
     let Some(issues) = tables.first() else {
         panic!("the first table is listed")
     };
-    assert_eq!(issues.layer, Layer::Bronze);
+    assert_eq!(issues.layer, Layer::Silver);
     assert_eq!(
         issues.columns,
         vec![
@@ -104,60 +133,66 @@ async fn each_table_becomes_one_schema_carrying_its_columns_in_position_order() 
                 name: "title".to_owned(),
                 kind: "String".to_owned()
             },
+            Column {
+                name: "insight_tenant_id".to_owned(),
+                kind: "UUID".to_owned()
+            },
         ]
     );
 }
 
 #[tokio::test]
 async fn a_bare_table_is_described_in_every_database_that_has_one() {
-    let (_mock, catalog) = catalog_over(vec![
-        column("bronze_github", "issues", "number", "Int64"),
-        column("bronze_gitlab", "issues", "iid", "Int64"),
+    let (_mock, catalog) = catalog_over(tenant_owned(vec![
+        column("silver", "issues", "number", "Int64"),
+        column("insight", "issues", "iid", "Int64"),
         column("silver", "fct_commit", "sha", "String"),
-    ]);
+    ]));
 
     let bare = catalog
         .describe(&["issues".to_owned()])
         .await
         .unwrap_or_else(|error| panic!("describe answers: {error}"));
     let qualified = catalog
-        .describe(&["bronze_gitlab.issues".to_owned()])
+        .describe(&["insight.issues".to_owned()])
         .await
         .unwrap_or_else(|error| panic!("describe answers: {error}"));
 
-    assert_eq!(
-        names(&bare),
-        vec!["bronze_github.issues", "bronze_gitlab.issues"]
-    );
-    assert_eq!(names(&qualified), vec!["bronze_gitlab.issues"]);
+    assert_eq!(names(&bare), vec!["silver.issues", "insight.issues"]);
+    assert_eq!(names(&qualified), vec!["insight.issues"]);
 }
 
 #[tokio::test]
 async fn a_table_is_found_by_its_database_and_name_alone() {
-    let (_mock, catalog) = catalog_over(vec![
-        column("bronze_github", "issues", "number", "Int64"),
-        column("bronze_gitlab", "issues", "iid", "Int64"),
-    ]);
+    let (_mock, catalog) = catalog_over(tenant_owned(vec![
+        column("silver", "issues", "number", "Int64"),
+        column("insight", "issues", "iid", "Int64"),
+    ]));
 
     let found = catalog
-        .find("bronze_gitlab", "issues")
+        .find("insight", "issues")
         .await
         .unwrap_or_else(|error| panic!("find answers: {error}"));
     let absent = catalog
-        .find("bronze_gitlab", "commits")
+        .find("insight", "commits")
         .await
         .unwrap_or_else(|error| panic!("find answers: {error}"));
 
     assert_eq!(
         found.map(|schema| schema.qualified()),
-        Some("bronze_gitlab.issues".to_owned())
+        Some("insight.issues".to_owned())
     );
     assert_eq!(absent, None);
 }
 
 #[tokio::test]
 async fn a_second_listing_inside_the_ttl_asks_clickhouse_nothing() {
-    let (_mock, catalog) = catalog_over(vec![column("silver", "fct_commit", "sha", "String")]);
+    let (_mock, catalog) = catalog_over(tenant_owned(vec![column(
+        "silver",
+        "fct_commit",
+        "sha",
+        "String",
+    )]));
 
     let first = listing(&catalog).await;
     let second = listing(&catalog).await;
@@ -167,13 +202,13 @@ async fn a_second_listing_inside_the_ttl_asks_clickhouse_nothing() {
 
 #[tokio::test]
 async fn a_schema_carries_the_engine_as_the_warehouse_spells_it() {
-    let (_mock, catalog) = catalog_over(vec![held_by(
+    let (_mock, catalog) = catalog_over(tenant_owned(vec![held_by(
         "silver",
         "class_usage",
         "day",
         "Date",
         "ReplicatedReplacingMergeTree",
-    )]);
+    )]));
 
     let tables = listing(&catalog).await;
 
@@ -194,4 +229,21 @@ async fn a_fixed_catalogue_answers_what_it_was_given_and_asks_nobody() {
     }]);
 
     assert_eq!(names(&listing(&catalog).await), vec!["silver.fct_commit"]);
+}
+
+#[tokio::test]
+async fn the_listing_holds_only_tables_a_metric_may_read() {
+    let (_mock, catalog) = catalog_over(vec![
+        column("bronze_github", "issues", "number", "Int64"),
+        column("bronze_github", "issues", "insight_tenant_id", "UUID"),
+        column("config", "settings", "key", "String"),
+        column("silver", "class_git_commits", "sha", "String"),
+        column("silver", "class_git_commits", "insight_tenant_id", "UUID"),
+        column("staging", "git_commits", "sha", "String"),
+        column("staging", "git_commits", "insight_tenant_id", "UUID"),
+    ]);
+
+    let tables = listing(&catalog).await;
+
+    assert_eq!(names(&tables), vec!["silver.class_git_commits"]);
 }

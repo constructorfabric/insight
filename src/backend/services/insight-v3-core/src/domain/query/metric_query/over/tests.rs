@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::domain::query::metric_query::{MetricQuery, People};
+use crate::domain::query::metric_query::{MetricQuery, QueryScope};
 use crate::domain::query::time_window::{RequestedRange, Window};
 
 fn declaration() -> Declaration {
@@ -36,8 +36,8 @@ fn lines_per_author() -> serde_json::Value {
     })
 }
 
-fn people() -> People {
-    People::new("identity")
+fn people() -> crate::domain::query::metric_query::QueryScope {
+    QueryScope::test()
 }
 
 fn compiled(body: serde_json::Value, window: &Window) -> String {
@@ -196,6 +196,7 @@ fn the_records_a_window_left_out_are_counted_over_the_same_relation_as_the_rows(
         .undated_query(
             crate::domain::query::metric_query::TableEngine::Other,
             Some(over),
+            &people(),
         )
         .unwrap_or_else(|error| panic!("the count compiles: {error}"))
         .unwrap_or_else(|| panic!("a dataset with a main date has a count"));

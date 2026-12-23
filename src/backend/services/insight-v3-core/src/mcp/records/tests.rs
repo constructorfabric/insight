@@ -15,7 +15,7 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::config::McpConfig;
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::mcp::auth::MCP_PATH;
 use crate::mcp::test_support::Issuer;
 use crate::store::definitions::memory::MemoryDefinitions;
@@ -46,7 +46,7 @@ fn surfaces(mock: &Mock) -> CustomSurfaces {
         panic!("a plain http base URL builds an identity client");
     };
     let state = Arc::new(AppState::new(
-        MetricRunner::new(
+        Warehouse::for_tests(
             insight_clickhouse::Client::new(insight_clickhouse::Config::new(mock.url(), "insight")),
             People::new("identity"),
         ),

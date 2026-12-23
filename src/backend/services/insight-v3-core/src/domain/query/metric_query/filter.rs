@@ -196,7 +196,10 @@ impl FilterBind {
         }
     }
 
-    pub(super) fn bind_onto(&self, query: clickhouse::query::Query) -> clickhouse::query::Query {
+    pub(super) fn bind_onto(
+        &self,
+        query: insight_clickhouse::ScopedQuery,
+    ) -> insight_clickhouse::ScopedQuery {
         match self {
             Self::Str(value) => query.bind(value),
             Self::Int(value) => query.bind(value),

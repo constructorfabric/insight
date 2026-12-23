@@ -21,7 +21,7 @@ use crate::api::admission::{IngestAdmission, MAX_CONCURRENT_WRITES, MAX_REQUEST_
 use crate::chat::ChatClient;
 use crate::domain::access::TenantId;
 use crate::domain::datasets::Datasets as _;
-use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::query::metric_query::Warehouse;
 use crate::store::definitions::memory::MemoryDefinitions;
 
 const COLLECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -96,7 +96,7 @@ fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<
     let url = mock.url();
     let definitions = Arc::new(MemoryDefinitions::new());
     Arc::new(AppState::new(
-        MetricRunner::new(
+        Warehouse::for_tests(
             insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "insight")),
             crate::domain::query::metric_query::People::new("identity"),
         ),
