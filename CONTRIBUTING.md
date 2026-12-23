@@ -688,16 +688,34 @@ Compose stack doesn't ship Airbyte / Argo. Use the
 
 - **Enable the git hooks once** (needs [pre-commit](https://pre-commit.com):
   `pipx install pre-commit` or `brew install pre-commit`), then in the repo:
-  `pre-commit install`. Hooks run only on the files you stage: `cargo-fmt` +
-  `cargo-clippy` on backend Rust (the same checks CI's Rust job gates on),
-  `ruff` + `ruff-format` on Python, `yamlfmt` on YAML — so a formatting/lint
-  slip fails locally instead of in CI. Skip one with `SKIP=<hook-id> git
-  commit`, or all with `git commit --no-verify`. `pre-commit install` only
-  manages the `pre-commit` hook, so any personal `prepare-commit-msg` (e.g. DCO
-  sign-off) is left untouched.
+  `pre-commit install`. Run it again to add the `commit-msg`
+  hook to an existing checkout. File checks include Cargo for Rust and Ruff for Python.
+  Use `SKIP=<hook-id> git commit` to skip one check.
+  The installer leaves your `prepare-commit-msg` hook in place.
+- **Check for private references** with a local, case-insensitive extended regular expression.
+  From the repository root, set your pattern and install the native Git push hook.
+
+  ```sh
+  git config hooks.privateRefPattern '(^|[^[:alnum:]_])(EXAMPLE|SAMPLE)-[0-9]+'
+  cp -i scripts/dev/check-commit-refs.sh "$(git rev-parse --git-path hooks/pre-push)"
+  ```
+
+  If you already have a pre-push hook, keep it and integrate the script with
+  the same arguments and input. Repeat the copy when the script changes.
+  Without a pattern both checks are off. Use explicit `github.com` or
+  `ssh.github.com` URLs. SSH aliases skip detection.
+  The commit check runs when all push URLs point to GitHub. It uses the
+  configured editor cleanup mode. Git does not pass command-line `--cleanup`
+  overrides to the hook. With an automatic comment character the hook checks
+  comments too. The native push hook checks stored messages for every ref
+  in a GitHub push. It skips history tracked by remotes whose
+  fetch and push URLs all point to GitHub, including private GitHub repositories.
+  Use separate remotes for different hosts. Reusing a remote name with a new
+  URL can leave old tracking refs that the hook trusts. Fetch upstream before
+  pushing to a fork so the hook recognises commits already published there.
 - Rust: `cargo fmt` + `cargo clippy --all-targets -- -D warnings`
 - Frontend: `pnpm lint` + `pnpm tsc --noEmit`
 - Always sign your commits: `git commit -s ...`
 - Push to your fork (`origin`), not to `cf` upstream
 
-CI runs the same checks on every PR.
+CI runs the code checks on every PR. The private reference checks run locally.
