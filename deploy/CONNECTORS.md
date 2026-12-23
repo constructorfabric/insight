@@ -337,7 +337,10 @@ stringData:
   azure_tenant_id:     "CHANGE_ME"
   azure_client_id:     "CHANGE_ME"
   azure_client_secret: "CHANGE_ME"
+  # calendar_days:     "7"   # optional, read by outlook-calendar
 ```
+
+The `m365` Secret also runs the `outlook-calendar` connector (Calendar Meeting Hours, daily). It needs no Secret of its own. It reads calendars only when the app holds `Calendars.ReadBasic.All`, `Calendars.Read` or `Calendars.ReadWrite`; without one, its sync reads nothing and succeeds.
 
 ```yaml
 apiVersion: v1
