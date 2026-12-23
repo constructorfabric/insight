@@ -1816,7 +1816,7 @@ _reconcile_provision_instance() {
   fi
   [[ "${src_action}" != "noop" ]] && data_changed=1
 
-  # INVARIANT: after the source exists and before the first sync. Without a source, no later removal
+  # INVARIANT: after the source exists and before the first sync. Without a source, no full tick
   # finds the instance, so nothing writes the record again.
   if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
     removals_forget "${name}" "${source_id_label}" || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
