@@ -2578,17 +2578,17 @@ describe("connector workflow runs", () => {
   it.each([
     [
       "airbyte_launch_rejected",
-      "The sync did not start. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The sync did not start. If this repeats, ask your operator.",
       "failed",
     ],
     [
       "airbyte_launch_unconfirmed",
-      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The start of the sync was not confirmed. If this repeats, ask your operator.",
       "starting",
     ],
     [
       "airbyte_launch_unreadable",
-      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The start of the sync was not confirmed. If this repeats, ask your operator.",
       "starting",
     ],
     [
@@ -2598,7 +2598,7 @@ describe("connector workflow runs", () => {
     ],
     [
       "airbyte_capacity_wait_exceeded",
-      "The sync waited too long for free resources. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The sync waited too long for free resources. If this repeats, ask your operator.",
       "failed",
     ],
   ] as const)(
@@ -2787,7 +2787,7 @@ describe("connector workflow runs", () => {
     expect(rows().getByText("Compute metrics")).toBeVisible();
     expect(
       screen.getByText(
-        "The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator."
+        "The sync ran out of memory. If this repeats, ask your operator."
       )
     ).toBeVisible();
     expect(rows().queryByText("Load data")).not.toBeInTheDocument();

@@ -124,7 +124,7 @@ export interface OfferedActions {
   suspension: "pause" | "resume" | null;
   edit: boolean;
   remove: boolean;
-  schedule: boolean;
+  editAfterFailure: boolean;
 }
 
 export function offeredActions(
@@ -135,6 +135,7 @@ export function offeredActions(
     actions?.includes(action) === true;
   const pausedByOthers = status?.state === "paused" && status.cause !== "admin";
   const editable = instance !== null && !instance.read_only;
+  const edit = editable && entry?.ui_supported === true;
 
   return {
     syncNow: accepts("sync_now"),
@@ -145,8 +146,9 @@ export function offeredActions(
         : accepts("pause")
           ? "pause"
           : null,
-    edit: editable && entry?.ui_supported === true,
+    edit,
     remove: editable,
-    schedule: !pausedByOthers,
+    editAfterFailure:
+      edit && status?.state === "failing" && !accepts("sync_now"),
   };
 }

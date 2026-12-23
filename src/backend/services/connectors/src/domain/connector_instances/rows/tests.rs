@@ -274,12 +274,12 @@ fn after_a_passed_check_the_latest_finished_sync_of_the_tenant_sets_the_status()
         (
             "failed",
             SyncStatus::Failed,
-            failing("The last sync of GitHub failed."),
+            failing("The last sync failed."),
         ),
         (
             "cut",
             SyncStatus::Incomplete,
-            failing("The last sync of GitHub did not finish."),
+            failing("The last sync did not finish."),
         ),
         ("passed", SyncStatus::Succeeded, json!({"state": "working"})),
     ];
@@ -345,7 +345,7 @@ fn an_applied_revision_without_a_result_follows_the_latest_finished_sync() -> R 
 
     assert_eq!(
         status_of(&rows, "github", "applied"),
-        failing("The last sync of GitHub failed.")
+        failing("The last sync failed.")
     );
     assert_eq!(
         status_of(&rows, "github", "older"),
@@ -447,7 +447,7 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
     assert_eq!(jira.revision, None);
     assert_eq!(
         status_of(&rows, "jira", "jira-main"),
-        failing("The last sync of Jira failed.")
+        failing("The last sync failed.")
     );
     assert_eq!(
         status_of(&rows, "zoom", "zoom-main"),
@@ -557,7 +557,7 @@ fn a_bundled_connector_reads_only_its_own_finished_sync() -> R {
     assert_eq!(
         status_of("zoom"),
         Some(Status::Failing {
-            reason: "The last sync of Zoom failed.".to_owned(),
+            reason: "The last sync failed.".to_owned(),
             of: Failure::Sync,
         })
     );

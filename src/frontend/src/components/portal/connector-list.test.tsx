@@ -412,7 +412,7 @@ describe("the connector list", () => {
     expect(details.querySelector("time")).toBeNull();
     expect(
       within(details as HTMLElement).getByRole("combobox", { name: "Runs" })
-    ).toBeDisabled();
+    ).toBeEnabled();
 
     const admin = /GitHub\s*Example Corp/;
     await user.click(await rowOf(operator));
@@ -802,7 +802,7 @@ describe("adding and changing a connector", () => {
     await expectPaneFailing(user, row);
   });
 
-  it("offers Edit only in the menu of a row that fails and cannot sync", async () => {
+  it("offers Edit in the banner of a connector that fails because of its settings, and not after a failed sync", async () => {
     const user = fakeTimers();
     renderPage();
     await addGitHub(user, "Example Lab", "bad-token");
@@ -815,9 +815,12 @@ describe("adding and changing a connector", () => {
     expect(
       within(await rowOf(row)).queryByRole("button", { name: "Sync now" })
     ).not.toBeInTheDocument();
-    await user.click(
-      within(await menuOf(user, row)).getByRole("menuitem", { name: "Edit" })
-    );
+    await user.click(await rowOf(/GitHub\s*Example Corp/));
+    expect(await screen.findByText("The last sync failed.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+
+    await user.click(await rowOf(row));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
     expect(
       await screen.findByRole("dialog", { name: "GitHub · Example Lab" })
     ).toBeInTheDocument();

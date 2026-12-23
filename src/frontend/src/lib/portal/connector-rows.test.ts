@@ -393,13 +393,12 @@ const FULL: OfferedActions = {
   suspension: "pause",
   edit: true,
   remove: true,
-  schedule: true,
+  editAfterFailure: false,
 };
 const HELD: OfferedActions = {
   ...FULL,
   syncNow: false,
   suspension: null,
-  schedule: false,
 };
 
 it.each([
@@ -414,7 +413,7 @@ it.each([
     "failing because of its settings",
     { state: "failing", reason: "GitHub refused the credentials." },
     ["pause"],
-    { ...FULL, syncNow: false },
+    { ...FULL, syncNow: false, editAfterFailure: true },
   ],
   ["checking", { state: "checking" }, ["pause"], { ...FULL, syncNow: false }],
   [
@@ -481,7 +480,10 @@ it.each([
   "offers Edit and Remove only where the portal holds the settings: %s",
   (_case, own, ui_supported, edit, remove) => {
     const row: ConnectorRow = {
-      ...health("github", "a"),
+      ...health("github", "a", {
+        status: { state: "failing", reason: "GitHub refused the credentials." },
+        actions: ["pause"],
+      }),
       title: "GitHub",
       name: "a",
       includedWith: null,
@@ -490,6 +492,7 @@ it.each([
 
     expect(offeredActions(row, { ...CATALOG[1], ui_supported })).toEqual({
       ...FULL,
+      syncNow: false,
       edit,
       remove,
     });

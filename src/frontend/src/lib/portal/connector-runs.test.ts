@@ -74,53 +74,50 @@ describe("connector run state", () => {
   it.each([
     [
       "airbyte_launch_rejected",
-      "The sync did not start. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The sync did not start. If this repeats, ask your operator.",
     ],
     [
       "airbyte_launch_unconfirmed",
-      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The start of the sync was not confirmed. If this repeats, ask your operator.",
     ],
     [
       "airbyte_launch_unreadable",
-      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The start of the sync was not confirmed. If this repeats, ask your operator.",
     ],
     [
       "airbyte_job_failed",
-      "The data load failed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The data load failed. If this repeats, ask your operator.",
     ],
-    [
-      "airbyte_job_cancelled",
-      "The data load was cancelled. The next scheduled sync tries again.",
-    ],
+    ["airbyte_job_cancelled", "The data load was cancelled."],
     [
       "clickhouse_memory_limit",
-      "The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The sync ran out of memory. If this repeats, ask your operator.",
     ],
     [
       "clickhouse_user_memory_limit",
-      "Syncs that ran at the same time used all their shared memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "Syncs that ran at the same time used all their shared memory. If this repeats, ask your operator.",
     ],
     [
       "clickhouse_server_memory_pressure",
-      "The data store ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The data store ran out of memory. If this repeats, ask your operator.",
     ],
     [
       "pod_oom",
-      "The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The sync ran out of memory. If this repeats, ask your operator.",
     ],
     [
       "source_pod_oom",
-      "The read from the source ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The read from the source ran out of memory. If this repeats, ask your operator.",
     ],
     ["workflow_not_found", "The sync record could not be found"],
     ["wait_timeout", "Waited over 6 hours"],
     [
       "clickhouse_query_error:47:UNKNOWN_IDENTIFIER",
-      "A metric could not be computed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "A metric could not be computed. If this repeats, ask your operator.",
     ],
     [
       "clickhouse_query_error:62:SYNTAX_ERROR",
-      "A metric could not be computed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "A metric could not be computed. If this repeats, ask your operator.",
     ],
   ])("gives %s its specific failure text", (reason, expected) => {
     expect(

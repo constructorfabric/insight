@@ -73,7 +73,7 @@ request gets 401.
 2. Any frequency is allowed.
 3. The card has no separate edit mode. While a value differs from the saved one, the card shows the
    next three runs of the new schedule, Save and Cancel. It shows cron only in the custom choice.
-   While the operator or an upgrade holds the pause, the controls are disabled and one line says why.
+   While a pause holds, one line says who paused the schedule. The admin can still change it.
 4. An invalid value shows an error next to the field, and Save is disabled.
 5. Save stores the schedule and applies it to the sync job at once, or changes nothing. If the sync job
    cannot take it, the saved schedule and the sync job keep their previous values, and the editor says

@@ -102,7 +102,7 @@ function reply(read: ScheduleRead) {
 async function open() {
   render(
     <QueryClientProvider client={client}>
-      <ConnectorSchedulePane changeable row={row} polling={false} />
+      <ConnectorSchedulePane row={row} polling={false} />
     </QueryClientProvider>,
     { wrapper: AppTooltips }
   );

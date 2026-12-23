@@ -63,7 +63,6 @@ it("uses the measured reconcile interval for a delayed request when the API esti
   mocks.query.data!.schedule.requested!.updated_at = "2026-01-15T11:40:00Z";
   render(
     <ConnectorSchedulePane
-      changeable
       row={row}
       polling={false}
       reconcileIntervalSecs={600}
@@ -79,7 +78,6 @@ it("uses the API reconcile interval before the measured interval", () => {
   schedule.reconcile_interval_secs = 30;
   render(
     <ConnectorSchedulePane
-      changeable
       row={row}
       polling={false}
       reconcileIntervalSecs={600}

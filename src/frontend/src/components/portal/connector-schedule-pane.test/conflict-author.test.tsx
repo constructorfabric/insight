@@ -75,7 +75,6 @@ async function conflict(next = saved(OTHER, 2)) {
           setRead(reloaded);
           return reloaded;
         }}
-        changeable
         saving={false}
         syncs
         runsControl={{ current: null }}

@@ -9,24 +9,24 @@ it.each([
   ["operator", "Paused by your operator. Ask them to resume it."],
   ["upgrade", "Paused during an upgrade. It resumes by itself."],
 ] satisfies [PauseCause, string][])(
-  "disables the schedule and says why while the %s holds the pause",
+  "says that the %s paused the schedule and keeps it open to change",
   (cause, line) => {
     const schedule = mocks.query.data!.schedule;
     schedule.status = "paused";
     schedule.live!.suspended = true;
-    render(pane({ ...row, status: { state: "paused", cause } }, false));
+    render(pane({ ...row, status: { state: "paused", cause } }));
 
     expect(screen.getByText(line)).toBeVisible();
     expect(screen.getByText("Paused")).toBeVisible();
     for (const control of screen.getAllByRole("combobox"))
-      expect(control).toBeDisabled();
+      expect(control).toBeEnabled();
     expect(
-      screen.queryByRole("button", { name: "Reset to default" })
-    ).toBeNull();
+      screen.getByRole("button", { name: "Reset to default" })
+    ).toBeEnabled();
   }
 );
 
-it("keeps the schedule of an admin pause open to change and says that a pause is not applied yet", () => {
+it("says that an admin pause is not applied yet", () => {
   const schedule = mocks.query.data!.schedule;
   schedule.status = "paused";
   schedule.live!.suspended = true;
@@ -35,7 +35,6 @@ it("keeps the schedule of an admin pause open to change and says that a pause is
 
   expect(screen.getByText("Paused by an admin.")).toBeVisible();
   expect(screen.getByText("The change takes effect soon.")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Runs" })).toBeEnabled();
 });
 
 it("holds no action of the row: no Edit, Pause or Resume in the card", () => {

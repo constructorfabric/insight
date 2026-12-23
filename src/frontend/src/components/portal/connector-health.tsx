@@ -13,6 +13,7 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
   Alert,
+  AlertAction,
   AlertDescription,
   Button,
   Collapsible,
@@ -326,6 +327,18 @@ export function ConnectorHealthPane() {
                             <AlertDescription>
                               {row.status.reason}
                             </AlertDescription>
+                            {offered.editAfterFailure && (
+                              <AlertAction>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={edit}
+                                >
+                                  {t("common.actions.edit")}
+                                </Button>
+                              </AlertAction>
+                            )}
                           </Alert>
                         )}
                         <ConnectorSyncHistory
@@ -335,7 +348,6 @@ export function ConnectorHealthPane() {
                             row.configured ? (
                               <ConnectorSchedulePane
                                 row={row}
-                                changeable={offered.schedule}
                                 polling={polling}
                                 reconcileIntervalSecs={
                                   data.typical_read_interval_ms == null

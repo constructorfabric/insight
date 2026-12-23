@@ -39,7 +39,6 @@ import {
 
 interface Props {
   read: ScheduleRead;
-  changeable: boolean;
   saving: boolean;
   syncs: boolean;
   runsControl: RefObject<HTMLButtonElement | null>;
@@ -70,7 +69,6 @@ const sameValue = (left: unknown, right: unknown) =>
 
 export function ConnectorScheduleEditor({
   read,
-  changeable,
   saving,
   syncs,
   runsControl,
@@ -124,7 +122,7 @@ export function ConnectorScheduleEditor({
     return choice?.kind !== "custom" || index === null || index >= crons.length;
   });
   const preset = options.find((option) => option.value === value);
-  const locked = !changeable || saving || busy;
+  const locked = saving || busy;
   const fieldsKey = `${discarded}/${saved?.crons.join(";")}`;
 
   const live = read.schedule.live;
@@ -373,7 +371,7 @@ export function ConnectorScheduleEditor({
         </Alert>
       )}
       <div className="flex flex-wrap items-center gap-3 empty:hidden">
-        {isScheduleOverride(base.schedule.requested) && changeable && (
+        {isScheduleOverride(base.schedule.requested) && (
           <ConnectorScheduleTooltip
             content={resetScheduleTooltip(
               base.schedule.inherited,
@@ -407,7 +405,7 @@ export function ConnectorScheduleEditor({
               type="submit"
               size="sm"
               loading={busy}
-              disabled={!changeable || saving || !canBuild}
+              disabled={saving || !canBuild}
             >
               {t("common.actions.save")}
             </Button>

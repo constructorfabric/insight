@@ -23,12 +23,10 @@ import { useConnectorScheduleAuthor } from "@/queries/connector-schedule-author"
 
 export function ConnectorSchedulePane({
   row,
-  changeable,
   polling,
   reconcileIntervalSecs,
 }: {
   row: ConnectorHealth;
-  changeable: boolean;
   polling: boolean;
   reconcileIntervalSecs?: number | null;
 }) {
@@ -196,7 +194,6 @@ export function ConnectorSchedulePane({
       {schedule && query.data && (
         <ConnectorScheduleEditor
           read={query.data}
-          changeable={changeable}
           saving={write.isPending}
           syncs={!paused && !blocked}
           runsControl={runsControl}

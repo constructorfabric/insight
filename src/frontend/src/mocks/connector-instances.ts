@@ -20,7 +20,7 @@ const INSTANCE = `${INSTANCES}/:connector/:sourceId`;
 const CHECK_MS = 4_000;
 const INSTANCE_LIMIT = 20;
 const REFUSED_SECRET = "bad";
-const SYNC_FAILED = "The last sync failed. Sync now to try again.";
+const SYNC_FAILED = "The last sync failed.";
 const OVER_LIMIT_NAME = "over limit";
 const SEND_AGAIN = "The address or account changed. Enter this value again.";
 

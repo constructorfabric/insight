@@ -121,14 +121,10 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
-export function pane(instance = row, changeable = true) {
+export function pane(instance = row) {
   return (
     <AppTooltips>
-      <ConnectorSchedulePane
-        changeable={changeable}
-        row={instance}
-        polling={false}
-      />
+      <ConnectorSchedulePane row={instance} polling={false} />
     </AppTooltips>
   );
 }

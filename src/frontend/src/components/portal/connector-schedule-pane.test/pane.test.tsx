@@ -218,11 +218,7 @@ it("names an unrecorded schedule the default one, with no time to change", () =>
   mocks.query.data!.schedule.requested = null;
   mocks.query.data!.schedule.live = null;
   render(
-    <ConnectorSchedulePane
-      changeable
-      row={{ ...row, schedule: null }}
-      polling={false}
-    />
+    <ConnectorSchedulePane row={{ ...row, schedule: null }} polling={false} />
   );
   expect(screen.getByRole("combobox", { name: "Runs" })).toHaveTextContent(
     "Default schedule"
