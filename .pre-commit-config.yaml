@@ -6,7 +6,7 @@
 # Cargo manifest) is staged; skip one run with `SKIP=cargo-clippy git commit`
 # or all with `git commit --no-verify`.
 minimum_pre_commit_version: "3.2.0"
-default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_install_hook_types: [pre-commit, commit-msg]
 default_stages: [pre-commit]
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -17,10 +17,8 @@ repos:
       - id: check-json
       - id: check-xml
       - id: check-executables-have-shebangs
-        stages: [pre-commit, manual]
       - id: check-toml
       - id: check-added-large-files
-        stages: [pre-commit, manual]
   - repo: local
     hooks:
       - id: check-commit-refs
@@ -28,13 +26,6 @@ repos:
         language: system
         entry: bash scripts/dev/check-commit-refs.sh
         stages: [commit-msg]
-      - id: check-pushed-refs
-        name: Check outgoing commits for private references
-        language: system
-        entry: bash scripts/dev/check-commit-refs.sh
-        stages: [pre-push]
-        always_run: true
-        pass_filenames: false
       - id: cargo-fmt
         name: cargo fmt (backend)
         language: system

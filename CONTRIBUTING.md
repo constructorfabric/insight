@@ -688,16 +688,28 @@ Compose stack doesn't ship Airbyte / Argo. Use the
 
 - **Enable the git hooks once** (needs [pre-commit](https://pre-commit.com):
   `pipx install pre-commit` or `brew install pre-commit`), then in the repo:
-  `pre-commit install`. Run it again to add the `commit-msg` and `pre-push`
-  hooks to an existing checkout. File checks include Cargo for Rust and Ruff for Python.
+  `pre-commit install`. Run it again to add the `commit-msg`
+  hook to an existing checkout. File checks include Cargo for Rust and Ruff for Python.
   Use `SKIP=<hook-id> git commit` to skip one check.
   The installer leaves your `prepare-commit-msg` hook in place.
 - **Check for private references** with a local, case-insensitive extended regular expression.
-  For example, run `git config hooks.privateRefPattern '(^|[^[:alnum:]_])(EXAMPLE|SAMPLE)-[0-9]+'`.
-  The checks run only if you set a pattern. Use explicit `github.com` or `ssh.github.com` URLs.
-  If all push URLs point to GitHub, the hook checks the message at commit time.
-  For a GitHub push, it checks the commit range that pre-commit supplies.
-  Push one branch at a time.
+  From the repository root, set your pattern and install the native Git push hook.
+
+  ```sh
+  git config hooks.privateRefPattern '(^|[^[:alnum:]_])(EXAMPLE|SAMPLE)-[0-9]+'
+  cp -i scripts/dev/check-commit-refs.sh "$(git rev-parse --git-path hooks/pre-push)"
+  ```
+
+  If you already have a pre-push hook, keep it and integrate the script with
+  the same arguments and input. Repeat the copy when the script changes.
+  Without a pattern both checks are off. Use explicit `github.com` or
+  `ssh.github.com` URLs. SSH aliases skip detection.
+  The commit check runs when all push URLs point to GitHub. The native hook
+  reads every ref in a GitHub push. It skips history tracked by remotes whose
+  fetch and push URLs all point to GitHub, including private GitHub repositories.
+  Use separate remotes for different hosts. Reusing a remote name with a new
+  URL can leave old tracking refs that the hook trusts. Fetch upstream before
+  pushing to a fork so the hook recognises commits already published there.
 - Rust: `cargo fmt` + `cargo clippy --all-targets -- -D warnings`
 - Frontend: `pnpm lint` + `pnpm tsc --noEmit`
 - Always sign your commits: `git commit -s ...`
