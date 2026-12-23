@@ -314,7 +314,7 @@ describe("ConnectorField", () => {
 
     expect(
       screen.getByRole("combobox", { name: "Organizations" })
-    ).toHaveAccessibleDescription("Press Enter after each one to add more.");
+    ).toHaveAccessibleDescription("Press Enter to add another.");
     expect(
       screen.getByRole("textbox", { name: "Address" })
     ).toHaveAccessibleDescription("Its URL.");

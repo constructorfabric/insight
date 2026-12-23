@@ -1051,7 +1051,7 @@ describe("the pane prints what it was served", () => {
       screen.queryByText(/nothing has been read/i)
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText("No connectors yet. Add one to start loading data.")
+      screen.getByText("No connectors yet.")
     ).toBeInTheDocument();
   });
 });

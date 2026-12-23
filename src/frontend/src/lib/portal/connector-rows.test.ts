@@ -353,12 +353,12 @@ it.each([
 it.each([
   [
     ["Zoom Joined Meetings"],
-    "Also adds Zoom Joined Meetings, with its own status and syncs.",
+    "Also adds Zoom Joined Meetings.",
     "Zoom Joined Meetings is removed too.",
   ],
   [
     ["Example Calls", "Example Rooms"],
-    "Also adds Example Calls and Example Rooms, each with its own status and syncs.",
+    "Also adds Example Calls and Example Rooms.",
     "Example Calls and Example Rooms are removed too.",
   ],
 ])(

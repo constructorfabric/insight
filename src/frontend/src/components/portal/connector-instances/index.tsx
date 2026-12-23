@@ -68,7 +68,6 @@ export function ConnectorDialogs({
     toast.add({
       type: "info",
       title: t("connectors.manage.saved"),
-      description: t("connectors.manage.saved_detail"),
     });
   }
 
@@ -102,7 +101,6 @@ export function ConnectorDialogs({
           open={discarding}
           onOpenChange={setDiscarding}
           title={t("connectors.manage.discard_title")}
-          description={t("connectors.manage.discard_description")}
           confirmLabel={t("connectors.manage.discard")}
           destructive
           isPending={false}

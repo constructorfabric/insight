@@ -615,7 +615,7 @@ describe("the connector list", () => {
 
     expect(
       await screen.findByText(
-        "No connectors yet. Add one to start loading data."
+        "No connectors yet."
       )
     ).toBeInTheDocument();
     expect(
@@ -637,7 +637,6 @@ describe("adding and changing a connector", () => {
     expect(toastsOf(toast, "info")).toEqual([
       expect.objectContaining({
         title: "Saved",
-        description: "Insight checks the connection now.",
       }),
     ]);
     expect(toastsOf(toast, "success")).toEqual([]);
