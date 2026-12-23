@@ -1,6 +1,6 @@
 name: slack
 title: "Slack"
-version: "2029.13.0"
+version: "2029.14.0"
 type: cdk
 schedule: 0 4 * * *
 # images.cdk.image stays empty until the first main build of build-images.yml,
@@ -10,7 +10,7 @@ images:
     name: source-slack-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-slack-insight:2026.12.19.14.13-40a3b29"
+    image: "ghcr.io/constructorfabric/source-slack-insight:2026.12.23.07.20-933dae9"
 dbt_select: tag:slack+
 workflow: sync
 connection:
