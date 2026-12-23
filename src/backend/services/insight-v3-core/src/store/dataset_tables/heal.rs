@@ -73,6 +73,7 @@ impl Stamp {
 pub(crate) struct Healed {
     pub(crate) rebuilt: Vec<String>,
     pub(crate) restamped: Vec<String>,
+    pub(crate) windowed: Vec<String>,
 }
 
 impl Healed {
@@ -297,7 +298,7 @@ impl DatasetTables {
         Ok(found.into_iter().next().unwrap_or_default())
     }
 
-    async fn names(&self, sql: &str, bound: &str) -> Result<Vec<String>, HealError> {
+    pub(super) async fn names(&self, sql: &str, bound: &str) -> Result<Vec<String>, HealError> {
         let names = self
             .client
             .system_query(sql)
@@ -372,14 +373,14 @@ impl DatasetTables {
         Ok(())
     }
 
-    async fn ddl(&self, ddl: &Ddl) -> Result<(), HealError> {
+    pub(super) async fn ddl(&self, ddl: &Ddl) -> Result<(), HealError> {
         tokio::time::timeout(self.ddl_timeout, self.client.execute_ddl(ddl))
             .await
             .map_err(|_| DatasetTableError::Timeout)??;
         Ok(())
     }
 
-    fn database(&self) -> &str {
+    pub(super) fn database(&self) -> &str {
         &self.client.config().database
     }
 }

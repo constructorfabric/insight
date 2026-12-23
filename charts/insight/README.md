@@ -25,11 +25,12 @@ local `file://` subchart:
 | Gateway (edge)       | `src/backend/services/gateway/helm`                 | mandatory (no flag)          | on      |
 | Authenticator        | `src/backend/services/authenticator/helm`           | mandatory (no flag)          | on      |
 | Analytics            | `src/backend/services/analytics/helm`               | mandatory (no flag)          | on      |
-| Insight v3 Core      | `src/backend/services/insight-v3-core/helm`         | `global.insightV3Core.deploy` | off     |
 | Identity Resolution  | `src/backend/services/identity-resolution/helm`     | `identityResolution.deploy`  | on — the validator refuses `false` |
 | Keycloak (broker)    | `src/backend/services/keycloak/helm`                | `keycloak.deploy`            | off — the validator refuses `false`; set it with `keycloakConfig.enabled` |
 | Git CLI proxy        | `src/backend/services/git-cli-proxy/helm`           | `gitCliProxy.deploy`         | on      |
 | Frontend (SPA)       | `src/frontend/helm`                                 | `frontend.deploy`            | on      |
+
+Analytics also runs insight-v3-core as a second gear when `global.insightV3Core.deploy` is true (off by default).
 
 > Identity Resolution is required: the authenticator's login-bootstrap resolve
 > exists only there, so `insight.validate` fails the render when
@@ -659,7 +660,7 @@ Key groups:
 - `global.*` — cluster-wide defaults (pull secrets, storage class, `observability.logs.{level,format}`, `observability.otlp.endpoint`)
 - `<dep>.host` / `<dep>.port` / `<dep>.passwordSecret` (Redpanda: `<dep>.brokers`) — external-infra wiring for ClickHouse, MariaDB, Redis, Redpanda
 - `gateway` / `authenticator` / `analytics` — **mandatory** app services (no deploy flag; the gateway is the single entrance and the product is one unit)
-- `global.insightV3Core.deploy` + `insightV3Core.*` — insight-v3-core, off by default; the same flag drops the gateway's v3 routes and the `insight_v3_ro` ClickHouse role, which reads every table so that an install without the assistant does not carry it. Turning the flag off on a running install strips that role's grants; the role and its user are left standing, since the deploy did not create the identity
+- `global.insightV3Core.deploy` + `analytics.v3.*` — insight-v3-core in the analytics pod, off by default; the same flag drops the gateway's v3 routes and the `insight_v3_ro` ClickHouse role, which reads every table so that an install without the assistant does not carry it. Turning the flag off on a running install strips that role's grants; the role and its user are left standing, since the deploy did not create the identity
 - `authenticator.oidc.*` — OIDC upstream, login-resolution mode (`resolveBy: external_id | email`) and `defaultTenantId`, the install's tenant
 - `identityResolution.*` — identity-resolution service (must stay deployed; `rosterSourceType` for email-mode logins)
 - `keycloak.deploy` + `keycloakConfig.*` — the in-stack identity broker and its realms-as-code hook; `tenants` renders one realm per tenant, with its identity providers (`admins` feeds the `identity-resolution-seed-admins` hook Job, which grants each admin the `admin` role)

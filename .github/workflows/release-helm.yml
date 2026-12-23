@@ -17,6 +17,10 @@ on:
         required: false
       TEST_STAND_PERSONA_PASSWORD:
         required: false
+      CI_CACHE_RW_KEY_ID:
+        required: false
+      CI_CACHE_RW_SECRET:
+        required: false
 
 permissions:
   contents: write
@@ -43,7 +47,6 @@ jobs:
       && (fromJSON(inputs.build_results).merge-gateway.result       == 'success' || fromJSON(inputs.build_results).merge-gateway.result       == 'skipped')
       && (fromJSON(inputs.build_results).merge-identity-resolution.result == 'success' || fromJSON(inputs.build_results).merge-identity-resolution.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'success' || fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'skipped')
-      && (fromJSON(inputs.build_results).merge-insight-v3-core.result == 'success' || fromJSON(inputs.build_results).merge-insight-v3-core.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-connectors.result      == 'success' || fromJSON(inputs.build_results).merge-connectors.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-frontend.result      == 'success' || fromJSON(inputs.build_results).merge-frontend.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-toolbox.result       == 'success' || fromJSON(inputs.build_results).merge-toolbox.result       == 'skipped')
@@ -60,7 +63,6 @@ jobs:
         || fromJSON(inputs.build_results).changes.outputs.authenticator == 'true'
         || fromJSON(inputs.build_results).changes.outputs.gateway      == 'true'
         || fromJSON(inputs.build_results).changes.outputs.identity_resolution == 'true'
-        || fromJSON(inputs.build_results).changes.outputs.insight_v3_core == 'true'
         || fromJSON(inputs.build_results).changes.outputs.git_cli_proxy == 'true'
         || fromJSON(inputs.build_results).changes.outputs.connectors     == 'true'
         || fromJSON(inputs.build_results).changes.outputs.frontend     == 'true'
@@ -132,7 +134,6 @@ jobs:
           AUTHENTICATOR: ${{ fromJSON(inputs.build_results).changes.outputs.authenticator }}
           GATEWAY: ${{ fromJSON(inputs.build_results).changes.outputs.gateway }}
           IDENTITY_RESOLUTION: ${{ fromJSON(inputs.build_results).changes.outputs.identity_resolution }}
-          INSIGHT_V3_CORE: ${{ fromJSON(inputs.build_results).changes.outputs.insight_v3_core }}
           GIT_CLI_PROXY: ${{ fromJSON(inputs.build_results).changes.outputs.git_cli_proxy }}
           CONNECTORS: ${{ fromJSON(inputs.build_results).changes.outputs.connectors }}
           FRONTEND: ${{ fromJSON(inputs.build_results).changes.outputs.frontend }}
@@ -191,7 +192,6 @@ jobs:
             src/backend/services/authenticator/helm/Chart.yaml \
             src/backend/services/gateway/helm/Chart.yaml \
             src/backend/services/identity-resolution/helm/Chart.yaml \
-            src/backend/services/insight-v3-core/helm/Chart.yaml \
             src/backend/services/git-cli-proxy/helm/Chart.yaml \
             src/backend/services/connectors/helm/Chart.yaml \
             src/frontend/helm/Chart.yaml \
@@ -314,6 +314,9 @@ jobs:
     uses: ./.github/workflows/e2e-bronze-to-api.yml
     with:
       candidate_artifact: candidate-inputs
+    secrets:
+      CI_CACHE_RW_KEY_ID: ${{ secrets.CI_CACHE_RW_KEY_ID }}
+      CI_CACHE_RW_SECRET: ${{ secrets.CI_CACHE_RW_SECRET }}
 
   validate-chart:
     needs: package-chart
@@ -342,6 +345,10 @@ jobs:
       && github.ref == 'refs/heads/main'
       && needs.validate-chart.result == 'success'
       && needs.validate-data.result == 'success'
+    # Shared with bump-descriptors: see the build-images.yml `concurrency` block.
+    concurrency:
+      group: commit-back-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && 'ubuntu-latest' || 'insight-small-vm' }}
     timeout-minutes: 20
     steps:
@@ -510,7 +517,6 @@ jobs:
       && (fromJSON(inputs.build_results).merge-gateway.result       == 'success' || fromJSON(inputs.build_results).merge-gateway.result       == 'skipped')
       && (fromJSON(inputs.build_results).merge-identity-resolution.result == 'success' || fromJSON(inputs.build_results).merge-identity-resolution.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'success' || fromJSON(inputs.build_results).merge-git-cli-proxy.result == 'skipped')
-      && (fromJSON(inputs.build_results).merge-insight-v3-core.result == 'success' || fromJSON(inputs.build_results).merge-insight-v3-core.result == 'skipped')
       && (fromJSON(inputs.build_results).merge-connectors.result      == 'success' || fromJSON(inputs.build_results).merge-connectors.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-frontend.result      == 'success' || fromJSON(inputs.build_results).merge-frontend.result      == 'skipped')
       && (fromJSON(inputs.build_results).merge-toolbox.result       == 'success' || fromJSON(inputs.build_results).merge-toolbox.result       == 'skipped')
@@ -527,7 +533,6 @@ jobs:
         || fromJSON(inputs.build_results).changes.outputs.authenticator == 'true'
         || fromJSON(inputs.build_results).changes.outputs.gateway      == 'true'
         || fromJSON(inputs.build_results).changes.outputs.identity_resolution == 'true'
-        || fromJSON(inputs.build_results).changes.outputs.insight_v3_core == 'true'
         || fromJSON(inputs.build_results).changes.outputs.git_cli_proxy == 'true'
         || fromJSON(inputs.build_results).changes.outputs.connectors     == 'true'
         || fromJSON(inputs.build_results).changes.outputs.frontend     == 'true'
@@ -535,6 +540,9 @@ jobs:
         || fromJSON(inputs.build_results).changes.outputs.seed         == 'true'
         || fromJSON(inputs.build_results).changes.outputs.umbrella     == 'true'
       )
+    concurrency:
+      group: commit-back-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
     timeout-minutes: 60
     steps:
@@ -612,7 +620,6 @@ jobs:
           AUTHENTICATOR: ${{ fromJSON(inputs.build_results).changes.outputs.authenticator }}
           GATEWAY: ${{ fromJSON(inputs.build_results).changes.outputs.gateway }}
           IDENTITY_RESOLUTION: ${{ fromJSON(inputs.build_results).changes.outputs.identity_resolution }}
-          INSIGHT_V3_CORE: ${{ fromJSON(inputs.build_results).changes.outputs.insight_v3_core }}
           GIT_CLI_PROXY: ${{ fromJSON(inputs.build_results).changes.outputs.git_cli_proxy }}
           CONNECTORS: ${{ fromJSON(inputs.build_results).changes.outputs.connectors }}
           FRONTEND: ${{ fromJSON(inputs.build_results).changes.outputs.frontend }}
@@ -669,7 +676,6 @@ jobs:
             src/backend/services/authenticator/helm/Chart.yaml \
             src/backend/services/gateway/helm/Chart.yaml \
             src/backend/services/identity-resolution/helm/Chart.yaml \
-            src/backend/services/insight-v3-core/helm/Chart.yaml \
             src/backend/services/git-cli-proxy/helm/Chart.yaml \
             src/backend/services/connectors/helm/Chart.yaml \
             src/frontend/helm/Chart.yaml \
@@ -782,7 +788,6 @@ jobs:
                   src/backend/services/authenticator/helm/Chart.yaml \
                   src/backend/services/gateway/helm/Chart.yaml \
                   src/backend/services/identity-resolution/helm/Chart.yaml \
-                  src/backend/services/insight-v3-core/helm/Chart.yaml \
                   src/backend/services/git-cli-proxy/helm/Chart.yaml \
                   src/backend/services/connectors/helm/Chart.yaml \
                   src/frontend/helm/Chart.yaml \
@@ -804,8 +809,8 @@ jobs:
           # detected on the subsequent run.
           git commit -m "chore(release): umbrella ${UMBRELLA_VERSION} (build ${BUILD_TAG}) [skip ci]"
 
-          # We re-anchored to the live branch tip at job start and runs are
-          # serialised per-ref (see the workflow `concurrency` block), so this
+          # We re-anchored to the live branch tip at job start and commit-backs
+          # are serialised per-ref (the `commit-back-*` job group), so this
           # push is expected to fast-forward. Do NOT rebase the bump commit on
           # failure: the only way the tip moves under us now is a direct human
           # push to ${GITHUB_REF_NAME}, and rebasing our bump onto it conflicts

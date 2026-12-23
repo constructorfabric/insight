@@ -8,7 +8,7 @@ use crate::domain::definition::{
 };
 use crate::domain::folders::{self, FolderName, Folders};
 use crate::domain::pins::{self, Pins};
-use crate::domain::query::metric_query::People;
+use crate::domain::query::metric_query::QueryScope;
 use crate::domain::surfaces::Surfaces;
 use crate::domain::tags::{self, TagSet, Tags};
 use crate::live_mariadb::{store_or_skip, unique};
@@ -90,8 +90,8 @@ async fn a_copy_is_the_callers_with_the_body_their_folder_and_tags_and_no_pins()
         return;
     };
     let _serial = ONE_AT_A_TIME.lock().await;
-    let anna = Caller::administrator(PersonId::new(Uuid::now_v7()));
-    let people = People::new("identity");
+    let anna = Caller::admin(PersonId::new(Uuid::now_v7()));
+    let people = QueryScope::test();
     let datasets = MemoryDatasets::at(chrono::Utc::now());
     let surfaces = Surfaces::new(&store, &datasets, "insight_datasets", &people, anna);
     let label = unique("Platform");
@@ -185,12 +185,7 @@ async fn a_create_onto_an_id_already_held_is_refused_and_leaves_that_dashboard_a
             &body("Again"),
         )
         .await;
-    let left = held(
-        &store,
-        &taken,
-        Caller::administrator(PersonId::new(Uuid::now_v7())),
-    )
-    .await;
+    let left = held(&store, &taken, Caller::admin(PersonId::new(Uuid::now_v7()))).await;
 
     removed(&store, &[&taken]).await;
     assert!(
@@ -230,11 +225,7 @@ async fn two_dashboards_may_share_a_name_and_a_page_orders_them_by_name_then_id(
         ..DashboardQuery::default()
     };
     let found = store
-        .page_dashboards(
-            Caller::administrator(PersonId::new(Uuid::now_v7())),
-            &query,
-            page,
-        )
+        .page_dashboards(Caller::admin(PersonId::new(Uuid::now_v7())), &query, page)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 

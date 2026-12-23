@@ -116,7 +116,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("the /dashboards routes, through the real router", { timeout: 20_000 }, () => {
+describe("the /dashboards routes, through the real router", () => {
   it("renders the dashboard list at /dashboards, inside the portal shell", async () => {
     vi.mocked(customClient.fetchDashboards).mockResolvedValue(LISTING);
 
@@ -373,7 +373,7 @@ describe("the /dashboards routes, through the real router", { timeout: 20_000 },
   });
 });
 
-describe("the portal shell, through the real router", { timeout: 20_000 }, () => {
+describe("the portal shell, through the real router", () => {
   const PERSON = "aaaaaaaa-1111-4111-8111-111111111111";
 
   function withDashboards() {

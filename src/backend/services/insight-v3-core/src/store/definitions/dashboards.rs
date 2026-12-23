@@ -9,7 +9,9 @@ use super::visibility::{
     Clause, administrator_literal, dashboard_in, dashboard_unfiled, dashboard_visible,
 };
 use super::{MariaDefinitions, TotalRow};
-use crate::domain::access::{Caller, DashboardStanding, FolderStanding, Level, Owner, PersonId};
+use crate::domain::access::{
+    Caller, DashboardStanding, FolderStanding, Level, Owner, PersonId, TenantId,
+};
 use crate::domain::dashboards::{
     DashboardCatalogue, DashboardPage, DashboardQuery, ListedDashboard, Order, Owned, Seen,
     Visibility,
@@ -17,60 +19,66 @@ use crate::domain::dashboards::{
 use crate::domain::definition::{DefinitionId, DefinitionStoreError, Page};
 use crate::domain::folders::FolderFilter;
 use crate::domain::tags::TagFilter;
-use crate::store::like_escaped;
+use crate::store::{bound, like_escaped};
 
 const TAGGED: &str = "dashboards.id IN (SELECT dashboard_tags.dashboard
-FROM dashboard_tags JOIN tags ON tags.id = dashboard_tags.tag_id
-WHERE tags.name IN ({names}))";
+FROM dashboard_tags JOIN tags ON tags.insight_tenant_id = {tenant} AND tags.id = dashboard_tags.tag_id
+WHERE dashboard_tags.insight_tenant_id = {tenant} AND tags.name IN ({names}))";
 
-const OWNER_OF: &str = "SELECT id, owner_person_id FROM dashboards WHERE id = ?";
+const OWNER_OF: &str =
+    "SELECT id, owner_person_id FROM dashboards WHERE insight_tenant_id = {tenant} AND id = ?";
 
 const VISIBILITY: &str = "CASE
-WHEN EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_grants.dashboard = dashboards.id
-AND dashboard_grants.grantee = 'everyone')
+WHEN EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_grants.insight_tenant_id = {tenant}
+AND dashboard_grants.dashboard = dashboards.id AND dashboard_grants.grantee = 'everyone')
 OR EXISTS (SELECT 1 FROM folder_entries carrying
-JOIN folders carrier ON carrier.id = carrying.folder_id
-JOIN folder_grants ON folder_grants.folder_id = carrier.id
-WHERE carrying.dashboard = dashboards.id AND carrying.carries
-AND carrier.owner_person_id IS NOT NULL AND folder_grants.grantee = 'everyone') THEN 'everyone'
-WHEN EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_grants.dashboard = dashboards.id)
+JOIN folders carrier ON carrier.insight_tenant_id = {tenant} AND carrier.id = carrying.folder_id
+JOIN folder_grants ON folder_grants.insight_tenant_id = {tenant}
+AND folder_grants.folder_id = carrier.id
+WHERE carrying.insight_tenant_id = {tenant} AND carrying.dashboard = dashboards.id
+AND carrying.carries AND carrier.owner_person_id IS NOT NULL
+AND folder_grants.grantee = 'everyone') THEN 'everyone'
+WHEN EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_grants.insight_tenant_id = {tenant}
+AND dashboard_grants.dashboard = dashboards.id)
 OR EXISTS (SELECT 1 FROM folder_entries carrying
-JOIN folders carrier ON carrier.id = carrying.folder_id
-WHERE carrying.dashboard = dashboards.id AND carrying.carries
-AND carrier.owner_person_id IS NOT NULL
+JOIN folders carrier ON carrier.insight_tenant_id = {tenant} AND carrier.id = carrying.folder_id
+WHERE carrying.insight_tenant_id = {tenant} AND carrying.dashboard = dashboards.id
+AND carrying.carries AND carrier.owner_person_id IS NOT NULL
 AND (NOT carrier.owner_person_id <=> dashboards.owner_person_id
-OR EXISTS (SELECT 1 FROM folder_grants WHERE folder_grants.folder_id = carrier.id))) THEN 'people'
+OR EXISTS (SELECT 1 FROM folder_grants WHERE folder_grants.insight_tenant_id = {tenant}
+AND folder_grants.folder_id = carrier.id))) THEN 'people'
 ELSE 'private'
 END";
 
-const VISIBILITY_OF: &str =
-    "SELECT {visibility} AS visibility FROM dashboards WHERE dashboards.id = ?";
+const VISIBILITY_OF: &str = "SELECT {visibility} AS visibility FROM dashboards
+WHERE dashboards.insight_tenant_id = {tenant} AND dashboards.id = ?";
 
 const PAGE_DASHBOARDS: &str = "SELECT dashboards.id, dashboards.owner_person_id, dashboards.name,
 dashboards.updated_at, JSON_VALUE(dashboards.body, '$.title') AS title,
 {visibility} AS visibility
 FROM dashboards
-WHERE {where}
+WHERE dashboards.insight_tenant_id = {tenant} AND {where}
 ORDER BY {order}
 LIMIT ? OFFSET ?";
 
 const TAGS_OF_PAGE: &str = "SELECT dashboard_tags.dashboard, tags.name
-FROM dashboard_tags JOIN tags ON tags.id = dashboard_tags.tag_id
-WHERE dashboard_tags.dashboard IN ({ids})
+FROM dashboard_tags JOIN tags ON tags.insight_tenant_id = {tenant} AND tags.id = dashboard_tags.tag_id
+WHERE dashboard_tags.insight_tenant_id = {tenant} AND dashboard_tags.dashboard IN ({ids})
 ORDER BY tags.name";
 
-const COUNT_DASHBOARDS: &str = "SELECT COUNT(*) AS total FROM dashboards WHERE {where}";
+const COUNT_DASHBOARDS: &str = "SELECT COUNT(*) AS total FROM dashboards
+WHERE dashboards.insight_tenant_id = {tenant} AND {where}";
 
 const GRANTS_REACHING: &str = "SELECT dashboard, level FROM dashboard_grants
-WHERE grantee IN (?, 'everyone') AND dashboard IN ({ids})";
+WHERE insight_tenant_id = {tenant} AND grantee IN (?, 'everyone') AND dashboard IN ({ids})";
 
 const CARRIERS: &str = "SELECT carrying.dashboard, carrying.folder_id, carrier.owner_person_id,
 carrier_grants.level
 FROM folder_entries carrying
-JOIN folders carrier ON carrier.id = carrying.folder_id
-LEFT JOIN folder_grants carrier_grants ON carrier_grants.folder_id = carrier.id
-AND carrier_grants.grantee IN (?, 'everyone')
-WHERE carrying.carries AND carrying.dashboard IN ({ids})";
+JOIN folders carrier ON carrier.insight_tenant_id = {tenant} AND carrier.id = carrying.folder_id
+LEFT JOIN folder_grants carrier_grants ON carrier_grants.insight_tenant_id = {tenant}
+AND carrier_grants.folder_id = carrier.id AND carrier_grants.grantee IN (?, 'everyone')
+WHERE carrying.insight_tenant_id = {tenant} AND carrying.carries AND carrying.dashboard IN ({ids})";
 
 pub(super) fn owner_of(column: Option<&str>) -> Result<Owner, DefinitionStoreError> {
     match column {
@@ -227,6 +235,7 @@ fn over_ids(template: &str, caller: Caller, ids: &[&str]) -> Statement {
 
 async fn tags_of_page<C: ConnectionTrait>(
     db: &C,
+    tenant: TenantId,
     ids: &[&str],
 ) -> Result<BTreeMap<String, Vec<String>>, DefinitionStoreError> {
     let mut tags: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -236,9 +245,12 @@ async fn tags_of_page<C: ConnectionTrait>(
 
     let marks = vec!["?"; ids.len()].join(", ");
     let values = ids.iter().map(|id| Value::from(*id)).collect();
-    let rows = TagRow::find_by_statement(statement(&TAGS_OF_PAGE.replace("{ids}", &marks), values))
-        .all(db)
-        .await?;
+    let rows = TagRow::find_by_statement(bound(
+        tenant,
+        statement(&TAGS_OF_PAGE.replace("{ids}", &marks), values),
+    ))
+    .all(db)
+    .await?;
     for row in rows {
         tags.entry(row.dashboard).or_default().push(row.name);
     }
@@ -248,6 +260,7 @@ async fn tags_of_page<C: ConnectionTrait>(
 
 pub(super) async fn standings<C: ConnectionTrait>(
     db: &C,
+    tenant: TenantId,
     owners: Vec<(String, Owner)>,
     caller: Caller,
 ) -> Result<BTreeMap<String, DashboardStanding>, DefinitionStoreError> {
@@ -267,10 +280,11 @@ pub(super) async fn standings<C: ConnectionTrait>(
     }
     let ids: Vec<&str> = standings.keys().map(String::as_str).collect();
 
-    let grants = GrantRow::find_by_statement(over_ids(GRANTS_REACHING, caller, &ids))
-        .all(db)
-        .await?;
-    let carriers = CarrierRow::find_by_statement(over_ids(CARRIERS, caller, &ids))
+    let grants =
+        GrantRow::find_by_statement(bound(tenant, over_ids(GRANTS_REACHING, caller, &ids)))
+            .all(db)
+            .await?;
+    let carriers = CarrierRow::find_by_statement(bound(tenant, over_ids(CARRIERS, caller, &ids)))
         .all(db)
         .await?;
 
@@ -309,15 +323,17 @@ impl DashboardCatalogue for MariaDefinitions {
         dashboard: &DefinitionId,
         caller: Caller,
     ) -> Result<Option<DashboardStanding>, DefinitionStoreError> {
-        let row = OwnedRow::find_by_statement(statement(OWNER_OF, vec![dashboard.as_str().into()]))
-            .one(&self.db)
-            .await?;
+        let row = OwnedRow::find_by_statement(
+            self.bound(statement(OWNER_OF, vec![dashboard.as_str().into()])),
+        )
+        .one(&self.db)
+        .await?;
         let Some(row) = row else {
             return Ok(None);
         };
 
         let owner = owner_of(row.owner_person_id.as_deref())?;
-        let mut held = standings(&self.db, vec![(row.id, owner)], caller).await?;
+        let mut held = standings(&self.db, self.tenant, vec![(row.id, owner)], caller).await?;
 
         Ok(held.pop_first().map(|(_, standing)| standing))
     }
@@ -328,10 +344,10 @@ impl DashboardCatalogue for MariaDefinitions {
         query: &DashboardQuery,
         page: Page,
     ) -> Result<DashboardPage, DefinitionStoreError> {
-        let rows = DashboardRow::find_by_statement(page_statement(caller, query, page))
+        let rows = DashboardRow::find_by_statement(self.bound(page_statement(caller, query, page)))
             .all(&self.db)
             .await?;
-        let total = TotalRow::find_by_statement(count_statement(caller, query))
+        let total = TotalRow::find_by_statement(self.bound(count_statement(caller, query)))
             .one(&self.db)
             .await?
             .map_or(0, |row| row.total);
@@ -340,9 +356,9 @@ impl DashboardCatalogue for MariaDefinitions {
         for row in &rows {
             owners.push((row.id.clone(), owner_of(row.owner_person_id.as_deref())?));
         }
-        let standings = standings(&self.db, owners, caller).await?;
+        let standings = standings(&self.db, self.tenant, owners, caller).await?;
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        let mut tags = tags_of_page(&self.db, &ids).await?;
+        let mut tags = tags_of_page(&self.db, self.tenant, &ids).await?;
 
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
@@ -379,10 +395,11 @@ impl DashboardCatalogue for MariaDefinitions {
         dashboard: &DefinitionId,
     ) -> Result<Option<Visibility>, DefinitionStoreError> {
         let sql = VISIBILITY_OF.replace("{visibility}", VISIBILITY);
-        let row =
-            VisibilityRow::find_by_statement(statement(&sql, vec![dashboard.as_str().into()]))
-                .one(&self.db)
-                .await?;
+        let row = VisibilityRow::find_by_statement(
+            self.bound(statement(&sql, vec![dashboard.as_str().into()])),
+        )
+        .one(&self.db)
+        .await?;
         let Some(row) = row else {
             return Ok(None);
         };

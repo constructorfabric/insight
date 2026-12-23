@@ -71,7 +71,8 @@ pub(super) async fn read_values(
     let Json(request) = body.map_err(|error| PersonalMetricApiError::unreadable_body(&error))?;
     let checked = checked(request)?;
 
-    let personal = state.personal_metrics(caller);
+    let view = state.of(caller.tenant);
+    let personal = view.personal_metrics(caller);
     let metrics = personal
         .asked(&checked.metrics)
         .await

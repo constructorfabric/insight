@@ -38,7 +38,7 @@ set -euo pipefail
 export CLICKHOUSE_URL=http://127.0.0.1:1 CLICKHOUSE_USER=u CLICKHOUSE_PASSWORD=p
 export CLICKHOUSE_CLUSTER_MODE={cluster_mode} CLICKHOUSE_CLUSTER_NAME=insight_cluster
 source "{EXEC_LIB}"
-_ch_http_query() {{ [[ "$ENGINE" == "<fail>" ]] && return 7; printf '%s\\n' "$ENGINE"; }}
+_ch_http_query() {{ cat >/dev/null; [[ "$ENGINE" == "<fail>" ]] && return 7; printf '%s\\n' "$ENGINE"; }}
 {function_body(ASSERTION)}
 {ASSERTION} jira_issue
 echo 'COPY MADE'

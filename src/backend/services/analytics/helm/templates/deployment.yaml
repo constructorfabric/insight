@@ -1,3 +1,4 @@
+{{- define "insight-analytics.deployment" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -175,3 +176,7 @@ spec:
               - key: ca.crt
                 path: ca.crt
         {{- end }}
+{{- end }}
+{{- if not .Values.renderedByUmbrella }}
+{{ include "insight-analytics.deployment" . }}
+{{- end }}

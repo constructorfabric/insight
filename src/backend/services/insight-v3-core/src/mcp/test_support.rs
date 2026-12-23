@@ -87,7 +87,7 @@ impl Issuer {
 
         json!({
             "sub": "test-user",
-            "tenant_id": "test-tenant",
+            "tenant_id": crate::domain::access::TenantId::TEST.to_string(),
             "roles": "user admin",
             "sub_type": "user",
             "sid": "test-session",

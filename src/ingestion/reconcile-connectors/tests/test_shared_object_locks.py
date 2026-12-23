@@ -14,6 +14,7 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -184,8 +185,7 @@ esac
     {sync_user(tmp_path / "sync-user")}
     ab__token_for_request() {{ printf example-bearer; }}
     ab_destination_credentials_init || exit 1
-    eval "$(declare -f kubectl | sed '1s/^kubectl /_timed_next_kubectl /')"
-    kubectl() {{ printf '%s\\n' "$*" >> "$STATE/kubectl"; _timed_next_kubectl "$@"; }}
+    timeout() {{ TEST_TIMEOUT_SECS="$1" command timeout "$@"; }}
     ab_ensure_destination clickhouse-bronze def-clickhouse '{{"host": "clickhouse.example.test"}}'
     """
     env = {
@@ -200,5 +200,38 @@ esac
     calls = (tmp_path / "curl").read_text().splitlines()
     assert len(calls) == 3, calls
     assert all("--max-time 60" in call for call in calls), calls
-    patches = [call for call in (tmp_path / "kubectl").read_text().splitlines() if " patch " in call]
-    assert patches and all("--request-timeout=60s" in call for call in patches), patches
+    log = (tmp_path / "sync-user" / "kubectl.jsonl").read_text().splitlines()
+    patches = [call for call in map(json.loads, log) if "patch" in call["argv"]]
+    assert len(patches) == 1, patches
+    assert patches[0]["timeout"] == "60"
+    argv = patches[0]["argv"]
+    assert argv[:5] == ["-n", "example", "patch", "configmap", "example-destination-state"]
+    assert not any(arg.startswith("--request-timeout") for arg in argv), argv
+
+
+def test_a_timed_out_destination_patch_reports_failure_and_leaves_the_write_incomplete(tmp_path: Path) -> None:
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text("#!/usr/bin/env bash\nexec sleep 5\n")
+    kubectl.chmod(0o755)
+    script = f"""
+    source "{ROOT}/lib/destination-credentials.sh"
+    AB_DESTINATION_CALL_TIMEOUT_SECS=1
+    INSIGHT_NAMESPACE=example
+    RECONCILE_DESTINATION_STATE=example-destination-state
+    _AB_DESTINATION_REVISION=example-revision
+    _AB_DESTINATION_WRITES="{tmp_path}"
+    ab__destination_write() {{ :; }}
+    ab_destination_update_once dest-1 '{{}}' true
+    """
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=4,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == "Airbyte destination state write failed. destination=dest-1\n"
+    assert (tmp_path / "dest-1").read_text() == ""

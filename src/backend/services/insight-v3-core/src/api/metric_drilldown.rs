@@ -196,6 +196,7 @@ async fn page_metric(
         .map_err(|_| DrilldownApiError::malformed_id(DefinitionKind::Metric, &id))?;
 
     let grain = state
+        .of(caller.tenant)
         .metric_runs()
         .grain_of(&name)
         .await
@@ -218,6 +219,7 @@ pub(super) async fn read_page(
     // MAX_CONCURRENT_PAGES, and the read is what it bounds.
     let _permit = acquire(state).await?;
     let page = state
+        .of(caller.tenant)
         .drilldowns()
         .page(drilled, &asked)
         .await

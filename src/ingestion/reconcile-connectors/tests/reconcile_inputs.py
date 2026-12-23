@@ -73,15 +73,29 @@ def write_sync_secret(directory: Path, version: str, password: str) -> None:
     )
 
 
-def sync_user(directory: Path, *current: str, username: str = "etl", password: str = "example-secret") -> str:
+def sync_user(directory: Path, *current: str, username: str = "etl", password: str | None = None) -> str:
+    if password is None:
+        password = "example-secret"
+
     write_sync_secret(directory, "10", password)
     revision = json.dumps(["example-secret-uid", "10", "password", username], separators=(",", ":"))
     state = directory / "state.json"
     state.write_text(json.dumps({"data": dict.fromkeys(current, revision)}))
+    kubectl = directory / "kubectl"
+    kubectl.write_text(
+        f"""#!/usr/bin/env bash
+jq -cn --args '{{timeout: env.TEST_TIMEOUT_SECS, argv: $ARGS.positional}}' -- "$@" >> '{directory / "kubectl.jsonl"}'
+[[ "$3 $4 $5" == "patch configmap example-destination-state" ]] || exit 1
+jq --argjson patch "$8" '. * $patch' '{state}' > '{state}.next' || exit 1
+mv '{state}.next' '{state}'
+"""
+    )
+    kubectl.chmod(0o755)
     return f"""
     export RECONCILE_SYNC_PASSWORD_SECRET=example-sync-password RECONCILE_SYNC_PASSWORD_KEY=password
     export RECONCILE_DESTINATION_STATE=example-destination-state RECONCILE_DEST_CLICKHOUSE_USERNAME={username}
     export TMPDIR='{directory}'
+    export PATH='{directory}':"$PATH"
     if declare -F kubectl >/dev/null; then
       eval "$(declare -f kubectl | sed '1s/^kubectl /_sync_user_next_kubectl /')"
     else
@@ -91,9 +105,6 @@ def sync_user(directory: Path, *current: str, username: str = "etl", password: s
       case "${{3:-}} ${{4:-}} ${{5:-}}" in
         'get secret example-sync-password') cat '{directory / "secret.json"}' ;;
         'get configmap example-destination-state') cat '{state}' ;;
-        'patch configmap example-destination-state')
-          jq --argjson patch "$8" '. * $patch' '{state}' > '{state}.next' || return 1
-          mv '{state}.next' '{state}' ;;
         *) _sync_user_next_kubectl "$@" ;;
       esac
     }}

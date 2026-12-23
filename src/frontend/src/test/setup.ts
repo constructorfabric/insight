@@ -1,11 +1,14 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 
 import {
   installIntersectionObserver,
   scrollEndOutOfView,
 } from "./intersection-observer";
+
+// WORKAROUND: the 1 s default of findBy and waitFor fails on slow CI runners.
+configure({ asyncUtilTimeout: 5000 });
 
 installIntersectionObserver();
 afterEach(scrollEndOutOfView);

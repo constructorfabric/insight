@@ -4,7 +4,12 @@ import { expect, it } from "vitest";
 
 import { AppTooltips } from "@/test/tooltip";
 import { ConnectorRunHistory } from "./connector-run-history";
-import { asOf, running, waiting } from "./connector-run-history.fixture";
+import {
+  asOf,
+  running,
+  waiting,
+  withdrawn,
+} from "./connector-run-history.fixture";
 
 const history = (runs = [waiting, running]) => (
   <AppTooltips>
@@ -14,8 +19,9 @@ const history = (runs = [waiting, running]) => (
 
 const rows = () =>
   within(screen.getByRole("table")).getAllByRole("row").slice(1);
-const segments = () =>
+const bars = () =>
   within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
+const segments = () => bars().toReversed();
 
 it.each([
   ["starting", "bronze", null],
@@ -93,6 +99,10 @@ it("selects running work before waits and finished runs and preserves a manual c
 it("marks only running rows and segments with the motion-safe indicator", () => {
   render(history());
   const selector = '[data-slot="running-sync-indicator"]';
+  const bar = bars().at(-1)!;
+  expect(bar).toHaveAccessibleName(/11:10:00/);
+  expect(bar.firstElementChild).toHaveClass("h-3");
+  expect(bar.querySelector(selector)).toHaveClass("size-2.5");
   for (const [active, queued] of [rows(), segments()]) {
     expect(active.querySelector(selector)).toHaveClass(
       "motion-safe:animate-spin"
@@ -162,4 +172,32 @@ it("separates the initial wait from duration and names the holder in UTC", async
   const steps = within(selected).getByRole("list", { name: "Run steps (UTC)" });
   expect(within(steps).getByRole("listitem")).toHaveTextContent("Queued20m 0s");
   expect(steps).not.toHaveTextContent("Bronze");
+});
+
+it("lists a repeated scheduler reason once behind the withdrawal summary", async () => {
+  render(history([withdrawn]));
+  const steps = within(screen.getByRole("list", { name: "Run steps (UTC)" }));
+  const summary = steps.getByText(
+    "Load cancelled 8 times: no room on a node. Sent again."
+  );
+  const reason = steps.getByText(/Insufficient memory/);
+  expect(reason).not.toBeVisible();
+  await userEvent.click(summary);
+  expect(reason).toBeVisible();
+});
+
+it("collapses the scheduler reasons when another run opens and keeps them open on refresh", async () => {
+  const other = {
+    ...withdrawn,
+    sync_id: "other",
+    started_at: "2026-01-15T06:00:00Z",
+  };
+  const { rerender } = render(history([withdrawn, other]));
+  const reason = () => screen.getByText(/Insufficient memory/);
+  await userEvent.click(screen.getByText(/Load cancelled 8 times/));
+  rerender(history([{ ...withdrawn }, other]));
+  expect(reason()).toBeVisible();
+  await userEvent.click(segments()[1]);
+  expect(segments()[1]).toHaveAttribute("aria-pressed", "true");
+  expect(reason()).not.toBeVisible();
 });

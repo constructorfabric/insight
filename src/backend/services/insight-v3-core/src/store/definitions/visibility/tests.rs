@@ -8,7 +8,7 @@ fn person() -> PersonId {
 }
 
 fn callers() -> [Caller; 2] {
-    [Caller::administrator(person()), Caller::member(person())]
+    [Caller::admin(person()), Caller::member(person())]
 }
 
 fn marks(clause: &Clause) -> (usize, usize) {
@@ -34,7 +34,7 @@ fn every_clause_binds_a_value_to_each_mark() {
 
 #[test]
 fn only_an_administrator_sees_ownerless_rows_or_owns_a_dashboard() {
-    let (admin, _) = dashboard_visible(Caller::administrator(person()));
+    let (admin, _) = dashboard_visible(Caller::admin(person()));
     let (member, _) = dashboard_visible(Caller::member(person()));
 
     assert!(

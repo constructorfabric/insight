@@ -70,11 +70,6 @@ COPY . .
 RUN cargo build --release --locked --bin identity-resolution && \
     install -D "target/${CARGO_BUILD_TARGET}/release/identity-resolution" /build/out/identity-resolution
 
-FROM cooker AS build-insight-v3-core
-COPY . .
-RUN cargo build --release --locked --bin insight-v3-core && \
-    install -D "target/${CARGO_BUILD_TARGET}/release/insight-v3-core" /build/out/insight-v3-core
-
 FROM cooker AS build-git-cli-proxy
 COPY . .
 RUN cargo build --release --locked --bin git-cli-proxy && \
@@ -159,12 +154,6 @@ COPY --from=build-identity-resolution --chown=10001:10001 /build/out/identity-re
 COPY --from=build-identity-resolution --chown=10001:10001 /build/services/identity-resolution/config/ /app/config/
 EXPOSE 8082
 CMD ["/app/identity-resolution", "--", "/app/identity-resolution", "-c", "/app/config/insight.yaml"]
-
-FROM runtime AS insight-v3-core
-COPY --from=build-insight-v3-core --chown=10001:10001 /build/out/insight-v3-core /app/insight-v3-core
-COPY --from=build-insight-v3-core --chown=10001:10001 /build/services/insight-v3-core/config/ /app/config/
-EXPOSE 8086
-CMD ["/app/insight-v3-core", "--", "/app/insight-v3-core", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime-git AS git-cli-proxy
 COPY --from=build-git-cli-proxy --chown=10001:10001 /build/out/git-cli-proxy /app/git-cli-proxy

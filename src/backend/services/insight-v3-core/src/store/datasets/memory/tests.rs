@@ -392,3 +392,81 @@ async fn a_removal_remembers_the_table_it_took_the_dataset_for() -> R {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_tenant_sees_and_changes_only_its_own_datasets_under_a_shared_name() -> R {
+    let ours = MemoryDatasets::at(at(0));
+    let theirs = ours.scoped(
+        TenantId::new(uuid::Uuid::now_v7()).unwrap_or_else(|| panic!("a v7 UUID is not nil")),
+    );
+    let created = ours
+        .take_create(&name("commits"), &declaration())
+        .await?
+        .attempt();
+    ours.finish(
+        &name("commits"),
+        &created.token,
+        Finish::Provisioned("ds_commits_1".to_owned()),
+    )
+    .await?;
+    ours.finish(&name("commits"), &created.token, Finish::Ready)
+        .await?;
+
+    assert!(theirs.get(&name("commits")).await?.is_none());
+    assert!(theirs.list().await?.is_empty());
+    let page = theirs
+        .page(
+            "commits",
+            Page::parse(None, None).unwrap_or_else(|error| panic!("{error}")),
+        )
+        .await?;
+    assert_eq!(page.total, 0);
+    assert!(page.datasets.is_empty());
+    assert_eq!(
+        theirs.replace(&name("commits"), &json!({})).await?,
+        Replaced::Gone
+    );
+    assert!(matches!(
+        theirs.take_remove(&name("commits")).await,
+        Err(DatasetStoreError::Refused(Refused::Gone))
+    ));
+    for finish in [
+        Finish::Provisioned("ds_stolen".to_owned()),
+        Finish::Ready,
+        Finish::Removed,
+    ] {
+        assert_eq!(
+            theirs
+                .finish(&name("commits"), &created.token, finish)
+                .await?,
+            Owning::Lost
+        );
+    }
+
+    let own = theirs
+        .take_create(&name("commits"), &json!({ "fields": [] }))
+        .await?
+        .attempt();
+    theirs
+        .finish(&name("commits"), &own.token, Finish::Ready)
+        .await?;
+    theirs
+        .replace(&name("commits"), &json!({ "fields": ["theirs"] }))
+        .await?;
+    let removal = theirs.take_remove(&name("commits")).await?;
+    theirs
+        .finish(&name("commits"), &removal.token, Finish::Removed)
+        .await?;
+
+    assert!(theirs.get(&name("commits")).await?.is_none());
+    let Some(kept) = ours.get(&name("commits")).await? else {
+        panic!("our dataset stands");
+    };
+    assert_eq!(kept.state, DatasetState::Ready);
+    assert_eq!(kept.declaration, declaration());
+    assert_eq!(kept.physical_table.as_deref(), Some("ds_commits_1"));
+    assert_eq!(kept.updated_at, at(0));
+    assert_eq!(ours.list().await?, vec!["commits".to_owned()]);
+
+    Ok(())
+}

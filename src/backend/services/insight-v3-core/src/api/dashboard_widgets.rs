@@ -229,6 +229,7 @@ async fn list_widgets(
     let dashboard = DefinitionId::parse(&id)
         .map_err(|_| DashboardWidgetApiError::malformed_id(DefinitionKind::Dashboard, &id))?;
     let drawn = state
+        .of(caller.tenant)
         .surfaces(caller)
         .drawn_widgets(&dashboard)
         .await
@@ -248,6 +249,7 @@ async fn run_widget(
     let (dashboard, widget) = ids(&id, &widget)?;
     let requested = metric_run::window(body)?;
     let drawn = state
+        .of(caller.tenant)
         .surfaces(caller)
         .drawn_metric(&dashboard, &widget)
         .await
@@ -257,6 +259,7 @@ async fn run_widget(
     // concurrent widget runs at MAX_CONCURRENT_WIDGET_RUNS.
     let _permit = widget_run_slot(&state).await?;
     let run = state
+        .of(caller.tenant)
         .metric_runs()
         .run_within(&drawn.metric, &requested, drawn.rows)
         .await;
@@ -284,7 +287,8 @@ async fn drill_widget(
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
-    let surfaces = state.surfaces(caller);
+    let view = state.of(caller.tenant);
+    let surfaces = view.surfaces(caller);
     let readying = |error| readying_error(caller, &dashboard, &widget, error);
     let drilled = surfaces
         .drilled_metrics(&dashboard, &widget)
@@ -292,6 +296,7 @@ async fn drill_widget(
         .map_err(&readying)?;
     // INVARIANT: a point names a bucket of the metric the widget draws, so the grain of that metric reads it.
     let grain = state
+        .of(caller.tenant)
         .metric_runs()
         .grain_of(&drilled.drawn)
         .await

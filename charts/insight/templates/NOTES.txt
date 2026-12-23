@@ -25,15 +25,10 @@ Application services (always-on):
 {{- else }}
   · Identity           not deployed (requires a populated `persons` table; enable via identityResolution.deploy=true)
 {{- end }}
-{{- if and (((.Values.global).insightV3Core).deploy) (((.Values.global).insightV3Core).inAnalytics) }}
+{{- if (((.Values.global).insightV3Core).deploy) }}
   ✓ v3 Core            http://{{ include "insight.analytics.host" . }}:8081/v3  (in analytics)
 {{- if ((.Values.global).mcp).enabled }}
   ✓ v3 Core MCP        http://{{ include "insight.analytics.host" . }}:8087
-{{- end }}
-{{- else if (((.Values.global).insightV3Core).deploy) }}
-  ✓ v3 Core            http://{{ .Release.Name }}-v3-core:8086  (deployed)
-{{- if ((.Values.global).mcp).enabled }}
-  ✓ v3 Core MCP        http://{{ .Release.Name }}-v3-core:{{ ((.Values.insightV3Core).mcp).port | default 8087 }}
 {{- end }}
 {{- else }}
   · v3 Core            not deployed (raw-data ingestion; enable via global.insightV3Core.deploy=true)
@@ -79,7 +74,7 @@ Next steps:
 {{- if (((.Values.global).insightV3Core).deploy) }}
 
 ⚠  v3 Core needs this Secret in {{ .Release.Namespace }} before its pod can start:
-     {{ (.Values.insightV3Core).existingSecret }} — ClickHouse + MariaDB credentials{{ if not .Values.credentials.autoGenerate }}, composed by
+     {{ .Values.analytics.v3.existingSecret }} — ClickHouse + MariaDB credentials{{ if not .Values.credentials.autoGenerate }}, composed by
        deploy/gitops/scripts/compose-app-secrets.sh (not by this chart in gitops mode){{ end }}
    Without it, the pod stays in CreateContainerConfigError.
 {{- end }}

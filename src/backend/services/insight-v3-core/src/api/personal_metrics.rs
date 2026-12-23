@@ -164,6 +164,7 @@ async fn list_metrics(
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let listed = state
+        .of(caller.tenant)
         .personal_metrics(caller)
         .listed()
         .await
@@ -201,6 +202,7 @@ async fn read_records(
     let metric = DefinitionId::parse(&id).map_err(|_| missing())?;
 
     let personal_metric = state
+        .of(caller.tenant)
         .personal_metrics(caller)
         .asked(std::slice::from_ref(&metric))
         .await
@@ -220,6 +222,7 @@ async fn read_records(
         limit: DEFAULT_PAGE_ROWS,
     };
     let page = state
+        .of(caller.tenant)
         .drilldowns()
         .records(&personal_metric, &asked)
         .await

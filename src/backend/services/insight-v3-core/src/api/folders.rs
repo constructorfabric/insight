@@ -281,6 +281,7 @@ async fn list_folders(
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let listed = state
+        .of(caller.tenant)
         .folders()
         .list_folders(caller)
         .await
@@ -299,6 +300,7 @@ async fn create_folder(
 
     let name = FolderName::parse(&request.name).map_err(folder_error)?;
     let folder = state
+        .of(caller.tenant)
         .folders()
         .create_folder(caller.person, name)
         .await
@@ -322,7 +324,7 @@ async fn rename_folder(
 
     let id = folder_id(&id)?;
     let name = FolderName::parse(&request.name).map_err(folder_error)?;
-    let seen = folders::rename(state.store(), caller, id, name)
+    let seen = folders::rename(state.of(caller.tenant).store(), caller, id, name)
         .await
         .map_err(folder_error)?;
 
@@ -337,7 +339,7 @@ async fn delete_folder(
     let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let id = folder_id(&id)?;
-    folders::delete(state.store(), caller, id)
+    folders::delete(state.of(caller.tenant).store(), caller, id)
         .await
         .map_err(folder_error)?;
 
@@ -358,7 +360,7 @@ async fn add_entry(
 
     let folder = folder_id(&id)?;
     let dashboard = dashboard_id(&dashboard)?;
-    let entry = folders::add(state.store(), caller, folder, &dashboard)
+    let entry = folders::add(state.of(caller.tenant).store(), caller, folder, &dashboard)
         .await
         .map_err(folder_error)?;
 
@@ -374,7 +376,7 @@ async fn remove_entry(
 
     let folder = folder_id(&id)?;
     let dashboard = dashboard_id(&dashboard)?;
-    folders::remove(state.store(), caller, folder, &dashboard)
+    folders::remove(state.of(caller.tenant).store(), caller, folder, &dashboard)
         .await
         .map_err(folder_error)?;
 

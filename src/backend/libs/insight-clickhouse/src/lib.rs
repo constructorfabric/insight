@@ -6,6 +6,7 @@ pub mod error;
 pub mod missing_relation;
 mod probe;
 pub mod quota;
+mod read_only;
 pub mod scope;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -18,6 +19,7 @@ pub use ddl::{Ddl, TableSpec};
 pub use error::Error;
 pub use missing_relation::MissingRelation;
 pub use quota::QuotaExceeded;
+pub use read_only::ReadOnlyReplica;
 pub use scope::{Scoped, ScopedQuery, check_scoped_read};
 pub use topology::Topology;
 
@@ -76,6 +78,16 @@ impl Client {
     /// Returns [`Error::InvalidQuery`] if `ctx` carries no tenant.
     pub fn scoped(&self, ctx: &SecurityContext) -> Result<Scoped<'_>, Error> {
         Scoped::new(self, ctx)
+    }
+
+    /// Returns this connection bound to `tenant`, for a read that names its
+    /// tenant without a caller's [`SecurityContext`]: a background job.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidQuery`] for the nil tenant.
+    pub fn scoped_to(&self, tenant: Uuid) -> Result<Scoped<'_>, Error> {
+        Scoped::for_tenant(self, tenant)
     }
 
     /// Returns a statement that no tenant bounds: a write, DDL, a metadata

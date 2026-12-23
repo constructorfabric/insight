@@ -654,19 +654,16 @@ Other notable (non-placeholder) settings in this file:
 
 ### Where insight-v3-core runs
 
-`global.insightV3Core.deploy: true` turns insight-v3-core on. `global.insightV3Core.inAnalytics` selects where it runs:
+`global.insightV3Core.deploy: true` turns insight-v3-core on. It runs as a second gear in the analytics pod, with its settings under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8087.
 
-- `false` (the default): in its own pod, `<release>-v3-core`. The settings are under `insightV3Core`.
-- `true`: as a second gear in the analytics pod. The settings are under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8087.
+The ClickHouse users, the MariaDB database and the `insight-v3-core-config` Secret are the same as for the standalone service of earlier releases. The gear uses the gateway settings of analytics.
 
-`insightV3Core.databaseName` and `insightV3Core.clickhouseReaderUsername` apply in both cases. The ClickHouse users, the MariaDB database and the `insight-v3-core-config` Secret do not change. In the analytics pod, the v3 MCP listener is always on port 8087, and the gear uses the gateway settings of analytics.
+The standalone pod `<release>-v3-core` is removed. The chart refuses the top-level `insightV3Core` block and `global.insightV3Core.inAnalytics: false`. To move an install that still runs the standalone pod:
 
-To move an install:
-
-1. Copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey`, `mcp.allowInsecurePrivateNetwork` and `alerts`.
-2. Set `inAnalytics: true`.
-
-Do not copy `mcp.port` or `gateway`. To roll back, set `inAnalytics: false`. Keep both blocks until the standalone service is removed.
+1. On a release that has `global.insightV3Core.inAnalytics`, copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey`, `mcp.allowInsecurePrivateNetwork` and `alerts`.
+2. Set `global.insightV3Core.inAnalytics: true`. Make sure that analytics serves `/api/v3`. To roll back, set it to `false`.
+3. In the change that upgrades to this release, move `databaseName` and `clickhouseReaderUsername` from `insightV3Core` to `analytics.v3`, then delete the `insightV3Core` block.
+4. This release accepts `inAnalytics: true` and ignores it. Delete the key after the upgrade.
 
 ### secrets/insight-db-creds.yaml keys
 
@@ -679,7 +676,7 @@ Do not copy `mcp.port` or `gateway`. To roll back, set `inAnalytics: false`. Kee
 | `clickhouse-identity-password` | Password of the `insight_identity` user. It reads `identity.identity_inputs` and writes `identity.identity_persons` through its staging tables. | Identity Resolution |
 | `clickhouse-reconcile-password` | Password of the `insight_reconcile` user. It writes `ingestion_history.sync_events` and reads bronze. | Reconcile sweep |
 | `clickhouse-v3-password` | Password of the `insight_v3` user. It creates, writes and drops dataset tables in `insight_datasets`. Required when insight-v3-core is deployed. | insight-v3-core |
-| `clickhouse-v3-reader-password` | Password of `insightV3Core.clickhouseReaderUsername`. Every metric query runs as this user. Required when insight-v3-core is deployed: the service does not start without it. | insight-v3-core |
+| `clickhouse-v3-reader-password` | Password of `analytics.v3.clickhouseReaderUsername`. Every metric query runs as this user. Required when insight-v3-core is deployed: the service does not start without it. | insight-v3-core |
 | `mariadb-password` | MariaDB app-user password | Analytics + Identity |
 | `mariadb-root-password` | Password of the account literally named `root` — the hook runs `mariadb -uroot` and no values key renames it. A wrong one surfaces as `MariaDB did not become reachable within 2 minutes`, not as an auth error | identity-DB init hook |
 | `redis-password` | Redis password | Authenticator + insight-v3-core |

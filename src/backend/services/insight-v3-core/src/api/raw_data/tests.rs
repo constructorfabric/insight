@@ -19,13 +19,14 @@ use super::*;
 use crate::api::AppState;
 use crate::api::admission::{IngestAdmission, MAX_CONCURRENT_WRITES, MAX_REQUEST_BODY_BYTES};
 use crate::chat::ChatClient;
+use crate::domain::access::TenantId;
 use crate::domain::datasets::Datasets as _;
-use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::query::metric_query::Warehouse;
 use crate::store::definitions::memory::MemoryDefinitions;
 
 const COLLECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-async fn collected(
+pub(super) async fn collected(
     recording: handlers::RecordControl<CapturedRawDataRow>,
 ) -> Vec<CapturedRawDataRow> {
     tokio::time::timeout(COLLECT_TIMEOUT, recording.collect())
@@ -34,40 +35,51 @@ async fn collected(
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
-struct CapturedRawDataRow {
+pub(super) struct CapturedRawDataRow {
     #[serde(with = "clickhouse::serde::uuid")]
-    insight_tenant_id: Uuid,
+    pub(super) insight_tenant_id: Uuid,
     #[serde(with = "clickhouse::serde::uuid")]
-    id: Uuid,
-    table_name: String,
-    raw_data: String,
+    pub(super) id: Uuid,
+    pub(super) table_name: String,
+    pub(super) raw_data: String,
     #[serde(with = "clickhouse::serde::chrono::datetime64::millis")]
-    received_at: DateTime<Utc>,
+    pub(super) received_at: DateTime<Utc>,
 }
 
 async fn a_ready_dataset(url: &str, table: &str) -> crate::api::Datasets {
-    let rows = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    a_ready_dataset_in(url, table, &[TenantId::TEST]).await
+}
+
+pub(super) async fn a_ready_dataset_in(
+    url: &str,
+    table: &str,
+    tenants: &[TenantId],
+) -> crate::api::Datasets {
+    let all = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
     let name = crate::domain::definition::DefinitionId::parse("synthetic_events")
         .unwrap_or_else(|error| panic!("the name parses: {error}"));
-    let attempt = rows
-        .take_create(
-            &name,
-            &serde_json::json!({ "title": "Events", "fields": [] }),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("the dataset is claimed: {error}"))
-        .attempt();
-    for written in [
-        crate::domain::datasets::Finish::Provisioned(table.to_owned()),
-        crate::domain::datasets::Finish::Ready,
-    ] {
-        rows.finish(&name, &attempt.token, written)
+    for tenant in tenants {
+        let rows = all.scoped(*tenant);
+        let attempt = rows
+            .take_create(
+                &name,
+                &serde_json::json!({ "title": "Events", "fields": [] }),
+            )
             .await
-            .unwrap_or_else(|error| panic!("the dataset is published: {error}"));
+            .unwrap_or_else(|error| panic!("the dataset is claimed: {error}"))
+            .attempt();
+        for written in [
+            crate::domain::datasets::Finish::Provisioned(table.to_owned()),
+            crate::domain::datasets::Finish::Ready,
+        ] {
+            rows.finish(&name, &attempt.token, written)
+                .await
+                .unwrap_or_else(|error| panic!("the dataset is published: {error}"));
+        }
     }
 
     crate::api::Datasets::new(
-        Arc::new(rows),
+        Arc::new(all),
         crate::store::dataset_tables::DatasetTables::new(insight_clickhouse::Client::new(
             insight_clickhouse::Config::new(url, "insight_datasets"),
         )),
@@ -84,7 +96,7 @@ fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<
     let url = mock.url();
     let definitions = Arc::new(MemoryDefinitions::new());
     Arc::new(AppState::new(
-        MetricRunner::new(
+        Warehouse::for_tests(
             insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "insight")),
             crate::domain::query::metric_query::People::new("identity"),
         ),
@@ -96,13 +108,13 @@ fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<
     ))
 }
 
-async fn app(mock: &Mock) -> Router {
+pub(super) async fn app(mock: &Mock) -> Router {
     let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
 
     with_datasets(mock, datasets)
 }
 
-fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
+pub(super) fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
     let openapi = OpenApiRegistryImpl::new();
 
     register_routes(
@@ -113,7 +125,7 @@ fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
     )
 }
 
-async fn app_as(mock: &Mock, is_admin: bool) -> Router {
+pub(super) async fn app_as(mock: &Mock, is_admin: bool) -> Router {
     let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
     let openapi = OpenApiRegistryImpl::new();
 
@@ -125,11 +137,11 @@ async fn app_as(mock: &Mock, is_admin: bool) -> Router {
     )
 }
 
-fn with_bearer(request: Request<Body>) -> Request<Body> {
+pub(super) fn with_bearer(request: Request<Body>) -> Request<Body> {
     with_context(request, crate::api::verified("user", &[]))
 }
 
-fn with_context(mut request: Request<Body>, ctx: SecurityContext) -> Request<Body> {
+pub(super) fn with_context(mut request: Request<Body>, ctx: SecurityContext) -> Request<Body> {
     request.headers_mut().insert(
         axum::http::header::AUTHORIZATION,
         HeaderValue::from_static(crate::api::TEST_BEARER),
@@ -201,7 +213,7 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
     assert!(rows[0].received_at <= Utc::now());
 }
 
-fn of_tenant(tenant: Uuid) -> SecurityContext {
+pub(super) fn of_tenant(tenant: Uuid) -> SecurityContext {
     SecurityContext::builder()
         .subject_id(crate::api::TEST_SUBJECT)
         .subject_type("user")
@@ -226,8 +238,9 @@ async fn a_record_carries_the_tenant_of_the_token_and_never_one_from_the_body() 
         let mock = Mock::new();
         let recording = mock.add(handlers::record::<CapturedRawDataRow>());
 
-        let response = app(&mock)
-            .await
+        let held = TenantId::new(tenant).unwrap_or_else(|| panic!("{tenant} is not nil"));
+        let datasets = a_ready_dataset_in(mock.url(), "ds_synthetic_events_1", &[held]).await;
+        let response = with_datasets(&mock, datasets)
             .oneshot(with_context(
                 post(Body::from(body.clone())),
                 of_tenant(tenant),

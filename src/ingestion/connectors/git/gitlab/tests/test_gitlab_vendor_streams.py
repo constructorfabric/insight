@@ -16,9 +16,17 @@ from typing import Any
 
 import freezegun
 import pytest
-from airbyte_cdk.models import FailureType
+from airbyte_cdk.models import FailureType, SyncMode
 from config import API_URL, GRAPHQL_URL, GitlabConfigBuilder
-from connector_tests import ANY_QUERY_PARAMS, HttpMocker, HttpRequest, HttpResponse, assert_records_conform, read_stream
+from connector_tests import (
+    ANY_QUERY_PARAMS,
+    HttpMocker,
+    HttpRequest,
+    HttpResponse,
+    assert_records_conform,
+    read_stream,
+    read_streams,
+)
 from connector_tests.source import load_manifest
 
 _CONNECTOR = "git/gitlab"
@@ -1079,3 +1087,181 @@ def test_users_walk_the_instance_with_keyset_pagination(http_mocker: HttpMocker)
     assert "pagination=keyset" in url and "order_by=id" in url
     _no_literal_none(output.records)
     assert_records_conform(output.records, _CONNECTOR, "users", strict=True)
+
+
+def _child_window(variables: dict[str, str], cursor: str | None = None) -> HttpRequest:
+    parent = load_manifest(_CONNECTOR)["definitions"]["child_pipelines_window_parent"]
+    body = parent["retriever"]["requester"]["request_body_json"]
+    assert 'source: "parent_pipeline"' in body["query"]
+    if cursor:
+        variables = {**variables, "cursor": cursor}
+    return HttpRequest(GRAPHQL_URL, body={"query": body["query"].rstrip(), "variables": variables})
+
+
+def _pipeline_page(
+    pipeline_id: int, status: str, updated: str, *, upstream: int | None = None, cursor: str | None = None
+) -> HttpResponse:
+    node = {
+        "id": f"gid://gitlab/Ci::Pipeline/{pipeline_id}",
+        "iid": str(pipeline_id - 8900),
+        "status": status,
+        "source": "push" if pipeline_id == 9000 else "parent_pipeline",
+        "updatedAt": updated,
+        "upstream": {"id": f"gid://gitlab/Ci::Pipeline/{upstream}"} if upstream else None,
+    }
+    page = {"hasNextPage": cursor is not None, "endCursor": cursor}
+    return _ok({"data": {"project": {"pipelines": {"pageInfo": page, "nodes": [node]}}}})
+
+
+@freezegun.freeze_time(_FROZEN)
+def test_child_pipeline_history_starts_independently_and_follows_its_own_status(http_mocker: HttpMocker) -> None:
+    config = GitlabConfigBuilder().build()
+    _mock_roster(http_mocker)
+    child = "child_pipelines"
+    first_body = _graphql_body(child, _PROJECT_VARS)
+    assert 'source: "parent_pipeline"' in first_body["query"]
+    assert "upstream { id }" in first_body["query"]
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body("pipelines", _PROJECT_VARS)),
+        _pipeline_page(9000, "SUCCESS", "2026-06-26T10:00:00Z"),
+    )
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=first_body),
+        _pipeline_page(9001, "FAILED", "2026-06-20T10:00:00Z", upstream=9000, cursor="page2"),
+    )
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body(child, _PROJECT_VARS, "page2")),
+        _pipeline_page(9002, "CANCELED", "2026-06-21T11:00:00Z"),
+    )
+    resume_vars = {**_PROJECT_VARS, "updatedAfter": "2026-06-20T11:00:00Z"}
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body(child, resume_vars)),
+        _pipeline_page(9001, "SUCCESS", "2026-06-28T15:00:00Z", upstream=9000),
+    )
+
+    parent = read_stream(_CONNECTOR, "pipelines", config, sync_mode=SyncMode.incremental)
+    assert not parent.errors and parent.records[0].record.data["status"] == "success"
+    first = read_stream(
+        _CONNECTOR, child, config, state=[parent.state_messages[-1].state], sync_mode=SyncMode.incremental
+    )
+    assert not first.errors
+    assert_records_conform(first.records, _CONNECTOR, child, strict=True)
+    by_id = {r.record.data["id"]: r.record.data for r in first.records}
+    assert len(first.records) == len(by_id) == 2
+    assert by_id[9001]["parent_pipeline_id"] == 9000
+    assert by_id[9001]["status"] == "failed"
+    assert by_id[9001]["source"] == "parent_pipeline"
+    assert by_id[9002].get("parent_pipeline_id") is None
+    assert by_id[9002]["status"] == "canceled"
+    resumed = read_stream(
+        _CONNECTOR, child, config, state=[first.state_messages[-1].state], sync_mode=SyncMode.incremental
+    )
+    assert not resumed.errors and len(resumed.records) == 1
+    assert resumed.records[0].record.data["status"] == "success"
+    assert resumed.records[0].record.data["unique_key"] == by_id[9001]["unique_key"] == "test-tenant:test-source:7:9001"
+
+
+@freezegun.freeze_time(_FROZEN)
+def test_child_jobs_use_the_child_iid_and_resume_from_the_child_window(http_mocker: HttpMocker) -> None:
+    config = GitlabConfigBuilder().build()
+    _mock_roster(http_mocker)
+    jobs = "child_pipeline_jobs"
+    http_mocker.post(
+        _child_window(_PROJECT_VARS),
+        _pipeline_page(9002, "SUCCESS", "2026-06-20T09:00:00Z", upstream=9000, cursor="page2"),
+    )
+    http_mocker.post(_child_window(_PROJECT_VARS, "page2"), _pipelines_window("2026-06-20T10:05:00Z"))
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body(jobs, {"project": "acme/app", "iid": 102})),
+        _jobs_page(_job_node(503)),
+    )
+    http_mocker.post(
+        _child_window({**_PROJECT_VARS, "updatedAfter": "2026-06-19T10:05:00Z"}),
+        _pipelines_window("2026-06-25T09:00:00Z"),
+    )
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body(jobs, _JOBS_VARS)),
+        [_jobs_page(_job_node(501, status="RUNNING"), next_cursor="more"), _jobs_page(_job_node(501, status="FAILED"))],
+    )
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body(jobs, _JOBS_VARS, "more")), _jobs_page(_job_node(502, retried=True))
+    )
+    first = read_stream(_CONNECTOR, jobs, config, sync_mode=SyncMode.incremental)
+    assert not first.errors
+    assert_records_conform(first.records, _CONNECTOR, jobs, strict=True)
+    rows = {r.record.data["id"]: r.record.data for r in first.records}
+    assert len(first.records) == len(rows) == 3
+    assert {(r["id"], r["pipeline_id"], r["pipeline_iid"]) for r in rows.values()} == {
+        (501, 9001, 12),
+        (502, 9001, 12),
+        (503, 9002, 102),
+    }
+    assert rows[501]["status"] == "running" and rows[502]["retried"]
+    resumed = read_stream(
+        _CONNECTOR, jobs, config, state=[first.state_messages[-1].state], sync_mode=SyncMode.incremental
+    )
+    assert not resumed.errors and len(resumed.records) == 1
+    job = resumed.records[0].record.data
+    assert (job["unique_key"], job["status"]) == (rows[501]["unique_key"], "failed")
+    assert job["pipeline_updated_at"] == "2026-06-25T09:00:00Z"
+
+
+@pytest.mark.parametrize(("initial", "final"), [("FAILED", "SUCCESS"), ("RUNNING", "CANCELED")])
+@freezegun.freeze_time(_FROZEN)
+def test_child_changes_keep_their_keys_when_the_parent_stays_green(
+    http_mocker: HttpMocker, initial: str, final: str
+) -> None:
+    config = GitlabConfigBuilder().build()
+    _mock_roster(http_mocker)
+    parent_time = "2026-06-20T08:00:00Z"
+    child_time = "2026-06-20T11:00:00Z"
+    changed_at = "2026-06-25T13:00:00Z"
+    parent_resume = {**_PROJECT_VARS, "updatedAfter": "2026-06-19T08:00:00Z"}
+    child_resume = {**_PROJECT_VARS, "updatedAfter": "2026-06-19T11:00:00Z"}
+    for variables in (_PROJECT_VARS, parent_resume):
+        http_mocker.post(
+            HttpRequest(GRAPHQL_URL, body=_graphql_body("pipelines", variables)),
+            _pipeline_page(9000, "SUCCESS", parent_time),
+        )
+        http_mocker.post(
+            HttpRequest(GRAPHQL_URL, body=_pipelines_window_body(variables)),
+            _pipeline_page(9000, "SUCCESS", parent_time),
+        )
+    for variables, status, timestamp in [(_PROJECT_VARS, initial, child_time), (child_resume, final, changed_at)]:
+        http_mocker.post(
+            HttpRequest(GRAPHQL_URL, body=_graphql_body("child_pipelines", variables)),
+            _pipeline_page(9001, status, timestamp, upstream=9000),
+        )
+        http_mocker.post(_child_window(variables), _pipeline_page(9001, status, timestamp, upstream=9000))
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body("jobs", {"project": "acme/app", "iid": 100})),
+        _jobs_page(_job_node(101, "Ci::Bridge")),
+    )
+    http_mocker.post(
+        HttpRequest(GRAPHQL_URL, body=_graphql_body("child_pipeline_jobs", {"project": "acme/app", "iid": 101})),
+        [_jobs_page(_job_node(102, status=initial)), _jobs_page(_job_node(102, status=final))],
+    )
+
+    names = ["pipelines", "child_pipelines", "jobs", "child_pipeline_jobs"]
+    result = read_streams(_CONNECTOR, names, config, sync_mode=SyncMode.incremental)
+    assert not result.errors
+    rows = {r.record.stream: r.record.data for r in result.records}
+    assert len(result.records) == len(rows) == 4
+    assert rows["pipelines"]["status"] == rows["jobs"]["status"] == "success"
+    assert rows["child_pipelines"]["status"] == rows["child_pipeline_jobs"]["status"] == initial.lower()
+    assert (
+        rows["jobs"]["pipeline_id"] == rows["pipelines"]["id"] == rows["child_pipelines"]["parent_pipeline_id"] == 9000
+    )
+    assert rows["child_pipeline_jobs"]["pipeline_id"] == rows["child_pipelines"]["id"] == 9001
+    states = {s.state.stream.stream_descriptor.name: s.state for s in result.state_messages}
+    assert set(states) == set(names)
+
+    resumed = read_streams(_CONNECTOR, names, config, state=list(states.values()), sync_mode=SyncMode.incremental)
+    assert not resumed.errors
+    latest = {r.record.stream: r.record.data for r in resumed.records}
+    assert len(resumed.records) == len(latest) == 4
+    for stream in names:
+        assert latest[stream]["unique_key"] == rows[stream]["unique_key"], stream
+    assert latest["pipelines"]["status"] == latest["jobs"]["status"] == "success"
+    assert latest["child_pipelines"]["status"] == latest["child_pipeline_jobs"]["status"] == final.lower()
+    assert latest["child_pipelines"]["updated_at"] == latest["child_pipeline_jobs"]["pipeline_updated_at"] == changed_at

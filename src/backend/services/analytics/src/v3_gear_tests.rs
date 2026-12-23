@@ -8,7 +8,6 @@ use tower::ServiceExt as _;
 const UNROUTED: StatusCode = StatusCode::IM_A_TEAPOT;
 
 fn shipped_config() -> AppConfig {
-    insight_v3_core::run_as_second_gear();
     serde_yaml::from_str(include_str!("../config/insight.yaml"))
         .unwrap_or_else(|error| panic!("the shipped config parses: {error}"))
 }

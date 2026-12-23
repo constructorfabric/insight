@@ -8,7 +8,8 @@ use crate::domain::query::composite::{
 use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::over::Over;
 use crate::domain::query::metric_query::{
-    ColumnKind, CompiledQuery, MetricQuery, MetricRunError, MetricRunner, People, TableEngine,
+    ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunError, MetricRunner,
+    QueryScope, TableEngine,
 };
 use crate::domain::query::time_window::{Grain, Window};
 
@@ -131,6 +132,15 @@ impl Children {
         self.children.first().and_then(Child::clock)
     }
 
+    /// Each child table the scope admits, checked before `read_engines`
+    /// reads its metadata.
+    pub(crate) fn check_tables(&self, scope: &QueryScope) -> Result<(), MetricQueryError> {
+        self.children
+            .iter()
+            .filter(|child| matches!(child.source, Source::Table(_)))
+            .try_for_each(|child| child.query.check_table(scope))
+    }
+
     pub(crate) async fn read_engines(
         &mut self,
         runner: &MetricRunner,
@@ -149,7 +159,7 @@ impl Children {
     pub(crate) fn compile(
         &self,
         composite: &Composite,
-        people: &People,
+        people: &QueryScope,
         window: &Window,
         database: &str,
     ) -> Result<CompiledQuery, CompositeError> {

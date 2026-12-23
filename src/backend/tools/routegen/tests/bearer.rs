@@ -19,7 +19,7 @@ routes:
     upstream: http://analytics:8086
     auth: bearer
   - prefix: /mcp/v3
-    upstream: http://insight-v3-core:8087
+    upstream: http://analytics:8086
     auth: bearer
     mcp_scope: "mcp:author"
 "#
@@ -109,7 +109,7 @@ fn a_session_route_may_not_borrow_an_mcp_prefix() {
 version: 1
 routes:
   - prefix: /mcp/v3
-    upstream: http://insight-v3-core:8087
+    upstream: http://analytics:8086
 ";
 
     assert!(

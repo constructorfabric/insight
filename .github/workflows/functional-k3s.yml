@@ -386,7 +386,7 @@ jobs:
           echo "edge never answered (last status: ${code:-none})" >&2
           exit 1
 
-      # v3 runs in the analytics pod here (global.insightV3Core.inAnalytics).
+      # v3 runs as a gear in the analytics pod.
       # A request without a token gets 401 from a served v3 route and 404
       # from a route the pod does not serve.
       - name: Verify Insight v3 Core routes in the analytics Service

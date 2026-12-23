@@ -11,6 +11,7 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
 pub(crate) mod admission;
+pub(crate) mod alert_jobs;
 pub(crate) mod alerts;
 pub(crate) mod chat;
 pub(crate) mod dashboard_widgets;
@@ -34,16 +35,17 @@ pub(crate) mod tags;
 use admission::IngestAdmission;
 
 use crate::chat::ChatClient;
-use crate::domain::access::Caller;
+use crate::domain::access::{Caller, TenantId};
 use crate::domain::alerts::delivery::{Deliveries, Provider};
 use crate::domain::alerts::rule::AlertStore;
 use crate::domain::alerts::schedule::AlertSchedule;
 use crate::domain::alerts::{Destinations, Limits};
 use crate::domain::folders::{DefinitionStore, Folders};
 use crate::domain::pins::Pins;
-use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::query::metric_query::{MetricRunner, Warehouse};
 use crate::domain::record_link::RecordLinks;
 use crate::domain::tags::Tags;
+use crate::store::Tenants;
 use crate::store::catalog::Catalog;
 use crate::store::dataset_tables::DatasetTables;
 use crate::store::identity::IdentityClient;
@@ -85,8 +87,7 @@ impl Authenticated {
     }
 
     #[cfg(test)]
-    pub(crate) const TEST_TENANT: uuid::Uuid =
-        uuid::Uuid::from_u128(0x7e57_0000_0000_4000_8000_0000_0000_0001);
+    pub(crate) const TEST_TENANT: uuid::Uuid = TenantId::TEST.uuid();
 
     #[cfg(not(test))]
     fn without_context(_headers: &HeaderMap) -> Result<Self, CanonicalError> {
@@ -175,20 +176,24 @@ pub(crate) async fn caller(
         return Err(CanonicalError::internal("failed to verify caller permissions").create());
     }
     // SAFETY: tenant data is keyed by the token's tenant; a context without one is refused.
-    if auth.context().subject_tenant_id().is_nil() {
+    let Some(tenant) = TenantId::new(auth.context().subject_tenant_id()) else {
         tracing::warn!("the caller's token names no tenant");
         return Err(denied());
-    }
+    };
 
     let bearer = auth.bearer()?;
-    let caller = state.identity.caller(&bearer).await.map_err(|error| {
-        if error.is_about_the_caller() {
-            tracing::warn!(error = %error, "the caller could not be identified");
-            return denied();
-        }
-        tracing::error!(error = %error, "the caller's role could not be read");
-        CanonicalError::internal("failed to verify caller permissions").create()
-    })?;
+    let caller = state
+        .identity
+        .caller(&bearer, tenant)
+        .await
+        .map_err(|error| {
+            if error.is_about_the_caller() {
+                tracing::warn!(error = %error, "the caller could not be identified");
+                return denied();
+            }
+            tracing::error!(error = %error, "the caller's role could not be read");
+            CanonicalError::internal("failed to verify caller permissions").create()
+        })?;
     let caller = caller.ok_or_else(denied)?;
 
     if caller.person.uuid() != auth.context().subject_id() {
@@ -214,8 +219,8 @@ pub(crate) async fn require_admin(
 
 #[derive(Debug)]
 pub(crate) struct AppState {
-    metrics: MetricRunner,
-    definitions: Arc<dyn DefinitionStore>,
+    metrics: Warehouse,
+    definitions: Arc<dyn Tenants<dyn DefinitionStore>>,
     chat: ChatClient,
     identity: IdentityClient,
     datasets: Datasets,
@@ -226,7 +231,7 @@ pub(crate) struct AppState {
     scoring_slots: Arc<tokio::sync::Semaphore>,
     alerts: Option<Alerts>,
     record_links: RecordLinks,
-    scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+    scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
     analytics_url: String,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
@@ -238,7 +243,8 @@ pub(crate) struct AppState {
 
 #[derive(Debug)]
 pub(crate) struct Alerts {
-    pub(crate) store: Arc<dyn AlertStore>,
+    pub(crate) store: Arc<dyn Tenants<dyn AlertStore>>,
+    pub(crate) tenants: Arc<dyn crate::domain::alerts::rule::AlertTenants>,
     pub(crate) schedule: Arc<dyn AlertSchedule>,
     pub(crate) deliveries: Arc<dyn Deliveries>,
     pub(crate) providers: std::collections::BTreeMap<String, Arc<dyn Provider>>,
@@ -248,7 +254,7 @@ pub(crate) struct Alerts {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Datasets {
-    pub(crate) rows: Arc<dyn crate::domain::datasets::Datasets>,
+    pub(crate) rows: Arc<dyn Tenants<dyn crate::domain::datasets::Datasets>>,
     pub(crate) tables: Arc<DatasetTables>,
     pub(crate) database: String,
     pub(crate) preview_rows: u64,
@@ -258,7 +264,7 @@ const DEFAULT_PREVIEW_ROWS: u64 = 50;
 
 impl Datasets {
     pub(crate) fn new(
-        rows: Arc<dyn crate::domain::datasets::Datasets>,
+        rows: Arc<dyn Tenants<dyn crate::domain::datasets::Datasets>>,
         tables: DatasetTables,
         database: String,
         preview_rows: u64,
@@ -306,10 +312,13 @@ impl Datasets {
 
     pub(crate) fn offline(url: &str) -> Self {
         Self::new(
-            Arc::new(crate::store::datasets::MariaDatasets::new(
-                sea_orm::DatabaseConnection::default(),
-                crate::domain::datasets::Lease::default(),
-            )),
+            Arc::new(crate::store::ByTenant(|tenant| {
+                Arc::new(crate::store::datasets::MariaDatasets::new(
+                    sea_orm::DatabaseConnection::default(),
+                    crate::domain::datasets::Lease::default(),
+                    tenant,
+                )) as Arc<dyn crate::domain::datasets::Datasets>
+            })),
             DatasetTables::new(insight_clickhouse::Client::new(
                 insight_clickhouse::Config::new(url, "insight_datasets"),
             )),
@@ -321,8 +330,8 @@ impl Datasets {
 
 impl AppState {
     pub(crate) fn new(
-        metrics: MetricRunner,
-        definitions: Arc<dyn DefinitionStore>,
+        metrics: Warehouse,
+        definitions: Arc<dyn Tenants<dyn DefinitionStore>>,
         chat: ChatClient,
         identity: IdentityClient,
         datasets: Datasets,
@@ -345,7 +354,7 @@ impl AppState {
             scoring_slots: Arc::new(tokio::sync::Semaphore::new(scoring::MAX_CONCURRENT_RUNS)),
             alerts: None,
             record_links: RecordLinks::default(),
-            scoring: Arc::new(crate::store::scoring::MemoryScoring::default()),
+            scoring: Arc::new(crate::store::scoring::MemoryScoringTenants::default()),
             analytics_url: String::new(),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
@@ -358,10 +367,66 @@ impl AppState {
 
     pub(crate) fn with_scoring(
         mut self,
-        scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+        scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
     ) -> Self {
         self.scoring = scoring;
         self
+    }
+
+    /// The stores as `tenant` sees them: every read and write of the view
+    /// keeps to that tenant's rows.
+    pub(crate) fn of(&self, tenant: TenantId) -> TenantState<'_> {
+        TenantState {
+            state: self,
+            tenant,
+            stores: self.stores(tenant),
+        }
+    }
+
+    pub(crate) fn stores(&self, tenant: TenantId) -> TenantStores {
+        TenantStores {
+            definitions: self.definitions.of(tenant),
+            datasets: self.datasets.rows.of(tenant),
+            scoring: self.scoring.of(tenant),
+            alerts: self.alerts.as_ref().map(|alerts| alerts.store.of(tenant)),
+            metrics: Arc::new(self.metrics.of(tenant)),
+        }
+    }
+
+    fn metric_runs_with<'a>(
+        &'a self,
+        stores: &'a TenantStores,
+    ) -> crate::domain::metric_run::MetricRuns<'a> {
+        crate::domain::metric_run::MetricRuns::new(
+            stores.definitions.as_ref(),
+            &stores.metrics,
+            stores.datasets.as_ref(),
+            &self.datasets.database,
+        )
+    }
+
+    pub(crate) fn alert_deliverer_with<'a>(
+        &'a self,
+        stores: &'a TenantStores,
+    ) -> Option<crate::domain::alerts::delivery::Deliverer<'a>> {
+        let alerts = self.alerts.as_ref()?;
+
+        Some(crate::domain::alerts::delivery::Deliverer::new(
+            stores.alerts.as_deref()?,
+            &alerts.providers,
+        ))
+    }
+
+    pub(crate) fn alert_evaluator_with<'a>(
+        &'a self,
+        stores: &'a TenantStores,
+    ) -> Option<crate::domain::alerts::evaluation::Evaluator<'a>> {
+        self.alerts.as_ref()?;
+
+        Some(crate::domain::alerts::evaluation::Evaluator::new(
+            stores.alerts.as_deref()?,
+            self.metric_runs_with(stores),
+        ))
     }
 
     pub(crate) fn with_scoring_window_days(mut self, days: u32) -> Self {
@@ -412,10 +477,6 @@ impl AppState {
         self
     }
 
-    pub(crate) fn scoring(&self) -> &dyn crate::store::scoring::ScoringStore {
-        self.scoring.as_ref()
-    }
-
     pub(crate) fn analytics_url(&self) -> &str {
         &self.analytics_url
     }
@@ -457,22 +518,6 @@ impl AppState {
         self
     }
 
-    pub(crate) fn alerts(&self) -> Option<crate::domain::alerts::rules::AlertRules<'_>> {
-        let alerts = self.alerts.as_ref()?;
-
-        Some(crate::domain::alerts::rules::AlertRules::new(
-            alerts.store.as_ref(),
-            alerts.schedule.as_ref(),
-            self.metric_runs(),
-            alerts.limits,
-            &alerts.destinations,
-        ))
-    }
-
-    pub(crate) fn alert_store(&self) -> Option<&dyn AlertStore> {
-        self.alerts.as_ref().map(|alerts| alerts.store.as_ref())
-    }
-
     pub(crate) fn alert_schedule(&self) -> Option<&dyn AlertSchedule> {
         self.alerts.as_ref().map(|alerts| alerts.schedule.as_ref())
     }
@@ -481,26 +526,6 @@ impl AppState {
         self.alerts
             .as_ref()
             .map(|alerts| alerts.deliveries.as_ref())
-    }
-
-    pub(crate) fn alert_deliverer(&self) -> Option<crate::domain::alerts::delivery::Deliverer<'_>> {
-        let alerts = self.alerts.as_ref()?;
-
-        Some(crate::domain::alerts::delivery::Deliverer::new(
-            alerts.store.as_ref(),
-            &alerts.providers,
-        ))
-    }
-
-    pub(crate) fn alert_evaluator(
-        &self,
-    ) -> Option<crate::domain::alerts::evaluation::Evaluator<'_>> {
-        let alerts = self.alerts.as_ref()?;
-
-        Some(crate::domain::alerts::evaluation::Evaluator::new(
-            alerts.store.as_ref(),
-            self.metric_runs(),
-        ))
     }
 
     pub(crate) fn preview_slots(&self) -> &Arc<tokio::sync::Semaphore> {
@@ -519,73 +544,116 @@ impl AppState {
         &self.scoring_slots
     }
 
-    #[cfg(test)]
-    pub(crate) fn definitions(&self) -> &dyn crate::domain::definition::Definitions {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn folders(&self) -> &dyn Folders {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn tags(&self) -> &dyn Tags {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn pins(&self) -> &dyn Pins {
-        self.definitions.as_ref()
-    }
-
-    pub(crate) fn store(&self) -> &dyn DefinitionStore {
-        self.definitions.as_ref()
+    pub(crate) fn catalog(&self) -> &Catalog {
+        &self.catalog
     }
 
     pub(crate) fn identity(&self) -> &IdentityClient {
         &self.identity
     }
 
-    pub(crate) fn metrics(&self) -> &MetricRunner {
-        &self.metrics
-    }
-
     pub(crate) fn chat(&self) -> &ChatClient {
         &self.chat
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct TenantState<'a> {
+    state: &'a AppState,
+    tenant: TenantId,
+    stores: TenantStores,
+}
+
+/// One tenant's view of each store.
+#[derive(Debug, Clone)]
+pub(crate) struct TenantStores {
+    definitions: Arc<dyn DefinitionStore>,
+    datasets: Arc<dyn crate::domain::datasets::Datasets>,
+    scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+    alerts: Option<Arc<dyn AlertStore>>,
+    metrics: Arc<MetricRunner>,
+}
+
+impl TenantState<'_> {
+    pub(crate) fn metrics(&self) -> &MetricRunner {
+        &self.stores.metrics
+    }
+
+    pub(crate) fn scoring(&self) -> &dyn crate::store::scoring::ScoringStore {
+        self.stores.scoring.as_ref()
+    }
+
+    pub(crate) fn alerts(&self) -> Option<crate::domain::alerts::rules::AlertRules<'_>> {
+        let alerts = self.state.alerts.as_ref()?;
+
+        Some(crate::domain::alerts::rules::AlertRules::new(
+            self.tenant,
+            self.stores.alerts.as_deref()?,
+            alerts.schedule.as_ref(),
+            self.metric_runs(),
+            alerts.limits,
+            &alerts.destinations,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alert_evaluator(
+        &self,
+    ) -> Option<crate::domain::alerts::evaluation::Evaluator<'_>> {
+        self.state.alert_evaluator_with(&self.stores)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn definitions(&self) -> &dyn crate::domain::definition::Definitions {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn folders(&self) -> &dyn Folders {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn tags(&self) -> &dyn Tags {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn pins(&self) -> &dyn Pins {
+        self.stores.definitions.as_ref()
+    }
+
+    pub(crate) fn store(&self) -> &dyn DefinitionStore {
+        self.stores.definitions.as_ref()
     }
 
     pub(crate) fn surfaces(&self, caller: Caller) -> crate::domain::surfaces::Surfaces<'_> {
         crate::domain::surfaces::Surfaces::new(
-            self.definitions.as_ref(),
+            self.stores.definitions.as_ref(),
             self.datasets(),
-            &self.datasets.database,
-            self.metrics.people(),
+            &self.state.datasets.database,
+            self.stores.metrics.scope(),
             caller,
         )
     }
 
     pub(crate) fn assistant(&self) -> crate::domain::assistant::Assistant<'_> {
-        crate::domain::assistant::Assistant::new(self.definitions.as_ref(), self.datasets())
-    }
-
-    pub(crate) fn catalog(&self) -> &Catalog {
-        &self.catalog
+        crate::domain::assistant::Assistant::new(self.stores.definitions.as_ref(), self.datasets())
     }
 
     pub(crate) fn datasets(&self) -> &dyn crate::domain::datasets::Datasets {
-        self.datasets.rows.as_ref()
+        self.stores.datasets.as_ref()
     }
 
     pub(crate) fn dataset_records(&self) -> crate::domain::dataset_records::DatasetRecords<'_> {
         crate::domain::dataset_records::DatasetRecords::new(
-            self.datasets.rows.as_ref(),
-            &self.datasets.tables,
-            self.datasets.preview_rows,
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.tables,
+            self.state.datasets.preview_rows,
         )
     }
 
     pub(crate) fn dataset_ingest(&self) -> crate::domain::dataset_ingest::DatasetIngest<'_> {
         crate::domain::dataset_ingest::DatasetIngest::new(
-            self.datasets.rows.as_ref(),
-            &self.datasets.tables,
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.tables,
         )
     }
 
@@ -593,18 +661,18 @@ impl AppState {
         &self,
     ) -> crate::domain::dataset_lifecycle::DatasetLifecycle<'_> {
         crate::domain::dataset_lifecycle::DatasetLifecycle::new(
-            self.datasets.rows.as_ref(),
-            &self.datasets.tables,
-            self.definitions.as_ref(),
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.tables,
+            self.stores.definitions.as_ref(),
         )
     }
 
     pub(crate) fn metric_runs(&self) -> crate::domain::metric_run::MetricRuns<'_> {
         crate::domain::metric_run::MetricRuns::new(
-            self.definitions.as_ref(),
-            &self.metrics,
-            self.datasets.rows.as_ref(),
-            &self.datasets.database,
+            self.stores.definitions.as_ref(),
+            &self.stores.metrics,
+            self.stores.datasets.as_ref(),
+            &self.state.datasets.database,
         )
     }
 
@@ -613,7 +681,7 @@ impl AppState {
         caller: Caller,
     ) -> crate::domain::personal::values::PersonalMetrics<'_> {
         crate::domain::personal::values::PersonalMetrics::new(
-            self.definitions.as_ref(),
+            self.stores.definitions.as_ref(),
             self.metric_runs(),
             caller,
         )
@@ -622,8 +690,8 @@ impl AppState {
     pub(crate) fn drilldowns(&self) -> crate::domain::drilldown::Drilldowns<'_> {
         crate::domain::drilldown::Drilldowns::new(
             self.metric_runs(),
-            &self.metrics,
-            &self.record_links,
+            &self.stores.metrics,
+            &self.state.record_links,
         )
     }
 }
@@ -649,13 +717,17 @@ pub(crate) fn offline_state() -> anyhow::Result<Arc<AppState>> {
         "insight",
     ));
     Ok(Arc::new(AppState::new(
-        MetricRunner::new(
+        Warehouse::new(
             offline,
             crate::domain::query::metric_query::People::new("identity"),
+            "insight_datasets",
         ),
-        Arc::new(crate::store::definitions::MariaDefinitions::new(
-            sea_orm::DatabaseConnection::default(),
-        )),
+        Arc::new(crate::store::ByTenant(|tenant| {
+            Arc::new(crate::store::definitions::MariaDefinitions::new(
+                sea_orm::DatabaseConnection::default(),
+                tenant,
+            )) as Arc<dyn DefinitionStore>
+        })),
         ChatClient::keyless(),
         IdentityClient::new("http://identity.invalid")?,
         crate::api::Datasets::offline("http://offline.invalid"),
@@ -752,7 +824,11 @@ pub(crate) fn register_routes(
     let api = metric_run::register_routes(api, openapi, state.clone());
     let api = metric_drilldown::register_routes(api, openapi, state.clone());
     let api = alerts::register_routes(api, openapi, &state);
+    // A spent tenant quota answers 429 on every route that reads the warehouse.
     let api = chat::register_routes(api, openapi, state)
+        .layer(axum::middleware::map_response(
+            insight_http_retry_after::retry_after_header,
+        ))
         .layer(insight_http_metrics::ServerMetricsLayer::new(
             "insight-v3-core",
         ))
