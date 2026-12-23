@@ -103,7 +103,7 @@ function StepEvent({
   return (
     <li
       aria-current={current ? "step" : undefined}
-      className="grid min-w-min grow basis-[calc((100%-0.375rem)/2)] grid-cols-[1rem_max-content_1fr] items-center gap-x-1 gap-y-0.5 rounded-md border px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 @lg:basis-0"
+      className="grid min-w-min grow basis-[calc((100%-0.375rem)/2)] grid-cols-[1rem_max-content_1fr] content-start items-center gap-x-1 gap-y-0.5 rounded-md border px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 @lg:basis-0"
     >
       <ConnectorTimestamp
         value={stamp}
@@ -164,36 +164,40 @@ function QueuedEvent({
 
 function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
   const { t } = useTranslation();
-  return stages.flatMap((stage) => {
-    const waits = stage.waits ?? [];
-    return waits.map((wait, index) => {
-      if (wait.kind !== "placement" || !wait.withdrawn_job) return null;
-      const resent =
-        (stage.airbyte_job_id && stage.airbyte_job_id !== wait.withdrawn_job) ||
-        waits
-          .slice(index + 1)
-          .some(
-            (later) =>
-              later.kind === "placement" &&
-              later.withdrawn_job &&
-              later.withdrawn_job !== wait.withdrawn_job
-          );
-      const message = !wait.ended_at
-        ? "connectors.runs.withdrawn.waiting"
-        : resent
-          ? "connectors.runs.withdrawn.resent"
-          : "connectors.runs.withdrawn.closed";
-      return (
-        <p
-          key={`${stage.attempt}:${wait.withdrawn_job}:${wait.started_at}`}
-          className="col-span-3 wrap-anywhere text-muted-foreground"
-        >
-          {t(message)}
-          {wait.reason && ` • ${wait.reason}`}
-        </p>
-      );
-    });
+  const loads = stages.flatMap((stage) =>
+    (stage.waits ?? []).flatMap((wait) =>
+      wait.kind === "placement" && wait.withdrawn_job
+        ? [{ ...wait, currentJob: stage.airbyte_job_id }]
+        : []
+    )
+  );
+  const last = loads.at(-1);
+  if (!last) return null;
+
+  const outcome = !last.ended_at
+    ? "waiting"
+    : last.currentJob && last.currentJob !== last.withdrawn_job
+      ? "resent"
+      : "closed";
+  const message = t(`connectors.runs.withdrawn.${outcome}`, {
+    count: loads.length,
   });
+  const reasons = [...new Set(loads.flatMap(({ reason }) => reason ?? []))];
+  const className = "col-span-3 min-w-0 wrap-anywhere text-muted-foreground";
+  if (!reasons.length) return <p className={className}>{message}</p>;
+
+  return (
+    <details className={className}>
+      <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+        {message}
+      </summary>
+      <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+        {reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
@@ -249,6 +253,7 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
                     notes={
                       step === "bronze" && (
                         <WithdrawnLoads
+                          key={run.sync_id}
                           stages={run.stages.filter(
                             (stage) => stage.stage === "bronze"
                           )}
@@ -415,7 +420,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                 gridTemplateColumns: `repeat(${history.length}, 1fr)`,
               }}
             >
-              {history.map(({ id, record }) => {
+              {history.toReversed().map(({ id, record }) => {
                 const running = isRunningSync(record);
                 const state =
                   "sync_id" in record
@@ -435,7 +440,7 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                 return (
                   <li
                     key={id}
-                    className={cn("group", running ? "min-w-5" : "min-w-0")}
+                    className={cn("group", running ? "min-w-3.5" : "min-w-0")}
                   >
                     <Tooltip>
                       <TooltipTrigger
@@ -450,11 +455,13 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
                           aria-hidden="true"
                           className={cn(
                             "absolute inset-x-0 top-1/2 grid h-3 -translate-y-1/2 place-items-center border-background/50 group-not-last:border-r group-first:rounded-l-full group-last:rounded-r-full",
-                            running && "h-4 text-primary-foreground",
+                            running && "text-primary-foreground",
                             historySegmentStyle(record.status, state.tone)
                           )}
                         >
-                          {running && <RunningSyncIndicator />}
+                          {running && (
+                            <RunningSyncIndicator className="size-2.5" />
+                          )}
                         </span>
                         {id === selected?.id && (
                           <span

@@ -58,6 +58,49 @@
         ],
         "type": "object"
       },
+      "BatchRecord": {
+        "description": "One record of a batch. The body is a JSON array of these, or one per line\nas `application/x-ndjson`.",
+        "properties": {
+          "key": {
+            "description": "The caller's name for the record, unique in the dataset. A record sent\nagain under the same key is not stored twice.",
+            "type": "string"
+          },
+          "raw_data": {}
+        },
+        "required": [
+          "key",
+          "raw_data"
+        ],
+        "type": "object"
+      },
+      "BatchRecords": {
+        "items": {
+          "$ref": "#/components/schemas/BatchRecord"
+        },
+        "type": "array"
+      },
+      "BatchStored": {
+        "properties": {
+          "duplicates": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "received": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stored": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "received",
+          "stored",
+          "duplicates"
+        ],
+        "type": "object"
+      },
       "Better": {
         "enum": [
           "more",
@@ -2233,6 +2276,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "500": {
             "content": {
@@ -6457,6 +6510,16 @@
             },
             "description": "Not Found"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
           "500": {
             "content": {
               "application/problem+json": {
@@ -7306,6 +7369,16 @@
             },
             "description": "Internal Server Error"
           },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
           "504": {
             "content": {
               "application/problem+json": {
@@ -7323,6 +7396,152 @@
           }
         ],
         "summary": "Store raw JSON data",
+        "x-toolkit-visibility": "exposed"
+      }
+    },
+    "/v1/raw-data/batch": {
+      "post": {
+        "operationId": "insight_v3_core.raw_data.ingest_batch",
+        "parameters": [
+          {
+            "description": "The dataset the records belong to, which must already be declared",
+            "in": "query",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRecords"
+              }
+            }
+          },
+          "description": "Up to 5000 records as a JSON array, or one per line as application/x-ndjson",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchStored"
+                }
+              }
+            },
+            "description": "How many records were new and how many were stored before"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Payload Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Store many raw JSON records in one call",
         "x-toolkit-visibility": "exposed"
       }
     },

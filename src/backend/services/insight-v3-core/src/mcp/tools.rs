@@ -11,24 +11,23 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::auth::{McpAdministrator, McpDataWrite};
-use crate::api::AppState;
 use crate::api::definitions::{dashboards_json, listed_json, owner_json};
 use crate::api::folders::{folder_json, folders_json, holding_json};
 use crate::api::tags::{names_json, tags_json};
-use crate::domain::access::{Caller, FolderAccess, Grantee, Level, PersonId};
+use crate::api::{AppState, TenantState};
+use crate::domain::access::{Caller, FolderAccess, Grantee, Level, PersonId, TenantId};
 use crate::domain::dashboards::DashboardQuery;
 use crate::domain::dataset_lifecycle::DatasetChangeError;
 use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel, Page};
 use crate::domain::folders::{self, FolderError, FolderId, FolderName, SeenFolder};
 use crate::domain::kinds::dashboard::Item;
-use crate::domain::metric_run::MetricRuns;
 use crate::domain::personal::PersonalSettings;
 use crate::domain::query::metric_query::{MetricQuery, MetricRunner, RunResult};
 use crate::domain::query::time_window::WindowRequest;
 use crate::domain::sharing::{
     AdministratorsError, Directory, Grant, Shared, Sharing, SharingError,
 };
-use crate::domain::surfaces::{CustomError, Surfaces};
+use crate::domain::surfaces::CustomError;
 use crate::domain::tags::{self, TagError, TagSet};
 use crate::domain::violation::said;
 use crate::store::catalog::{CatalogError, TableSchema};
@@ -194,6 +193,7 @@ pub(crate) struct WriteRequest {
 #[derive(Clone)]
 pub(crate) struct CustomSurfaces {
     state: Arc<AppState>,
+    tenant: TenantId,
     tool_router: ToolRouter<Self>,
 }
 
@@ -204,13 +204,17 @@ impl std::fmt::Debug for CustomSurfaces {
 }
 
 impl CustomSurfaces {
-    pub(crate) fn new(state: Arc<AppState>) -> Self {
+    /// MCP works in `tenant`, the install tenant, until it reads the
+    /// token's tenant (#4593).
+    pub(crate) fn new(state: Arc<AppState>, tenant: TenantId) -> Self {
         Self {
             state,
+            tenant,
             tool_router: Self::tool_router()
                 + Self::alert_tool_router()
                 + Self::personal_tool_router()
-                + Self::scoring_tool_router(),
+                + Self::scoring_tool_router()
+                + Self::records_tool_router(),
         }
     }
 
@@ -218,12 +222,12 @@ impl CustomSurfaces {
         &self.state
     }
 
-    fn surfaces(&self, caller: Caller) -> Surfaces<'_> {
-        self.state.surfaces(caller)
+    pub(super) fn tenant(&self) -> TenantId {
+        self.tenant
     }
 
-    fn metric_runs(&self) -> MetricRuns<'_> {
-        self.state.metric_runs()
+    pub(super) fn view(&self) -> TenantState<'_> {
+        self.state.of(self.tenant)
     }
 
     async fn read_page(
@@ -248,7 +252,9 @@ impl CustomSurfaces {
             Err(error) => return refuse(&error.to_string()),
         };
 
-        let surfaces = self.surfaces(caller);
+        let view = self.view();
+
+        let surfaces = view.surfaces(caller);
         let found = match kind.library() {
             Some(library) => surfaces
                 .page(library, &query.needle, page)
@@ -277,7 +283,7 @@ impl CustomSurfaces {
         kind: DefinitionKind,
         request: WriteRequest,
     ) -> CallToolResult {
-        let caller = match subject(parts) {
+        let caller = match subject(parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -285,7 +291,8 @@ impl CustomSurfaces {
             Ok(name) => name,
             Err(error) => return refuse(&error.to_string()),
         };
-        let surfaces = self.surfaces(caller);
+        let view = self.view();
+        let surfaces = view.surfaces(caller);
         let Some(raw) = request.id else {
             return match surfaces.create(kind, &name, &request.body).await {
                 Ok(id) => written(&id, &name, true),
@@ -304,7 +311,8 @@ impl CustomSurfaces {
     }
 
     async fn read_dashboard(&self, caller: Caller, id: &DefinitionId) -> CallToolResult {
-        let surfaces = self.surfaces(caller);
+        let view = self.view();
+        let surfaces = view.surfaces(caller);
         let stored = match surfaces.read(DefinitionKind::Dashboard, id).await {
             Ok(stored) => stored,
             Err(error) => return tool_error(&error),
@@ -313,12 +321,12 @@ impl CustomSurfaces {
             Ok(seen) => seen,
             Err(error) => return tool_error(&error),
         };
-        let folders = match self.state.folders().folders_holding(id, caller).await {
+        let folders = match self.view().folders().folders_holding(id, caller).await {
             Ok(folders) => folders,
             Err(error) => return folder_refusal(&error),
         };
 
-        match self.state.tags().tags_of(id).await {
+        match self.view().tags().tags_of(id).await {
             Ok(tags) => CallToolResult::structured(json!({
                 "id": id.as_str(),
                 "name": stored.name,
@@ -355,7 +363,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<KindRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -381,7 +389,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<SearchRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -406,7 +414,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<ArrangeRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -415,7 +423,12 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
 
-        match self.surfaces(caller).arrange(&id, &request.items).await {
+        match self
+            .view()
+            .surfaces(caller)
+            .arrange(&id, &request.items)
+            .await
+        {
             Ok(body) => CallToolResult::structured(body),
             Err(error) => tool_error(&error),
         }
@@ -430,7 +443,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(IdRequest { kind, id }): Parameters<IdRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -442,7 +455,7 @@ impl CustomSurfaces {
             return self.read_dashboard(caller, &parsed).await;
         }
 
-        match self.surfaces(caller).read(kind, &parsed).await {
+        match self.view().surfaces(caller).read(kind, &parsed).await {
             Ok(stored) => CallToolResult::structured(json!({
                 "id": id,
                 "name": stored.name,
@@ -454,7 +467,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_metric",
-        description = "Creates a metric, or replaces one: pass `name`, the label people read, and `body`; without `id` a new metric is created and its `id` answered, with the `id` of a stored metric that metric is replaced. A metric is a declarative query over one warehouse table or one dataset. Over a table, the body names it as `database.table` - any database, bronze, silver or gold - and reads its columns; a `column` holding JSON is read into with `json`, a dot-separated key path: {\"table\": \"silver.class_ai_assistant_usage\", \"time\": {\"column\": \"day\"}, \"fields\": [{\"column\": \"tool\", \"type\": \"string\", \"as_name\": \"tool\"}, {\"column\": \"surface_metrics_json\", \"json\": \"session_count\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"sessions\"}], \"group_by\": [\"tool\"]}. A replacing table is read through FINAL, so a row is counted once. Over a dataset, the body names the dataset and the fields to read, for example {\"dataset\": \"commits\", \"fields\": [{\"field\": \"author\", \"type\": \"string\", \"as_name\": \"author\"}, {\"field\": \"lines\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"total\"}], \"group_by\": [\"author\"]}. Every `field` names a field the dataset declares; `group_by` and `order_by` name what this metric produces - an `as_name`, or `bucket` for a windowed run. An `as_name` never starts with `__`. `agg` is count, count_distinct, sum, avg, min, max, last or percentile, and only a number is summed, averaged or read as a percentile. `last` reads the value of the latest row by the metric's time, so a snapshot column such as a month-to-date total reads its latest snapshot in each bucket; it needs a time source. Rows that share the latest time give any one of their values, so group by the entity that each snapshot describes, such as the account, to keep one latest row in each group: {\"fields\": [{\"column\": \"account\", \"type\": \"string\", \"as_name\": \"account\"}, {\"column\": \"used_to_date\", \"type\": \"int\", \"agg\": \"last\", \"as_name\": \"used\"}], \"group_by\": [\"account\"]}. `count` alone counts the rows and names no field. `count_distinct` counts the different values of the field it reads, and a person field counts each person once, so over rows kept one per person per day it gives the people active in each bucket: {\"field\": \"person\", \"type\": \"string\", \"agg\": \"count_distinct\", \"as_name\": \"active_people\"}. A percentile names its level `p`, more than 0 and less than 1, and interpolates between the two nearest values in the unit of its field, so p50 is the median: {\"column\": \"cycle_hours\", \"type\": \"float\", \"agg\": \"percentile\", \"p\": 0.85, \"as_name\": \"cycle_p85\", \"unit\": \"h\"}. A group with no row for a percentile reads null. Add `time` to window by a field other than the dataset's own main date: {\"time\": {\"field\": \"merged\"}}. A windowed run that aggregates over a bounded range answers a row for every `bucket` from the first bucket the range holds whole to the end of the range, for each `group_by` series, once the range holds any row: in a bucket with no row a count, a count_distinct or a sum reads 0, and avg, min, max, last, a percentile and a divide read null. A count, a count_distinct or a sum with `\"zero_fill\": false` reads null there too, for a measure whose missing day is unknown rather than zero. A metric over a snapshot source, whose days after the last sync are unknown, adds `\"fill_to\": \"data\"`, and its run then answers no bucket after the last bucket that holds a row; an event metric, such as a count of deploys, keeps the default `\"window\"` so that a day with no event reads 0. A bucket that the range starts part way through answers only when it holds a row, and its value counts the part of the bucket inside the range, so the buckets total what the whole range totals; a week or a month bucket of that kind takes the day the range starts as its `bucket`. Each series stays whole: when the series times the buckets pass the `limit`, the run keeps the series that rank first and fit, and the answer says `reached_limit: true`. The series rank by the value that `order_by` names: a count or a sum by its total over the window, any other value by its highest, or its lowest when `order_by` is ascending. With no such `order_by`, they rank in the order of their keys. A range whose buckets do not fit the `limit` answers only the buckets that hold a row, and the answer says `reached_limit: true`. Over the unbounded range `inf`, a run answers only the buckets that hold a row. `max_range` caps the range a reader picks, as an ISO duration such as \"P1Y\". `grain`, one of hour, day, week or month, fixes the bucket of a windowed run whatever the range, so {\"grain\": \"month\"} keeps a monthly chart monthly on a quarter range; a composite buckets by the grain its metrics fix, and two metrics that fix different grains do not combine. The previous period of a calendar range is the calendar month or quarter before, and it can be one or two days longer. A numeric field whose values are durations names their unit, one of ms, s, min, h or d: {\"column\": \"duration_s\", \"type\": \"int\", \"agg\": \"avg\", \"as_name\": \"average_duration\", \"unit\": \"s\"}; a field that is not a number takes no unit. A numeric field whose values are amounts of money names their currency as an ISO 4217 code: {\"column\": \"cost\", \"type\": \"float\", \"agg\": \"sum\", \"as_name\": \"spend\", \"money\": {\"currency\": \"USD\"}}; a column that holds cents adds `\"cents\": true`, and the metric then answers whole units: 1250 cents read as 12.5 in a run, on a board and in an alert condition. Money takes no `unit` and no `percent`. A `divide` of a money field names no other currency and takes no `cents`, since that field is already in whole units; a divide of money by a value that is not money answers in that currency with no `money` of its own, and money divided by money is a plain ratio. A field takes an optional `label`, 1 to 64 characters on one line, that a board shows for its column in place of the `as_name`: {\"column\": \"session_count\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"code_sessions\", \"label\": \"Code sessions\"}; without a label, a board writes the `as_name` with spaces, so code_sessions shows as Code sessions. Optional `filters`, `order_by` and `limit`; a filter's `op` is eq, ne, gt, gte, lt, lte or in, and `in` takes a list of 1 to 1000 values of a string, an int or a float field, compared in the type of the filter, so a text list matches an enum column: {\"column\": \"author\", \"type\": \"string\", \"op\": \"in\", \"value\": [\"ci-bot\", \"release-bot\"]}; a filter may read the time column too, such as a first day that narrows every range: {\"column\": \"day\", \"type\": \"string\", \"op\": \"gte\", \"value\": \"2026-09-01\"}. A field with `agg` takes `when`, conditions shaped like `filters` that apply to that field alone, so one metric can count each stage of a funnel: {\"agg\": \"count\", \"type\": \"int\", \"as_name\": \"joined\", \"when\": [{\"field\": \"stage\", \"type\": \"string\", \"op\": \"eq\", \"value\": \"joined\"}]}. `top` keeps the groups with the highest totals and folds the rest: {\"top\": {\"by\": \"sessions\", \"n\": 10, \"other\": true}} ranks the first `group_by` entry other than `bucket` by its total of `by`, a count or a sum but not a count_distinct, over the whole window and every series, so each bucket and each series keeps the same groups; a tie goes to the name that sorts first. `other: true` adds the rest as one group named Other, a string gives that group a different name, and false or null, the default, leaves the rest out. A group with the same name as the folded group keeps its own row, so two rows can show that name; give `other` a name that no group has. To fold the rest, the ranked group must be text and every value must fold: a count or a sum adds up, a min or a max keeps the lowest or the highest, and a divide is calculated again from its folded parts; an avg, a count_distinct or a percentile is refused. `limit` still cuts the rows after `top`, and a bucketed run over a bounded range keeps whole groups in the order of their rank. Call list_tables and describe_tables first so the table and its columns exist, or list_datasets so the dataset and its fields do. A composite combines 2 to 4 stored metrics, each over its own table or dataset, on the keys they all group by: {\"combine\": {\"incidents\": \"<metric id>\", \"deploys\": \"<metric id>\"}, \"group_by\": [\"team\"], \"fields\": [{\"as_name\": \"incidents\", \"field\": \"incidents.count\"}, {\"as_name\": \"deploys\", \"field\": \"deploys.count\"}, {\"as_name\": \"incidents_per_deploy\", \"divide\": [\"incidents\", \"deploys\"]}]}. A field reads one combined metric's value column as `<alias>.<as_name>`, divides two earlier fields, with `percent: true` for a percentage, or adds two or more different earlier number fields of one unit and one currency, to total one measure over several sources: {\"as_name\": \"members\", \"add\": [\"a_members\", \"b_members\"]}, or subtracts the second of two earlier number fields of one unit and one currency from the first: {\"as_name\": \"idle_seats\", \"subtract\": [\"seats\", \"active_seats\"]}; a later `divide` or `order_by` can name that result. A field takes a `unit`, `money` and a `label` like a plain field; a field that reads a column keeps that column's unit and money but not its label, an `add` or a `subtract` keeps the unit and the currency of the fields it reads, unless the field names its own unit, and a `divide` of money by a value that is not money keeps that currency; a field over money (the column it reads, or the fields it adds or divides) names no other currency and takes no `cents`, since that money is already in whole units; a `unit` changes how a value reads, not the value; a count, a count_distinct or a sum reads 0 for a key its metric has no row for, so a key that only one source has totals that source's value. Every combined metric must aggregate, group by exactly the composite's `group_by` (a windowed run adds `bucket`), name no `limit` or `top`, hold each key as the same kind of value, and be dated or undated like the others. A composite takes `order_by` and `limit` and nothing else a plain metric takes, and cannot be a widget's `detail`. A bucketed composite keeps whole series in the order of their keys."
+        description = "Creates a metric, or replaces one: pass `name`, the label people read, and `body`; without `id` a new metric is created and its `id` answered, with the `id` of a stored metric that metric is replaced. A metric is a declarative query over one warehouse table or one dataset. Over a table, the body names it as `database.table` - a table of gold, silver, identity or another database that has an `insight_tenant_id` column; bronze, staging and the system databases are closed, and a table without that column is refused - and reads its columns; a `column` holding JSON is read into with `json`, a dot-separated key path: {\"table\": \"silver.class_ai_assistant_usage\", \"time\": {\"column\": \"day\"}, \"fields\": [{\"column\": \"tool\", \"type\": \"string\", \"as_name\": \"tool\"}, {\"column\": \"surface_metrics_json\", \"json\": \"session_count\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"sessions\"}], \"group_by\": [\"tool\"]}. A replacing table is read through FINAL, so a row is counted once. Over a dataset, the body names the dataset and the fields to read, for example {\"dataset\": \"commits\", \"fields\": [{\"field\": \"author\", \"type\": \"string\", \"as_name\": \"author\"}, {\"field\": \"lines\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"total\"}], \"group_by\": [\"author\"]}. Every `field` names a field the dataset declares; `group_by` and `order_by` name what this metric produces - an `as_name`, or `bucket` for a windowed run. An `as_name` never starts with `__`. `agg` is count, count_distinct, sum, avg, min, max, last or percentile, and only a number is summed, averaged or read as a percentile. `last` reads the value of the latest row by the metric's time, so a snapshot column such as a month-to-date total reads its latest snapshot in each bucket; it needs a time source. Rows that share the latest time give any one of their values, so group by the entity that each snapshot describes, such as the account, to keep one latest row in each group: {\"fields\": [{\"column\": \"account\", \"type\": \"string\", \"as_name\": \"account\"}, {\"column\": \"used_to_date\", \"type\": \"int\", \"agg\": \"last\", \"as_name\": \"used\"}], \"group_by\": [\"account\"]}. `count` alone counts the rows and names no field. `count_distinct` counts the different values of the field it reads, and a person field counts each person once, so over rows kept one per person per day it gives the people active in each bucket: {\"field\": \"person\", \"type\": \"string\", \"agg\": \"count_distinct\", \"as_name\": \"active_people\"}. A percentile names its level `p`, more than 0 and less than 1, and interpolates between the two nearest values in the unit of its field, so p50 is the median: {\"column\": \"cycle_hours\", \"type\": \"float\", \"agg\": \"percentile\", \"p\": 0.85, \"as_name\": \"cycle_p85\", \"unit\": \"h\"}. A group with no row for a percentile reads null. Add `time` to window by a field other than the dataset's own main date: {\"time\": {\"field\": \"merged\"}}. A windowed run that aggregates over a bounded range answers a row for every `bucket` from the first bucket the range holds whole to the end of the range, for each `group_by` series, once the range holds any row: in a bucket with no row a count, a count_distinct or a sum reads 0, and avg, min, max, last, a percentile and a divide read null. A count, a count_distinct or a sum with `\"zero_fill\": false` reads null there too, for a measure whose missing day is unknown rather than zero. A metric over a snapshot source, whose days after the last sync are unknown, adds `\"fill_to\": \"data\"`, and its run then answers no bucket after the last bucket that holds a row; an event metric, such as a count of deploys, keeps the default `\"window\"` so that a day with no event reads 0. A bucket that the range starts part way through answers only when it holds a row, and its value counts the part of the bucket inside the range, so the buckets total what the whole range totals; a week or a month bucket of that kind takes the day the range starts as its `bucket`. Each series stays whole: when the series times the buckets pass the `limit`, the run keeps the series that rank first and fit, and the answer says `reached_limit: true`. The series rank by the value that `order_by` names: a count or a sum by its total over the window, any other value by its highest, or its lowest when `order_by` is ascending. With no such `order_by`, they rank in the order of their keys. A range whose buckets do not fit the `limit` answers only the buckets that hold a row, and the answer says `reached_limit: true`. Over the unbounded range `inf`, a run answers only the buckets that hold a row. `max_range` caps the range a reader picks, as an ISO duration such as \"P1Y\". `grain`, one of hour, day, week or month, fixes the bucket of a windowed run whatever the range, so {\"grain\": \"month\"} keeps a monthly chart monthly on a quarter range; a composite buckets by the grain its metrics fix, and two metrics that fix different grains do not combine. The previous period of a calendar range is the calendar month or quarter before, and it can be one or two days longer. A numeric field whose values are durations names their unit, one of ms, s, min, h or d: {\"column\": \"duration_s\", \"type\": \"int\", \"agg\": \"avg\", \"as_name\": \"average_duration\", \"unit\": \"s\"}; a field that is not a number takes no unit. A numeric field whose values are amounts of money names their currency as an ISO 4217 code: {\"column\": \"cost\", \"type\": \"float\", \"agg\": \"sum\", \"as_name\": \"spend\", \"money\": {\"currency\": \"USD\"}}; a column that holds cents adds `\"cents\": true`, and the metric then answers whole units: 1250 cents read as 12.5 in a run, on a board and in an alert condition. Money takes no `unit` and no `percent`. A `divide` of a money field names no other currency and takes no `cents`, since that field is already in whole units; a divide of money by a value that is not money answers in that currency with no `money` of its own, and money divided by money is a plain ratio. A field takes an optional `label`, 1 to 64 characters on one line, that a board shows for its column in place of the `as_name`: {\"column\": \"session_count\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"code_sessions\", \"label\": \"Code sessions\"}; without a label, a board writes the `as_name` with spaces, so code_sessions shows as Code sessions. Optional `filters`, `order_by` and `limit`; a filter's `op` is eq, ne, gt, gte, lt, lte or in, and `in` takes a list of 1 to 1000 values of a string, an int or a float field, compared in the type of the filter, so a text list matches an enum column: {\"column\": \"author\", \"type\": \"string\", \"op\": \"in\", \"value\": [\"ci-bot\", \"release-bot\"]}; a filter may read the time column too, such as a first day that narrows every range: {\"column\": \"day\", \"type\": \"string\", \"op\": \"gte\", \"value\": \"2026-09-01\"}. A field with `agg` takes `when`, conditions shaped like `filters` that apply to that field alone, so one metric can count each stage of a funnel: {\"agg\": \"count\", \"type\": \"int\", \"as_name\": \"joined\", \"when\": [{\"field\": \"stage\", \"type\": \"string\", \"op\": \"eq\", \"value\": \"joined\"}]}. `top` keeps the groups with the highest totals and folds the rest: {\"top\": {\"by\": \"sessions\", \"n\": 10, \"other\": true}} ranks the first `group_by` entry other than `bucket` by its total of `by`, a count or a sum but not a count_distinct, over the whole window and every series, so each bucket and each series keeps the same groups; a tie goes to the name that sorts first. `other: true` adds the rest as one group named Other, a string gives that group a different name, and false or null, the default, leaves the rest out. A group with the same name as the folded group keeps its own row, so two rows can show that name; give `other` a name that no group has. To fold the rest, the ranked group must be text and every value must fold: a count or a sum adds up, a min or a max keeps the lowest or the highest, and a divide is calculated again from its folded parts; an avg, a count_distinct or a percentile is refused. `limit` still cuts the rows after `top`, and a bucketed run over a bounded range keeps whole groups in the order of their rank. Call list_tables and describe_tables first so the table and its columns exist, or list_datasets so the dataset and its fields do. A composite combines 2 to 4 stored metrics, each over its own table or dataset, on the keys they all group by: {\"combine\": {\"incidents\": \"<metric id>\", \"deploys\": \"<metric id>\"}, \"group_by\": [\"team\"], \"fields\": [{\"as_name\": \"incidents\", \"field\": \"incidents.count\"}, {\"as_name\": \"deploys\", \"field\": \"deploys.count\"}, {\"as_name\": \"incidents_per_deploy\", \"divide\": [\"incidents\", \"deploys\"]}]}. A field reads one combined metric's value column as `<alias>.<as_name>`, divides two earlier fields, with `percent: true` for a percentage, or adds two or more different earlier number fields of one unit and one currency, to total one measure over several sources: {\"as_name\": \"members\", \"add\": [\"a_members\", \"b_members\"]}, or subtracts the second of two earlier number fields of one unit and one currency from the first: {\"as_name\": \"idle_seats\", \"subtract\": [\"seats\", \"active_seats\"]}; a later `divide` or `order_by` can name that result. A field takes a `unit`, `money` and a `label` like a plain field; a field that reads a column keeps that column's unit and money but not its label, an `add` or a `subtract` keeps the unit and the currency of the fields it reads, unless the field names its own unit, and a `divide` of money by a value that is not money keeps that currency; a field over money (the column it reads, or the fields it adds or divides) names no other currency and takes no `cents`, since that money is already in whole units; a `unit` changes how a value reads, not the value; a count, a count_distinct or a sum reads 0 for a key its metric has no row for, so a key that only one source has totals that source's value. Every combined metric must aggregate, group by exactly the composite's `group_by` (a windowed run adds `bucket`), name no `limit` or `top`, hold each key as the same kind of value, and be dated or undated like the others. A composite takes `order_by` and `limit` and nothing else a plain metric takes, and cannot be a widget's `detail`. A bucketed composite keeps whole series in the order of their keys."
     )]
     async fn put_metric(
         &self,
@@ -493,12 +506,12 @@ impl CustomSurfaces {
         description = "The folders you see - your own, those shared with you and the ownerless ones - each with its id, its owner (null when ownerless), your `access` and how many of the dashboards you see it holds, and how many you see are in none of them. Pass a folder's id to list_definitions to list its dashboards, or to add_to_folder to put one there."
     )]
     async fn list_folders(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
 
-        match self.state.folders().list_folders(caller).await {
+        match self.view().folders().list_folders(caller).await {
             Ok(listed) => CallToolResult::structured(folders_json(&listed)),
             Err(error) => folder_refusal(&error),
         }
@@ -513,7 +526,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(FolderRequest { name }): Parameters<FolderRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -523,7 +536,7 @@ impl CustomSurfaces {
         };
 
         match self
-            .state
+            .view()
             .folders()
             .create_folder(caller.person, name)
             .await
@@ -545,12 +558,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(EntryRequest { dashboard, folder }): Parameters<EntryRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, into) = match entry_of(&parts, &dashboard, &folder) {
+        let (caller, parsed, into) = match entry_of(&parts, self.tenant, &dashboard, &folder) {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
 
-        match folders::add(self.state.store(), caller, into, &parsed).await {
+        match folders::add(self.view().store(), caller, into, &parsed).await {
             Ok(entry) => CallToolResult::structured(json!({
                 "dashboard": dashboard,
                 "folder": folder,
@@ -569,12 +582,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(EntryRequest { dashboard, folder }): Parameters<EntryRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, from) = match entry_of(&parts, &dashboard, &folder) {
+        let (caller, parsed, from) = match entry_of(&parts, self.tenant, &dashboard, &folder) {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
 
-        match folders::remove(self.state.store(), caller, from, &parsed).await {
+        match folders::remove(self.view().store(), caller, from, &parsed).await {
             Ok(()) => CallToolResult::structured(json!({
                 "dashboard": dashboard,
                 "folder": folder,
@@ -588,12 +601,12 @@ impl CustomSurfaces {
         description = "Every tag name on the dashboards you see, with how many of those carry it. Pass tag names to list_definitions to list the dashboards carrying any of them, or to set_dashboard_tags to tag one."
     )]
     async fn list_tags(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
 
-        match self.state.tags().list_tags(caller).await {
+        match self.view().tags().list_tags(caller).await {
             Ok(listed) => CallToolResult::structured(tags_json(&listed)),
             Err(error) => tag_refusal(&error),
         }
@@ -608,7 +621,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(TagsRequest { id, tags }): Parameters<TagsRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -621,11 +634,11 @@ impl CustomSurfaces {
             Err(error) => return tag_refusal(&error),
         };
 
-        if let Err(error) = tags::retag(self.state.store(), caller, &parsed, &wanted).await {
+        if let Err(error) = tags::retag(self.view().store(), caller, &parsed, &wanted).await {
             return tag_refusal(&error);
         }
 
-        match self.state.tags().tags_of(&parsed).await {
+        match self.view().tags().tags_of(&parsed).await {
             Ok(carried) => CallToolResult::structured(json!({
                 "dashboard": id,
                 "tags": names_json(&carried),
@@ -643,7 +656,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(IdRequest { kind, id }): Parameters<IdRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -652,7 +665,7 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
 
-        match self.surfaces(caller).delete(kind, &parsed).await {
+        match self.view().surfaces(caller).delete(kind, &parsed).await {
             Ok(()) => CallToolResult::structured(json!({"deleted": id})),
             Err(error) => tool_error(&error),
         }
@@ -676,7 +689,7 @@ impl CustomSurfaces {
             Err(error) => return refuse(&error.to_string()),
         };
 
-        match self.metric_runs().run(&parsed, &requested).await {
+        match self.view().metric_runs().run(&parsed, &requested).await {
             Ok(result) => match serde_json::to_value(RunResult {
                 periods: None,
                 ..result
@@ -693,7 +706,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_dataset",
-        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric. Records do not go through MCP: send each one over HTTP as `POST /api/v3/v1/raw-data` with the body {\"dataset\": \"<name>\", \"raw_data\": {...}} and a personal API token that holds the v3:data-write scope."
+        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric. Store records with put_records, up to 100 per call; for more, send them over HTTP as `POST /api/v3/v1/raw-data/batch?dataset=<name>` with a personal API token that holds the v3:data-write scope."
     )]
     async fn put_dataset(
         &self,
@@ -717,7 +730,7 @@ impl CustomSurfaces {
         tracing::info!(%caller, dataset = name.as_str(), "declaring a dataset over MCP");
 
         match self
-            .state
+            .view()
             .dataset_lifecycle()
             .declare(&name, &request.body)
             .await
@@ -735,14 +748,14 @@ impl CustomSurfaces {
         description = "Every dataset this server can read, with what each of its fields holds and which records count as one. Call this before writing a metric, so the metric names a dataset and fields that exist."
     )]
     async fn list_datasets(&self) -> CallToolResult {
-        let described = self.state.assistant().described_datasets().await;
+        let described = self.view().assistant().described_datasets().await;
 
         CallToolResult::structured(json!({ "datasets": described }))
     }
 
     #[tool(
         name = "list_tables",
-        description = "Every warehouse table a metric may read, as `database` and `table` with the layer it belongs to: bronze is a provider's raw payloads, silver is cleaned per-source models, gold is the published metrics, identity is who people are. Columns are not listed here; call describe_tables for the tables you mean to query. The tables datasets keep their records in are not listed, since a dataset is read by name through list_datasets."
+        description = "Every warehouse table a metric may read, as `database` and `table` with the layer it belongs to: silver is cleaned per-source models, gold is the published metrics, identity is who people are. Only tables with an `insight_tenant_id` column are listed; bronze, staging and the system databases are not. Columns are not listed here; call describe_tables for the tables you mean to query. The tables datasets keep their records in are not listed, since a dataset is read by name through list_datasets."
     )]
     async fn list_tables(
         &self,
@@ -831,7 +844,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(PersonalRequest { metric, settings }): Parameters<PersonalRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let parsed = match parse_id(DefinitionKind::Metric, &metric) {
@@ -845,7 +858,7 @@ impl CustomSurfaces {
         };
 
         match self
-            .state
+            .view()
             .store()
             .set_personal(&parsed, Some(&settings))
             .await
@@ -860,7 +873,7 @@ impl CustomSurfaces {
             Err(error) => return refuse(&error.to_string()),
         };
 
-        match self.metric_runs().run(&parsed, &requested).await {
+        match self.view().metric_runs().run(&parsed, &requested).await {
             Ok(result) => CallToolResult::structured(json!({
                 "calculation": calculation,
                 "people_with_values": people_with_values(&result, &settings),
@@ -881,7 +894,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(MetricRequest { metric }): Parameters<MetricRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let parsed = match parse_id(DefinitionKind::Metric, &metric) {
@@ -889,7 +902,7 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
 
-        match self.state.store().set_personal(&parsed, None).await {
+        match self.view().store().set_personal(&parsed, None).await {
             Ok(true) => CallToolResult::structured(json!({"metric": metric, "personal": false})),
             Ok(false) => refuse(&format!("metric `{metric}` was not found")),
             Err(error) => tool_error(&CustomError::Store(error)),
@@ -905,14 +918,14 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(GranteeRequest { metric, grantee }): Parameters<GranteeRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, grantee) = match grant_of(&parts, &metric, &grantee) {
+        let (caller, parsed, grantee) = match grant_of(&parts, self.tenant, &metric, &grantee) {
             Ok(found) => found,
             Err(refusal) => return refusal,
         };
-        let directory = directory_of(&self.state);
+        let view = self.view();
+        let directory = WarehousePersons(view.metrics());
 
-        match self
-            .sharing(&directory, caller)
+        match Sharing::new(view.store(), &directory, caller)
             .grant(Shared::Metric(&parsed), grantee, Level::Viewer)
             .await
         {
@@ -934,14 +947,14 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(GranteeRequest { metric, grantee }): Parameters<GranteeRequest>,
     ) -> CallToolResult {
-        let (caller, parsed, grantee) = match grant_of(&parts, &metric, &grantee) {
+        let (caller, parsed, grantee) = match grant_of(&parts, self.tenant, &metric, &grantee) {
             Ok(found) => found,
             Err(refusal) => return refusal,
         };
-        let directory = directory_of(&self.state);
+        let view = self.view();
+        let directory = WarehousePersons(view.metrics());
 
-        match self
-            .sharing(&directory, caller)
+        match Sharing::new(view.store(), &directory, caller)
             .withdraw(Shared::Metric(&parsed), grantee)
             .await
         {
@@ -963,7 +976,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(MetricRequest { metric }): Parameters<MetricRequest>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -971,10 +984,10 @@ impl CustomSurfaces {
             Ok(parsed) => parsed,
             Err(refusal) => return refusal,
         };
-        let directory = directory_of(&self.state);
+        let view = self.view();
+        let directory = WarehousePersons(view.metrics());
 
-        match self
-            .sharing(&directory, caller)
+        match Sharing::new(view.store(), &directory, caller)
             .list(Shared::Metric(&parsed))
             .await
         {
@@ -987,16 +1000,12 @@ impl CustomSurfaces {
 }
 
 impl CustomSurfaces {
-    fn sharing<'a>(&'a self, directory: &'a WarehousePersons<'a>, caller: Caller) -> Sharing<'a> {
-        Sharing::new(self.state.store(), directory, caller)
-    }
-
     async fn checked_settings(
         &self,
         id: &DefinitionId,
         settings: &PersonalSettings,
     ) -> Result<crate::domain::personal::Calculation, CallToolResult> {
-        let body = match self.state.store().get(DefinitionKind::Metric, id).await {
+        let body = match self.view().store().get(DefinitionKind::Metric, id).await {
             Ok(Some(body)) => body,
             Ok(None) => return Err(refuse(&format!("metric `{}` was not found", id.as_str()))),
             Err(error) => return Err(tool_error(&CustomError::Store(error))),
@@ -1004,6 +1013,7 @@ impl CustomSurfaces {
         let query: MetricQuery =
             serde_json::from_value(body).map_err(|error| tool_error(&CustomError::Body(error)))?;
         let declaration = self
+            .view()
             .metric_runs()
             .declaration_of(&query)
             .await
@@ -1017,10 +1027,11 @@ impl CustomSurfaces {
 
 fn grant_of(
     parts: &Parts,
+    tenant: TenantId,
     metric: &str,
     grantee: &str,
 ) -> Result<(Caller, DefinitionId, Grantee), CallToolResult> {
-    let caller = subject(parts)?;
+    let caller = subject(parts, tenant)?;
     let parsed = parse_id(DefinitionKind::Metric, metric)?;
     let grantee =
         Grantee::parse(grantee).ok_or_else(|| refuse("a grantee is a person id or `everyone`"))?;
@@ -1050,10 +1061,6 @@ impl Directory for WarehousePersons<'_> {
 
 fn no_administrators() -> AdministratorsError {
     AdministratorsError::Unavailable("the MCP tools read no administrators".to_owned())
-}
-
-fn directory_of(state: &AppState) -> WarehousePersons<'_> {
-    WarehousePersons(state.metrics())
 }
 
 fn grant_json(grant: &Grant) -> Value {
@@ -1255,12 +1262,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<VersionRequest>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let stored = match request.version {
-            Some(version) => self.state.scoring().config(request.role_id, version).await,
-            None => self.state.scoring().latest_config(request.role_id).await,
+            Some(version) => self.view().scoring().config(request.role_id, version).await,
+            None => self.view().scoring().latest_config(request.role_id).await,
         };
         match stored {
             Ok(Some(config)) => CallToolResult::structured(json!({
@@ -1302,7 +1309,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<SaveScoringConfig>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -1329,12 +1336,12 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleId>,
     ) -> CallToolResult {
-        let _caller = match subject(&parts) {
+        let _caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
         let on = chrono::Utc::now().date_naive();
-        match self.state.scoring().delete_role(role.role_id, on).await {
+        match self.view().scoring().delete_role(role.role_id, on).await {
             Ok(()) => CallToolResult::structured(json!({ "deleted": true })),
             Err(error) => {
                 tracing::error!(%error, "the role could not be deleted");
@@ -1352,10 +1359,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleId>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().list_configs(role.role_id).await {
+        match self.view().scoring().list_configs(role.role_id).await {
             Ok(configs) => CallToolResult::structured(json!({
                 "versions": configs.iter().map(|config| json!({
                     "version": config.version,
@@ -1378,7 +1385,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<NoWindow>,
     ) -> CallToolResult {
-        let caller = match subject(&parts) {
+        let caller = match subject(&parts, self.tenant) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
@@ -1394,10 +1401,10 @@ impl CustomSurfaces {
         description = "Lists every role, with its id, its name and its formula id. A role with no formula is not scored. Only an administrator can call this."
     )]
     async fn list_roles(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().list_roles().await {
+        match self.view().scoring().list_roles().await {
             Ok(roles) => CallToolResult::structured(json!({
                 "roles": roles.iter().map(|role| json!({
                     "id": role.id,
@@ -1418,10 +1425,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleName>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().create_role(&role.name).await {
+        match self.view().scoring().create_role(&role.name).await {
             Ok(created) => CallToolResult::structured(json!({
                 "id": created.id,
                 "name": created.name,
@@ -1439,7 +1446,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(role): Parameters<RoleRename>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let link = if role.replace_formula {
@@ -1448,7 +1455,7 @@ impl CustomSurfaces {
             crate::store::scoring_catalog::FormulaLink::Unchanged
         };
         match self
-            .state
+            .view()
             .scoring()
             .update_role(role.role_id, role.name.as_deref(), link)
             .await
@@ -1466,10 +1473,10 @@ impl CustomSurfaces {
         description = "Reads the rule that assigns a main role. An administrator value wins. Then the first case whose regex matches the named field, ignoring case. Then the default role. A person with no match and no default has no main role. Only an administrator can call this."
     )]
     async fn get_main_role_rule(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        match self.state.scoring().rule().await {
+        match self.view().scoring().rule().await {
             Ok(rule) => CallToolResult::structured(rule_json(&rule)),
             Err(error) => scoring_refusal(&error),
         }
@@ -1484,10 +1491,10 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<RuleBody>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
-        let current = match self.state.scoring().rule().await {
+        let current = match self.view().scoring().rule().await {
             Ok(rule) => rule,
             Err(error) => return scoring_refusal(&error),
         };
@@ -1508,7 +1515,7 @@ impl CustomSurfaces {
         if let Err(error) = crate::domain::scoring::roles::normalize_rule(&mut rule) {
             return refuse(&error.to_string());
         }
-        match self.state.scoring().save_rule(&rule).await {
+        match self.view().scoring().save_rule(&rule).await {
             Ok(()) => CallToolResult::structured(rule_json(&rule)),
             Err(error) => scoring_refusal(&error),
         }
@@ -1523,7 +1530,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonMain>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1532,7 +1539,7 @@ impl CustomSurfaces {
         };
         let on = chrono::Utc::now().date_naive();
         match self
-            .state
+            .view()
             .scoring()
             .set_main(&person.to_string(), body.role_id, on)
             .await
@@ -1551,7 +1558,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRef>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1559,9 +1566,10 @@ impl CustomSurfaces {
             Err(refusal) => return refusal,
         };
         let person_id = person.to_string();
+        let view = self.view();
         let (rows, roles) = match tokio::try_join!(
-            self.state.scoring().person_assignments(&person_id),
-            self.state.scoring().list_roles()
+            view.scoring().person_assignments(&person_id),
+            view.scoring().list_roles()
         ) {
             Ok(read) => read,
             Err(error) => return scoring_refusal(&error),
@@ -1595,14 +1603,14 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRef>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
             Ok(person) => person,
             Err(refusal) => return refusal,
         };
-        match self.state.scoring().clear_main(&person.to_string()).await {
+        match self.view().scoring().clear_main(&person.to_string()).await {
             Ok(true) => CallToolResult::structured(json!({ "cleared": true })),
             Ok(false) => CallToolResult::structured(json!({
                 "cleared": false,
@@ -1621,7 +1629,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRoleLink>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1630,7 +1638,7 @@ impl CustomSurfaces {
         };
         let on = chrono::Utc::now().date_naive();
         match self
-            .state
+            .view()
             .scoring()
             .add_additional(&person.to_string(), body.role_id, on)
             .await
@@ -1649,7 +1657,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(body): Parameters<PersonRoleLink>,
     ) -> CallToolResult {
-        if let Err(refusal) = subject(&parts) {
+        if let Err(refusal) = subject(&parts, self.tenant) {
             return refusal;
         }
         let person = match role_person(&body.person_id) {
@@ -1658,7 +1666,7 @@ impl CustomSurfaces {
         };
         let on = chrono::Utc::now().date_naive();
         match self
-            .state
+            .view()
             .scoring()
             .remove_additional(&person.to_string(), body.role_id, on)
             .await
@@ -1823,21 +1831,22 @@ fn scoring_refusal(error: &crate::store::scoring::StoreError) -> CallToolResult 
     }
 }
 
-fn subject(parts: &Parts) -> Result<Caller, CallToolResult> {
+fn subject(parts: &Parts, tenant: TenantId) -> Result<Caller, CallToolResult> {
     parts
         .extensions
         .get::<McpAdministrator>()
         .and_then(|McpAdministrator(subject)| PersonId::parse(subject))
-        .map(Caller::administrator)
+        .map(|person| Caller::administrator(person, tenant))
         .ok_or_else(|| refuse("only an administrator reaches the definitions"))
 }
 
 fn entry_of(
     parts: &Parts,
+    tenant: TenantId,
     dashboard: &str,
     folder: &str,
 ) -> Result<(Caller, DefinitionId, FolderId), CallToolResult> {
-    let caller = subject(parts)?;
+    let caller = subject(parts, tenant)?;
     let parsed = parse_id(DefinitionKind::Dashboard, dashboard)?;
     let folder = FolderId::parse(folder).map_err(|error| folder_refusal(&error))?;
 

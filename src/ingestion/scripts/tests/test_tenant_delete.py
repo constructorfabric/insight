@@ -15,9 +15,13 @@ from tenant_delete_plan import (
     Table,
     clickhouse_condition,
     clickhouse_steps,
+    dataset_registries,
+    dataset_tables_query,
     mariadb_condition,
     mariadb_steps,
+    mixed,
     refusal,
+    removing_owned_tables,
     report,
 )
 from tenant_stores import Entry, Relation, Standard, Store, StoreClass, load
@@ -45,10 +49,11 @@ def _table(name: str, kind: str, **columns: str) -> Table:
         pytest.param([TENANT_B], [TENANT_B], "is not in the chart", id="unknown"),
         pytest.param([], [], "is not in the chart", id="no-tenants"),
         pytest.param([TENANT_A], [], "is not suspended", id="not-suspended"),
-        pytest.param([TENANT_A, TENANT_B], [TENANT_A], "multi-tenant install", id="multi-tenant"),
+        pytest.param([TENANT_A, TENANT_B], [TENANT_A], None, id="multi-tenant"),
+        pytest.param([TENANT_A, TENANT_B], [TENANT_B], "is not suspended", id="multi-tenant-other-suspended"),
     ],
 )
-def test_the_chart_allows_a_delete_only_of_its_one_suspended_tenant(
+def test_the_chart_allows_a_delete_only_of_a_suspended_tenant(
     known: list[uuid.UUID], suspended: list[uuid.UUID], expected: str | None
 ) -> None:
     found = refusal(TENANT_A, known, suspended)
@@ -59,10 +64,28 @@ def test_the_chart_allows_a_delete_only_of_its_one_suspended_tenant(
         assert found is not None and expected in found, f"{expected!r} not in {found!r}"
 
 
-def test_the_multi_tenant_refusal_names_the_v3_core_issue() -> None:
-    found = refusal(TENANT_A, [TENANT_A, TENANT_B], [TENANT_A, TENANT_B])
+PRESENTATION = Step(Server.CLICKHOUSE, "presentation.p", Action.BLOCKER, "1", 4390)
+DATASET = Step(Server.CLICKHOUSE, "insight_datasets.ds_a", Action.DELETE, f"`insight_tenant_id` = toUUID('{TENANT_A}')")
 
-    assert found is not None and "#4379" in found
+
+@pytest.mark.parametrize(
+    ("known", "lines", "expected"),
+    [
+        pytest.param([TENANT_A], [Line(PRESENTATION, 3)], None, id="single-tenant-keeps-blocker-rows"),
+        pytest.param([TENANT_A, TENANT_B], [Line(PRESENTATION, 0), Line(DATASET, 2)], None, id="empty-blocker"),
+        pytest.param([TENANT_A, TENANT_B], [Line(PRESENTATION, 3)], "presentation.p (#4390)", id="blocker-rows"),
+    ],
+)
+def test_a_multi_tenant_delete_refuses_only_rows_it_cannot_separate(
+    known: list[uuid.UUID], lines: list[Line], expected: str | None
+) -> None:
+    found = mixed(lines, known)
+
+    if expected is None:
+        assert found is None
+    else:
+        assert found is not None and expected in found and "2 tenants" in found, found
+        assert "insight_tenant_id column" in found and "deletes the rows of every tenant" in found, found
 
 
 @pytest.mark.parametrize(
@@ -119,7 +142,7 @@ CH_STORE = Store(
             column="insight_tenant_id",
             types=["Nullable(String)"],
         ),
-        _entry(database="insight_datasets", table="*", **{"class": "blocker"}, issue=4379),
+        _entry(database="presentation", table="*", **{"class": "blocker"}, issue=4390),
         _entry(database="dbt_test__audit", table="*", **{"class": "transient"}),
     ),
 )
@@ -145,7 +168,12 @@ CH_STORE = Store(
         ),
         pytest.param(_table("gold.v", "View", insight_tenant_id="String"), None, id="view"),
         pytest.param(_table("silver.contract_version", "View", version="UInt32"), None, id="install"),
-        pytest.param(_table("insight_datasets.d", "MergeTree", id="String"), (Action.BLOCKER, "1"), id="blocker"),
+        pytest.param(_table("presentation.p", "MergeTree", id="String"), (Action.BLOCKER, "1"), id="blocker"),
+        pytest.param(
+            _table("presentation.t", "MergeTree", insight_tenant_id="String"),
+            (Action.DELETE, f"lower(`insight_tenant_id`) = '{TENANT_A}'"),
+            id="blocker-database-with-standard-column",
+        ),
         pytest.param(_table("dbt_test__audit.t", "MergeTree", id="String"), (Action.DROP, "1"), id="transient"),
     ],
 )
@@ -214,7 +242,7 @@ MARIA_STORE = Store(
             parent="connectors.ingestion_runs",
         ),
         _entry(database="connectors", table="schedule_view", **{"class": "child"}, parent="connectors.ingestion_runs"),
-        _entry(database="insight_v3", table="dashboards", **{"class": "blocker"}, issue=4379),
+        _entry(database="legacy", table="notes", **{"class": "blocker"}, issue=1),
     ),
 )
 
@@ -233,7 +261,8 @@ MARIA_TABLES = [
     _table("connectors.ingestion_stage_attempts", "BASE TABLE", run_id="bigint(20) NOT NULL"),
     _table("connectors.schedule_view", "VIEW", run_id="bigint(20) NOT NULL"),
     _table("identity.persons", "BASE TABLE", insight_tenant_id="binary(16) NOT NULL"),
-    _table("insight_v3.dashboards", "BASE TABLE", id="char(36) NOT NULL"),
+    _table("insight_v3.dashboards", "BASE TABLE", id="char(36) NOT NULL", insight_tenant_id="binary(16) NOT NULL"),
+    _table("legacy.notes", "BASE TABLE", id="char(36) NOT NULL"),
 ]
 
 MARIA_KEYS = [
@@ -267,8 +296,9 @@ def test_mariadb_plans_every_tenant_and_child_table_and_skips_views_and_install_
         "connectors.ingestion_runs",
         "connectors.ingestion_stage_attempts",
         "identity.persons",
+        "insight_v3.dashboards",
     ]
-    assert [step.relation for step in steps if step.action is Action.BLOCKER] == ["insight_v3.dashboards"]
+    assert [step.relation for step in steps if step.action is Action.BLOCKER] == ["legacy.notes"]
 
 
 def test_a_child_row_follows_the_tenant_of_its_parent() -> None:
@@ -288,13 +318,13 @@ def test_a_child_without_a_key_to_its_parent_stops_the_delete() -> None:
 
 
 def test_the_report_names_blocker_rows_it_keeps_and_no_empty_blocker() -> None:
-    held = Step(Server.MARIADB, "insight_v3.dashboards", Action.BLOCKER, "1", 4379)
-    empty = Step(Server.CLICKHOUSE, "insight_datasets.d", Action.BLOCKER, "1", 4379)
+    held = Step(Server.MARIADB, "legacy.notes", Action.BLOCKER, "1", 1)
+    empty = Step(Server.CLICKHOUSE, "presentation.p", Action.BLOCKER, "1", 4390)
 
     found = report([Line(held, 3), Line(empty, 0)], applied=True)
 
-    assert "Kept:" in found and "insight_v3.dashboards: 3 rows (#4379)" in found
-    assert "insight_datasets.d" not in found
+    assert "Kept:" in found and "legacy.notes: 3 rows (#1)" in found
+    assert "presentation.p" not in found
     assert "mariadb: 0 relations checked, 0 rows deleted" in found
 
 
@@ -362,3 +392,90 @@ def test_every_mariadb_tenant_and_child_entry_of_the_catalogue_gets_a_delete() -
 
     expected = sorted(name for name, table in tables.items() if table.kind == "BASE TABLE")
     assert sorted(planned) == expected
+
+
+@pytest.mark.parametrize("engine", ["MergeTree", "ReplicatedMergeTree"])
+def test_a_v3_dataset_table_gets_a_delete_by_its_tenant_column(engine: str) -> None:
+    dataset = _table(
+        "insight_datasets.ds_orders",
+        engine,
+        insight_tenant_id="UUID",
+        id="UUID",
+        table_name="String",
+        raw_data="String",
+        received_at="DateTime64(3, 'UTC')",
+    )
+
+    steps = clickhouse_steps(load().clickhouse, [dataset], TENANT_A)
+
+    assert [(step.action, step.where) for step in steps] == [
+        (Action.DELETE, f"`insight_tenant_id` = toUUID('{TENANT_A}')")
+    ]
+
+
+def test_a_v3_dataset_table_without_the_tenant_column_stops_the_delete() -> None:
+    legacy = _table("insight_datasets.ds_orders", "MergeTree", id="UUID", table_name="String", raw_data="String")
+
+    with pytest.raises(PlanError, match="insight_datasets.ds_orders"):
+        clickhouse_steps(load().clickhouse, [legacy], TENANT_A)
+
+
+REGISTRY_COLUMNS = {"insight_tenant_id": "binary(16) NOT NULL", "body": "longtext NOT NULL"}
+
+
+@pytest.mark.parametrize(
+    ("table", "found"),
+    [
+        pytest.param(
+            _table("insight_v3.datasets", "BASE TABLE", physical_table="varchar(128) NULL", **REGISTRY_COLUMNS),
+            True,
+            id="registry",
+        ),
+        pytest.param(
+            _table("v3_renamed.datasets", "BASE TABLE", physical_table="varchar(128) NULL", **REGISTRY_COLUMNS),
+            True,
+            id="renamed-database",
+        ),
+        pytest.param(
+            _table("insight_v3.datasets", "VIEW", physical_table="varchar(128) NULL", **REGISTRY_COLUMNS),
+            False,
+            id="view",
+        ),
+        pytest.param(_table("insight_v3.datasets", "BASE TABLE", **REGISTRY_COLUMNS), False, id="no-physical-table"),
+        pytest.param(
+            _table("insight_v3.metrics", "BASE TABLE", physical_table="varchar(128) NULL", **REGISTRY_COLUMNS),
+            False,
+            id="other-table",
+        ),
+    ],
+)
+def test_the_dataset_registry_is_found_by_its_shape(table: Table, found: bool) -> None:
+    assert (dataset_registries(MARIA_STORE, [table]) == [table]) is found
+
+
+def test_the_dataset_tables_of_the_tenant_are_read_by_its_tenant_column() -> None:
+    registry = _table("insight_v3.datasets", "BASE TABLE", physical_table="varchar(128) NULL", **REGISTRY_COLUMNS)
+
+    assert dataset_tables_query(MARIA_STORE, registry, TENANT_A) == (
+        "SELECT `physical_table` FROM `insight_v3`.`datasets` "
+        f"WHERE `insight_tenant_id` = UNHEX('{TENANT_A.hex}') AND `physical_table` IS NOT NULL"
+    )
+
+
+def test_only_the_dataset_tables_of_the_tenant_are_removed() -> None:
+    mine = Step(Server.CLICKHOUSE, "insight_datasets.ds_orders_1", Action.DELETE, "c")
+    other = Step(Server.CLICKHOUSE, "insight_datasets.ds_orders_2", Action.DELETE, "c")
+    same_name = Step(Server.CLICKHOUSE, "presentation.ds_orders_1", Action.DELETE, "c")
+
+    found = removing_owned_tables([mine, other, same_name], ["ds_orders_1"])
+
+    assert [step.action for step in found] == [Action.REMOVE, Action.DELETE, Action.DELETE]
+
+
+@pytest.mark.parametrize("applied", [False, True], ids=["dry-run", "applied"])
+def test_the_report_lists_every_dataset_table_it_drops_also_an_empty_one(applied: bool) -> None:
+    empty = Step(Server.CLICKHOUSE, "insight_datasets.ds_orders_1", Action.REMOVE, "c")
+
+    found = report([Line(empty, 0)], applied=applied)
+
+    assert "insight_datasets.ds_orders_1  remove  0" in found, found

@@ -5,14 +5,18 @@
 # bucket of its user.
 # Idempotent. Off: the script drops the quota.
 # Env: CLICKHOUSE_{URL,USER,PASSWORD} (admin), CLICKHOUSE_TENANT_QUOTA_ENABLED,
-# CLICKHOUSE_TENANT_QUOTA_INTERVAL_SECS, CLICKHOUSE_TENANT_QUOTA_MAX_<LIMIT>.
+# CLICKHOUSE_TENANT_QUOTA_INTERVAL_SECS, CLICKHOUSE_TENANT_QUOTA_MAX_<LIMIT>,
+# CLICKHOUSE_V3_READER_USER.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 source "$SCRIPT_DIR/../lib/ch-exec.sh"
 
 QUOTA=insight_tenant
-SERVICE_USERS=(presentation insight_v3 insight_identity insight_connectors insight_mcp)
+reader_user="${CLICKHOUSE_V3_READER_USER:-insight_v3_reader}"
+# provision-v3-access.sh creates no user under a name that is not an identifier.
+case "${reader_user}" in *[^A-Za-z0-9_]*) reader_user=insight_v3_reader ;; esac
+SERVICE_USERS=(presentation insight_v3 "${reader_user}" insight_identity insight_connectors insight_mcp)
 # Each limit is `<quota resource>|<env suffix>`.
 LIMITS=(
   "queries|QUERIES"

@@ -596,6 +596,7 @@ mod deliveries {
         let providers = at(Arc::new(Unconfirming));
         let deliverer = Deliverer::new(&store, &providers);
         let job = DeliveryJob {
+            tenant: crate::domain::access::TenantId::TEST,
             notification_id: notification.id,
         };
 
@@ -620,6 +621,7 @@ mod deliveries {
         let providers = at(Arc::new(Unconfirming));
         let deliverer = Deliverer::new(&store, &providers);
         let job = DeliveryJob {
+            tenant: crate::domain::access::TenantId::TEST,
             notification_id: notification.id,
         };
 
@@ -667,6 +669,7 @@ mod deliveries {
         }));
         let deliverer = Deliverer::new(store.as_ref(), &providers);
         let job = DeliveryJob {
+            tenant: crate::domain::access::TenantId::TEST,
             notification_id: notification.id,
         };
 

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-09-09
 ---
 
@@ -19,6 +19,8 @@ date: 2026-09-09
 <!-- /toc -->
 
 **ID**: `cpt-insightspec-v3-adr-the-query-role-reads-every-database`
+
+**Superseded by**: [ADR-0012](./0012-metric-reads-keep-to-the-tenant.md) (`cpt-insightspec-v3-adr-metric-reads-keep-to-the-tenant`). The role reads every database except bronze, staging and the system databases, and each read keeps to the tenant.
 
 ## Context and Problem Statement
 

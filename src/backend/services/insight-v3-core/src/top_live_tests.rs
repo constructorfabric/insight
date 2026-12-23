@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::domain::query::metric_query::{MetricQuery, MetricRunner, People, TableEngine};
 use crate::domain::query::time_window::{Window, WindowRequest};
-use crate::window_live_tests::{execute, live_client};
+use crate::window_live_tests::{execute, live_client, own_by_test_tenant};
 
 const SCHEMA: &str = "(committed_at DateTime, repo String, author String, lines UInt32) \
                       ENGINE = MergeTree ORDER BY committed_at";
@@ -20,6 +20,7 @@ async fn stand_or_skip(rows: &[(&str, &str, &str, u32)]) -> Option<Stand> {
     let client = live_client()?;
     let table = format!("top_{}", Uuid::now_v7().simple());
     execute(&client, &format!("CREATE TABLE {table} {SCHEMA}")).await;
+    own_by_test_tenant(&client, &table).await;
 
     let values: Vec<String> = rows
         .iter()
@@ -37,7 +38,7 @@ async fn stand_or_skip(rows: &[(&str, &str, &str, u32)]) -> Option<Stand> {
     .await;
 
     Some(Stand {
-        runner: MetricRunner::new(
+        runner: MetricRunner::for_tests(
             insight_clickhouse::Client::new(client.config().clone()),
             People::new("identity"),
         ),
@@ -55,7 +56,7 @@ impl Stand {
             .unwrap_or_else(|error| panic!("the fixture metric parses: {error}"));
 
         let compiled = metric
-            .compile_window(self.runner.people(), window, TableEngine::MergeTree, None)
+            .compile_window(self.runner.scope(), window, TableEngine::MergeTree, None)
             .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
         let result = self
             .runner
@@ -468,6 +469,7 @@ async fn a_group_with_no_name_ranks_and_shows_as_null() {
         ),
     )
     .await;
+    own_by_test_tenant(&client, &table_name).await;
     execute(
         &client,
         &format!(
@@ -478,7 +480,7 @@ async fn a_group_with_no_name_ranks_and_shows_as_null() {
     )
     .await;
     let stand = Stand {
-        runner: MetricRunner::new(
+        runner: MetricRunner::for_tests(
             insight_clickhouse::Client::new(client.config().clone()),
             People::new("identity"),
         ),

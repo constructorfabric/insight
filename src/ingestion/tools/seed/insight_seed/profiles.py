@@ -55,6 +55,21 @@ OTHER_TENANT_PERSON_UUID = "dddddddd-0000-0000-0000-000000000001"
 # Top of the second tenant's org chart, so it sees every twin. Twins do not sign in.
 OTHER_TENANT_READER_UUID = "dddddddd-0000-0000-0000-000000000002"
 
+# INVARIANT: `docker-compose.yml` maps every lead tenant in the authenticator's
+# `idp.local_login`, or its lead cannot sign in.
+LEAD_TENANT_COUNT = 16
+
+
+def lead_tenant(index: int) -> str:
+    """The tenant ID of lead tenant `index`, counted from 1."""
+    return f"1ead0000-0000-4000-8000-{index:012d}"
+
+
+def lead_tenant_fixture(index: int) -> str:
+    """The manifest fixture name of the lead of tenant `index`."""
+    return f"lead_tenant_{index:02d}"
+
+
 DEV_LEAD_UUID = "00000000-0000-0000-0000-000000000010"
 
 CEO_UUID = "aaaaaaaa-0000-0000-0000-000000000001"
@@ -415,6 +430,28 @@ def build_other_tenant_roster() -> list[Person]:
     ]
 
 
+def build_lead_tenant_roster() -> list[tuple[str, Person]]:
+    """Each lead tenant with its one lead, in index order.
+
+    The name is fixed rather than drawn from `_name_at`, like the second tenant's.
+    """
+    return [
+        (
+            lead_tenant(index),
+            Person(
+                uuid=f"1ead0000-0000-0000-0000-{index:012d}",
+                email=build_email(f"email_lead_tenant_{index:02d}"),
+                team=None,
+                role="lead",
+                parent_uuid=None,
+                first_name="Lead",
+                last_name=f"Tenant {index:02d}",
+            ),
+        )
+        for index in range(1, LEAD_TENANT_COUNT + 1)
+    ]
+
+
 # INVARIANT: after every other observation of a twin's email, in either tenant.
 # Both tenants' source observations share one dbt-run timestamp, so a code path
 # that picks "the latest person for an email" across tenants picks the twin on
@@ -457,8 +494,11 @@ def build_twin_roster(roster: Sequence[Person]) -> list[Person]:
     ]
 
 
-def seeded_tenants(env: Mapping[str, str]) -> tuple[str, ...]:
-    """Every tenant a seed run writes rows for: the stand tenant, then `TENANT_OTHER` if on."""
+def activity_tenants(env: Mapping[str, str]) -> tuple[str, ...]:
+    """Every tenant with generated activity: the stand tenant, then `TENANT_OTHER` if on.
+
+    The lead tenants hold identity rows only and are not in this tuple.
+    """
     tenant = config.parse_tenant_id(env)
     if config.cross_tenant_fixture_enabled(env):
         return (tenant, TENANT_OTHER)

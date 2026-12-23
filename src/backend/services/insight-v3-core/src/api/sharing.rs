@@ -454,7 +454,7 @@ async fn list_grants(
     let directory = forwarded(&state, &auth)?;
 
     let named = Named::parse(object, &id)?;
-    let grants = Sharing::new(state.store(), &directory, caller)
+    let grants = Sharing::new(state.of(caller.tenant).store(), &directory, caller)
         .list(named.shared())
         .await
         .map_err(sharing_error)?;
@@ -477,7 +477,7 @@ async fn put_grant(
     let named = Named::parse(object, &id)?;
     let grantee = grantee(&raw_grantee)?;
     let level = level(&request.level)?;
-    Sharing::new(state.store(), &directory, caller)
+    Sharing::new(state.of(caller.tenant).store(), &directory, caller)
         .grant(named.shared(), grantee, level)
         .await
         .map_err(sharing_error)?;
@@ -496,7 +496,7 @@ async fn withdraw_grant(
 
     let named = Named::parse(object, &id)?;
     let grantee = grantee(&raw_grantee)?;
-    Sharing::new(state.store(), &directory, caller)
+    Sharing::new(state.of(caller.tenant).store(), &directory, caller)
         .withdraw(named.shared(), grantee)
         .await
         .map_err(sharing_error)?;
@@ -515,7 +515,8 @@ async fn list_orphaned(
 
     let page = Page::parse(paging.limit, paging.offset)
         .map_err(|error| DefinitionApiError::invalid_field("limit", error.to_string()))?;
-    let sharing = Sharing::new(state.store(), &directory, caller);
+    let view = state.of(caller.tenant);
+    let sharing = Sharing::new(view.store(), &directory, caller);
     let found = match object {
         Object::Dashboard => sharing.orphaned(page).await,
         Object::Folder => sharing.orphaned_folders(page).await,
@@ -539,7 +540,8 @@ async fn transfer(
 
     let named = Named::parse(object, &id)?;
     let to = person_id(&request.to, "to")?;
-    let sharing = Sharing::new(state.store(), &directory, caller);
+    let view = state.of(caller.tenant);
+    let sharing = Sharing::new(view.store(), &directory, caller);
     match &named {
         Named::Dashboard(dashboard) => sharing.transfer(dashboard, to).await,
         Named::Folder(folder) => sharing.transfer_folder(*folder, to).await,

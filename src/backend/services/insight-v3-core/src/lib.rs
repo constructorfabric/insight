@@ -14,6 +14,9 @@ mod store;
 mod window_live_tests;
 
 #[cfg(test)]
+mod tenant_scope_live_tests;
+
+#[cfg(test)]
 mod composite_live_tests;
 
 #[cfg(test)]
@@ -42,6 +45,12 @@ mod definition_ids_live_tests;
 
 #[cfg(test)]
 mod ownership_live_tests;
+
+#[cfg(test)]
+mod withdrawal_race_live_tests;
+
+#[cfg(test)]
+mod tenant_live_tests;
 
 #[cfg(test)]
 mod personal_metrics_live_tests;

@@ -170,14 +170,14 @@ airbyte:
 ingestion:
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/constructorfabric/insight-toolbox:2026.12.21.15.51-a8d53eb" # e.g. "ghcr.io/constructorfabric/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/constructorfabric/insight-toolbox:2026.12.22.23.53-c508d17" # e.g. "ghcr.io/constructorfabric/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/constructorfabric/insight-seed:2026.12.21.15.51-a8d53eb" # e.g. "ghcr.io/constructorfabric/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/constructorfabric/insight-seed:2026.12.22.23.53-c508d17" # e.g. "ghcr.io/constructorfabric/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -678,13 +678,15 @@ localLoginUsers: {}
 # Delete the ClickHouse and MariaDB data of one tenant. With tenantId
 # set, a hook Job runs after each install and upgrade. Without apply it only
 # counts the rows to delete; the report is in the log of the Job pod. The Job
-# refuses a tenant that is not in `tenants`, not suspended, or in an install
-# with more than one tenant. Clear tenantId when the delete is done.
+# refuses a tenant that is not in `tenants` or not suspended. In an install
+# with more than one tenant, it also refuses when a relation with no tenant
+# column holds rows. Clear tenantId when the delete is done.
 # See "Delete the data of a tenant" in deploy/gitops/README.md.
 tenantDelete:
   tenantId: ""
   apply: false
 analytics:
+  renderedByUmbrella: true
   replicaCount: 2
   # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
   # The pod reads the password by secretKeyRef, so a change rolls the pods.
@@ -784,6 +786,7 @@ analytics:
 # API may create new physical tables, but every table uses the service's fixed
 # raw-data envelope; callers do not define ClickHouse columns or types.
 insightV3Core:
+  renderedByUmbrella: true
   replicaCount: 2
   # Gateway-JWT verification, as for analytics.
   gateway:
@@ -809,8 +812,10 @@ insightV3Core:
   clickhouseReaderUsername: insight_v3_reader
   existingSecret: "insight-v3-core-config"
   # Secret with the private key of the `insight-v3` service principal, which
-  # scoring uses to get a service token. Operator-supplied, with the public key
-  # and the tenant under `authenticator.serviceTokens.services.insight-v3`.
+  # scoring uses to get a service token of each tenant it scores. Operator-supplied.
+  # Register the public key under `authenticator.serviceTokens.services.insight-v3`.
+  # Its `tenants` must list every tenant of the install, or stay empty in an
+  # install with one tenant.
   serviceKey:
     secret: ""
     key: "key.pem"

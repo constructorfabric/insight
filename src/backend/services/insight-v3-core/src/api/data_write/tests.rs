@@ -5,6 +5,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use toolkit_security::SecurityContext;
 
 use super::*;
+use crate::domain::access::PersonId;
 
 fn authenticated(ctx: SecurityContext, authorization: &str) -> Authenticated {
     let mut extensions = Extensions::new();
@@ -21,7 +22,7 @@ fn authenticated(ctx: SecurityContext, authorization: &str) -> Authenticated {
 
 fn admitted(auth: &Authenticated) -> AdmittedAdministrator<'_> {
     AdmittedAdministrator {
-        person: PersonId::new(uuid::Uuid::nil()),
+        caller: Caller::admin(PersonId::new(uuid::Uuid::nil())),
         auth,
     }
 }
@@ -105,7 +106,10 @@ fn a_scope_written_only_in_the_unverified_token_body_grants_nothing() {
 fn a_granted_write_returns_the_admitted_person() {
     let auth = authenticated(crate::api::verified("user", &[]), "Bearer synthetic-token");
 
-    let person = require_data_write(&admitted(&auth), refusal);
+    let caller = require_data_write(&admitted(&auth), refusal);
 
-    assert_eq!(person.ok(), Some(PersonId::new(uuid::Uuid::nil())));
+    assert_eq!(
+        caller.ok().map(|caller| caller.person),
+        Some(PersonId::new(uuid::Uuid::nil()))
+    );
 }

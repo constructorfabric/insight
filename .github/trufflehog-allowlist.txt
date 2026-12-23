@@ -58,6 +58,7 @@ ffa3052a64e250a1  URI                src/backend/infra/local-dev.sh  # local dev
 523b1ceec0ec4385  URI                src/backend/services/identity/tests/Insight.Identity.Tests.Unit/ClickHouseConnectionFactoryTests.cs  # local dev connection string, no live credential
 a80cb0d9ce8131da  URI                src/backend/services/identity/tests/Insight.Identity.Tests.Unit/ClickHouseConnectionFactoryTests.cs  # local dev connection string, no live credential
 da8ef1e259b19b30  URI                src/backend/services/insight-v3-core/src/mcp/auth/tests.rs  # test literal asserting a userinfo public URL is rejected
+0224955995b014aa  URI                src/backend/libs/insight-mcp/src/verifier/tests.rs  # test literal asserting a userinfo public URL is rejected
 000a48af6fc6a167  URI                src/ingestion/reconcile-connectors/tests/test_schedule_kubectl.py  # synthetic credential URL in a redaction test
 45d8678e8fc6e458  URI                src/backend/services/connectors/src/domain/connector_instances/network/tests.rs  # test literal asserting a userinfo URL is refused
 d74f2ed18d240afa  URI                src/backend/services/connectors/src/domain/connector_instances/network/tests.rs  # test literal asserting a userinfo URL is refused

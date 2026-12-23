@@ -8,49 +8,60 @@ use sea_orm::{
 };
 use serde_json::Value;
 
+use crate::domain::access::TenantId;
 use crate::domain::datasets::{
     Attempt, Dataset, DatasetPage, DatasetStoreError, Datasets, Finish, Held, Lease,
     OperationToken, Owning, Refused, Replaced, Taken, Taking, finishing, taking,
 };
 use crate::domain::definition::{DefinitionId, Page};
 use crate::domain::kinds::dataset::state::{DatasetState, Operation};
-use crate::store::like_escaped;
+use crate::store::{bound, like_escaped};
 
-const SELECT_ROW: &str = "SELECT name, body, state, physical_table, operation, operation_token, lease_until, updated_at FROM datasets WHERE name = ?";
-const SELECT_ROW_HELD: &str = "SELECT name, body, state, physical_table, operation, operation_token, lease_until, updated_at FROM datasets WHERE name = ? FOR UPDATE";
-const SELECT_NAMES: &str = "SELECT name FROM datasets ORDER BY name";
-const PAGE_ROWS: &str = "SELECT name, body, state, physical_table, operation, operation_token, lease_until, updated_at FROM datasets WHERE state = ? AND (name LIKE ? ESCAPE '\\\\' OR body LIKE ? ESCAPE '\\\\') ORDER BY name LIMIT ? OFFSET ?";
-const COUNT_MATCHES: &str = "SELECT COUNT(*) AS total FROM datasets WHERE state = ? AND (name LIKE ? ESCAPE '\\\\' OR body LIKE ? ESCAPE '\\\\')";
+const SELECT_ROW: &str = "SELECT name, body, state, physical_table, operation, operation_token, lease_until, updated_at FROM datasets WHERE insight_tenant_id = {tenant} AND name = ?";
+const SELECT_ROW_HELD: &str = "SELECT name, body, state, physical_table, operation, operation_token, lease_until, updated_at FROM datasets WHERE insight_tenant_id = {tenant} AND name = ? FOR UPDATE";
+const SELECT_NAMES: &str =
+    "SELECT name FROM datasets WHERE insight_tenant_id = {tenant} ORDER BY name";
+const PAGE_ROWS: &str = "SELECT name, body, state, physical_table, operation, operation_token, lease_until, updated_at FROM datasets WHERE insight_tenant_id = {tenant} AND state = ? AND (name LIKE ? ESCAPE '\\\\' OR body LIKE ? ESCAPE '\\\\') ORDER BY name LIMIT ? OFFSET ?";
+const COUNT_MATCHES: &str = "SELECT COUNT(*) AS total FROM datasets WHERE insight_tenant_id = {tenant} AND state = ? AND (name LIKE ? ESCAPE '\\\\' OR body LIKE ? ESCAPE '\\\\')";
 const NOW: &str = "SELECT UTC_TIMESTAMP(6) AS now";
-const CLAIM_NAME: &str = "INSERT INTO datasets (name, body, state, operation, operation_token, lease_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))";
-const TAKE_OPERATION: &str = "UPDATE datasets SET body = ?, state = ?, operation = ?, operation_token = ?, lease_until = ?, updated_at = UTC_TIMESTAMP(6) WHERE name = ?";
-const TAKE_REMOVAL: &str = "UPDATE datasets SET state = ?, operation = ?, operation_token = ?, lease_until = ?, updated_at = UTC_TIMESTAMP(6) WHERE name = ?";
-const RECORD_TABLE: &str =
-    "UPDATE datasets SET physical_table = ?, updated_at = UTC_TIMESTAMP(6) WHERE name = ?";
-const MARK_READY: &str = "UPDATE datasets SET state = ?, operation = NULL, operation_token = NULL, lease_until = NULL, updated_at = UTC_TIMESTAMP(6) WHERE name = ?";
-const DELETE_ROW: &str = "DELETE FROM datasets WHERE name = ?";
-const REPLACE_BODY: &str =
-    "UPDATE datasets SET body = ?, updated_at = UTC_TIMESTAMP(6) WHERE name = ? AND state = ?";
+const CLAIM_NAME: &str = "INSERT INTO datasets (insight_tenant_id, name, body, state, operation, operation_token, lease_until, updated_at) VALUES ({tenant}, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))";
+const TAKE_OPERATION: &str = "UPDATE datasets SET body = ?, state = ?, operation = ?, operation_token = ?, lease_until = ?, updated_at = UTC_TIMESTAMP(6) WHERE insight_tenant_id = {tenant} AND name = ?";
+const TAKE_REMOVAL: &str = "UPDATE datasets SET state = ?, operation = ?, operation_token = ?, lease_until = ?, updated_at = UTC_TIMESTAMP(6) WHERE insight_tenant_id = {tenant} AND name = ?";
+const RECORD_TABLE: &str = "UPDATE datasets SET physical_table = ?, updated_at = UTC_TIMESTAMP(6) WHERE insight_tenant_id = {tenant} AND name = ?";
+const MARK_READY: &str = "UPDATE datasets SET state = ?, operation = NULL, operation_token = NULL, lease_until = NULL, updated_at = UTC_TIMESTAMP(6) WHERE insight_tenant_id = {tenant} AND name = ?";
+const DELETE_ROW: &str = "DELETE FROM datasets WHERE insight_tenant_id = {tenant} AND name = ?";
+const REPLACE_BODY: &str = "UPDATE datasets SET body = ?, updated_at = UTC_TIMESTAMP(6) WHERE insight_tenant_id = {tenant} AND name = ? AND state = ?";
 
 pub(crate) struct MariaDatasets {
     db: DatabaseConnection,
     lease: Lease,
+    tenant: TenantId,
+}
+
+impl crate::store::Tenants<dyn Datasets> for MariaDatasets {
+    fn of(&self, tenant: TenantId) -> std::sync::Arc<dyn Datasets> {
+        std::sync::Arc::new(Self::new(self.db.clone(), self.lease, tenant))
+    }
 }
 
 impl MariaDatasets {
-    pub(crate) fn new(db: DatabaseConnection, lease: Lease) -> Self {
-        Self { db, lease }
+    pub(crate) fn new(db: DatabaseConnection, lease: Lease, tenant: TenantId) -> Self {
+        Self { db, lease, tenant }
+    }
+
+    fn bound(&self, statement: Statement) -> Statement {
+        bound(self.tenant, statement)
     }
 }
 
 #[async_trait]
 impl Datasets for MariaDatasets {
     async fn get(&self, name: &DefinitionId) -> Result<Option<Dataset>, DatasetStoreError> {
-        let found = DatasetRow::find_by_statement(Statement::from_sql_and_values(
+        let found = DatasetRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             SELECT_ROW,
             [name.as_str().into()],
-        ))
+        )))
         .one(&self.db)
         .await?;
 
@@ -58,11 +69,11 @@ impl Datasets for MariaDatasets {
     }
 
     async fn list(&self) -> Result<Vec<String>, DatasetStoreError> {
-        let rows = NameRow::find_by_statement(Statement::from_sql_and_values(
+        let rows = NameRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             SELECT_NAMES,
             [],
-        ))
+        )))
         .all(&self.db)
         .await?;
 
@@ -71,7 +82,7 @@ impl Datasets for MariaDatasets {
 
     async fn page(&self, needle: &str, page: Page) -> Result<DatasetPage, DatasetStoreError> {
         let pattern = format!("%{}%", like_escaped(needle));
-        let rows = DatasetRow::find_by_statement(Statement::from_sql_and_values(
+        let rows = DatasetRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             PAGE_ROWS,
             [
@@ -81,11 +92,11 @@ impl Datasets for MariaDatasets {
                 page.limit().into(),
                 page.offset().into(),
             ],
-        ))
+        )))
         .all(&self.db)
         .await?;
 
-        let counted = TotalRow::find_by_statement(Statement::from_sql_and_values(
+        let counted = TotalRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
             COUNT_MATCHES,
             [
@@ -93,7 +104,7 @@ impl Datasets for MariaDatasets {
                 pattern.clone().into(),
                 pattern.into(),
             ],
-        ))
+        )))
         .one(&self.db)
         .await?;
 
@@ -130,7 +141,7 @@ impl Datasets for MariaDatasets {
     ) -> Result<Replaced, DatasetStoreError> {
         let replaced = self
             .db
-            .execute_raw(Statement::from_sql_and_values(
+            .execute_raw(self.bound(Statement::from_sql_and_values(
                 DbBackend::MySql,
                 REPLACE_BODY,
                 [
@@ -138,7 +149,7 @@ impl Datasets for MariaDatasets {
                     name.as_str().into(),
                     DatasetState::Ready.as_str().into(),
                 ],
-            ))
+            )))
             .await?;
 
         if replaced.rows_affected() == 0 {
@@ -156,7 +167,7 @@ impl Datasets for MariaDatasets {
     ) -> Result<Owning, DatasetStoreError> {
         let transaction = self.db.begin().await?;
 
-        let held = held_row(&transaction, name).await?;
+        let held = held_row(&transaction, self.tenant, name).await?;
         if finishing(held.as_ref(), token) == Owning::Lost {
             return Ok(Owning::Lost);
         }
@@ -177,7 +188,7 @@ impl Datasets for MariaDatasets {
             }
         };
 
-        transaction.execute_raw(statement).await?;
+        transaction.execute_raw(self.bound(statement)).await?;
         transaction.commit().await?;
 
         Ok(Owning::Held)
@@ -201,7 +212,7 @@ impl MariaDatasets {
                 .now
                 .and_utc();
 
-        let held = held_row(&transaction, name).await?;
+        let held = held_row(&transaction, self.tenant, name).await?;
 
         let token = OperationToken::mint();
         let until = self.lease.until(now);
@@ -219,7 +230,7 @@ impl MariaDatasets {
                 let body =
                     declaration.map_or_else(|| Ok(String::from("{}")), serde_json::to_string)?;
                 transaction
-                    .execute_raw(Statement::from_sql_and_values(
+                    .execute_raw(self.bound(Statement::from_sql_and_values(
                         DbBackend::MySql,
                         CLAIM_NAME,
                         [
@@ -230,7 +241,7 @@ impl MariaDatasets {
                             token.as_str().into(),
                             until.naive_utc().into(),
                         ],
-                    ))
+                    )))
                     .await
                     .map_err(taken_or)?;
             }
@@ -260,7 +271,7 @@ impl MariaDatasets {
                         ],
                     ),
                 };
-                transaction.execute_raw(statement).await?;
+                transaction.execute_raw(self.bound(statement)).await?;
             }
         }
 
@@ -272,12 +283,12 @@ impl MariaDatasets {
 
 async fn held_row(
     transaction: &sea_orm::DatabaseTransaction,
+    tenant: TenantId,
     name: &DefinitionId,
 ) -> Result<Option<Dataset>, DatasetStoreError> {
-    DatasetRow::find_by_statement(Statement::from_sql_and_values(
-        DbBackend::MySql,
-        SELECT_ROW_HELD,
-        [name.as_str().into()],
+    DatasetRow::find_by_statement(bound(
+        tenant,
+        Statement::from_sql_and_values(DbBackend::MySql, SELECT_ROW_HELD, [name.as_str().into()]),
     ))
     .one(transaction)
     .await?

@@ -1,0 +1,26 @@
+# JSON schema for bronze_sonarqube.file_snapshots (all real columns).
+# Mirrors Bronze.get_json_schema (src/ingestion/connectors/quality/sonarqube/source_sonarqube/source.py)
+# plus the 4 _airbyte_* CDK columns.
+schemas:
+  bronze_sonarqube.file_snapshots:
+    $schema: http://json-schema.org/draft-07/schema#
+    type: object
+    additionalProperties: false
+    properties:
+      _airbyte_raw_id: { type: string }
+      _airbyte_extracted_at: { type: string, format: date-time }
+      _airbyte_meta: { type: string }
+      _airbyte_generation_id: { type: integer }
+      insight_tenant_id: { type: [string, "null"] }
+      insight_source_id: { type: [string, "null"] }
+      unique_key: { type: string }
+      project_key: { type: [string, "null"] }
+      branch: { type: [string, "null"] }
+      pull_request: { type: [string, "null"] }
+      analysis_id: { type: [string, "null"] }
+      revision: { type: [string, "null"] }
+      record_type: { type: [string, "null"] }
+      file_key: { type: [string, "null"] }
+      metadata: { type: [string, "null"] }
+      line_number: { type: [integer, "null"] }
+    required: [unique_key]

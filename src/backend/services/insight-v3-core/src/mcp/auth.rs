@@ -12,6 +12,8 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode_header};
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock};
 
+use crate::domain::access::TenantId;
+
 #[cfg(test)]
 mod tests;
 
@@ -27,8 +29,7 @@ const PERSON_SUBJECT_TYPES: [&str; 2] = ["user", "api_token"];
 #[derive(Debug, Deserialize)]
 pub(crate) struct McpAccessClaims {
     sub: String,
-    #[serde(rename = "tenant_id")]
-    _tenant_id: String,
+    tenant_id: String,
     roles: String,
     sub_type: String,
     #[serde(rename = "sid")]
@@ -44,6 +45,10 @@ pub(crate) struct McpAccessClaims {
 
 #[derive(Debug, Clone)]
 pub(crate) struct McpAdministrator(pub(crate) String);
+
+/// The tenant the verified MCP token names.
+#[derive(Debug, Clone)]
+pub(crate) struct McpTenant(pub(crate) String);
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct McpDataWrite;
@@ -293,6 +298,7 @@ pub(crate) async fn authenticate(
             if claims.may_write_data() {
                 request.extensions_mut().insert(McpDataWrite);
             }
+            request.extensions_mut().insert(McpTenant(claims.tenant_id));
             request
                 .extensions_mut()
                 .insert(McpAdministrator(claims.sub));
@@ -317,6 +323,26 @@ fn forwarded_host(headers: &HeaderMap) -> &str {
         .get("x-forwarded-host")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
+}
+
+/// SAFETY: the server works in one tenant (the install tenant) until it
+/// reads the tenant per call (#4593). A token of any other tenant is refused.
+pub(crate) async fn same_tenant(
+    State(tenant): State<TenantId>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let named = request
+        .extensions()
+        .get::<McpTenant>()
+        .and_then(|McpTenant(raw)| uuid::Uuid::parse_str(raw).ok())
+        .and_then(TenantId::new);
+    if named != Some(tenant) {
+        tracing::warn!("MCP refused a token of another tenant");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+
+    next.run(request).await
 }
 
 pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {

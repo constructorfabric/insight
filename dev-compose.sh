@@ -1219,7 +1219,9 @@ seed_identity_projection() {
   local env_file="$1"; shift
   local compose_cmd=("$@")
 
-  # The seed step just wrote the manifest: it names every tenant it seeded.
+  # The seed step just wrote the manifest: it names every tenant with activity.
+  # INVARIANT: the lead tenants (`tenants.leads`) get no run here. They hold no
+  # activity, and a data-path batch runs persons-seed for each lead tenant it uses.
   local manifest_in_container manifest
   manifest_in_container="$(env_file_value "$env_file" SEED_MANIFEST_PATH)"
   manifest="$ROOT_DIR/src/ingestion/${manifest_in_container#/ingestion/}"
@@ -1994,6 +1996,15 @@ test_stand_write_env() {
   update_env_var "$TEST_STAND_ENV_FILE" SEEDED_LOCAL_MARIA ""
   update_env_var "$TEST_STAND_ENV_FILE" SEEDED_LOCAL_CH    ""
   update_env_var "$TEST_STAND_ENV_FILE" ANALYTICS_PERIODIC_VALIDATION_ENABLED "false"
+  # INVARIANT: `up` sources this file over the caller's environment, so an
+  # exported limit takes effect only when it is written here.
+  if [[ -n "${CLICKHOUSE_MEM_LIMIT:-}" ]]; then
+    # SAFETY: update_env_var empties the file on a value sed cannot substitute.
+    [[ "$CLICKHOUSE_MEM_LIMIT" =~ ^[0-9]+([bBkKmMgG]|[kKmMgG][bB])?$ ]] || {
+      echo "ERROR: CLICKHOUSE_MEM_LIMIT='$CLICKHOUSE_MEM_LIMIT' is not a docker memory size (e.g. 8g)." >&2
+      return 1; }
+    update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MEM_LIMIT "$CLICKHOUSE_MEM_LIMIT"
+  fi
   if [[ "${SQL_API_ENABLED:-false}" == "true" ]]; then
     update_env_var "$TEST_STAND_ENV_FILE" SQL_API_ENABLED "true"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"

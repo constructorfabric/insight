@@ -1,8 +1,9 @@
-"""The tenant delete removes every row of one suspended tenant and no row of another tenant (#4390).
+"""The tenant delete removes every row of one suspended tenant and no row of another tenant (#4390, #4481).
 
-Tenants A and B get one row in every ClickHouse and MariaDB table that holds tenant rows.
-The chart of the test install has tenant A only, suspended, so B stands for the rows of
-any other tenant. The delete runs as an operator runs it: `tenant_delete.py` in a process.
+Tenants A and B get one row in every ClickHouse and MariaDB table that holds tenant rows,
+the insight-v3-core tables included. The chart of the test install has both tenants, and
+only the deleted one is suspended. The delete runs as an operator runs it:
+`tenant_delete.py` in a process.
 """
 
 from __future__ import annotations
@@ -13,11 +14,12 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 from insight_datapath import clickhouse as ch
+from insight_datapath import mariadb
 from insight_datapath import tenant_rows as tr
 from insight_datapath import tenant_stores as ts
 from insight_datapath.ch_seeder import CHSeeder
@@ -54,9 +56,11 @@ def _tool(
     return subprocess.run(args, env=env, capture_output=True, text=True, timeout=1800, check=False)
 
 
-def _delete(cfg: InstanceConfig, tenant: uuid.UUID, *, apply: bool) -> dict[str, int]:
-    """Run the delete for a chart with this one tenant, suspended. Rows per relation in the report."""
-    done = _tool(cfg, tenant, known=[tenant], suspended=[tenant], apply=apply)
+def _delete(
+    cfg: InstanceConfig, tenant: uuid.UUID, known: Sequence[uuid.UUID], *, apply: bool
+) -> dict[str, int]:
+    """Run the delete for a chart with the `known` tenants, `tenant` suspended. Rows per relation in the report."""
+    done = _tool(cfg, tenant, known=known, suspended=[tenant], apply=apply)
     assert done.returncode == 0, f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
     return _report_rows(done.stdout)
 
@@ -93,6 +97,8 @@ class Seeded:
     clickhouse: Sequence[tr.TenantTable]
     mariadb: Sequence[tr.TenantTable]
     before: Counts
+    #: The dataset table that the insight-v3-core registry names for each tenant. It holds rows of that tenant only.
+    owned: Mapping[uuid.UUID, str] = field(default_factory=dict)
 
 
 def _whole(
@@ -137,9 +143,56 @@ def _counts(cfg: InstanceConfig, seeded: Seeded) -> Counts:
     )
 
 
+def _create_dataset_table(cfg: InstanceConfig, prefix: str) -> str:
+    """A dataset table in the shape insight-v3-core creates (`store/dataset_tables.rs`)."""
+    name = f"{prefix}_{uuid.uuid4().hex[:8]}"
+    ch.execute(
+        cfg,
+        f"CREATE TABLE insight_datasets.`{name}` (insight_tenant_id UUID, id UUID, table_name String, "
+        "raw_data String, received_at DateTime64(3, 'UTC')) "
+        "ENGINE = MergeTree ORDER BY (insight_tenant_id, table_name, received_at, id)",
+    )
+    return name
+
+
+def _dataset_table_exists(cfg: InstanceConfig, name: str) -> bool:
+    found = ch.query(cfg, f"EXISTS TABLE insight_datasets.`{name}`")
+    return int(found[0][0]) == 1
+
+
+def _own_dataset_table(
+    cfg: InstanceConfig, registry: tr.TenantTable, tenant: uuid.UUID, seed: tr.MariaSeed
+) -> str:
+    """A table with one row of the tenant, named by the registry row of the tenant, as v3 provisions it."""
+    name = _create_dataset_table(cfg, "ds_owned")
+    ch.execute(
+        cfg,
+        f"INSERT INTO insight_datasets.`{name}` (insight_tenant_id, id, table_name, raw_data, received_at) "
+        f"SELECT toUUID({ch.literal(str(tenant))}), generateUUIDv4(), 'owned', '{{}}', now()",
+    )
+    row = seed.rows[(registry.name, tenant)]
+    mariadb.query(
+        cfg,
+        f"UPDATE `{registry.database}`.`{registry.table}` SET physical_table = %s "
+        "WHERE insight_tenant_id = %s AND name = %s",
+        (name, tenant.bytes, row["name"]),
+    )
+    return name
+
+
+@pytest.fixture(scope="module")
+def dataset_table(instance_cfg: InstanceConfig) -> Iterator[str]:
+    """A dataset table that no registry row names: the delete only deletes the rows of the tenant."""
+    name = _create_dataset_table(instance_cfg, "ds_tenant_delete")
+    try:
+        yield f"insight_datasets.{name}"
+    finally:
+        ch.execute(instance_cfg, f"DROP TABLE IF EXISTS insight_datasets.`{name}`")
+
+
 @pytest.fixture(scope="module")
 def seeded(
-    instance_cfg: InstanceConfig, dbt_runner: DbtRunner, ch_seeder: CHSeeder
+    instance_cfg: InstanceConfig, dbt_runner: DbtRunner, ch_seeder: CHSeeder, dataset_table: str
 ) -> Iterator[Seeded]:
     """One row of A and one of B in every tenant table, after a dbt build of every model."""
     clear(instance_cfg, ch_seeder.ledger.drain())
@@ -150,36 +203,52 @@ def seeded(
     maria_tables = tr.parents_first(instance_cfg, tr.mariadb_tenant_tables(instance_cfg, catalogue))
     start = _whole(instance_cfg, ch_tables, maria_tables)
 
+    registry = next(
+        table
+        for table in maria_tables
+        if table.database == "insight_v3" and table.table == "datasets"
+    )
+
     seed = tr.MariaSeed()
+    owned: dict[uuid.UUID, str] = {}
     try:
         for tenant in (tenant_a, tenant_b):
             for table in ch_tables:
                 tr.insert_clickhouse_row(instance_cfg, table, tenant)
             for table in maria_tables:
                 tr.insert_mariadb_row(instance_cfg, table, tenant, seed)
+            owned[tenant] = _own_dataset_table(instance_cfg, registry, tenant, seed)
 
         partial = Seeded(tenant_a, tenant_b, ch_tables, maria_tables, Counts({}, {}, {}))
-        yield Seeded(tenant_a, tenant_b, ch_tables, maria_tables, _counts(instance_cfg, partial))
+        yield Seeded(
+            tenant_a, tenant_b, ch_tables, maria_tables, _counts(instance_cfg, partial), owned
+        )
     finally:
-        _delete(instance_cfg, tenant_a, apply=True)
-        _delete(instance_cfg, tenant_b, apply=True)
+        _delete(instance_cfg, tenant_a, [tenant_a, tenant_b], apply=True)
+        _delete(instance_cfg, tenant_b, [tenant_a, tenant_b], apply=True)
+        for name in owned.values():
+            ch.execute(instance_cfg, f"DROP TABLE IF EXISTS insight_datasets.`{name}`")
     assert _whole(instance_cfg, ch_tables, maria_tables) == start, "the test left rows behind"
 
 
 @pytest.fixture(scope="module")
 def dry_run(instance_cfg: InstanceConfig, seeded: Seeded) -> dict[str, int]:
-    return _delete(instance_cfg, seeded.tenant_a, apply=False)
+    return _delete(instance_cfg, seeded.tenant_a, [seeded.tenant_a, seeded.tenant_b], apply=False)
 
 
 @pytest.fixture(scope="module")
 def applied(
     instance_cfg: InstanceConfig, seeded: Seeded, dry_run: dict[str, int]
 ) -> dict[str, int]:
-    return _delete(instance_cfg, seeded.tenant_a, apply=True)
+    return _delete(instance_cfg, seeded.tenant_a, [seeded.tenant_a, seeded.tenant_b], apply=True)
 
 
-def test_every_tenant_table_got_a_row_of_each_tenant(seeded: Seeded) -> None:
+def test_every_tenant_table_got_a_row_of_each_tenant(seeded: Seeded, dataset_table: str) -> None:
     assert seeded.clickhouse and seeded.mariadb
+    assert dataset_table in {table.name for table in seeded.clickhouse}
+    assert any(table.database == "insight_v3" for table in seeded.mariadb), (
+        "no insight-v3-core table"
+    )
     empty = [
         name
         for name, count in {**seeded.before.tenant_a, **seeded.before.tenant_b}.items()
@@ -244,13 +313,25 @@ def test_apply_leaves_every_row_of_another_tenant(
     assert not changed, f"relation: (rows after, expected): {changed}"
 
 
+def test_apply_drops_the_dataset_tables_of_the_tenant_and_keeps_those_of_another(
+    instance_cfg: InstanceConfig, seeded: Seeded, applied: dict[str, int]
+) -> None:
+    mine = seeded.owned[seeded.tenant_a]
+    other = seeded.owned[seeded.tenant_b]
+
+    assert applied.get(f"clickhouse:insight_datasets.{mine}") == 1, applied
+    assert not _dataset_table_exists(instance_cfg, mine)
+    assert _dataset_table_exists(instance_cfg, other)
+    assert int(ch.query(instance_cfg, f"SELECT count() FROM insight_datasets.`{other}`")[0][0]) == 1
+
+
 def test_a_second_apply_deletes_nothing(
     instance_cfg: InstanceConfig, seeded: Seeded, applied: dict[str, int]
 ) -> None:
     done = _tool(
         instance_cfg,
         seeded.tenant_a,
-        known=[seeded.tenant_a],
+        known=[seeded.tenant_a, seeded.tenant_b],
         suspended=[seeded.tenant_a],
         apply=True,
     )
@@ -264,7 +345,7 @@ def test_a_second_apply_deletes_nothing(
     [
         pytest.param("not-suspended", "is not suspended", id="not-suspended"),
         pytest.param("unknown", "is not in the chart", id="unknown-tenant"),
-        pytest.param("multi-tenant", "#4379", id="multi-tenant"),
+        pytest.param("other-suspended", "is not suspended", id="other-tenant-suspended"),
     ],
 )
 def test_the_delete_refuses_a_tenant_the_chart_does_not_allow_and_changes_nothing(
@@ -274,7 +355,7 @@ def test_the_delete_refuses_a_tenant_the_chart_does_not_allow_and_changes_nothin
     known, suspended = {
         "not-suspended": ([tenant_a], []),
         "unknown": ([tenant_b], [tenant_b]),
-        "multi-tenant": ([tenant_a, tenant_b], [tenant_a, tenant_b]),
+        "other-suspended": ([tenant_a, tenant_b], [tenant_b]),
     }[chart]
     before = _counts(instance_cfg, seeded)
 
@@ -285,9 +366,9 @@ def test_the_delete_refuses_a_tenant_the_chart_does_not_allow_and_changes_nothin
     assert _counts(instance_cfg, seeded) == before
 
 
-def test_the_delete_keeps_and_names_rows_with_no_tenant_column(
-    instance_cfg: InstanceConfig, seeded: Seeded
-) -> None:
+@pytest.fixture
+def blocker_rows(instance_cfg: InstanceConfig) -> Iterator[str]:
+    """A relation with no tenant column that holds a row: catalogued as a blocker."""
     table = f"blocker_probe_{uuid.uuid4().hex[:8]}"
     ch.execute(instance_cfg, "CREATE DATABASE IF NOT EXISTS presentation")
     ch.execute(
@@ -296,17 +377,41 @@ def test_the_delete_keeps_and_names_rows_with_no_tenant_column(
     )
     try:
         ch.execute(instance_cfg, f"INSERT INTO presentation.`{table}` VALUES (1)")
-
-        done = _tool(
-            instance_cfg,
-            seeded.tenant_a,
-            known=[seeded.tenant_a],
-            suspended=[seeded.tenant_a],
-            apply=True,
-        )
-
-        assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
-        assert f"presentation.{table}: 1 rows" in done.stdout
-        assert ch.query(instance_cfg, f"SELECT count() FROM presentation.`{table}`")[0][0] == 1
+        yield f"presentation.{table}"
     finally:
         ch.execute(instance_cfg, f"DROP TABLE IF EXISTS presentation.`{table}`")
+
+
+def test_the_delete_keeps_and_names_rows_with_no_tenant_column(
+    instance_cfg: InstanceConfig, seeded: Seeded, blocker_rows: str
+) -> None:
+    done = _tool(
+        instance_cfg,
+        seeded.tenant_a,
+        known=[seeded.tenant_a],
+        suspended=[seeded.tenant_a],
+        apply=True,
+    )
+
+    assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
+    assert f"{blocker_rows}: 1 rows" in done.stdout
+    assert ch.query(instance_cfg, f"SELECT count() FROM {blocker_rows}")[0][0] == 1
+
+
+def test_a_multi_tenant_delete_refuses_rows_it_cannot_separate_and_changes_nothing(
+    instance_cfg: InstanceConfig, seeded: Seeded, blocker_rows: str
+) -> None:
+    before = _counts(instance_cfg, seeded)
+
+    done = _tool(
+        instance_cfg,
+        seeded.tenant_a,
+        known=[seeded.tenant_a, seeded.tenant_b],
+        suspended=[seeded.tenant_a],
+        apply=True,
+    )
+
+    assert done.returncode == EXIT_REFUSED, f"{done.stdout}\n{done.stderr}"
+    assert f"{blocker_rows} (#4390)" in done.stderr
+    assert _counts(instance_cfg, seeded) == before
+    assert ch.query(instance_cfg, f"SELECT count() FROM {blocker_rows}")[0][0] == 1

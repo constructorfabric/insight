@@ -10,10 +10,11 @@ use uuid::Uuid;
 use super::{CustomSurfaces, GranteeRequest, MetricRequest, WriteRequest};
 use crate::api::AppState;
 use crate::chat::ChatClient;
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::store::catalog::Catalog;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
+use crate::window_live_tests::own_by_test_tenant;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
 const ADMIN: &str = "0192a1b2-0000-7000-8000-000000000001";
@@ -56,6 +57,7 @@ async fn stand_or_skip() -> Option<Stand> {
         ),
     )
     .await;
+    own_by_test_tenant(&client, &format!("{database}.identity_persons")).await;
     execute(
         &client,
         &format!(
@@ -74,7 +76,7 @@ impl Stand {
         let identity = IdentityClient::new("http://identity.invalid")
             .unwrap_or_else(|error| panic!("a plain http base URL builds a client: {error}"));
         let state = Arc::new(AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(self.client.config().clone()),
                 People::new(self.database.clone()),
             ),
@@ -100,7 +102,7 @@ impl Stand {
             Catalog::fixed(Vec::new()),
         ));
 
-        CustomSurfaces::new(state)
+        CustomSurfaces::new(state, crate::domain::access::TenantId::TEST)
     }
 
     async fn drop_database(&self) {

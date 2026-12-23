@@ -14,7 +14,7 @@ use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::alerts::{Destinations, Limits};
 use crate::domain::definition::DefinitionKind;
-use crate::domain::folders::DefinitionStore;
+use crate::domain::definition::Definitions as _;
 use crate::store::alert_schedule::memory::{MemoryDeliveries, MemorySchedule};
 use crate::store::alerts::memory::MemoryAlerts;
 use crate::store::definitions::memory::MemoryDefinitions;
@@ -77,7 +77,7 @@ impl TestHarness {
             &warehouse_url,
             "insight",
         ));
-        let definitions: Arc<dyn DefinitionStore> = Arc::new(MemoryDefinitions::new());
+        let definitions = Arc::new(MemoryDefinitions::new());
         futures::executor::block_on(async {
             let name = crate::domain::definition::DefinitionId::parse("prs-open")
                 .unwrap_or_else(|error| panic!("{error}"));
@@ -130,7 +130,7 @@ DefinitionKind::Metric,
         let schedule = Arc::new(schedule);
         let store = Arc::new(alerts);
         let mut state = AppState::new(
-            crate::domain::query::metric_query::MetricRunner::new(
+            crate::domain::query::metric_query::Warehouse::for_tests(
                 client,
                 crate::domain::query::metric_query::People::new("identity"),
             ),
@@ -143,6 +143,7 @@ DefinitionKind::Metric,
         if alerts_on {
             state = state.with_alerts(crate::api::Alerts {
                 store: store.clone(),
+                tenants: store.clone(),
                 schedule: schedule.clone(),
                 deliveries: Arc::new(MemoryDeliveries::new()),
                 providers: BTreeMap::new(),
@@ -930,7 +931,7 @@ async fn a_notification_shows_its_delivery_state() -> R {
     Ok(())
 }
 
-const NO_ENGINE: &[u8] = b"\x01\x06engine\x06String";
+const NO_ENGINE: &[u8] = b"\x02\x06engine\x0etenant_columns\x06String\x06UInt64";
 
 async fn two_teams() -> (String, tokio::task::JoinHandle<()>) {
     use axum::Json;
@@ -982,6 +983,7 @@ async fn a_check_records_what_its_metric_is_called_and_a_listing_shows_it() -> R
     let metric = DefinitionId::generate();
     harness
         .state
+        .of(crate::domain::access::TenantId::TEST)
         .definitions()
         .create(
             DefinitionKind::Metric,
@@ -1005,12 +1007,13 @@ async fn a_check_records_what_its_metric_is_called_and_a_listing_shows_it() -> R
         }))
         .await;
 
-    let evaluator = harness
-        .state
+    let view = harness.state.of(crate::domain::access::TenantId::TEST);
+    let evaluator = view
         .alert_evaluator()
         .unwrap_or_else(|| panic!("alerts are on"));
     let evaluated = evaluator
         .evaluate(EvaluationJob {
+            tenant: crate::domain::access::TenantId::TEST,
             rule_id: uuid::Uuid::parse_str(&id)?,
             revision: 1,
         })

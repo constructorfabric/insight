@@ -531,12 +531,14 @@ mod tests {
 pub(crate) trait Deliveries: Send + Sync + fmt::Debug {
     async fn enqueue(
         &self,
+        tenant: crate::domain::access::TenantId,
         notification_id: uuid::Uuid,
     ) -> Result<(), super::schedule::ScheduleError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DeliveryJob {
+    pub(crate) tenant: crate::domain::access::TenantId,
     pub(crate) notification_id: uuid::Uuid,
 }
 

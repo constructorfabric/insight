@@ -86,8 +86,8 @@ services:
     container_name: ${COMPOSE_PROJECT_NAME:-insight}-clickhouse
     networks: [insight]
     # ClickHouse sizes itself from the RAM it can see, and without a limit on an
-    # unconstrained host that is the whole machine. CI lowers this; see
-    # .env.compose.example.
+    # unconstrained host that is the whole machine. CI workflows set it
+    # explicitly; see .env.compose.example.
     mem_limit: ${CLICKHOUSE_MEM_LIMIT:-8g}
     environment:
       CLICKHOUSE_DB: insight
@@ -508,6 +508,7 @@ services:
       APP__gears__insight_v3_core__config__service_token_endpoint: "http://authenticator:8093/internal/token"
       APP__gears__insight_v3_core__config__service_private_key_path: "/keys/insight-v3.key.pem"
       APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
+      APP__gears__insight_v3_core__config__scoring_nightly__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
       APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
       # The same MCP_ENABLED that serves the warehouse server serves this one;
@@ -609,9 +610,30 @@ services:
       APP__gears__authenticator__config__idp__issuer_url: "${AUTHENTICATOR_OIDC_ISSUER:-http://localhost:8085/kc/realms/insight}"
       APP__gears__authenticator__config__idp__client_id: "${OIDC_CLIENT_ID:-insight-authenticator}"
       APP__gears__authenticator__config__idp__client_secret: "${OIDC_CLIENT_SECRET:-}"
-      # INVARIANT: one entry per realm tenant: the seeded tenant and the seed TENANT_OTHER (profiles.py).
+      # INVARIANT: one entry per realm tenant: the seeded tenant, the seed TENANT_OTHER and
+      # every seed lead tenant (profiles.py `lead_tenant`).
       # The realm sets `sub` to the roster uuid; the seeder writes it under IDP_SOURCE_TYPE.
-      APP__gears__authenticator__config__idp__local_login: '{"${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"}, "11111111-1111-4111-8111-111111111111": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"}}'
+      APP__gears__authenticator__config__idp__local_login: >-
+        {
+        "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "11111111-1111-4111-8111-111111111111": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000001": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000002": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000003": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000004": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000005": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000006": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000007": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000008": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000009": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000010": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000011": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000012": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000013": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000014": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000015": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"},
+        "1ead0000-0000-4000-8000-000000000016": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"}
+        }
       # Callback rides the SPA's browser origin (Vite :3000) so the __Host-sid
       # cookie lands where the SPA runs; see .env.compose.example.
       APP__gears__authenticator__config__redirect_uri: "${AUTHENTICATOR_REDIRECT_URI:-http://localhost:3000/auth/callback}"

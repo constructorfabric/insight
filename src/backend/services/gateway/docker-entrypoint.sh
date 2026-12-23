@@ -28,11 +28,15 @@ set -- --routes "$ROUTES" -o "$OUT"
 [ -n "${GATEWAY_TENANT_RATE_BURST:-}" ]  && set -- "$@" --tenant-rate-burst "$GATEWAY_TENANT_RATE_BURST"
 
 if [ -n "${GATEWAY_SET_REAL_IP_FROM:-}" ]; then
-    OLD_IFS=$IFS; IFS=','
-    for cidr in $GATEWAY_SET_REAL_IP_FROM; do
+    rest="$GATEWAY_SET_REAL_IP_FROM"
+    while [ -n "$rest" ]; do
+        cidr="${rest%%,*}"
+        case "$rest" in
+            *,*) rest="${rest#*,}" ;;
+            *) rest= ;;
+        esac
         [ -n "$cidr" ] && set -- "$@" --set-real-ip-from "$cidr"
     done
-    IFS=$OLD_IFS
 fi
 
 echo "gateway: generating $OUT from $ROUTES"

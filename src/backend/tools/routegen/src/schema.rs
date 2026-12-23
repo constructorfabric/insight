@@ -7,6 +7,7 @@ pub const API_TOKEN_PREFIX: &str = "/api/sql/query";
 pub const API_TOKEN_SESSION_PREFIXES: [&str; 1] = ["/api/v3"];
 pub const API_TOKEN_BEARER_PREFIXES: [&str; 1] = ["/mcp/v3"];
 pub const DEFAULT_MCP_SCOPE: &str = "mcp:query";
+pub const MAX_BODY_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,6 +79,17 @@ pub struct Route {
     pub mcp_scope: Option<String>,
     #[serde(default)]
     pub api_tokens: bool,
+    #[serde(default)]
+    pub body_limits: Vec<BodyLimit>,
+}
+
+/// A larger request body for one exact path under the route prefix. Every
+/// other path keeps the nginx default of 1 MiB.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BodyLimit {
+    pub path: String,
+    pub max_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +109,7 @@ pub struct ResolvedRoute {
     pub websocket: bool,
     pub mcp_scope: String,
     pub api_tokens: bool,
+    pub body_limits: Vec<BodyLimit>,
 }
 
 impl Route {
@@ -114,6 +127,7 @@ impl Route {
                 .clone()
                 .unwrap_or_else(|| DEFAULT_MCP_SCOPE.to_owned()),
             api_tokens: self.api_tokens,
+            body_limits: self.body_limits.clone(),
         }
     }
 }

@@ -260,9 +260,10 @@ async fn put_dataset(
     let caller = data_writer(&state, &auth).await?;
     let Json(body) = body.map_err(|error| DatasetApiError::unreadable_body(&error))?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
-    tracing::info!(%caller, dataset = name.as_str(), "declaring a dataset");
+    tracing::info!(caller = %caller.person, dataset = name.as_str(), "declaring a dataset");
 
     let stored = state
+        .of(caller.tenant)
         .dataset_lifecycle()
         .declare(&name, &body)
         .await
@@ -280,10 +281,11 @@ async fn get_dataset(
     Path(name): Path<String>,
     auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &auth).await?;
+    let caller = admin_only(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
 
     let held = state
+        .of(caller.tenant)
         .datasets()
         .get(&name)
         .await
@@ -308,9 +310,10 @@ async fn delete_dataset(
 ) -> Result<Response, CanonicalError> {
     let caller = data_writer(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
-    tracing::info!(%caller, dataset = name.as_str(), "removing a dataset");
+    tracing::info!(caller = %caller.person, dataset = name.as_str(), "removing a dataset");
 
     match state
+        .of(caller.tenant)
         .dataset_lifecycle()
         .remove(&name)
         .await
@@ -326,7 +329,7 @@ async fn list_datasets(
     Query(search): Query<Search>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &auth).await?;
+    let caller = admin_only(&state, &auth).await?;
     if !tags_in(query.as_deref()).is_empty() {
         return Err(DatasetApiError::invalid_field(
             "tag",
@@ -338,6 +341,7 @@ async fn list_datasets(
         .map_err(|error| DatasetApiError::invalid_field("limit", error.to_string()))?;
 
     let found = state
+        .of(caller.tenant)
         .datasets()
         .page(search.q.trim(), page)
         .await
@@ -420,14 +424,14 @@ async fn dataset_records(
     Query(look): Query<LookQuery>,
     auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &auth).await?;
+    let caller = admin_only(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
-    let tenant = Tenant::new(auth.context().subject_tenant_id()).ok_or_else(not_admin)?;
 
     let preview = state
+        .of(caller.tenant)
         .dataset_records()
         .page(
-            tenant,
+            Tenant::from(caller.tenant),
             &name,
             &crate::domain::dataset_records::Look {
                 limit: look.limit,
@@ -452,10 +456,10 @@ async fn dataset_dependents(
     Path(name): Path<String>,
     auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &auth).await?;
+    let caller = admin_only(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
 
-    if crate::domain::datasets::ready(state.datasets(), name.as_str())
+    if crate::domain::datasets::ready(state.of(caller.tenant).datasets(), name.as_str())
         .await
         .map_err(DatasetApiError::dataset_store_error)?
         .is_none()
@@ -464,6 +468,7 @@ async fn dataset_dependents(
     }
 
     let metrics = state
+        .of(caller.tenant)
         .dataset_lifecycle()
         .dependents(&name)
         .await
@@ -503,7 +508,7 @@ fn preview_error(error: PreviewError) -> CanonicalError {
 async fn data_writer(
     state: &AppState,
     auth: &crate::api::Authenticated,
-) -> Result<crate::domain::access::PersonId, CanonicalError> {
+) -> Result<crate::domain::access::Caller, CanonicalError> {
     let admitted = data_write::admit_administrator(state, auth, not_admin).await?;
 
     data_write::require_data_write(&admitted, refused)
@@ -512,10 +517,8 @@ async fn data_writer(
 async fn admin_only(
     state: &AppState,
     auth: &crate::api::Authenticated,
-) -> Result<crate::domain::access::PersonId, CanonicalError> {
-    crate::api::require_admin(state, auth, not_admin)
-        .await
-        .map(|caller| caller.person)
+) -> Result<crate::domain::access::Caller, CanonicalError> {
+    crate::api::require_admin(state, auth, not_admin).await
 }
 
 fn not_admin() -> CanonicalError {

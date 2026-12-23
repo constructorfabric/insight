@@ -115,8 +115,8 @@ request gets 401.
    The row shows **Ready** after a successful load when run history is absent.
 3. For workflows that connectors observes, the row shows the current run and the last successful run.
    Each shows the wait time, load time and transformation time.
-   The table and the **Recent syncs** strip show the same order.
-   Active syncs without a connection wait come first, with running syncs first in that group.
+   The **Recent syncs** strip shows the table order from right to left, so the first table row is the rightmost bar.
+   In the table, active syncs without a connection wait come first, with running syncs first in that group.
    Syncs that wait for the connection come next. Finished syncs follow, newest first.
    The page selects the first sync by default. Select a row or a bar to open its timeline.
    The page keeps the selection during a refresh if the sync stays in the list.
@@ -155,8 +155,9 @@ request gets 401.
    It names the shared sync memory limit when ClickHouse reports that limit.
 10. If matching nodes exist, Bronze fails before submission when the estimated Airbyte pod cannot fit on any eligible node.
     If the scheduler cannot place the first replication attempt for the configured interval, Bronze cancels the job and waits for capacity to send again.
-    The Bronze step shows one line for each withdrawn job. The line shows whether the sync waits to send again or has a new job.
-    If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+    The Bronze step shows one summary for all withdrawn jobs, with their count. It shows whether the sync waits to send again or has a new job.
+    Open the summary to read the scheduler reasons.
+    If the last wait closes without a new job, the summary shows only the cancellation for lack of capacity.
     In run history, a withdrawn job is part of its run and does not count as a failure.
     The size check accounts for scheduled workloads that stay on each node and excludes pods marked for deletion.
     The page shows this failure as a separate reason.

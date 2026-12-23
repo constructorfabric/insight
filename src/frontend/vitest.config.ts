@@ -45,6 +45,8 @@ export default defineConfig({
           globals: false,
           css: false,
           setupFiles: ["./src/test/setup.ts"],
+          // WORKAROUND: shared CI runners vary about 2x in speed, so the 5 s default fails slow runs.
+          testTimeout: 20_000,
           include: ["src/**/*.test.ts", "src/**/*.test.tsx", "vite.*.test.ts"],
         },
       },

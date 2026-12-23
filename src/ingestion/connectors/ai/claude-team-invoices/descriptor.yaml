@@ -1,6 +1,6 @@
 name: claude-team-invoices
 title: "Claude Team Invoices"
-version: "1.8.0"
+version: "1.9.0"
 type: cdk
 schedule: "0 4 * * *" # daily at 04:00 UTC — invoices are monthly; a daily pass keeps a new one within a day
 workflow: sync
@@ -12,7 +12,7 @@ images:
     name: source-claude-team-invoices-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-claude-team-invoices-insight:2026.12.19.14.13-40a3b29"
+    image: "ghcr.io/constructorfabric/source-claude-team-invoices-insight:2026.12.23.07.20-933dae9"
 dbt_select: "tag:claude-team-invoices+"
 connection:
   # Its own namespace, though it is the same vendor through the same proxy: dbt

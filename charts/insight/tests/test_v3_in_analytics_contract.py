@@ -175,6 +175,15 @@ def test_the_flag_on_sends_both_v3_routes_to_analytics(umbrella: Path) -> None:
     assert routes["/mcp/v3"]["api_tokens"] is True
 
 
+@pytest.mark.parametrize("flags", [{}, IN_ANALYTICS], ids=["standalone", "in-analytics"])
+def test_only_the_batch_ingest_path_of_v3_takes_a_larger_body(umbrella: Path, flags: dict) -> None:
+    routes = gateway_routes(rendered(umbrella, **flags))
+
+    assert routes["/api/v3"]["body_limits"] == [{"path": "/v1/raw-data/batch", "max_bytes": 9437184}]
+    others = [prefix for prefix, route in routes.items() if "body_limits" in route and prefix != "/api/v3"]
+    assert others == []
+
+
 def test_the_gear_prefix_is_the_prefix_the_gateway_rewrites_to(umbrella: Path) -> None:
     docs = rendered(umbrella, **IN_ANALYTICS)
 
@@ -356,3 +365,72 @@ def test_the_gitops_composer_gives_the_install_tenant_without_a_service_key(tmp_
 
     assert "APP__gears__insight_v3_core__config__service_private_key_path" not in config
     assert config["APP__gears__insight_v3_core__config__tenant_id"] == tenant["tenantId"]
+
+
+@pytest.mark.parametrize(("flags", "v3_pod"), [(IN_ANALYTICS, "analytics"), ({}, "-v3-core")])
+def test_the_nightly_scoring_tenants_reach_the_v3_pod_outside_any_secret(
+    umbrella: Path, flags: dict, v3_pod: str
+) -> None:
+    key = "APP__gears__insight_v3_core__config__scoring_nightly__tenants"
+    docs = rendered(umbrella, **flags)
+
+    platform = named(docs, "ConfigMap", f"{RELEASE}-platform")
+    assert platform is not None
+    assert platform["data"][key] == TENANT
+    assert key not in config_secret(docs)
+    pods = [doc for doc in docs if doc.get("kind") == "Deployment" and doc["metadata"]["name"].endswith(v3_pod)]
+    assert len(pods) == 1, [doc["metadata"]["name"] for doc in docs if doc.get("kind") == "Deployment"]
+    loads = pods[0]["spec"]["template"]["spec"]["containers"][0].get("envFrom", [])
+    assert {"configMapRef": {"name": f"{RELEASE}-platform", "optional": True}} in loads
+
+
+def test_the_nightly_scoring_tenants_are_absent_without_v3(umbrella: Path) -> None:
+    docs = rendered(umbrella, **{"global.insightV3Core.deploy": "false"})
+
+    platform = named(docs, "ConfigMap", f"{RELEASE}-platform")
+    assert platform is not None
+    assert "APP__gears__insight_v3_core__config__scoring_nightly__tenants" not in platform["data"]
+
+
+def test_the_service_key_check_refuses_a_principal_that_cannot_score_the_install_tenant(umbrella: Path) -> None:
+    stderr = refused(
+        umbrella,
+        **IN_ANALYTICS,
+        **SERVICE_KEY,
+        **{
+            "analytics.v3.serviceKey.secret": "v3-key",
+            "authenticator.serviceTokens.services.insight-v3.tenants[0]": OTHER_TENANT,
+        },
+    )
+
+    assert f"does not list the tenant {TENANT}" in stderr
+
+
+def pod_annotations(docs: list[dict], name: str) -> dict[str, str]:
+    deployment = named(docs, "Deployment", name)
+    assert deployment is not None, name
+    return deployment["spec"]["template"]["metadata"].get("annotations", {})
+
+
+@pytest.mark.parametrize(
+    ("flags", "v3_pod", "other_pods"), [(IN_ANALYTICS, "analytics", []), ({}, "v3-core", ["analytics"])]
+)
+def test_a_change_of_the_tenants_rolls_the_pod_that_runs_v3(
+    umbrella: Path, flags: dict, v3_pod: str, other_pods: list[str]
+) -> None:
+    key = "checksum/known-tenants"
+    other_tenant = {"authenticator.oidc.defaultTenantId": OTHER_TENANT, "tenants[0].tenantId": OTHER_TENANT}
+
+    before = rendered(umbrella, **flags)
+    after = rendered(umbrella, **flags, **other_tenant)
+
+    assert pod_annotations(before, f"{RELEASE}-{v3_pod}")[key] != pod_annotations(after, f"{RELEASE}-{v3_pod}")[key]
+    for pod in other_pods:
+        assert key not in pod_annotations(before, f"{RELEASE}-{pod}"), f"{pod} runs no v3 and does not roll"
+
+
+def test_without_v3_no_pod_rolls_on_a_change_of_the_tenants(umbrella: Path) -> None:
+    docs = rendered(umbrella, **{"global.insightV3Core.deploy": "false"})
+
+    assert "checksum/known-tenants" not in pod_annotations(docs, f"{RELEASE}-analytics")
+    assert named(docs, "Deployment", f"{RELEASE}-v3-core") is None
