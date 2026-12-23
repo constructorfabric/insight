@@ -49,10 +49,10 @@ def arms(fresh_install: Warehouse) -> Warehouse:
     for arm, rows in ROWS.items():
         fresh_install.execute(
             "CREATE TABLE staging.{arm:Identifier} (unique_key Nullable(String), _version UInt64, payload String, "
-            "insight_tenant_id String DEFAULT '" + TENANT + "', "
-            "insight_source_id Nullable(String) DEFAULT '" + SOURCE + "') "
+            "insight_tenant_id String DEFAULT {tenant:String}, "
+            "insight_source_id Nullable(String) DEFAULT {source:String}) "
             "ENGINE = MergeTree ORDER BY tuple()",
-            {"arm": arm},
+            {"arm": arm, "tenant": TENANT, "source": SOURCE},
         )
         with fresh_install.client() as client:
             client.insert(arm, rows, database="staging", column_names=["unique_key", "_version", "payload"])
@@ -112,7 +112,6 @@ def _kept(warehouse: Warehouse) -> set[str]:
 
 
 def test_the_union_leaves_out_only_the_removed_instance(arms: Warehouse) -> None:
-    hashed = "sipHash128({source:String})"
     instances = {
         "removed": ("hubspot__support_tickets", TENANT, "gone", False),
         "removed, hashed id": ("hubspot__support_tickets", TENANT, "gone", True),
@@ -122,13 +121,14 @@ def test_the_union_leaves_out_only_the_removed_instance(arms: Warehouse) -> None
         "no source": ("hubspot__support_tickets", TENANT, None, False),
     }
     for name, (arm, tenant, source, as_hash) in instances.items():
-        value = f"UUIDNumToString({hashed})" if as_hash else "{source:Nullable(String)}"
         # Two versions, so each of the three reads of the arm decides on this key.
         for version in (1, 2):
             arms.execute(
-                f"INSERT INTO staging.{arm} SELECT 'instance-{name}', {version}, {{name:String}}, "
-                f"{{tenant:String}}, {value}",
-                {"name": name, "tenant": tenant, "source": source},
+                "INSERT INTO staging.{arm:Identifier} "
+                "SELECT concat('instance-', {name:String}), {version:UInt64}, {name:String}, {tenant:String}, "
+                "if({as_hash:Bool}, UUIDNumToString(sipHash128(assumeNotNull({source:Nullable(String)}))), "
+                "{source:Nullable(String)})",
+                {"arm": arm, "name": name, "version": version, "tenant": tenant, "source": source, "as_hash": as_hash},
             )
     assert _kept(arms) == set(instances)
 
