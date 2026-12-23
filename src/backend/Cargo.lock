@@ -524,7 +524,7 @@ dependencies = [
  "insight-migration",
  "insight-openapi",
  "insight-print-config",
- "jsonwebtoken",
+ "jsonwebtoken 12.0.0",
  "openidconnect",
  "opentelemetry 0.32.0",
  "p256",
@@ -559,7 +559,7 @@ dependencies = [
  "cf-gears-toolkit-canonical-errors",
  "cf-gears-toolkit-security",
  "insight-http-client",
- "jsonwebtoken",
+ "jsonwebtoken 12.0.0",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -1142,7 +1142,7 @@ dependencies = [
  "httpdate",
  "humantime",
  "inventory",
- "jsonwebtoken",
+ "jsonwebtoken 10.4.0",
  "opentelemetry 0.33.1",
  "parking_lot",
  "regex",
@@ -1660,7 +1660,7 @@ checksum = "63b4f1bd750f12ed859e16f94f174dcc081f5664bffec42c6be2e8ae955f88fb"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
- "jsonwebtoken",
+ "jsonwebtoken 10.4.0",
  "parking_lot",
  "pem-rfc7468 1.0.0",
  "pkcs1",
@@ -2829,7 +2829,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3948,7 +3948,7 @@ dependencies = [
  "cf-gears-toolkit-security",
  "futures",
  "insight-http-client",
- "jsonwebtoken",
+ "jsonwebtoken 12.0.0",
  "p256",
  "reqwest 0.12.28",
  "rmcp",
@@ -4307,6 +4307,24 @@ dependencies = [
  "serde",
  "serde_json",
  "signature 2.2.0",
+ "simple_asn1",
+ "zeroize",
+]
+
+[[package]]
+name = "jsonwebtoken"
+version = "12.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f347a975eb5fa8f5c4eadce6c1152c11c326cf32cf839fb64ff12d5cb8f4ce8b"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "getrandom 0.4.2",
+ "js-sys",
+ "pem 4.0.0",
+ "serde",
+ "serde_json",
+ "signature 3.0.0",
  "simple_asn1",
  "zeroize",
 ]
@@ -5767,7 +5785,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6397,7 +6415,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6456,7 +6474,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7610,7 +7628,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8555,7 +8573,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
