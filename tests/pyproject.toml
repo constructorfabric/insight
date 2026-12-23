@@ -62,7 +62,7 @@ dependencies = [
     # Identity state the data-path lane reads and resets lives in MariaDB.
     "pymysql>=1.1",
     # The tenant delete removes the insight-v3-core Redis jobs through BullMQ.
-    "bullmq==3.6.4",
+    "bullmq==3.7.1",
 ]
 
 [dependency-groups]
@@ -75,7 +75,7 @@ datapath = [
     "dbt-clickhouse>=1.10,<1.11",
 ]
 dev = [
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "types-PyYAML>=6.0",
     "types-PyMySQL>=1.1",
     "types-jsonschema>=4.20",
