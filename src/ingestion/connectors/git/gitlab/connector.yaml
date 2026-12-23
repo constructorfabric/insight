@@ -3056,7 +3056,6 @@ spec:
       gitlab_url:
         type: string
         title: GitLab URL
-        examples: ["https://gitlab.example.com"]
         format: uri
         order: 2
       gitlab_token:
@@ -3073,16 +3072,14 @@ spec:
           type: string
         title: Groups
         description: >-
-          If empty, with no projects either, Insight loads every project a personal token can see,
-          except on gitlab.com.
-        examples: [["acme/platform"]]
+          If empty, with no projects either, Insight loads every project a personal token can
+          see, except on gitlab.com.
         order: 4
       gitlab_projects:
         type: array
         items:
           type: string
         title: Projects
-        examples: [["acme/tools/cli"]]
         order: 5
       gitlab_include_forks:
         # A string, not a boolean: a Secret's values reach the source config as
@@ -3097,7 +3094,6 @@ spec:
         items:
           type: string
         title: Excluded project patterns
-        examples: [["^acme/sandbox/"]]
         order: 7
       gitlab_instance_users:
         type: string

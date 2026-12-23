@@ -33,7 +33,6 @@ pub(crate) struct CatalogField {
     pub key: String,
     pub title: Option<String>,
     pub description: Option<String>,
-    pub placeholder: Option<String>,
     #[serde(rename = "type")]
     pub field_type: FieldType,
     pub items: Option<ItemType>,

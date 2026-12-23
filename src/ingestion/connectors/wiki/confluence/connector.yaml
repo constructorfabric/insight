@@ -713,7 +713,6 @@ spec:
       confluence_instance_url:
         type: string
         title: Confluence Cloud URL
-        examples: ["https://acme.atlassian.net"]
         order: 2
       confluence_email:
         type: string

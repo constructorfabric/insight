@@ -107,7 +107,6 @@ class Property(_Combinators):
     items: Items | None = None
     title: str | None = None
     description: str | None = None
-    examples: tuple[JsonValue, ...] = ()
     airbyte_secret: bool = False
     default: JsonValue = None
     order: int | None = None
@@ -181,7 +180,6 @@ class CatalogField:
     key: str
     title: str | None
     description: str | None
-    placeholder: str | None
     type: str
     items: str | None
     required: bool
@@ -357,19 +355,11 @@ def unsupported_reason(connector: Connector) -> str | None:
     return None
 
 
-def _placeholder(examples: tuple[JsonValue, ...]) -> str | None:
-    example = next(iter(examples), None)
-    if isinstance(example, list):
-        example = next(iter(example), None)
-    return None if example is None else str(example)
-
-
 def _catalog_field(key: str, field: Property, connector: Connector) -> CatalogField:
     return CatalogField(
         key=key,
         title=field.title,
         description=field.description,
-        placeholder=_placeholder(field.examples),
         type=str(field.type),
         items=str(field.items.type) if field.type == "array" and field.items else None,
         required=key in _required(connector),

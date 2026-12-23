@@ -2911,7 +2911,6 @@ spec:
         items:
           type: string
         title: Workspaces
-        examples: [["acme"]]
         order: 5
       git_proxy_url:
         type: string
@@ -2936,7 +2935,8 @@ spec:
           type: string
         default: []
         title: Excluded repository patterns
-        examples: [["-archive$"]]
+        examples:
+          - ['\.rospecs$', '\.vhispecs$']
         order: 11
       bitbucket_api_calls_per_hour:
         # A string, not an integer: a Secret's values reach the source config as
