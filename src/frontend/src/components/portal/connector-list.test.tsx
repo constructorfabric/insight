@@ -975,7 +975,7 @@ describe("adding and changing a connector", () => {
         name: "Remove Zoom · Example Meetings?",
       })
     ).toHaveAccessibleDescription(
-      expect.stringContaining("Zoom Joined Meetings is removed too.")
+      "This also removes Zoom Joined Meetings. Their syncs stop, and their data no longer shows in analytics."
     );
   });
 
@@ -1447,7 +1447,7 @@ describe("adding and changing a connector", () => {
     expect(await rowOf(/Jira\s*Example Renamed/)).toBeInTheDocument();
   });
 
-  it("removes a connector after a confirmation that keeps the data", async () => {
+  it("removes a connector after a confirmation that names the effect", async () => {
     const user = userEvent.setup();
     renderPage();
 
@@ -1463,7 +1463,7 @@ describe("adding and changing a connector", () => {
       name: "Remove GitHub · Example Corp?",
     });
     expect(confirm).toHaveAccessibleDescription(
-      "Syncs stop. The data already loaded stays."
+      "Its syncs stop, and its data no longer shows in analytics."
     );
     await user.click(within(confirm).getByRole("button", { name: "Remove" }));
 
@@ -1479,4 +1479,65 @@ describe("adding and changing a connector", () => {
       expect.objectContaining({ title: "Removed GitHub · Example Corp." }),
     ]);
   });
+
+  async function removeExampleShared(user: UserEvent) {
+    await user.click(
+      within(await menuOf(user, /Jira\s*Example Shared/)).getByRole(
+        "menuitem",
+        { name: "Remove" }
+      )
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Remove Jira · Example Shared?",
+    });
+    await user.click(within(confirm).getByRole("button", { name: "Remove" }));
+    return confirm;
+  }
+
+  it("asks again when someone else changed the connector, and removes it on the next Remove", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const confirm = await removeExampleShared(user);
+
+    expect(
+      await within(confirm).findByText(
+        "Someone else changed this connector. Remove it anyway?"
+      )
+    ).toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() => expect(confirm).not.toBeInTheDocument());
+    expect(
+      screen.queryByRole("row", { name: /Example Shared/ })
+    ).not.toBeInTheDocument();
+    expect(toastsOf(toast, "success")).toEqual([
+      expect.objectContaining({ title: "Removed Jira · Example Shared." }),
+    ]);
+  });
+
+  it.each([404, 412])(
+    "closes the confirmation when a %i shows that someone else removed the connector",
+    async (status) => {
+      const user = userEvent.setup();
+      renderPage();
+      await rowOf(/Jira\s*Example Shared/);
+      server.use(
+        http.delete(
+          `${CONNECTORS_BASE}/connectors/:connector/:sourceId`,
+          () => {
+            server.use(
+              http.get(`${CONNECTORS_BASE}/connectors`, () =>
+                HttpResponse.json({ instances: [] })
+              )
+            );
+            return new HttpResponse(null, { status });
+          }
+        )
+      );
+      const confirm = await removeExampleShared(user);
+
+      await waitFor(() => expect(confirm).not.toBeInTheDocument());
+      expect(toastsOf(toast, "success")).toEqual([]);
+    }
+  );
 });

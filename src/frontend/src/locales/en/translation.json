@@ -1353,7 +1353,7 @@
       "discard_title": "Discard your changes?",
       "remove": "Remove",
       "remove_title": "Remove {{connector}} · {{name}}?",
-      "remove_description": "Syncs stop. The data already loaded stays.",
+      "remove_description": "Its syncs stop, and its data no longer shows in analytics.",
       "removed": "Removed {{connector}} · {{name}}.",
       "operator_managed": "Managed by your operator",
       "saved": "Saved",
@@ -1375,8 +1375,7 @@
       "operator_managed_detail": "Only your operator can change or remove it.",
       "included_with": "Included with {{name}}",
       "includes": "Also adds {{titles}}.",
-      "removes_too_one": "{{titles}} is removed too.",
-      "removes_too_other": "{{titles}} are removed too.",
+      "removes_too": "This also removes {{titles}}. Their syncs stop, and their data no longer shows in analytics.",
       "advanced": "Advanced settings",
       "enter_again": "Enter it again. The address or account changed.",
       "changed_by_other": "Someone else changed this value.",
@@ -1393,7 +1392,7 @@
         "name_in_use": "Another connector uses this name. Choose another name.",
         "removed": "Someone removed this connector. Close this form.",
         "pause_failed": "Could not change the schedule. Try again.",
-        "remove_stale": "Someone else changed this connector. Close this and try again."
+        "remove_stale": "Someone else changed this connector. Remove it anyway?"
       }
     },
     "status": {

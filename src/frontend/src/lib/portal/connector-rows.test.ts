@@ -364,15 +364,15 @@ it.each([
   [
     ["Zoom Joined Meetings"],
     "Also adds Zoom Joined Meetings.",
-    "Zoom Joined Meetings is removed too.",
+    "This also removes Zoom Joined Meetings. Their syncs stop, and their data no longer shows in analytics.",
   ],
   [
     ["Example Calls", "Example Rooms"],
     "Also adds Example Calls and Example Rooms.",
-    "Example Calls and Example Rooms are removed too.",
+    "This also removes Example Calls and Example Rooms. Their syncs stop, and their data no longer shows in analytics.",
   ],
 ])(
-  "names the bundled connectors %j in one sentence",
+  "names the bundled connectors %j in the form and in the remove dialog",
   (titles, adds, removes) => {
     const entry = {
       ...CATALOG[0],

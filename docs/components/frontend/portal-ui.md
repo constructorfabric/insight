@@ -158,12 +158,12 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
 - Connectors: per connector: state, last sync, records reported, recent syncs. Never read ≠ read with nothing recorded.
 - Connections (on the Connectors page): administrators add, change and remove the connectors of their tenant.
   - Add connector opens the catalog, grouped by area. A search box filters the list by connector title and group name. A connector that the portal cannot draw shows "Ask your operator".
-  - The form shows the catalog fields in their order. A secret field is a password input. On edit, a set secret shows "Set", with Replace and Clear.
+  - The form shows the catalog fields in their order. A secret field is a password input. On edit, a saved secret shows dots, and a new value replaces it. An optional saved secret has Clear.
   - Save closes the form. A notice says "Saved. Not confirmed yet. The connection check runs now."
   - States, with the same labels everywhere: Checking (pending), Working (configured), Failing with its reason. While a row shows Checking, the list reads the states again by itself.
   - A bundled connector is part of its main connection. It has no row of its own.
   - A connection that the operator added is read-only.
-  - Remove asks for confirmation: "Syncs stop. The data already loaded stays."
+  - Remove asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." If another person changed the connector, the dialog says so and the next Remove removes it.
 - Identities: two scopes. Review: a table of the accounts that wait for a decision. Each row pairs an account with a person and one action, and a filter by reason narrows the rows. A decision is for one row or for the ticked rows. Details open in a side panel. Find: one search over the people on the roster and all accounts. The people come first, then the accounts in the same table as Review, without ticks. An account row shows the button only when the chosen person is not the current person. The source filter applies to accounts only. A person or an account opens in a side panel. For one person: the accounts, the admin role, and a merge with another person.
 - Platform usage: visits, people, pages opened over the period; who opened what; drill-downs and exports; feedback.
 

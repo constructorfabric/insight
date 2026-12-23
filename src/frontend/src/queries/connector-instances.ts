@@ -38,7 +38,7 @@ function useScope() {
 const instancesKey = (scope: string | null) =>
   [...INSTANCES_KEY, scope] as const;
 
-const sameInstance = (left: InstanceRef, right: InstanceRef) =>
+export const sameInstance = (left: InstanceRef, right: InstanceRef) =>
   left.connector === right.connector && left.source_id === right.source_id;
 
 export function useConnectorCatalog(): UseQueryResult<CatalogEntry[]> {

@@ -6,10 +6,13 @@ import type {
   CatalogEntry,
   ConnectorInstance,
 } from "@/api/connector-instances-client";
+import { ConnectorsApiError } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { saveRefusal } from "@/lib/portal/connector-form";
 import { bundledTitles } from "@/lib/portal/connector-rows";
 import {
+  sameInstance,
+  useConnectorInstances,
   useConnectorInstanceSaving,
   useRemoveConnectorInstance,
 } from "@/queries/connector-instances";
@@ -36,6 +39,7 @@ export function ConnectorDialogs({
 }) {
   const { t } = useTranslation();
   const remove = useRemoveConnectorInstance();
+  const instances = useConnectorInstances();
   const saving = useConnectorInstanceSaving();
   const [unsaved, setUnsaved] = useState(false);
   const [discarding, setDiscarding] = useState(false);
@@ -45,6 +49,7 @@ export function ConnectorDialogs({
   const addable = catalog.filter((entry) => !bundled.has(entry.name));
   const refusal =
     remove.error && saveRefusal(t, remove.error, NO_FIELDS, "remove");
+  const removing = remove.isPending || (remove.isError && instances.isFetching);
   const removedToo =
     dialog.kind === "remove"
       ? bundledTitles(
@@ -60,6 +65,14 @@ export function ConnectorDialogs({
 
   function leaveForm() {
     if (unsaved) setDiscarding(true);
+    else close();
+  }
+
+  async function reload(instance: ConnectorInstance, title: string) {
+    const { data, isError } = await instances.refetch();
+    if (isError) return;
+    const latest = data?.find((row) => sameInstance(row, instance));
+    if (latest) onChange({ kind: "remove", instance: latest, title });
     else close();
   }
 
@@ -118,25 +131,30 @@ export function ConnectorDialogs({
             connector: dialog.title,
             name: dialog.instance.display_name,
           })}
-          description={[
-            t("connectors.manage.remove_description"),
+          description={
             removedToo?.count
               ? t("connectors.manage.removes_too", removedToo)
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" ")}
+              : t("connectors.manage.remove_description")
+          }
           confirmLabel={t("connectors.manage.remove")}
           destructive
-          isPending={remove.isPending}
+          isPending={removing}
           error={
-            refusal &&
-            (refusal.kind === "message"
-              ? refusal.text
-              : t("connectors.manage.errors.remove_stale"))
+            refusal && !removing
+              ? refusal.kind === "message"
+                ? refusal.text
+                : t("connectors.manage.errors.remove_stale")
+              : null
           }
           onConfirm={() =>
             remove.mutate(dialog.instance, {
+              onError: (error) => {
+                if (
+                  error instanceof ConnectorsApiError &&
+                  (error.status === 412 || error.status === 404)
+                )
+                  void reload(dialog.instance, dialog.title);
+              },
               onSuccess: () => {
                 close();
                 toast.add({
