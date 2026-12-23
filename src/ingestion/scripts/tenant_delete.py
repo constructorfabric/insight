@@ -1,4 +1,4 @@
-"""Delete the ClickHouse and MariaDB rows of one suspended tenant.
+"""Delete the ClickHouse and MariaDB rows and the insight-v3-core Redis jobs of one suspended tenant.
 
     python3 tenant_delete.py --tenant <uuid>           # dry run: rows per relation
     python3 tenant_delete.py --tenant <uuid> --apply   # delete them
@@ -9,7 +9,8 @@ The catalogue (`src/ingestion/config/tenant-stores.yaml`) decides what to do wit
 relation. Runbook: "Delete the data of a tenant" in deploy/gitops/README.md.
 
 Env: CLICKHOUSE_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, CLICKHOUSE_CLUSTER_MODE as
-`lib/ch-exec.sh` reads them; MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD.
+`lib/ch-exec.sh` reads them; MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD;
+V3_ALERTS_REDIS_URL, V3_SCORING_REDIS_URL and their *_PASSWORD (unset: no insight-v3-core queues there).
 Exit codes: 0 done, 2 refused (nothing changed), 1 failed.
 """
 
@@ -20,11 +21,13 @@ import os
 import subprocess
 import sys
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
 import pymysql
+import redis
+import tenant_delete_jobs as jobs
 from pydantic import TypeAdapter, ValidationError
 from tenant_delete_plan import (
     Action,
@@ -36,6 +39,7 @@ from tenant_delete_plan import (
     clickhouse_steps,
     dataset_registries,
     dataset_tables_query,
+    late_report,
     mariadb_steps,
     mixed,
     qualified,
@@ -225,6 +229,10 @@ class MariaDB:
     def count(self, step: Step) -> int:
         return int(self.rows(f"SELECT COUNT(*) FROM {qualified(step.relation)} WHERE {step.where}")[0][0])
 
+    def end_read(self) -> None:
+        """End the open read. A count after it sees every row that another connection committed."""
+        self.connection.rollback()
+
     def delete(self, steps: Sequence[Step]) -> list[Line]:
         """Every delete in one transaction: a failed statement leaves every row in place."""
         lines: list[Line] = []
@@ -268,6 +276,7 @@ class ClickHouseWrites(Protocol):
 
 class MariaDBWrites(Protocol):
     def count(self, step: Step) -> int: ...
+    def end_read(self) -> None: ...
     def delete(self, steps: Sequence[Step]) -> list[Line]: ...
 
 
@@ -290,9 +299,21 @@ def _apply(
             ch.run(line.step)
         deleted[line.step] = line.rows
 
-    # SAFETY: a writer can add a row of the tenant after the first count. Count every
-    # table again, also a table that was empty, and delete the rows that arrived late.
+    for step, rows in _delete_late(ch, maria, ch_lines, maria_lines).items():
+        deleted[step] += rows
+    blockers = [line for line in [*maria_lines, *ch_lines] if line.step.action is Action.BLOCKER]
+    return [*(Line(step, rows) for step, rows in deleted.items()), *blockers]
+
+
+def _delete_late(
+    ch: ClickHouseWrites, maria: MariaDBWrites, ch_lines: Sequence[Line], maria_lines: Sequence[Line]
+) -> dict[Step, int]:
+    """Rows of the tenant that a writer added after the first count, deleted. Fails when one stays."""
+    # SAFETY: count every table again, also a table that was empty at the first count.
+    # A MariaDB read keeps its REPEATABLE READ snapshot until it ends: end it before and after the counts.
     ch_deletes = [line.step for line in ch_lines if line.step.action is Action.DELETE]
+    maria_deletes = [line.step for line in maria_lines if line.step.action is Action.DELETE]
+    maria.end_read()
     late_maria = {step: rows for step in maria_deletes if (rows := maria.count(step)) > 0}
     late_ch = {step: rows for step, rows in ch.counts(ch_deletes).items() if rows > 0}
     maria.delete(list(late_maria))
@@ -300,18 +321,31 @@ def _apply(
         ch.run(step)
 
     left = [step.relation for step in late_maria if maria.count(step) > 0]
+    maria.end_read()
     left += [step.relation for step, rows in ch.counts(list(late_ch)).items() if rows > 0]
     if left:
         raise RuntimeError(f"Rows of the tenant are still in the database after the delete: {', '.join(left)}")
-
-    for step, rows in (late_maria | late_ch).items():
-        deleted[step] += rows
-    blockers = [line for line in [*maria_lines, *ch_lines] if line.step.action is Action.BLOCKER]
-    return [*(Line(step, rows) for step, rows in deleted.items()), *blockers]
+    return late_maria | late_ch
 
 
-def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path) -> str:
-    """The report. Raises Refused when the delete may not run."""
+def _apply_with_jobs(
+    ch: ClickHouseWrites,
+    maria: MariaDBWrites,
+    ch_lines: Sequence[Line],
+    maria_lines: Sequence[Line],
+    remove_jobs: Callable[[], str],
+    write: Callable[[str], None],
+) -> None:
+    """Delete the rows, then the jobs, then the rows that the jobs wrote while the delete waited for them."""
+    # INVARIANT: the rows go first. insight-v3-core schedules the alert checks again from the rules in MariaDB.
+    write(report(_apply(ch, maria, ch_lines, maria_lines), applied=True))
+    write(remove_jobs())
+    # SAFETY: a job that a worker held during the wait can write rows of the tenant before it ends.
+    write(late_report(_delete_late(ch, maria, ch_lines, maria_lines)))
+
+
+def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path, write: Callable[[str], None]) -> None:
+    """Write each part of the report when it is done. Raises Refused when the delete may not run."""
     known = _tenant_list("INSIGHT_TENANTS")
     refused = refusal(tenant, known, _tenant_list("INSIGHT_SUSPENDED_TENANTS"))
     if refused:
@@ -329,11 +363,33 @@ def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path) -> str:
         if refused:
             raise Refused(refused)
 
+        queues: dict[jobs.Store, jobs.Queues] = {
+            store: jobs.BullQueues(connection) for store, connection in jobs.connections().items()
+        }
+        skipped = [store for store in jobs.Store if store not in queues]
+        # SAFETY: read Redis before the first delete, so an unreachable Redis changes nothing.
+        found = jobs.plan(tenant, queues)
         if not apply:
-            return report([*maria_lines, *ch_lines], applied=False)
-        return report(_apply(ch, maria, ch_lines, maria_lines), applied=True)
+            write(report([*maria_lines, *ch_lines], applied=False))
+            write(jobs.report(found, skipped, applied=False))
+            write("Dry run: nothing was deleted. Run again with --apply to delete.")
+            return
+
+        _apply_with_jobs(
+            ch,
+            maria,
+            ch_lines,
+            maria_lines,
+            lambda: jobs.report(jobs.apply(tenant, queues), skipped, applied=True),
+            write,
+        )
     finally:
         maria.connection.close()
+
+
+def _print(text: str) -> None:
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -344,14 +400,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        sys.stdout.write(run(args.tenant, apply=args.apply, catalogue_path=args.catalogue) + "\n")
+        run(args.tenant, apply=args.apply, catalogue_path=args.catalogue, write=_print)
     except Refused as refused:
         sys.stderr.write(f"Refused: {refused}\nNothing was changed.\n")
         return EXIT_REFUSED
     except PlanError as error:
         sys.stderr.write(f"Refused: {error}\nNothing was changed.\n")
         return EXIT_REFUSED
-    except (RuntimeError, pymysql.MySQLError) as error:
+    except (RuntimeError, pymysql.MySQLError, redis.RedisError) as error:
         sys.stderr.write(f"Tenant delete failed: {error}\n")
         return EXIT_FAILED
     return 0

@@ -435,6 +435,21 @@ def test_a_change_of_the_tenants_rolls_the_analytics_pod(umbrella: Path) -> None
     assert pod_annotations(before, f"{RELEASE}-analytics")[key] != pod_annotations(after, f"{RELEASE}-analytics")[key]
 
 
+def test_a_suspended_tenant_gets_no_nightly_scoring_and_the_suspension_rolls_the_pod(umbrella: Path) -> None:
+    prefix = "APP__gears__insight_v3_core__config__scoring_nightly__"
+    suspended = {"tenants[0].suspended": "true"}
+
+    active = rendered(umbrella)
+    after = rendered(umbrella, **suspended)
+
+    data = named(after, "ConfigMap", f"{RELEASE}-platform")["data"]
+    assert data[f"{prefix}tenants"] == ""
+    assert data[f"{prefix}enabled"] == "false", "v3 refuses to start with the nightly job on and no tenant"
+    assert f"{prefix}enabled" not in named(active, "ConfigMap", f"{RELEASE}-platform")["data"]
+    key = "checksum/known-tenants"
+    assert pod_annotations(active, f"{RELEASE}-analytics")[key] != pod_annotations(after, f"{RELEASE}-analytics")[key]
+
+
 def test_without_v3_no_pod_rolls_on_a_change_of_the_tenants(umbrella: Path) -> None:
     docs = rendered(umbrella, **{"global.insightV3Core.deploy": "false"})
 

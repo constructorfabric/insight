@@ -523,7 +523,10 @@ own pause.
 ### Delete the data of a tenant
 
 The tenant delete removes every ClickHouse and MariaDB row of one tenant
-(#4390). It keeps no export. Do not run it on a tenant that you want to
+(#4390), and the insight-v3-core jobs of the tenant in Redis (#4697): alert
+checks, queued alert notifications and the nightly scoring run. Jobs from an
+insight-v3-core release before #4646 have no tenant in their ids. The delete
+keeps them. It keeps no export. Do not run it on a tenant that you want to
 resume: the data does not come back.
 
 The delete refuses to run, and changes nothing, when:
@@ -555,11 +558,12 @@ Do these steps:
    A hook Job counts the rows and deletes nothing.
 3. Read the report in the log of the Job pod:
    `kubectl logs job/<release>-tenant-delete`. It lists each relation
-   with rows of the tenant, and a total for each database.
+   with rows of the tenant, and a total for each database. The lines that
+   start with `redis` list each insight-v3-core job of the tenant.
 4. Wait until no sync workflow of the tenant runs (`kubectl get workflows`).
    A sync that runs can write rows during the delete.
 5. Set `tenantDelete.apply: true` and deploy. The Job deletes the rows
-   and prints the same report with the deleted counts.
+   and the jobs, and prints the same report with the deleted counts.
 6. Remove the connectors of the tenant. Keep the tenant suspended until
    this step is done. The suspend is the only thing that stops the
    schedules of the tenant: reconcile finds the tenants from the labels
@@ -586,7 +590,8 @@ What the delete does, for each relation in the catalogue:
   `datasets` registry row of the tenant names each table. The Job fails,
   and keeps the table, when rows of another tenant stay in it.
 - `install` and `external`: no change. The Keycloak realm, the Airbyte
-  objects, the CronWorkflows and the Redis keys of the tenant stay.
+  objects, the CronWorkflows and the Redis keys of the tenant other than
+  the insight-v3-core jobs stay.
 
 The reconcile loop writes no history rows for a suspended tenant. After the
 delete, the Job counts the rows of the tenant in each table again. This

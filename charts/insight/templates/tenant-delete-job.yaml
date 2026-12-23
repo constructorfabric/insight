@@ -1,8 +1,9 @@
 {{/*
 A hook Job that counts, or with tenantDelete.apply deletes, the ClickHouse and
-MariaDB rows of tenantDelete.tenantId (src/ingestion/scripts/tenant_delete.py
-in the toolbox image). It renders only while tenantDelete.tenantId is set, and
-runs after the ClickHouse migrations on each install and upgrade.
+MariaDB rows and the insight-v3-core Redis jobs of tenantDelete.tenantId
+(src/ingestion/scripts/tenant_delete.py in the toolbox image). It renders only
+while tenantDelete.tenantId is set, and runs after the ClickHouse migrations on
+each install and upgrade.
 
 The script refuses (exit 2, the upgrade fails) a tenant that is not in the
 chart or not suspended, and a multi-tenant install where a relation with no
@@ -88,5 +89,30 @@ spec:
                 secretKeyRef:
                   name: insight-db-creds
                   key: mariadb-root-password
+            {{- if (($.Values.global).insightV3Core).deploy }}
+            {{- /* The same Redis as the v3 pod: the nightly scoring queue, and the alert queues while alerts are on. */}}
+            - name: V3_SCORING_REDIS_URL
+              value: {{ include "insight.redis.url" $ | quote }}
+            - name: V3_SCORING_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "redis.passwordSecret.name is required" $.Values.redis.passwordSecret.name | quote }}
+                  key: {{ required "redis.passwordSecret.key is required" $.Values.redis.passwordSecret.key | quote }}
+                  optional: true
+            {{- $v3 := include "insight.v3.host" $ | fromJson }}
+            {{- with $v3.values.alerts }}
+            {{- if .enabled }}
+            - name: V3_ALERTS_REDIS_URL
+              value: {{ printf "redis://%s:%v" (required (printf "%s.alerts.redis.host is required when alerts are enabled" $v3.path) .redis.host) .redis.port | quote }}
+            {{- if .redis.passwordSecret }}
+            - name: V3_ALERTS_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .redis.passwordSecret | quote }}
+                  key: {{ .redis.passwordKey | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
 {{- end }}
 {{- end }}
