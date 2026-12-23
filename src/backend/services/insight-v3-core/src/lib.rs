@@ -1,5 +1,5 @@
-//! Insight v3 Core: the `insight-v3-core` gear. The standalone binary runs it; the analytics
-//! binary links it as a second gear that is off until its config section enables it.
+//! Insight v3 Core: the `insight-v3-core` gear. The analytics binary links it as a second
+//! gear that is off until its config section enables it.
 
 mod api;
 mod chat;
@@ -58,7 +58,7 @@ mod personal_metrics_live_tests;
 #[cfg(test)]
 mod personal_values_live_tests;
 
-pub use gear::{check_config, run_as_second_gear, run_migrate};
+pub use gear::{check_config, run_migrate};
 
 /// Build the `OpenAPI` document offline, from the route table.
 ///
@@ -95,7 +95,12 @@ mod tests {
     #[test]
     fn committed_openapi_document_is_current() -> anyhow::Result<()> {
         let doc = super::api::openapi_document()?;
-        insight_openapi::check_committed(&doc, env!("CARGO_MANIFEST_DIR"), env!("CARGO_PKG_NAME"))?;
+        insight_openapi::check_committed_printed_by(
+            &doc,
+            env!("CARGO_MANIFEST_DIR"),
+            env!("CARGO_PKG_NAME"),
+            "analytics -- openapi-v3",
+        )?;
         Ok(())
     }
 }

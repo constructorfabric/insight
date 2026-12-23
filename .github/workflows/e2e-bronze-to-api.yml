@@ -174,9 +174,9 @@ jobs:
           fi
 
   # One `cargo build` for all three bind-mounted binaries, plus one image build
-  # each for gateway and insight-v3-core — the two services that run from
-  # images; the shards mount/load them (`--build-backend --skip-build`) instead
-  # of each compiling the same workspace and baking the same two images.
+  # for the gateway, the service that runs from an image; the shards mount/load
+  # them (`--build-backend --skip-build`) instead of each compiling the same
+  # workspace and baking the same image.
   build-backend:
     name: Build backend
     needs: changes
@@ -237,8 +237,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      # Gateway and insight-v3-core run from images, not bind-mounted binaries,
-      # so the queue entry's code only runs in images built from this tree —
+      # The gateway runs from an image, not a bind-mounted binary,
+      # so the queue entry's code only runs in an image built from this tree —
       # built once here instead of once per shard. cache-from reuses the layer
       # cache build-images.yml maintains; no cache-to — queue refs are transient
       # and main's push to build-images owns the cache writes.
@@ -264,19 +264,6 @@ jobs:
           tags: insight-gateway:e2e-prebuilt
           outputs: type=docker,dest=${{ runner.temp }}/e2e-images/insight-gateway.tar
           cache-from: type=registry,ref=${{ env.BUILDCACHE }}:gateway-amd64
-      - name: Build the insight-v3-core image for the shards
-        if: github.event_name != 'push'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: src/backend
-          file: src/backend/Dockerfile
-          target: insight-v3-core
-          platforms: linux/amd64
-          tags: insight-v3-core:e2e-prebuilt
-          outputs: type=docker,dest=${{ runner.temp }}/e2e-images/insight-v3-core.tar
-          cache-from: |
-            type=registry,ref=${{ env.BUILDCACHE }}:insight-v3-core-amd64
-            type=registry,ref=${{ env.BUILDCACHE }}:backend-deps-amd64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'push'
         with:
@@ -374,7 +361,7 @@ jobs:
           name: backend-images
           path: ${{ runner.temp }}/e2e-images
 
-      - name: Load the pre-built gateway and insight-v3-core images
+      - name: Load the pre-built gateway image
         if: ${{ needs.changes.outputs.backend == 'true' }}
         run: |
           set -euo pipefail
@@ -413,10 +400,9 @@ jobs:
           flags=(--pinned)
           if [ "$BUILD_BACKEND" = "true" ]; then
             flags+=(--build-backend --skip-build)
-            # The two image-run services take the images build-backend built
-            # from this tree instead of baking them here, once per shard.
+            # The gateway takes the image build-backend built from this tree
+            # instead of baking it here, once per shard.
             export GATEWAY_IMAGE=insight-gateway:e2e-prebuilt
-            export INSIGHT_V3_CORE_IMAGE=insight-v3-core:e2e-prebuilt
           fi
           ./dev-compose.sh test-stand minimal "${flags[@]}"
 

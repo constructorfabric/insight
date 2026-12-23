@@ -63,39 +63,6 @@ fn the_document_covers_every_route_this_service_serves() {
 }
 
 #[test]
-fn every_gateway_config_declares_the_emitted_documents_title_version_and_description() {
-    let info = openapi_document()
-        .unwrap_or_else(|error| panic!("builds: {error}"))
-        .info;
-    let description = info
-        .description
-        .unwrap_or_else(|| panic!("the document describes itself"));
-
-    for (config, text) in [
-        (
-            "config/insight.yaml",
-            include_str!("../../config/insight.yaml"),
-        ),
-        (
-            "helm/templates/configmap.yaml",
-            include_str!("../../helm/templates/configmap.yaml"),
-        ),
-    ] {
-        for (key, value) in [
-            ("title", info.title.as_str()),
-            ("version", info.version.as_str()),
-            ("description", description.as_str()),
-        ] {
-            let declared = format!("{key}: \"{value}\"");
-            assert!(
-                text.contains(&declared),
-                "{config} should declare {declared}"
-            );
-        }
-    }
-}
-
-#[test]
 fn no_route_is_served_without_a_verified_token() {
     let document = openapi_document().unwrap_or_else(|error| panic!("builds: {error}"));
     let json = serde_json::to_value(&document).unwrap_or_else(|error| panic!("JSON: {error}"));

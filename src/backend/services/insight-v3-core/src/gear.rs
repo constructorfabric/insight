@@ -7,19 +7,6 @@ use toolkit::{Gear, GearCtx, RestApiCapability};
 
 use crate::store::Tenants;
 
-static HOST: OnceLock<crate::config::Host> = OnceLock::new();
-
-/// Mark this process as a host that runs the gear beside its own. Call it before the config loads.
-pub fn run_as_second_gear() {
-    let _ = HOST.set(crate::config::Host::SecondGear);
-}
-
-fn host() -> crate::config::Host {
-    HOST.get()
-        .copied()
-        .unwrap_or(crate::config::Host::Standalone)
-}
-
 #[toolkit::gear(name = "insight-v3-core", capabilities = [rest])]
 pub struct InsightV3CoreGear {
     state: OnceLock<GearState>,
@@ -365,7 +352,7 @@ impl InsightV3CoreGear {
             ) => None,
             Err(error) => return Err(error.into()),
         };
-        match crate::config::GearConfig::decide(section.as_ref(), host())? {
+        match crate::config::GearConfig::decide(section.as_ref())? {
             crate::config::Decision::On(config) => Ok(Some((*config).validate()?)),
             crate::config::Decision::Off => {
                 tracing::info!("the insight-v3-core gear is off");
@@ -409,7 +396,7 @@ impl RestApiCapability for InsightV3CoreGear {
 /// # Errors
 /// Returns an error when the config is invalid or a migration fails.
 pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
-    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app), host())? {
+    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app))? {
         crate::config::Decision::On(config) => migrate((*config).validate_stores()?).await,
         crate::config::Decision::Off => {
             tracing::info!("the insight-v3-core gear is off. Its migrations did not run");
@@ -423,7 +410,7 @@ pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<
 /// # Errors
 /// Returns an error when the config is invalid.
 pub fn check_config(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
-    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app), host())? {
+    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app))? {
         crate::config::Decision::On(config) => {
             (*config).validate()?;
             Ok(())

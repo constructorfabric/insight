@@ -78,16 +78,6 @@ gateway:
       auth: bearer
       timeoutMs: 40000
       mcpOnly: true
-    # Each v3 route has two forms: v3InAnalytics selects the one that matches
-    # global.insightV3Core.inAnalytics.
-    - prefix: /mcp/v3
-      upstream: 'http://{{ .Release.Name }}-v3-core:8087'
-      auth: bearer
-      mcpScope: "mcp:author"
-      timeoutMs: 40000
-      mcpOnly: true
-      v3Only: true
-      apiTokens: true
     - prefix: /mcp/v3
       upstream: 'http://{{ .Release.Name }}-analytics:8087'
       auth: bearer
@@ -95,7 +85,6 @@ gateway:
       timeoutMs: 40000
       mcpOnly: true
       v3Only: true
-      v3InAnalytics: true
       apiTokens: true
     - prefix: /api/connectors
       upstream: 'http://{{ .Release.Name }}-connectors:8088'
@@ -108,20 +97,10 @@ gateway:
     # A browser session or a personal API token. Raw-data ingest takes only
     # a personal API token with the v3:data-write scope.
     - prefix: /api/v3
-      upstream: 'http://{{ .Release.Name }}-v3-core:8086'
-      timeoutMs: 40000
-      stripPrefix: true
-      v3Only: true
-      apiTokens: true
-      bodyLimits:
-        - path: /v1/raw-data/batch
-          maxBytes: 9437184
-    - prefix: /api/v3
       upstream: 'http://{{ .Release.Name }}-analytics:8081'
       timeoutMs: 40000
       rewritePrefix: /v3
       v3Only: true
-      v3InAnalytics: true
       apiTokens: true
       bodyLimits:
         - path: /v1/raw-data/batch

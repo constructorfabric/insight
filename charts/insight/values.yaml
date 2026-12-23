@@ -70,12 +70,10 @@ global:
     # one otherwise — so a cluster with no TLS at its edge cannot serve MCP
     # without this.
     allowInsecurePrivateNetwork: false
+  # Runs insight-v3-core as a second gear in the analytics pod, configured by
+  # analytics.v3. The gateway routes /api/v3 and /mcp/v3 only when it is true.
   insightV3Core:
     deploy: false
-    # Where insight-v3-core runs when deploy is true. true: as a second gear
-    # in the analytics pod, configured by analytics.v3. false: in its own
-    # pod, configured by insightV3Core. The gateway follows this flag.
-    inAnalytics: false
   # The source systems that drilldown rows link to. analytics and
   # insight-v3-core both read this list. Each entry has an `id` (the
   # `insight_source_id` that the connector writes), a `provider` (github,
@@ -698,9 +696,11 @@ analytics:
     repository: ghcr.io/constructorfabric/insight-analytics
     tag: "" # MUST be set (e.g. "0.1.0")
     pullPolicy: IfNotPresent
+  # The pod also runs insight-v3-core when global.insightV3Core.deploy is true:
+  # the limits are the sum of the two services.
   resources:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {cpu: 500m, memory: 512Mi}
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
   metricCatalog:
     # Tenant-grain metrics (the ci.* family) are opt-in per
     # installation; when off, the catalog omits them and the CI lens renders
@@ -748,21 +748,55 @@ analytics:
   # pre-exists and this ref stays an inert optional.
   migrateEnvSecret: "insight-analytics-migrate-env"
   # insight-v3-core as a second gear in this pod, read when
-  # global.insightV3Core.deploy and global.insightV3Core.inAnalytics are true.
-  # The keys mean the same as under insightV3Core.
+  # global.insightV3Core.deploy is true.
   v3:
+    databaseName: insight_v3
+    clickhouseReaderUsername: insight_v3_reader
     existingSecret: "insight-v3-core-config"
+    # Hook-rendered twin for fresh imperative installs. GitOps pre-creates the
+    # main config Secret, so this reference is optional there.
     migrateEnvSecret: "insight-v3-core-migrate-env"
+    # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+    # The pod reads the password by secretKeyRef, so a change rolls the pods.
     clickhouseLogin:
       user: insight_v3
       passwordSecret: insight-db-creds
       passwordKey: clickhouse-v3-password
+    # Secret with the private key of the `insight-v3` service principal, which
+    # scoring uses to get a service token of each tenant it scores. Operator-supplied.
+    # Register the public key under `authenticator.serviceTokens.services.insight-v3`.
+    # Its `tenants` must list every tenant of the install, or stay empty in an
+    # install with one tenant.
     serviceKey:
       secret: ""
       key: "key.pem"
     mcp:
       allowInsecurePrivateNetwork: false
+    # Metric alerts. Checks are scheduled through Redis, so the Redis named
+    # here must persist (AOF or RDB on a volume): one run as a plain cache
+    # loses every scheduled check and queued notification on restart. This
+    # chart bundles no Redis; the system-layer release the gitops overlays
+    # deploy keeps its data on a PersistentVolumeClaim. A subchart sees none
+    # of `redis.host` above, so name the same host again here. The pod reads
+    # the password from `alerts.redis.passwordSecret` as its own setting and
+    # joins it to the URL itself, so it may hold any character.
+    # Destinations are named and referenced by rules. Each names its provider
+    # and carries what that provider needs. Discord: webhook_url. Telegram:
+    # bot_token, chat_id. Slack: bot_token, channel. Zulip: site_url,
+    # bot_email, api_key, stream, topic.
+    # Names are lowercase (a-z, 0-9, _ and -): the service lowercases every
+    # environment key before it reads it, and the render refuses a name that
+    # would come out different.
+    # Either list them under `destinations` (rendered into the config Secret
+    # when credentials.autoGenerate is on), or seal a Secret carrying
+    # APP__gears__insight_v3_core__config__alerts__destinations__<name>__<field>
+    # keys and name it in `existingSecret` (the gitops path). Listing them
+    # here with credentials.autoGenerate off and no `existingSecret` refuses
+    # to render rather than start the service with nowhere to notify.
     alerts:
+      # The SPA does not read this flag: with it off, list
+      # "zone:custom/item:alerts" under frontend.nav.planned (or
+      # frontend.nav.hide).
       enabled: false
       redis:
         host: ""
@@ -782,88 +816,6 @@ analytics:
     caCertSecret: "insight-authenticator-authn-tls-cert"
     caCertPaths:
       - /etc/insight/authn-ca/ca.crt
-# Token-authenticated ingestion into caller-selected ClickHouse tables. The
-# API may create new physical tables, but every table uses the service's fixed
-# raw-data envelope; callers do not define ClickHouse columns or types.
-insightV3Core:
-  renderedByUmbrella: true
-  replicaCount: 2
-  # Gateway-JWT verification, as for analytics.
-  gateway:
-    issuer: 'https://{{ .Release.Name }}-authenticator.{{ .Release.Namespace }}.svc.cluster.local:8443'
-    audience: "internal-services"
-    caCertSecret: "insight-authenticator-authn-tls-cert"
-    caCertPaths:
-      - /etc/insight/authn-ca/ca.crt
-  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
-  # The pod reads the password by secretKeyRef, so a change rolls the pods.
-  clickhouseLogin:
-    user: insight_v3
-    passwordSecret: insight-db-creds
-    passwordKey: clickhouse-v3-password
-  image:
-    repository: ghcr.io/constructorfabric/insight-v3-core
-    tag: ""
-    pullPolicy: IfNotPresent
-  resources:
-    requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi}
-    limits: {cpu: 500m, memory: 512Mi, ephemeral-storage: 256Mi}
-  databaseName: insight_v3
-  clickhouseReaderUsername: insight_v3_reader
-  existingSecret: "insight-v3-core-config"
-  # Secret with the private key of the `insight-v3` service principal, which
-  # scoring uses to get a service token of each tenant it scores. Operator-supplied.
-  # Register the public key under `authenticator.serviceTokens.services.insight-v3`.
-  # Its `tenants` must list every tenant of the install, or stay empty in an
-  # install with one tenant.
-  serviceKey:
-    secret: ""
-    key: "key.pem"
-  # Hook-rendered twin for fresh imperative installs. GitOps pre-creates the
-  # main config Secret, so this reference is optional there.
-  migrateEnvSecret: "insight-v3-core-migrate-env"
-  # The custom-surface MCP server, served when global.mcp.enabled is set.
-  mcp:
-    port: 8087
-    allowInsecurePrivateNetwork: false
-  # Metric alerts. Checks are scheduled through Redis, so the Redis named
-  # here must persist (AOF or RDB on a volume): one run as a plain cache
-  # loses every scheduled check and queued notification on restart. This
-  # chart bundles no Redis; the system-layer release the gitops overlays
-  # deploy keeps its data on a PersistentVolumeClaim. A subchart sees none
-  # of `redis.host` above, so name the same host again here. The pod reads
-  # the password from `alerts.redis.passwordSecret` as its own setting and
-  # joins it to the URL itself, so it may hold any character.
-  # Destinations are named and referenced by rules. Each names its provider
-  # and carries what that provider needs. Discord: webhook_url. Telegram:
-  # bot_token, chat_id. Slack: bot_token, channel. Zulip: site_url,
-  # bot_email, api_key, stream, topic.
-  # Names are lowercase (a-z, 0-9, _ and -): the service lowercases every
-  # environment key before it reads it, and the render refuses a name that
-  # would come out different.
-  # Either list them under `destinations` (rendered into the config Secret
-  # when credentials.autoGenerate is on), or seal a Secret carrying
-  # APP__gears__insight_v3_core__config__alerts__destinations__<name>__<field>
-  # keys and name it in `existingSecret` (the gitops path). Listing them
-  # here with credentials.autoGenerate off and no `existingSecret` refuses
-  # to render rather than start the service with nowhere to notify.
-  alerts:
-    # The SPA does not read this flag: with it off, list
-    # "zone:custom/item:alerts" under frontend.nav.planned (or
-    # frontend.nav.hide).
-    enabled: false
-    redis:
-      host: ""
-      port: 6379
-      passwordSecret: insight-db-creds
-      passwordKey: redis-password
-    # Under credentials.autoGenerate=false this Secret is the only source of
-    # destinations: a `destinations` map listed beside it is not rendered.
-    existingSecret: ""
-    destinations: {}
-    #  ops:
-    #    provider: discord
-    #    webhook_url: https://discord.com/api/webhooks/...
 # The persons-store API. Reads from MariaDB `persons`, written by the seed
 # CronJob (the service's own `seed` subcommand) fed off ClickHouse
 # `identity.identity_inputs`. NOT an OIDC provider.

@@ -70,7 +70,7 @@ def test_no_workload_outside_a_hook_can_read_the_admin_password(chart: Chart) ->
     ("workload", "gear", "user", "key"),
     [
         (("Deployment", "contract-analytics"), "analytics", "presentation", "clickhouse-presentation-password"),
-        (("Deployment", "contract-v3-core"), "insight_v3_core", "insight_v3", "clickhouse-v3-password"),
+        (("Deployment", "contract-analytics"), "insight_v3_core", "insight_v3", "clickhouse-v3-password"),
         (
             ("Deployment", "contract-identity-resolution"),
             "identity_resolution",
@@ -113,7 +113,7 @@ def test_the_config_secret_does_not_carry_a_second_login(chart: Chart, secret: s
     [
         ("clickhouse.username=insight_v3", "clickhouse.username"),
         ("clickhouse.username=insight_v3_reader", "clickhouse.username"),
-        ("insightV3Core.clickhouseReaderUsername=presentation", "clickhouseReaderUsername"),
+        ("analytics.v3.clickhouseReaderUsername=presentation", "clickhouseReaderUsername"),
         ("clickhouse.syncUser.username=insight_v3_reader", "syncUser.username"),
     ],
 )

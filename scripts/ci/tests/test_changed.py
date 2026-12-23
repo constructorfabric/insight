@@ -61,25 +61,16 @@ class ChangedCliTests(unittest.TestCase):
     def test_insight_v3_core_health_allows_a_cold_ci_build(self) -> None:
         self.assertIn("for _ in {1..240}; do", HEALTH_SCRIPT.read_text())
 
-    def test_insight_v3_core_image_is_in_the_delivery_workflow(self) -> None:
+    def test_insight_v3_core_ships_in_the_analytics_image_only(self) -> None:
         workflow = BUILD_IMAGES.read_text()
 
-        for required in [
-            "insight_v3_core: ${{ steps.rust_filter.outputs.insight_v3_core }}",
-            "backend-insight-v3-core:",
-            "merge-insight-v3-core:",
-            "${{ env.IMAGE_PREFIX }}/insight-v3-core",
-            "INSIGHT_V3_CORE: ${{ needs.changes.outputs.insight_v3_core }}",
-            "src/backend/services/insight-v3-core/helm/Chart.yaml",
-            "|| needs.changes.outputs.insight_v3_core == 'true'",
-        ]:
-            self.assertIn(required, workflow)
-        self.assertGreaterEqual(workflow.count("- merge-insight-v3-core"), 2)
-
+        self.assertNotIn("insight-v3-core", workflow)
         filters = subprocess.run(
             ["python3", str(RUST_IMAGE_FILTERS)], cwd=ROOT, capture_output=True, text=True, check=True
         ).stdout
-        self.assertIn("insight_v3_core:\n  - 'src/backend/services/insight-v3-core/!(helm)/**'", filters)
+        self.assertNotIn("insight_v3_core:", filters)
+        analytics = filters.split("analytics:\n", 1)[1].split("\nauthenticator:", 1)[0]
+        self.assertIn("  - 'src/backend/services/insight-v3-core/!(helm)/**'", analytics)
 
     def test_compare_ref_selects_the_diff_base(self) -> None:
         result = subprocess.run(
@@ -115,6 +106,8 @@ class ChangedCliTests(unittest.TestCase):
                 "live_test": "services/insight-v3-core/tests/ci.sh",
                 "include_ignored": True,
                 "live_db_name": "insight_v3",
+                "live_db_extra": "analytics",
+                "migrate": "services/insight-v3-core/tests/migrate.sh",
                 "cover_ignore_regex": "",
             },
         )
@@ -145,6 +138,17 @@ class ChangedCliTests(unittest.TestCase):
     def test_insight_clickhouse_change_runs_insight_v3_core_tests(self) -> None:
         completed = subprocess.CompletedProcess(
             args=["git", "diff"], returncode=0, stdout="src/backend/libs/insight-clickhouse/src/lib.rs\n"
+        )
+
+        with patch.object(changed.subprocess, "run", return_value=completed):
+            matrix = changed.changed_components("origin/main", COMPONENTS)
+
+        core_job = next(job for job in matrix["rust"] if job["name"] == "insight-v3-core")
+        self.assertTrue(core_job["test"])
+
+    def test_a_change_to_the_analytics_host_runs_insight_v3_core_tests(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["git", "diff"], returncode=0, stdout="src/backend/services/analytics/src/main.rs\n"
         )
 
         with patch.object(changed.subprocess, "run", return_value=completed):

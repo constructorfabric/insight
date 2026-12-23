@@ -5,7 +5,7 @@ dataset. The caller sends a personal API token as `Authorization: Bearer <token>
 
 ## Enable
 
-Deploy the service:
+Turn on the insight-v3-core gear in the analytics service:
 
 ```yaml
 global:
@@ -13,7 +13,7 @@ global:
     deploy: true
 ```
 
-The service needs no ingest Secret. The gateway serves the endpoint on the
+The gear needs no ingest Secret. The gateway serves the endpoint on the
 `/api/v3` route.
 
 ## Get a token

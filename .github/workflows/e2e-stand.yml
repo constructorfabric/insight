@@ -232,7 +232,6 @@ jobs:
           GATEWAY: ${{ needs.build-pr-images.outputs.gateway }}
           ANALYTICS: ${{ needs.build-pr-images.outputs.analytics }}
           IDENTITY_RESOLUTION: ${{ needs.build-pr-images.outputs.identity_resolution }}
-          INSIGHT_V3_CORE: ${{ needs.build-pr-images.outputs.insight_v3_core }}
           GATEWAY_EXTRA: ${{ needs.changes.outputs.gateway_extra }}
           DOWNSTREAM_EXTRA: ${{ needs.changes.outputs.downstream_extra }}
         run: |
@@ -242,7 +241,7 @@ jobs:
           for flag in "$AUTHENTICATOR" "$GATEWAY" "$GATEWAY_EXTRA"; do
             if [ "$flag" = true ]; then gateway_checks=true; fi
           done
-          for flag in "$AUTHENTICATOR" "$GATEWAY" "$ANALYTICS" "$IDENTITY_RESOLUTION" "$INSIGHT_V3_CORE" "$DOWNSTREAM_EXTRA"; do
+          for flag in "$AUTHENTICATOR" "$GATEWAY" "$ANALYTICS" "$IDENTITY_RESOLUTION" "$DOWNSTREAM_EXTRA"; do
             if [ "$flag" = true ]; then downstream_checks=true; fi
           done
           echo "gateway_checks=$gateway_checks downstream_checks=$downstream_checks"

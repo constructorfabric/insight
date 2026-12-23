@@ -46,7 +46,7 @@ CI_FILE_PROBES = {
     ".github/actions/ci-cache": ("insight-print-config",),
     # Probes that together enter every conditional step of the producer jobs:
     # analytics is the only covered crate with a database, insight-v3-core
-    # enters the live_test and include_ignored steps, ingestion-scripts is the
+    # enters the migrate, live_test and include_ignored steps, ingestion-scripts is the
     # only Python job with a ClickHouse.
     ".github/workflows/ci.yml": (*_CI_PROBES_EVERY_LANG, "analytics", "insight-v3-core", "ingestion-scripts"),
     "scripts/ci": _CI_PROBES_EVERY_LANG,
@@ -177,6 +177,11 @@ def _matrix_entry(comp: dict, *, lint: bool = False, cover: bool = True, test: b
         # the component name — analytics owns `analytics`, identity-resolution
         # owns `identity`).
         entry["live_db_name"] = comp.get("live_db_name", comp["name"])
+        # More databases the job creates beside live_db_name, space-separated.
+        entry["live_db_extra"] = " ".join(comp.get("live_db_extra", ()))
+        # A script that applies the migrations up front instead of `cargo run -p <package> -- migrate`,
+        # for a library crate whose migrations a host binary runs.
+        entry["migrate"] = comp.get("migrate", "")
         # Exclude dependency-crate files from this component's coverage report so
         # a service never counts a library it merely links (each lib self-reports).
         entry["cover_ignore_regex"] = comp.get("cover_ignore_regex", "")

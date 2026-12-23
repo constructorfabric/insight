@@ -12,7 +12,7 @@ IMAGE_TAG = re.compile(r'image: "[^"]+:([^":/@]+)"')
 # Services whose subchart templates the umbrella renders itself (templates/<service>.yaml).
 UMBRELLA_RENDERED = ("connectors", "authenticator")
 # Deployments that templates/v3-pods.yaml renders from subchart templates, by their pod name label.
-UMBRELLA_PODS = {"analytics": "analytics", "insight-v3-core": "insightV3Core"}
+UMBRELLA_PODS = {"analytics": "analytics"}
 POD_NAME = re.compile(r"app\.kubernetes\.io/name: (\S+)")
 
 

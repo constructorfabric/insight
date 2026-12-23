@@ -291,12 +291,6 @@ impl AlertsConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Host {
-    Standalone,
-    SecondGear,
-}
-
 #[derive(Debug)]
 pub(crate) enum Decision {
     Off,
@@ -545,21 +539,15 @@ impl ValidatedConfig {
 }
 
 impl GearConfig {
-    pub(crate) fn decide(
-        section: Option<&serde_json::Value>,
-        host: Host,
-    ) -> Result<Decision, ConfigLoadError> {
+    pub(crate) fn decide(section: Option<&serde_json::Value>) -> Result<Decision, ConfigLoadError> {
         let Some(raw) = section else {
-            return match host {
-                Host::Standalone => Err(ConfigLoadError::MissingSection),
-                Host::SecondGear => Ok(Decision::Off),
-            };
+            return Ok(Decision::Off);
         };
         let config = serde_json::from_value::<Self>(raw.clone())?;
         if !config.enabled {
             return Ok(Decision::Off);
         }
-        if host == Host::SecondGear && config.route_prefix.is_empty() {
+        if config.route_prefix.is_empty() {
             return Err(ConfigLoadError::Invalid(ConfigError::RoutePrefixRequired));
         }
 
@@ -933,7 +921,7 @@ pub(crate) enum ConfigError {
     )]
     RoutePrefix,
     #[error(
-        "gears.insight-v3-core.config.route_prefix must be set when the gear runs beside another gear"
+        "gears.insight-v3-core.config.route_prefix must be set: the gear shares the analytics router"
     )]
     RoutePrefixRequired,
     #[error(
@@ -1002,8 +990,6 @@ pub(crate) enum ConfigError {
 
 #[derive(Debug, Error)]
 pub(crate) enum ConfigLoadError {
-    #[error("missing gears.insight-v3-core.config section")]
-    MissingSection,
     #[error("invalid gears.insight-v3-core.config: {0}")]
     Decode(#[from] serde_json::Error),
     #[error("invalid gears.insight-v3-core.config: {0}")]

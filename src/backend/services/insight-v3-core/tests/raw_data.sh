@@ -2,15 +2,17 @@
 set -euo pipefail
 
 service_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-backend_dir="$(cd "$service_dir/../.." && pwd)"
 # shellcheck source=SCRIPTDIR/oidc-issuer.sh
 source "$service_dir/tests/oidc-issuer.sh"
+# shellcheck source=SCRIPTDIR/host.sh
+source "$service_dir/tests/host.sh"
 clickhouse_url="${INSIGHT_V3_CORE_TEST_CLICKHOUSE_URL:-${INTEGRATION_TESTS_CLICKHOUSE_URL:-http://127.0.0.1:18123}}"
 clickhouse_database="${INSIGHT_V3_CORE_TEST_CLICKHOUSE_DATABASE:-${INTEGRATION_TESTS_CLICKHOUSE_DATABASE:-insight}}"
 datasets_database="${INSIGHT_V3_CORE_TEST_DATASETS_DATABASE:-insight_datasets}"
 clickhouse_user="${INSIGHT_V3_CORE_TEST_CLICKHOUSE_USER:-${INTEGRATION_TESTS_CLICKHOUSE_USER:-}}"
 clickhouse_password="${INSIGHT_V3_CORE_TEST_CLICKHOUSE_PASSWORD:-${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-}}"
 port="${INSIGHT_V3_CORE_TEST_PORT:-18086}"
+v3_url="http://127.0.0.1:$port$HOST_V3_PREFIX"
 dataset_name="synthetic_events_$$"
 log_file="$(mktemp)"
 pid=""
@@ -40,7 +42,7 @@ cleanup() {
     curl --silent --output /dev/null --max-time 10 \
       --request DELETE \
       --header "authorization: $administrator_bearer" \
-      "http://127.0.0.1:$port/v1/datasets/$dataset_name" || true
+      "$v3_url/v1/datasets/$dataset_name" || true
   fi
   if [[ "$status" != "0" ]] && [[ -s "$log_file" ]]; then
     cat "$log_file" >&2
@@ -57,7 +59,7 @@ identity_url="${INTEGRATION_TESTS_IDENTITY_URL:-http://127.0.0.1:$identity_port}
 oidc_issuer_start "$issuer_dir" "$issuer_port"
 administrator_bearer="Bearer $(oidc_issuer_mint "$issuer_dir" "$issuer_port" "$person_id" "$tenant_id" user)"
 run_config="$issuer_dir/insight.yaml"
-oidc_issuer_config "$issuer_dir" "$issuer_port" "$service_dir/config/insight.yaml" "$run_config"
+oidc_issuer_config "$issuer_dir" "$issuer_port" "$HOST_CONFIG" "$run_config"
 
 python3 "$service_dir/tests/identity-stub.py" "$identity_port" &
 identity_pid=$!
@@ -70,24 +72,15 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 
-app_env=(
-  env
-  "APP__gears__insight_v3_core__config__clickhouse_url=$clickhouse_url"
+host_env "$database_url" "$clickhouse_url" "$clickhouse_user" "$clickhouse_password" "$identity_url"
+HOST_ENV+=(
+  "APP__gears__analytics__config__clickhouse_database=$clickhouse_database"
   "APP__gears__insight_v3_core__config__clickhouse_database=$clickhouse_database"
   "APP__gears__insight_v3_core__config__datasets_database=$datasets_database"
-  "APP__gears__insight_v3_core__config__database_url=$database_url"
-  "APP__gears__insight_v3_core__config__identity_url=$identity_url"
-  "APP__gears__insight_v3_core__config__tenant_id=${INTEGRATION_TESTS_TENANT_ID:-00000000-0000-4000-8000-000000000001}"
 )
 clickhouse_curl=(--fail --silent --show-error --connect-timeout 2 --max-time 10)
 
 if [[ -n "$clickhouse_user" || -n "$clickhouse_password" ]]; then
-  app_env+=(
-    "APP__gears__insight_v3_core__config__clickhouse_user=$clickhouse_user"
-    "APP__gears__insight_v3_core__config__clickhouse_password=$clickhouse_password"
-    "APP__gears__insight_v3_core__config__clickhouse_query_user=$clickhouse_user"
-    "APP__gears__insight_v3_core__config__clickhouse_query_password=$clickhouse_password"
-  )
   clickhouse_curl+=(--user "$clickhouse_user:$clickhouse_password")
 fi
 
@@ -116,16 +109,14 @@ expect_equal() {
   return 1
 }
 
+binary="$(host_binary)"
 for _ in 1 2; do
-  "${app_env[@]}" cargo run --quiet --manifest-path "$backend_dir/Cargo.toml" \
-    --package insight-v3-core -- \
-    --config "$service_dir/config/insight.yaml" migrate
+  "${HOST_ENV[@]}" "$binary" --config "$HOST_CONFIG" migrate
 done
 
-"${app_env[@]}" \
+"${HOST_ENV[@]}" \
   "APP__gears__api_gateway__config__bind_addr=127.0.0.1:$port" \
-  "$backend_dir/target/debug/insight-v3-core" \
-  --config "$run_config" run >"$log_file" 2>&1 &
+  "$binary" --config "$run_config" run >"$log_file" 2>&1 &
 pid=$!
 
 ready="false"
@@ -154,7 +145,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --request PUT \
   --header 'content-type: application/json' \
   --data-binary "$declaration" \
-  "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
+  "$v3_url/v1/datasets/$dataset_name")"
 expect_equal "401" "$status" "declaring a dataset with no caller"
 
 status="$(curl --silent --connect-timeout 2 --max-time 10 \
@@ -163,7 +154,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header 'content-type: application/json' \
   --header 'x-insight-token: former-token-0123456789abcdef' \
   --data-binary "$declaration" \
-  "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
+  "$v3_url/v1/datasets/$dataset_name")"
 expect_equal "401" "$status" "declaring a dataset with a former instance token"
 
 # INVARIANT: claims without a valid signature; the old service read `sub_type` from such a body.
@@ -174,7 +165,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header 'content-type: application/json' \
   --header "authorization: $forged_bearer" \
   --data-binary "$declaration" \
-  "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
+  "$v3_url/v1/datasets/$dataset_name")"
 expect_equal "401" "$status" "declaring a dataset with an unsigned token"
 
 for _ in 1 2; do
@@ -184,7 +175,7 @@ for _ in 1 2; do
     --header 'content-type: application/json' \
     --header "authorization: $administrator_bearer" \
     --data-binary "$declaration" \
-    "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
+    "$v3_url/v1/datasets/$dataset_name")"
   expect_equal "200" "$status" "declaring a dataset as an administrator"
   dataset_declared="true"
 done
@@ -222,7 +213,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --output /dev/null --write-out '%{http_code}' \
   --header 'content-type: application/json' \
   --data-binary "$request_body" \
-  "http://127.0.0.1:$port/v1/raw-data")"
+  "$v3_url/v1/raw-data")"
 expect_equal "401" "$status" "raw-data insertion without a token"
 
 status="$(curl --silent --connect-timeout 2 --max-time 10 \
@@ -230,7 +221,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header 'content-type: application/json' \
   --header 'x-insight-token: incorrect-token-0123456789abcdef' \
   --data-binary "$request_body" \
-  "http://127.0.0.1:$port/v1/raw-data")"
+  "$v3_url/v1/raw-data")"
 expect_equal "401" "$status" "raw-data insertion with a former instance token"
 
 status="$(curl --silent --connect-timeout 2 --max-time 10 \
@@ -238,7 +229,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header 'content-type: application/json' \
   --header "authorization: $administrator_bearer" \
   --data-binary "{\"dataset\":\"nobody_declared_this\",\"raw_data\":{}}" \
-  "http://127.0.0.1:$port/v1/raw-data")"
+  "$v3_url/v1/raw-data")"
 expect_equal "404" "$status" "raw-data insertion into a dataset nobody declared"
 
 before="$(datasets_query "SELECT count() FROM $physical_table")"
@@ -251,7 +242,7 @@ for raw_value in "${raw_values[@]}"; do
     --header 'content-type: application/json' \
     --header "authorization: $administrator_bearer" \
     --data-binary "$request_body" \
-    "http://127.0.0.1:$port/v1/raw-data")"
+    "$v3_url/v1/raw-data")"
   expect_equal "204" "$status" "authenticated raw-data insertion"
 done
 
@@ -268,5 +259,5 @@ expect_equal $'4\t1\t1\t1\t1\t4' "$stored" "the records the dataset holds, each 
 
 preview="$(curl --fail --silent --connect-timeout 2 --max-time 10 \
   --header "authorization: $administrator_bearer" \
-  "http://127.0.0.1:$port/v1/datasets/$dataset_name/records")"
+  "$v3_url/v1/datasets/$dataset_name/records")"
 expect_equal "4" "$(printf '%s' "$preview" | jq '.records | length')" "the preview reads them back"

@@ -33,20 +33,21 @@ routes:
   - prefix: /api/authenticator
     upstream: http://authenticator:8083
     strip_prefix: true
-  # No `auth` key -> defaults to session. /v1/raw-data is NOT routed here:
-  # ingest uses its own token and is reached on the published host port.
+  # No `auth` key -> defaults to session. analytics serves the
+  # insight-v3-core gear under /v3.
   - prefix: /api/v3
-    upstream: http://insight-v3-core:8086
-    strip_prefix: true
+    upstream: http://analytics:8081
+    rewrite_prefix: /v3
     timeout_ms: 40000
     api_tokens: true
     body_limits:
       - path: /v1/raw-data/batch
         max_bytes: 9437184
-  # The custom-surface MCP server, on its own listener with its own scope. Not
-  # strip_prefix: the streamable-http endpoint answers on this exact path.
+  # The custom-surface MCP server, on its own listener in the analytics
+  # container with its own scope. Not strip_prefix: the streamable-http
+  # endpoint answers on this exact path.
   - prefix: /mcp/v3
-    upstream: http://insight-v3-core:8087
+    upstream: http://analytics:8087
     auth: bearer
     mcp_scope: "mcp:author"
     timeout_ms: 40000

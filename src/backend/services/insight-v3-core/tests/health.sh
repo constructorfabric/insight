@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-service_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-backend_dir="$(cd "$service_dir/../.." && pwd)"
+# shellcheck source=SCRIPTDIR/host.sh
+source "$(dirname "${BASH_SOURCE[0]}")/host.sh"
 port="${INSIGHT_V3_CORE_TEST_PORT:-18086}"
 clickhouse_url="${INSIGHT_V3_CORE_TEST_CLICKHOUSE_URL:-${INTEGRATION_TESTS_CLICKHOUSE_URL:-http://127.0.0.1:18123}}"
 log_file="$(mktemp)"
@@ -30,21 +30,14 @@ healthcheck() {
 }
 
 # INVARIANT: the wait below covers startup only; the build stays outside it.
-binary="$(cargo build --quiet --message-format=json-render-diagnostics \
-  --manifest-path "$backend_dir/Cargo.toml" --package insight-v3-core --bin insight-v3-core |
-  jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable')"
+binary="$(host_binary)"
+host_env "$database_url" "$clickhouse_url" \
+  "${INTEGRATION_TESTS_CLICKHOUSE_USER:-insight}" "${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-insight}" "$identity_url"
 
-APP__gears__api_gateway__config__bind_addr="127.0.0.1:$port" \
-  APP__gears__insight_v3_core__config__clickhouse_url="$clickhouse_url" \
-  APP__gears__insight_v3_core__config__clickhouse_database="insight" \
-  APP__gears__insight_v3_core__config__clickhouse_user="${INTEGRATION_TESTS_CLICKHOUSE_USER:-insight}" \
-  APP__gears__insight_v3_core__config__clickhouse_password="${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-insight}" \
-  APP__gears__insight_v3_core__config__clickhouse_query_user="${INTEGRATION_TESTS_CLICKHOUSE_USER:-insight}" \
-  APP__gears__insight_v3_core__config__clickhouse_query_password="${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-insight}" \
-  APP__gears__insight_v3_core__config__database_url="$database_url" \
-  APP__gears__insight_v3_core__config__identity_url="$identity_url" \
-  "$binary" \
-  --config "$service_dir/config/insight.yaml" run >"$log_file" 2>&1 &
+"${HOST_ENV[@]}" "APP__gears__api_gateway__config__bind_addr=127.0.0.1:$port" \
+  "$binary" --config "$HOST_CONFIG" migrate >"$log_file" 2>&1 || { cat "$log_file"; exit 1; }
+"${HOST_ENV[@]}" "APP__gears__api_gateway__config__bind_addr=127.0.0.1:$port" \
+  "$binary" --config "$HOST_CONFIG" run >"$log_file" 2>&1 &
 pid=$!
 
 for _ in {1..240}; do
@@ -61,6 +54,6 @@ for _ in {1..240}; do
   sleep 0.25
 done
 
-echo "insight-v3-core did not answer /health and /healthz within 60 s." >&2
+echo "analytics with the insight-v3-core gear did not answer /health and /healthz within 60 s." >&2
 cat "$log_file"
 exit 1
