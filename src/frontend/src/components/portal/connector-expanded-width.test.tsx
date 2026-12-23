@@ -108,12 +108,12 @@ it("bounds expanded schedules, the editor and older history pages without wideni
       "max-w-full",
       "min-w-0",
       "grid-cols-1",
-      "@min-[58rem]:grid-cols-[clamp(24rem,24%,26rem)_minmax(0,1fr)]",
       "[overflow-wrap:anywhere]",
       "whitespace-normal"
     );
     expect(panel).not.toHaveClass("w-max", "min-w-max");
-    for (const card of panel.children) expect(card).toHaveClass("min-w-0");
+    for (const section of [panel.firstElementChild, panel.lastElementChild])
+      expect(section).toHaveClass("min-w-0");
   }
   expectBounds();
   await pickPreset("custom");

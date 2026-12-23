@@ -242,7 +242,7 @@ it.each([
 it("previews the coming runs without the schedule code", async () => {
   render(pane());
   await pickTime("09:00");
-  const preview = screen.getByText("Next").parentElement!;
+  const preview = screen.getByText("Next:").parentElement!;
   expect(preview.closest("form")).not.toHaveTextContent("0 9 * * *");
   expect(within(preview).getAllByRole("listitem")).toHaveLength(3);
   await pickPreset("custom");

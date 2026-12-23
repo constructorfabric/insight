@@ -86,7 +86,7 @@ it.each([
     expect(minute).toHaveTextContent("19");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     expect(
-      screen.getByText("Next").parentElement!.querySelector("time")
+      screen.getByText("Next:").parentElement!.querySelector("time")
     ).toHaveAttribute("datetime", nextAfterHour);
 
     await userEvent.click(minute);
@@ -100,7 +100,7 @@ it.each([
     expect(hour).toHaveTextContent("14");
     expect(minute).toHaveTextContent("30");
     const times = screen
-      .getByText("Next")
+      .getByText("Next:")
       .parentElement!.querySelectorAll("time");
     expect(Array.from(times, (time) => time.dateTime)).toEqual(nextRuns);
     expect(times[0]).toHaveTextContent(nextRuns[0].slice(11, 16));

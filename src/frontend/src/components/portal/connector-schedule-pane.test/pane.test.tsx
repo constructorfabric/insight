@@ -601,7 +601,7 @@ it.each([
     const schedule = mocks.query.data!.schedule;
     schedule.status = "applied";
     const view = render(pane({ ...row, status, actions }));
-    expect(screen.queryAllByText("Next")).toHaveLength(listed ? 1 : 0);
+    expect(screen.queryAllByText("Next:")).toHaveLength(listed ? 1 : 0);
 
     schedule.status = "pending";
     view.rerender(pane({ ...row, status, actions }));

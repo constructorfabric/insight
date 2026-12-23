@@ -65,7 +65,7 @@ function StepEvent({
   return (
     <li
       aria-current={current ? "step" : undefined}
-      className="grid min-w-min grow basis-[calc((100%-0.375rem)/2)] grid-cols-[1rem_max-content_1fr] content-start items-center gap-x-1 gap-y-0.5 rounded-md border px-1.5 py-0.5 text-xs has-[p]:basis-full sm:px-2 sm:py-1 @lg:not-has-[p]:basis-0"
+      className="grid grid-cols-[1rem_max-content_1fr] items-center gap-x-1.5 text-xs has-[p]:basis-full"
     >
       <span className="flex justify-center">
         <RunMark
@@ -78,7 +78,7 @@ function StepEvent({
         />
       </span>
       <div className="whitespace-nowrap">{children}</div>
-      <span className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+      <span className="whitespace-nowrap text-muted-foreground tabular-nums">
         {formatDuration(duration)}
       </span>
       {notes}
@@ -153,7 +153,7 @@ function RunSteps({ run, asOf }: { run: ConnectorRun; asOf: string }) {
   return (
     <ol
       aria-label={t("connectors.runs.steps")}
-      className="flex flex-wrap gap-1.5"
+      className="flex flex-wrap gap-x-5 gap-y-1.5"
     >
       {waited && (
         <QueuedEvent
@@ -200,7 +200,9 @@ function RunSteps({ run, asOf }: { run: ConnectorRun; asOf: string }) {
 
 function StepNote({ children }: { children: ReactNode }) {
   return (
-    <p className="col-span-3 wrap-anywhere text-muted-foreground">{children}</p>
+    <p className="col-span-2 col-start-2 wrap-anywhere text-muted-foreground">
+      {children}
+    </p>
   );
 }
 
@@ -276,10 +278,10 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
   );
 
   return (
-    <div className="@container min-w-0 space-y-1.5 whitespace-normal sm:space-y-2">
+    <div className="min-w-0 space-y-1.5 whitespace-normal sm:space-y-2">
       <section aria-labelledby={heading} className="space-y-1.5 sm:space-y-2">
         <div className="flex items-center gap-3">
-          <h3 id={heading} className="shrink-0 text-sm font-semibold">
+          <h3 id={heading} className="shrink-0 text-sm font-medium">
             {t("connectors.history.heading")}
             {history.length > 0 && ` · ${history.length}`}
           </h3>

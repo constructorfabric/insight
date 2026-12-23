@@ -4,14 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import { ConnectorsApiError } from "@/api/connectors-client";
 
-it("shows UTC next chips and UTC-only exact attribution and badge tooltips", async () => {
+it("shows the coming runs in UTC and UTC-only exact attribution and badge tooltips", async () => {
   const schedule = mocks.query.data!.schedule;
   schedule.status = "applied";
   schedule.live!.crons = ["30 23 * * *"];
   schedule.requested!.updated_at = "2026-01-15T11:58:00Z";
   const { container } = render(pane());
   const times = screen
-    .getByText("Next")
+    .getByText("Next:")
     .parentElement!.querySelectorAll("time");
   expect(Array.from(times, (time) => time.textContent)).toEqual([
     "23:30",
@@ -33,12 +33,12 @@ it("shows UTC next chips and UTC-only exact attribution and badge tooltips", asy
   }
 });
 
-it("keeps editor preview chips and their exact tooltip in UTC", async () => {
+it("keeps the previewed runs and their exact tooltip in UTC", async () => {
   mocks.query.data!.schedule.requested!.crons = ["30 22 * * *"];
   const { container } = render(pane());
   await pickTimePart("Hour", "23");
   const times = screen
-    .getByText("Next")
+    .getByText("Next:")
     .parentElement!.querySelectorAll("time");
   expect(Array.from(times, (time) => time.textContent)).toEqual([
     "23:30",

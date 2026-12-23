@@ -130,7 +130,7 @@ it.each([true, false])(
     if (!override) schedule.requested = null;
     render(pane());
     expect(screen.getByText("Paused")).toBeInTheDocument();
-    expect(screen.queryByText("Next")).not.toBeInTheDocument();
+    expect(screen.queryByText("Next:")).not.toBeInTheDocument();
     expect(mocks.toast).not.toHaveBeenCalled();
   }
 );

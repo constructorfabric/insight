@@ -1202,10 +1202,11 @@ describe("a row expands to its recent syncs", () => {
       expect(pane).not.toHaveClass(className);
     }
     expect(pane).toHaveClass("whitespace-normal", "[overflow-wrap:anywhere]");
-    for (const card of pane.children) expect(card).toHaveClass("min-w-0");
+    for (const section of [pane.firstElementChild, pane.lastElementChild])
+      expect(section).toHaveClass("min-w-0");
   });
 
-  it("allows the schedule card to shrink within the expanded row", async () => {
+  it("allows the schedule to shrink within the expanded row", async () => {
     mocks.summary.data = summary({
       connectors: [
         { connector: "example-tracker", source_id: "main", configured: true },
@@ -1219,7 +1220,7 @@ describe("a row expands to its recent syncs", () => {
     expect(pane.parentElement).toHaveClass("min-w-0");
   });
 
-  it("places the schedule before recent syncs in the disclosure", async () => {
+  it("separates the schedule from the recent syncs below it with one line", async () => {
     mocks.summary.data = summary({
       connectors: [
         { connector: "example-tracker", source_id: "main", configured: true },
@@ -1239,8 +1240,11 @@ describe("a row expands to its recent syncs", () => {
     )!;
     const strip = cell.firstElementChild!.firstElementChild!;
     expect(strip).toHaveClass("grid-cols-1");
-    expect(strip.children[0]).toContainElement(schedule);
-    expect(strip.children[1]).toContainElement(history);
+    expect(strip.firstElementChild).toContainElement(schedule);
+    expect(within(strip as HTMLElement).getAllByRole("separator")).toHaveLength(
+      1
+    );
+    expect(strip.lastElementChild).toContainElement(history);
   });
 
   it("is operable from the keyboard and announces its state", async () => {

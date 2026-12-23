@@ -161,7 +161,7 @@ it("does not toast initial applied data, and announces immediate saves while the
   expect(screen.getByRole("combobox", { name: "Runs" })).toHaveFocus();
 });
 
-it("puts exact dates behind the short UTC Next chips and shows the save time", async () => {
+it("puts exact dates behind the short UTC coming runs and shows the save time", async () => {
   mocks.query.data!.schedule.status = "applied";
   mocks.query.data!.schedule.live!.crons = ["*/5 * * * *"];
   mocks.query.data!.schedule.requested!.updated_at = "2026-01-15T11:59:20Z";
@@ -169,7 +169,7 @@ it("puts exact dates behind the short UTC Next chips and shows the save time", a
   expect(screen.getByText("Saved by you at 11:59.")).toHaveClass(
     "text-muted-foreground"
   );
-  const preview = screen.getByText("Next").parentElement!;
+  const preview = screen.getByText("Next:").parentElement!;
   expect(within(preview).getAllByRole("listitem")).toHaveLength(3);
   const first = preview.querySelector("time")!;
   expect(first).toHaveTextContent("12:05");

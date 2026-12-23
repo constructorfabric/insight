@@ -236,7 +236,7 @@ export function ConnectorScheduleEditor({
     <form
       ref={form}
       data-slot="connector-schedule-editor"
-      className="grid max-w-lg min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere] whitespace-normal"
+      className="grid max-w-xl min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere] whitespace-normal"
       onSubmit={(event) => {
         event.preventDefault();
         void submit(false);
@@ -259,13 +259,13 @@ export function ConnectorScheduleEditor({
         className="min-w-0 space-y-3"
       >
         <div className="min-w-0 space-y-1.5">
-          <label
-            htmlFor={`${id}-runs`}
-            className="block text-xs font-medium text-muted-foreground"
-          >
-            {t("connectors.editor.runs")}
-          </label>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <label
+              htmlFor={`${id}-runs`}
+              className="text-sm text-muted-foreground"
+            >
+              {t("connectors.editor.runs")}
+            </label>
             <div className="w-[220px] max-w-full min-w-0">
               <Select
                 value={value}

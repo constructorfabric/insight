@@ -1173,7 +1173,7 @@
       "loading": "Loading schedule…",
       "load_error": "Could not load the schedule.",
       "default_schedule": "Default schedule",
-      "next": "Next",
+      "next": "Next:",
       "details_load_error": "{{label}}. Schedule details could not be loaded.",
       "you": "you",
       "you_subject": "You",

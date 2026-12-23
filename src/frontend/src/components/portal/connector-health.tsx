@@ -321,29 +321,31 @@ export function ConnectorHealthPane() {
                         inert={!open}
                         className="min-w-0 overflow-clip! [contain:inline-size] motion-safe:transition-[height,opacity] motion-safe:duration-350 motion-safe:ease-out motion-safe:data-[ending-style]:opacity-0 motion-safe:data-[starting-style]:opacity-0"
                       >
-                        {row.status?.state === "failing" && (
-                          <Alert variant="destructive" className="mt-3">
-                            <TriangleAlert />
-                            <AlertDescription>
-                              {row.status.reason}
-                            </AlertDescription>
-                            {offered.editAfterFailure && (
-                              <AlertAction>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={edit}
-                                >
-                                  {t("common.actions.edit")}
-                                </Button>
-                              </AlertAction>
-                            )}
-                          </Alert>
-                        )}
                         <ConnectorSyncHistory
                           instance={row}
                           asOf={data.as_of}
+                          failure={
+                            row.status?.state === "failing" && (
+                              <Alert variant="destructive">
+                                <TriangleAlert />
+                                <AlertDescription>
+                                  {row.status.reason}
+                                </AlertDescription>
+                                {offered.editAfterFailure && (
+                                  <AlertAction>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={edit}
+                                    >
+                                      {t("common.actions.edit")}
+                                    </Button>
+                                  </AlertAction>
+                                )}
+                              </Alert>
+                            )
+                          }
                           schedule={
                             row.configured ? (
                               <ConnectorSchedulePane

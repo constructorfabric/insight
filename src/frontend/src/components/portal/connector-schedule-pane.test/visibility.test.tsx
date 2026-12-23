@@ -129,14 +129,14 @@ it("confirms an immediate application and previews three live runs in UTC", () =
   const view = render(pane());
   expect(screen.getByText("Set by admin")).toBeInTheDocument();
   expect(screen.queryByText(/Saved and applied at/)).not.toBeInTheDocument();
-  const preview = screen.getByText("Next").parentElement!;
+  const preview = screen.getByText("Next:").parentElement!;
   expect(within(preview).getAllByRole("listitem")).toHaveLength(3);
   const first = preview.querySelector("time")!;
   expect(first).toHaveAttribute("datetime", "2026-01-15T12:05:00.000Z");
   expect(first).toHaveTextContent("12:05");
   schedule.live!.suspended = true;
   view.rerender(pane());
-  expect(screen.queryByText("Next")).not.toBeInTheDocument();
+  expect(screen.queryByText("Next:")).not.toBeInTheDocument();
   expect(screen.queryByText(/Suspended/)).not.toBeInTheDocument();
 });
 
@@ -163,7 +163,7 @@ it("replaces the hourly minute, previews the draft and sends a numeric minute cr
   await userEvent.type(minute, "22");
   expect(minute).toHaveValue("22");
   expect(
-    screen.getByText("Next").parentElement!.querySelector("time")
+    screen.getByText("Next:").parentElement!.querySelector("time")
   ).toHaveTextContent("12:22");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(mocks.save).toHaveBeenCalledWith({
@@ -223,7 +223,7 @@ it.each(["daily", "hours-2", "weekdays"])(
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await pickTimePart("Minute", "30");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(screen.getAllByText("Next")).toHaveLength(1);
+    expect(screen.getAllByText("Next:")).toHaveLength(1);
     expect(screen.queryByText(/your time/)).not.toBeInTheDocument();
   }
 );
