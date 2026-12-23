@@ -55,75 +55,7 @@ struct RuntimeState {
     route_prefix: String,
 }
 
-/// The alert workers check and deliver the install tenant's alerts until
-/// they run per tenant (#4598).
-struct AlertChecks {
-    app: Arc<crate::api::AppState>,
-    stores: crate::api::TenantStores,
-}
-
-impl crate::store::alert_schedule::Checks for AlertChecks {
-    fn evaluator(&self) -> crate::domain::alerts::evaluation::Evaluator<'_> {
-        self.app
-            .alert_evaluator_with(&self.stores)
-            .unwrap_or_else(|| unreachable!("the worker is started only with alerts on"))
-    }
-
-    fn deliveries(&self) -> &dyn crate::domain::alerts::delivery::Deliveries {
-        self.app
-            .alert_deliveries()
-            .unwrap_or_else(|| unreachable!("the worker is started only with alerts on"))
-    }
-}
-
-impl crate::store::alert_schedule::Sends for AlertChecks {
-    fn deliverer(&self) -> crate::domain::alerts::delivery::Deliverer<'_> {
-        self.app
-            .alert_deliverer_with(&self.stores)
-            .unwrap_or_else(|| unreachable!("the worker is started only with alerts on"))
-    }
-}
-
 const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_mins(5);
-
-async fn repair(app: &crate::api::AppState, stores: &crate::api::TenantStores) {
-    let (Some(store), Some(schedule), Some(deliveries)) = (
-        stores.alert_store(),
-        app.alert_schedule(),
-        app.alert_deliveries(),
-    ) else {
-        return;
-    };
-    match store.pending_notifications().await {
-        Ok(pending) => {
-            for notification in &pending {
-                if let Err(error) = deliveries.enqueue(notification.id).await {
-                    tracing::error!(notification_id = %notification.id, error = ?error, "an owed notification could not be queued again");
-                }
-            }
-        }
-        Err(error) => {
-            tracing::error!(error = ?error, "the owed notifications could not be read to reconcile");
-        }
-    }
-    let enabled = match store.enabled().await {
-        Ok(enabled) => enabled,
-        Err(error) => {
-            tracing::error!(error = ?error, "the alert rules could not be read to reconcile");
-            return;
-        }
-    };
-    match crate::domain::alerts::schedule::reconcile(schedule, &enabled).await {
-        Ok(reconciled) if reconciled.removed > 0 => {
-            tracing::warn!(
-                removed = reconciled.removed,
-                "alert schedule held checks for rules that are gone"
-            );
-        }
-        Ok(_) => {}
-        Err(error) => tracing::error!(error = ?error, "the alert schedule could not be reconciled"),
-    }
-}
 
 async fn start_workers(
     config: &crate::config::ValidatedConfig,
@@ -150,8 +82,11 @@ struct ScoringNightly(Arc<crate::api::AppState>);
 
 #[async_trait]
 impl crate::store::scoring_schedule::NightlyRun for ScoringNightly {
-    async fn run(&self) -> Result<serde_json::Value, String> {
-        crate::api::scoring_nightly::run_nightly(&self.0, chrono::Utc::now().date_naive())
+    async fn run(
+        &self,
+        tenant: crate::domain::access::TenantId,
+    ) -> Result<serde_json::Value, String> {
+        crate::api::scoring_nightly::run_nightly(&self.0, tenant, chrono::Utc::now().date_naive())
             .await
             .map_err(|error| format!("{error:?}"))
     }
@@ -186,6 +121,7 @@ async fn start_scoring_nightly(
 
     schedule
         .ensure(
+            config.scoring_tenants(),
             &nightly.pattern,
             nightly.attempts,
             std::time::Duration::from_secs(nightly.backoff_secs),
@@ -199,6 +135,7 @@ async fn start_scoring_nightly(
     .await?;
     tracing::info!(
         pattern = nightly.pattern.as_str(),
+        tenants = config.scoring_tenants().len(),
         "the nightly scoring job is scheduled"
     );
 
@@ -219,22 +156,13 @@ async fn start_alerts(
     if app.alert_schedule().is_none() || app.alert_deliveries().is_none() {
         return Ok(());
     }
-    let Some(tenant) = app.install_tenant() else {
-        anyhow::bail!("alerts need gears.insight-v3-core.config.tenant_id");
-    };
-    let stores = app.stores(tenant);
-    if stores.alert_store().is_none() {
-        return Ok(());
-    }
 
-    repair(app, &stores).await;
+    crate::api::alert_jobs::repair(app).await;
 
+    let jobs = Arc::new(crate::api::alert_jobs::AlertJobs(Arc::clone(app)));
     let worker = crate::store::alert_schedule::AlertWorker::start(
         config.redis_url.expose_secret(),
-        Arc::new(AlertChecks {
-            app: Arc::clone(app),
-            stores: stores.clone(),
-        }),
+        jobs.clone(),
         config.evaluation_concurrency,
         std::time::Duration::from_secs(config.evaluation_lock_secs),
     )
@@ -246,10 +174,7 @@ async fn start_alerts(
 
     let delivery_worker = crate::store::alert_schedule::DeliveryWorker::start(
         config.redis_url.expose_secret(),
-        Arc::new(AlertChecks {
-            app: Arc::clone(app),
-            stores: stores.clone(),
-        }),
+        jobs,
         config.delivery_concurrency,
         std::time::Duration::from_secs(config.delivery_timeout_secs),
         config.delivery_attempts,
@@ -262,14 +187,13 @@ async fn start_alerts(
 
     let repairing = Arc::clone(app);
     let stop = cancellation.clone();
-    let repaired = stores;
     tokio::spawn(async move {
         let mut every = tokio::time::interval(RECONCILE_EVERY);
         every.tick().await;
         loop {
             tokio::select! {
                 () = stop.cancelled() => break,
-                _ = every.tick() => repair(&repairing, &repaired).await,
+                _ = every.tick() => crate::api::alert_jobs::repair(&repairing).await,
             }
         }
     });
@@ -357,7 +281,8 @@ impl Gear for InsightV3CoreGear {
         if config.alerts().enabled {
             let alerts = config.alerts();
             app = app.with_alerts(crate::api::Alerts {
-                store: alerts_of(db_for_alerts, alerts.notifications_kept_per_rule),
+                store: alerts_of(db_for_alerts.clone(), alerts.notifications_kept_per_rule),
+                tenants: Arc::new(crate::store::alerts::MariaAlertTenants::new(db_for_alerts)),
                 schedule: Arc::new(
                     crate::store::alert_schedule::RedisSchedule::connect(
                         alerts.redis_url.expose_secret(),
@@ -380,8 +305,7 @@ impl Gear for InsightV3CoreGear {
                 destinations: alerts.destinations(),
             });
         }
-        let mut app = with_scoring_settings(app, config.scoring(), db_for_scoring)
-            .with_install_tenant(config.install_tenant());
+        let mut app = with_scoring_settings(app, config.scoring(), db_for_scoring);
         if !config.analytics_url().is_empty() {
             app = app.with_analytics_url(config.analytics_url().to_owned());
         }
@@ -390,7 +314,6 @@ impl Gear for InsightV3CoreGear {
                 credential.name,
                 std::path::Path::new(credential.key_path),
                 credential.endpoint,
-                credential.tenant_id,
             )
             .map_err(|error| anyhow::anyhow!("scoring service credential: {error}"))?;
             app = app.with_scoring_service(service);

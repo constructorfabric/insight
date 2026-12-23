@@ -858,7 +858,7 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
     complete.service_token_endpoint =
         "http://authenticator.example.test:8093/internal/token".to_owned();
     complete.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
-    complete.tenant_id = "00000000-0000-4000-8000-000000000001".to_owned();
+    complete.scoring_nightly.tenants = "00000000-0000-4000-8000-000000000001".to_owned();
     let Ok(validated) = complete.validate() else {
         panic!("a complete credential validates");
     };
@@ -866,7 +866,6 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
         panic!("credential is present");
     };
     assert_eq!(credential.name, "insight-v3");
-    assert_eq!(credential.tenant_id, "00000000-0000-4000-8000-000000000001");
     let Ok(absent) = valid_config().validate() else {
         panic!("an empty credential validates");
     };
@@ -874,17 +873,76 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
 }
 
 #[test]
-fn a_service_credential_without_the_install_tenant_is_refused() {
-    let mut keyed = valid_config();
+fn a_service_credential_needs_no_install_tenant() {
+    let mut keyed = keyed_for_nightly();
     keyed.tenant_id = String::new();
+    keyed.scoring_nightly.tenants = "00000000-0000-4000-8000-000000000001".to_owned();
+
+    assert!(keyed.validate().is_ok());
+}
+
+fn keyed_for_nightly() -> GearConfig {
+    let mut keyed = valid_config();
     keyed.service_token_endpoint =
         "http://authenticator.example.test:8093/internal/token".to_owned();
     keyed.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
+    keyed.alerts = alerts_on();
+    keyed
+}
+
+#[test]
+fn the_nightly_job_without_tenants_to_score_is_refused() {
+    let keyed = keyed_for_nightly();
 
     assert!(matches!(
         keyed.validate(),
-        Err(ConfigError::IncompleteServiceCredential)
+        Err(ConfigError::NoScoringTenants)
     ));
+}
+
+#[test]
+fn no_tenant_list_is_needed_when_the_nightly_job_cannot_run() {
+    let mut off = keyed_for_nightly();
+    off.scoring_nightly.enabled = false;
+    let mut keyless = keyed_for_nightly();
+    keyless.service_token_endpoint = String::new();
+    keyless.service_private_key_path = String::new();
+    let mut no_redis = keyed_for_nightly();
+    no_redis.alerts = AlertsConfig::default();
+
+    for (case, config) in [("off", off), ("keyless", keyless), ("no redis", no_redis)] {
+        assert!(config.validate().is_ok(), "should validate: {case}");
+    }
+}
+
+#[test]
+fn the_nightly_tenants_are_kept_once_each_in_order() -> Result<(), ConfigError> {
+    let first = "00000000-0000-4000-8000-000000000001";
+    let second = "00000000-0000-4000-8000-000000000002";
+    let mut keyed = keyed_for_nightly();
+    keyed.scoring_nightly.tenants = format!(" {first},{second} ,{first},");
+
+    let validated = keyed.validate()?;
+
+    let kept: Vec<String> = validated
+        .scoring_tenants()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(kept, [first, second]);
+    Ok(())
+}
+
+#[test]
+fn a_nightly_tenant_that_is_not_a_usable_uuid_is_refused() {
+    for tenant in ["not-a-uuid", "00000000-0000-0000-0000-000000000000"] {
+        let mut config = valid_config();
+        config.scoring_nightly.tenants = tenant.to_owned();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::ScoringTenant)),
+            "should refuse: {tenant:?}"
+        );
+    }
 }
 
 #[test]
@@ -909,7 +967,7 @@ fn the_install_tenant_is_kept_without_a_service_credential() {
 }
 
 #[test]
-fn mcp_or_alerts_without_the_install_tenant_are_refused() {
+fn mcp_without_the_install_tenant_is_refused_and_alerts_need_none() {
     let mut mcp = valid_config();
     mcp.tenant_id = String::new();
     mcp.mcp = mcp_on();
@@ -917,12 +975,11 @@ fn mcp_or_alerts_without_the_install_tenant_are_refused() {
     alerts.tenant_id = String::new();
     alerts.alerts = alerts_on();
 
-    for (case, config) in [("mcp", mcp), ("alerts", alerts)] {
-        assert!(
-            matches!(config.validate(), Err(ConfigError::NoTenantForWork)),
-            "should refuse: {case}"
-        );
-    }
+    assert!(matches!(mcp.validate(), Err(ConfigError::NoTenantForWork)));
+    assert!(
+        alerts.validate().is_ok(),
+        "alerts run as each rule's tenant"
+    );
 }
 
 #[test]

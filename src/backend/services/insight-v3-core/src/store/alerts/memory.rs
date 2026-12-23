@@ -160,6 +160,29 @@ fn as_a_row_holds_it(spec: RuleSpec) -> Result<RuleSpec, AlertStoreError> {
 }
 
 #[async_trait]
+impl crate::domain::alerts::rule::AlertTenants for MemoryAlerts {
+    async fn tenants(&self) -> Result<Vec<TenantId>, AlertStoreError> {
+        self.check()?;
+        let all = self
+            .stored
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        Ok(all
+            .iter()
+            .filter(|(_, stored)| {
+                stored.rules.values().any(|rule| rule.enabled)
+                    || stored
+                        .notifications
+                        .iter()
+                        .any(|notification| notification.status == NotificationStatus::Pending)
+            })
+            .map(|(tenant, _)| *tenant)
+            .collect())
+    }
+}
+
+#[async_trait]
 impl AlertStore for MemoryAlerts {
     async fn create(&self, write: Write, max_rules: u64) -> Result<AlertRule, AlertStoreError> {
         self.check()?;

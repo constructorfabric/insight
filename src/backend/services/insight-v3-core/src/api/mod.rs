@@ -11,6 +11,7 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
 pub(crate) mod admission;
+pub(crate) mod alert_jobs;
 pub(crate) mod alerts;
 pub(crate) mod chat;
 pub(crate) mod dashboard_widgets;
@@ -231,7 +232,6 @@ pub(crate) struct AppState {
     alerts: Option<Alerts>,
     record_links: RecordLinks,
     scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
-    install_tenant: Option<TenantId>,
     analytics_url: String,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
@@ -244,6 +244,7 @@ pub(crate) struct AppState {
 #[derive(Debug)]
 pub(crate) struct Alerts {
     pub(crate) store: Arc<dyn Tenants<dyn AlertStore>>,
+    pub(crate) tenants: Arc<dyn crate::domain::alerts::rule::AlertTenants>,
     pub(crate) schedule: Arc<dyn AlertSchedule>,
     pub(crate) deliveries: Arc<dyn Deliveries>,
     pub(crate) providers: std::collections::BTreeMap<String, Arc<dyn Provider>>,
@@ -354,10 +355,6 @@ impl AppState {
             alerts: None,
             record_links: RecordLinks::default(),
             scoring: Arc::new(crate::store::scoring::MemoryScoringTenants::default()),
-            #[cfg(not(test))]
-            install_tenant: None,
-            #[cfg(test)]
-            install_tenant: Some(TenantId::TEST),
             analytics_url: String::new(),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
@@ -376,22 +373,12 @@ impl AppState {
         self
     }
 
-    pub(crate) fn with_install_tenant(mut self, tenant: Option<TenantId>) -> Self {
-        self.install_tenant = tenant;
-        self
-    }
-
-    /// The tenant the background jobs (alert checks and deliveries, nightly
-    /// scoring) run for until they run per tenant (#4598).
-    pub(crate) fn install_tenant(&self) -> Option<TenantId> {
-        self.install_tenant
-    }
-
     /// The stores as `tenant` sees them: every read and write of the view
     /// keeps to that tenant's rows.
     pub(crate) fn of(&self, tenant: TenantId) -> TenantState<'_> {
         TenantState {
             state: self,
+            tenant,
             stores: self.stores(tenant),
         }
     }
@@ -576,6 +563,7 @@ impl AppState {
 #[derive(Debug)]
 pub(crate) struct TenantState<'a> {
     state: &'a AppState,
+    tenant: TenantId,
     stores: TenantStores,
 }
 
@@ -588,12 +576,6 @@ pub(crate) struct TenantStores {
     alerts: Option<Arc<dyn AlertStore>>,
 }
 
-impl TenantStores {
-    pub(crate) fn alert_store(&self) -> Option<&dyn AlertStore> {
-        self.alerts.as_deref()
-    }
-}
-
 impl TenantState<'_> {
     pub(crate) fn scoring(&self) -> &dyn crate::store::scoring::ScoringStore {
         self.stores.scoring.as_ref()
@@ -603,6 +585,7 @@ impl TenantState<'_> {
         let alerts = self.state.alerts.as_ref()?;
 
         Some(crate::domain::alerts::rules::AlertRules::new(
+            self.tenant,
             self.stores.alerts.as_deref()?,
             alerts.schedule.as_ref(),
             self.metric_runs(),

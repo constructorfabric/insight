@@ -894,3 +894,40 @@ async fn a_tenant_neither_sees_nor_changes_the_rules_of_another() -> R {
 
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "needs INTEGRATION_TESTS_MARIADB_URL"]
+async fn the_tenants_to_reconcile_are_those_with_an_enabled_rule() -> R {
+    use crate::domain::alerts::rule::AlertTenants as _;
+
+    let _turn = crate::live_mariadb::TURN.lock().await;
+    let Some(store) = store().await else {
+        return Ok(());
+    };
+    let tenants = super::MariaAlertTenants::new(store.db.clone());
+    let enabled = other_tenant();
+    let disabled = other_tenant();
+    let rule = MariaAlerts::new(store.db.clone(), 3, enabled)
+        .create(write(10), UNBOUNDED)
+        .await?;
+    MariaAlerts::new(store.db.clone(), 3, disabled)
+        .create(
+            Write {
+                enabled: false,
+                ..write(10)
+            },
+            UNBOUNDED,
+        )
+        .await?;
+
+    let listed = tenants.tenants().await?;
+    assert!(listed.contains(&enabled), "{listed:?}");
+    assert!(!listed.contains(&disabled), "{listed:?}");
+
+    MariaAlerts::new(store.db.clone(), 3, enabled)
+        .delete(rule.id)
+        .await?;
+    assert!(!tenants.tenants().await?.contains(&enabled));
+
+    Ok(())
+}

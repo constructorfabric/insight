@@ -1,3 +1,4 @@
+{{- define "insight-v3-core.deployment" -}}
 {{- if not (((.Values.global).insightV3Core).inAnalytics) }}
 apiVersion: apps/v1
 kind: Deployment
@@ -149,4 +150,8 @@ spec:
               - key: ca.crt
                 path: ca.crt
         {{- end }}
+{{- end }}
+{{- end }}
+{{- if not .Values.renderedByUmbrella }}
+{{ include "insight-v3-core.deployment" . }}
 {{- end }}

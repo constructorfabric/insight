@@ -37,7 +37,10 @@ impl fmt::Display for PersonId {
 
 /// The tenant every stored row belongs to. Never nil: a nil tenant would
 /// name the rows of no one and match the rows of a store that forgot it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "Uuid", into = "Uuid")]
 pub(crate) struct TenantId(Uuid);
 
 impl TenantId {
@@ -50,6 +53,20 @@ impl TenantId {
 
     pub(crate) const fn uuid(self) -> Uuid {
         self.0
+    }
+}
+
+impl TryFrom<Uuid> for TenantId {
+    type Error = &'static str;
+
+    fn try_from(id: Uuid) -> Result<Self, Self::Error> {
+        Self::new(id).ok_or("the nil UUID names no tenant")
+    }
+}
+
+impl From<TenantId> for Uuid {
+    fn from(tenant: TenantId) -> Self {
+        tenant.0
     }
 }
 
