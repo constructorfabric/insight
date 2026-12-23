@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HELP_PATTERNS = ("Needs ", "If empty, ")
-CONSEQUENCES = {"Without TLS, the password travels unencrypted."}
+HELP_SENTENCES = {"Use the format YYYY-MM-DD.", "Without TLS, the password travels unencrypted."}
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 
 
@@ -76,7 +76,6 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
     values: dict[str, Any] = {
         "title": None,
         "description": None,
-        "placeholder": None,
         "type": "string",
         "items": None,
         "required": False,
@@ -482,26 +481,6 @@ def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: 
     assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
 
 
-@pytest.mark.parametrize(
-    ("examples", "placeholder"),
-    [
-        pytest.param((), None, id="no example"),
-        pytest.param(("acme", "other"), "acme", id="the first of two"),
-        pytest.param((["acme", "other"],), "acme", id="the first item of a list"),
-        pytest.param(([],), None, id="an empty list"),
-        pytest.param((7,), "7", id="a number"),
-    ],
-)
-def test_the_placeholder_is_the_first_example_as_text(
-    examples: tuple[Any, ...], placeholder: str | None, tmp_path: Path
-) -> None:
-    write_connector(tmp_path, descriptor(), spec({"example": Property(type="string", examples=examples)}))
-
-    (entry,) = catalog.build_catalog(tmp_path)
-
-    assert [form_field.placeholder for form_field in entry.fields] == [placeholder]
-
-
 def test_every_help_sentence_follows_one_of_the_shared_patterns() -> None:
     free_form = [
         f"{entry.name}.{form_field.key}: {sentence}"
@@ -509,10 +488,12 @@ def test_every_help_sentence_follows_one_of_the_shared_patterns() -> None:
         for form_field in entry.fields
         if form_field.description
         for sentence in form_field.description.split(". ")
-        if not sentence.startswith(HELP_PATTERNS) and sentence not in CONSEQUENCES
+        if not sentence.startswith(HELP_PATTERNS) and sentence not in HELP_SENTENCES
     ]
 
-    assert free_form == [], f"start each help sentence with one of {HELP_PATTERNS}, or delete the help"
+    assert free_form == [], (
+        f"start each help sentence with one of {HELP_PATTERNS}, use one of {HELP_SENTENCES}, or delete the help"
+    )
 
 
 def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
@@ -521,7 +502,7 @@ def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
         for entry in catalog.build_catalog(REPO_ROOT)
         for form_field in entry.fields
         if form_field.network
-        for address in re.findall(r"\w+://[^\s/:)]+", form_field.placeholder or "")
+        for address in re.findall(r"\w+://[^\s/:)]+", form_field.description or "")
         if not address.startswith("https://")
     ]
 

@@ -36,6 +36,7 @@
         "title": "Start date",
         "description": "If empty, Insight loads the last 2 years.",
         "format": "date",
+        "examples": ["2024-01-01"],
         "order": 3
       },
       "hubspot_property_selection": {

@@ -259,7 +259,6 @@ spec:
       github_organizations:
         type: array
         title: Organizations
-        examples: [["acme"]]
         # An empty list yields zero partitions, so the sync would succeed while
         # collecting nothing and every GitHub login would keep failing with no
         # error to point at.
