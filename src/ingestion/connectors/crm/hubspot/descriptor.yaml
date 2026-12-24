@@ -4,7 +4,7 @@ title: "HubSpot"
 #   the `collect` list of hubspot_property_selection, and never a property that
 #   holds money (source_hubspot/selection.py). The money columns stay in the
 #   schema and are NULL.
-version: "3.26.0"
+version: "3.27.0"
 type: cdk
 schedule: "0 6 * * *"
 workflow: sync
@@ -16,7 +16,7 @@ images:
     name: source-hubspot-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-hubspot-insight:2026.12.23.12.40-4c7ec46"
+    image: "ghcr.io/constructorfabric/source-hubspot-insight:2026.12.24.20.47-75b8aab"
 dbt_select: "tag:hubspot+"
 connection:
   namespace: "bronze_hubspot"
