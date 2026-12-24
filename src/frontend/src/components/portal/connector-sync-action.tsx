@@ -96,6 +96,7 @@ export function ConnectorSyncAction({
         confirmLabel={t(
           cancel ? "connectors.actions.cancel" : "connectors.actions.start"
         )}
+        cancelLabel={cancel ? t("connectors.actions.keep") : undefined}
         destructive={cancel}
         isPending={mutation.isPending}
         confirmDisabled={approvalStale || waiting}

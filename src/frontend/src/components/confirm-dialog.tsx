@@ -20,11 +20,13 @@ export function ConfirmDialog({
   description,
   children,
   confirmLabel,
+  cancelLabel,
   destructive = false,
   isPending,
   confirmDisabled = false,
   error,
   onConfirm,
+  finalFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -32,11 +34,13 @@ export function ConfirmDialog({
   description?: string;
   children?: React.ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   destructive?: boolean;
   isPending: boolean;
   confirmDisabled?: boolean;
   error?: string | null;
   onConfirm: () => void;
+  finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"];
 }) {
   const { t } = useTranslation();
   const requestClose = (next: boolean) => {
@@ -45,9 +49,15 @@ export function ConfirmDialog({
   };
   return (
     <Dialog open={open} onOpenChange={requestClose}>
-      <DialogContent className="sm:max-w-md" showCloseButton={!isPending}>
+      <DialogContent
+        className="sm:max-w-md"
+        showCloseButton={!isPending}
+        finalFocus={finalFocus}
+      >
         <DialogHeader>
-          <DialogTitle className={isPending ? undefined : "pr-8"}>{title}</DialogTitle>
+          <DialogTitle className={isPending ? undefined : "pr-8"}>
+            {title}
+          </DialogTitle>
           {description ? (
             <DialogDescription>{description}</DialogDescription>
           ) : null}
@@ -71,7 +81,7 @@ export function ConfirmDialog({
             onClick={() => requestClose(false)}
             disabled={isPending}
           >
-            {t("common.actions.cancel")}
+            {cancelLabel ?? t("common.actions.cancel")}
           </Button>
           <Button
             type="button"

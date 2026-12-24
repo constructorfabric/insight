@@ -84,6 +84,9 @@ describe("connector sync actions", () => {
 
     expect(mutation.mutate).not.toHaveBeenCalled();
     const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByRole("button", { name: "Keep syncing" })
+    ).toBeInTheDocument();
     await userEvent.click(dialog.getByRole("button", { name: "Cancel sync" }));
 
     expect(mutation.mutate).toHaveBeenCalledWith(
