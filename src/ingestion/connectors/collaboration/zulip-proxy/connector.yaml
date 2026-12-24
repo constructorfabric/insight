@@ -24,7 +24,7 @@ streams:
         type: JsonDecoder
       requester:
         type: HttpRequester
-        url: "{{ config['zulip_proxy_base_url'] }}/users"
+        url: "{{ config['zulip_proxy_base_url'].rstrip('/') }}/users"
         http_method: GET
         authenticator:
           type: BearerAuthenticator
@@ -160,7 +160,7 @@ streams:
         type: JsonDecoder
       requester:
         type: HttpRequester
-        url: "{{ config['zulip_proxy_base_url'] }}/messages"
+        url: "{{ config['zulip_proxy_base_url'].rstrip('/') }}/messages"
         http_method: GET
         authenticator:
           type: BearerAuthenticator
@@ -311,6 +311,7 @@ spec:
       zulip_proxy_base_url:
         type: string
         title: Proxy URL
+        description: Include the API path, for example https://zulip.example.com/api.
         examples:
           - https://zulip.example.com/api
         order: 2

@@ -87,6 +87,49 @@ fn an_accepted_patch_confirmed_after_failed_readback_is_logged_once() -> R {
 }
 
 #[test]
+fn an_accepted_patch_that_did_not_apply_is_logged_once_after_a_failed_readback() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut result: R = Ok(());
+    let output = insight_log_context::test_support::capture_output(|| {
+        result = runtime.block_on(async {
+            let stub = Stub::start(Scenario::Unreadable, "example-unapplied", "main").await?;
+            let original = stub.object().await;
+            let instance = Instance::parse("example-unapplied", "main")?;
+            let gate = save_hooks::install("example-unapplied", "confirm");
+            let crons = ["0 6 * * *".to_owned()];
+            let restore = async {
+                gate.entered.notified().await;
+                stub.replace(original, Scenario::Accept).await;
+                gate.resume.notify_one();
+            };
+            let ((_, failure), ()) = tokio::join!(
+                attempt(&stub.cluster, TENANT, &instance, &crons, 7),
+                restore
+            );
+            save_hooks::remove("example-unapplied");
+            assert!(failure.is_some(), "the caller learns of the failed change");
+            Ok(())
+        });
+    });
+    result?;
+
+    let mut problems = Vec::new();
+    for line in output.lines() {
+        let line: serde_json::Value = serde_json::from_str(line)?;
+        let ours = line["target"]
+            .as_str()
+            .is_some_and(|target| target.starts_with("connectors::"));
+        if ours && matches!(line["level"].as_str(), Some("WARN" | "ERROR")) {
+            problems.push(line["fields"]["message"].clone());
+        }
+    }
+    assert_eq!(problems, ["Sync job read failed."], "{output}");
+    Ok(())
+}
+
+#[test]
 fn a_failed_fence_without_the_target_logs_no_change() -> R {
     a_late_patch_that_wins_the_fence_is_logged_once()?;
 

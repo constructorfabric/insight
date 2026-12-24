@@ -831,7 +831,7 @@ spec:
       start_date:
         type: string
         title: Start date
-        description: If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.
+        description: If empty, Insight loads the last 7 days of activity. Use the format YYYY-MM-DD.
         default: ""
         order: 6
     additionalProperties: true

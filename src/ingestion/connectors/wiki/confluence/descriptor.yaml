@@ -1,6 +1,6 @@
 name: confluence
 title: "Confluence"
-version: "1.5.1"
+version: "1.5.2"
 schedule: "0 4 * * *"
 workflow: sync
 

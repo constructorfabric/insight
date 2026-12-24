@@ -77,7 +77,12 @@ pub(crate) async fn start(
     let lock = lock::acquire(&state.db, tenant, instance).await?;
     let result = submit(state, &api, tenant, instance, request_id, decision).await;
     if let Err(error) = lock.release().await {
-        tracing::warn!(%error, "The sync operation lock release did not complete.");
+        tracing::warn!(
+            %error,
+            connector = instance.connector(),
+            source_id = instance.source_id(),
+            "The sync operation lock release did not complete."
+        );
     }
     result
 }

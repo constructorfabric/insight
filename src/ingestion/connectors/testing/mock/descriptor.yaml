@@ -1,7 +1,7 @@
 name: mock
 title: "Mock"
 type: nocode
-version: "1.2.0"
+version: "1.2.1"
 schedule: "0 4 * * *"
 workflow: sync
 dbt_select: "tag:mock+"

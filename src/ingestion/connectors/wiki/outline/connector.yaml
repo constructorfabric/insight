@@ -45,7 +45,7 @@ streams:
       type: SimpleRetriever
       requester:
         type: HttpRequester
-        url_base: "{{ config['outline_instance_url'] }}/api"
+        url_base: "{{ config['outline_instance_url'].rstrip('/').removesuffix('/api').rstrip('/') }}/api"
         path: /collections.list
         http_method: POST
         authenticator:
@@ -117,7 +117,7 @@ streams:
             path: [url]
             value: >-
               {{ record.get('url', '') if record.get('url', '').startswith('http')
-              else config['outline_instance_url'] + record.get('url', '') }}
+              else config['outline_instance_url'].rstrip('/').removesuffix('/api').rstrip('/') + record.get('url', '') }}
           - type: AddedFieldDefinition
             path: [created_at]
             value: "{{ record.get('createdAt', '') }}"
@@ -169,7 +169,7 @@ streams:
       type: SimpleRetriever
       requester:
         type: HttpRequester
-        url_base: "{{ config['outline_instance_url'] }}/api"
+        url_base: "{{ config['outline_instance_url'].rstrip('/').removesuffix('/api').rstrip('/') }}/api"
         path: /documents.list
         http_method: POST
         authenticator:
@@ -344,7 +344,7 @@ streams:
                 type: SimpleRetriever
                 requester:
                   type: HttpRequester
-                  url_base: "{{ config['outline_instance_url'] }}/api"
+                  url_base: "{{ config['outline_instance_url'].rstrip('/').removesuffix('/api').rstrip('/') }}/api"
                   path: /documents.list
                   http_method: POST
                   authenticator:
@@ -394,7 +394,7 @@ streams:
                       - data
       requester:
         type: HttpRequester
-        url_base: "{{ config['outline_instance_url'] }}/api"
+        url_base: "{{ config['outline_instance_url'].rstrip('/').removesuffix('/api').rstrip('/') }}/api"
         path: /revisions.list
         http_method: POST
         authenticator:
@@ -520,7 +520,7 @@ streams:
       type: SimpleRetriever
       requester:
         type: HttpRequester
-        url_base: "{{ config['outline_instance_url'] }}/api"
+        url_base: "{{ config['outline_instance_url'].rstrip('/').removesuffix('/api').rstrip('/') }}/api"
         path: /comments.list
         http_method: POST
         authenticator:
@@ -649,7 +649,7 @@ streams:
       type: SimpleRetriever
       requester:
         type: HttpRequester
-        url_base: "{{ config['outline_instance_url'] }}/api"
+        url_base: "{{ config['outline_instance_url'].rstrip('/').removesuffix('/api').rstrip('/') }}/api"
         path: /users.list
         http_method: POST
         authenticator:

@@ -1,6 +1,6 @@
 name: outline
 title: "Outline"
-version: "1.4.1"
+version: "1.4.2"
 schedule: "0 4 * * *"
 workflow: sync
 

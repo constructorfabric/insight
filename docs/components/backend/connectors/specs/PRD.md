@@ -178,7 +178,7 @@ request gets 401.
    When the Bronze trigger observes the replication pod, run history records its actual CPU and memory requests.
 6. Run history records the largest logged ClickHouse query memory for completed dbt and identity seed attempts.
 7. Run history reports a pod killed for memory as a pod memory failure.
-8. A save returns HTTP 422 if no matching node can hold the requested CPU and memory.
+8. A save returns HTTP 422 if no matching node can hold the requested CPU and memory. The message says whether smaller values can help.
    The service includes the other Airbyte container requests when those sizes are known.
    If the node list is unreadable, the service logs it and applies the standard field validation.
 

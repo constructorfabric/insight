@@ -87,13 +87,13 @@ async fn start(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or_else(|| invalid(IDEMPOTENCY_KEY))?;
-    let tenant = require_hosted_tenant(&state, &ctx)?;
+    let tenant = require_hosted_tenant(&state, &ctx, &instance)?;
     let decision = instance_status(&state, &catalog, store.as_deref(), &ctx, &instance)
         .await
-        .map_err(|StatusUnread| domain_error(Error::Unavailable))?;
+        .map_err(|StatusUnread| domain_error(&instance, Error::Unavailable))?;
     let receipt = sync_actions::start(&state, tenant, &instance, id, decision.as_ref())
         .await
-        .map_err(domain_error)?;
+        .map_err(|error| domain_error(&instance, error))?;
     super::audit_instance(
         &state,
         &ctx,
@@ -115,10 +115,10 @@ async fn cancel(
     require_admin(&state, &headers, admin_only).await?;
     let instance = Instance::parse(&connector, &source).map_err(invalid_path)?;
     let id = Uuid::parse_str(&run).map_err(|_| invalid("run_id"))?;
-    let tenant = require_hosted_tenant(&state, &ctx)?;
+    let tenant = require_hosted_tenant(&state, &ctx, &instance)?;
     let receipt = sync_actions::cancel(&state, tenant, &instance, id, request)
         .await
-        .map_err(domain_error)?;
+        .map_err(|error| domain_error(&instance, error))?;
     super::audit_instance(
         &state,
         &ctx,
@@ -133,9 +133,10 @@ async fn cancel(
 fn require_hosted_tenant(
     state: &AppState,
     ctx: &SecurityContext,
+    instance: &Instance,
 ) -> Result<Tenant, CanonicalError> {
     if state.cluster.client.is_none() {
-        return Err(domain_error(Error::Unavailable));
+        return Err(domain_error(instance, Error::Unavailable));
     }
     Tenant::parse(ctx.subject_tenant_id()).ok_or_else(|| {
         ConnectorSyncError::permission_denied()
@@ -162,7 +163,7 @@ fn invalid_path(problem: Violation) -> CanonicalError {
         .create()
 }
 
-fn domain_error(error: Error) -> CanonicalError {
+fn domain_error(instance: &Instance, error: Error) -> CanonicalError {
     match error {
         Error::NotFound | Error::Schedule(connector_schedules::Error::NotFound { .. }) => {
             ConnectorSyncError::not_found("The connector or sync run was not found.")
@@ -189,7 +190,12 @@ fn domain_error(error: Error) -> CanonicalError {
             if let Some(refusal) = super::error::quota_refusal("connector sync", &other) {
                 return refusal;
             }
-            tracing::warn!(error = %other, "The connector sync operation did not complete.");
+            tracing::warn!(
+                error = %other,
+                connector = instance.connector(),
+                source_id = instance.source_id(),
+                "The connector sync operation did not complete."
+            );
             CanonicalError::service_unavailable()
                 .with_detail("Syncs cannot be started or stopped now. Try again later.")
                 .create()
