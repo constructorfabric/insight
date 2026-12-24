@@ -2935,7 +2935,7 @@ spec:
           type: string
         default: []
         title: Excluded repository patterns
-        description: Each value is a regular expression.
+        description: Each value is a regular expression that can match any part of the path.
         examples:
           - ['\.rospecs$', '\.vhispecs$']
         order: 11
