@@ -611,7 +611,7 @@ One Deployment behind the gateway, plus the `migrate` hook Job that runs before 
 | 8081 | REST: `/v1/...` for `/api/analytics`, `/v3/v1/...` for `/api/v3` |
 | 8086 | The MCP server at `/mcp` and `/mcp/v3`, and the SQL HTTP endpoint |
 
-Durable state lives in MariaDB, ClickHouse and, for the v3 queues, Redis; report exports spool to a pod-local temporary volume. Every concurrency cap — exports, drilldown queries, report generations, AI calls — is per process, so the effective limit grows with the replica count. Identity is called with the caller's bearer forwarded. The chart refuses the v3 gear, the SQL API and `query_sql` in an install with more than one tenant until each one is safe there (`insight.validateSingleTenantFeatures`).
+Durable state lives in MariaDB, ClickHouse and, for the v3 queues, Redis; report exports spool to a pod-local temporary volume. Every concurrency cap — exports, drilldown queries, report generations, AI calls — is per process, so the effective limit grows with the replica count. Identity is called with the caller's bearer forwarded. The chart refuses the SQL API and `query_sql` in an install with more than one tenant, because they run raw SQL (`insight.validateSingleTenantFeatures`). The v3 gear filters each read by tenant, so the chart keeps it in such an install. The chart refuses v3 alerts there, because an alert destination belongs to the install, not to a tenant (#4777).
 
 ## 4. Additional Context
 
