@@ -51,17 +51,12 @@ def test_a_refused_schedule_says_that_nothing_changed_and_preserves_the_saved_va
     portal.open_zone("Manage")
     portal.open_pane_entry("Connectors")
     portal.verify_page_loaded("page-manage-connector-health")
-    row = page.get_by_role("row", expanded=False).filter(
-        has=page.get_by_role("cell", name=instance.connector, exact=True)
-    )
-    row = row.filter(has=page.get_by_text(instance.source_id, exact=True))
-    row.click()
-    page.get_by_role("button", name="Edit", exact=True).click()
+    page.locator(f'[id="connector-row-{instance.connector}/{instance.source_id}"]').click()
     page.get_by_role("combobox", name="Runs", exact=True).click()
-    page.get_by_role("option", name="Custom cron (UTC)", exact=True).click()
+    page.get_by_role("option", name="Custom", exact=True).click()
     while page.get_by_role("button", name="Remove expression 2", exact=True).count():
         page.get_by_role("button", name="Remove expression 2", exact=True).click()
-    cron = page.get_by_role("textbox", name="Cron expression 1", exact=True)
+    cron = page.get_by_role("textbox", name="Expression 1", exact=True)
     requested = "0 7 * * *" if cron.input_value() == "0 6 * * *" else "0 6 * * *"
     cron.fill(requested)
     with page.expect_response(
@@ -74,4 +69,4 @@ def test_a_refused_schedule_says_that_nothing_changed_and_preserves_the_saved_va
     assert current.status == 200
     assert current.headers["etag"] == original.headers["etag"]
     assert SavedSchedule.model_validate(current.json()) == saved
-    expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+    expect(page.get_by_role("button", name="Save", exact=True)).to_have_count(0)

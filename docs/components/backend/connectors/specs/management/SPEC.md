@@ -327,8 +327,8 @@ The run for one instance:
 
 ### 7.2 Change and delete
 
-- **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Syncs stop. The data of this connector no longer counts in analytics. Insight keeps the data." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
+- **Change:** the portal shows the plain fields, and dots in the input of each saved secret field. The dots are not a value. The admin edits plain fields, types a new secret to replace the saved one, and can clear an optional secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
+- **Delete:** the portal asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
 - **Hidden data.** The data of a removed instance does not count in silver and gold. Its rows stay in bronze and staging. The rule covers each instance that reconcile removes, also a bundled instance and an instance of an operator. There is no restore in the product. An operator can restore the data by hand, because the rows stay.
 - **No double count.** A connector that an admin adds again gets a new `source_id`. So its data never meets the data of the removed instance.
 - **Removal record.** `ingestion_history.connector_removals` holds one row for each (tenant, connector, `source_id`) that reconcile removed. It has no TTL. Reconcile writes the row under the instance lock, before its first delete:
@@ -398,7 +398,7 @@ The rules, in this order:
    - `operator`: the operator paused the schedule, or suspended the tenant in the settings of the install. A sync CronWorkflow that is suspended with no recorded pause also gives this cause. The pause stays until the operator lifts it.
    - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.
    - `admin`: an admin paused the schedule. The admin can resume it.
-4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync of <part> failed." When it did not finish, the reason is "The last sync of <part> did not finish." The part is the catalog title of the main connector, or the catalog title of the bundled connector. Otherwise, and before the first sync, the status is `working`.
+4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync failed." When it did not finish, the reason is "The last sync did not finish." For a bundled connector, the reason in the row of the main instance names it by its catalog title: "The last sync of <title> failed." Otherwise, and before the first sync, the status is `working`.
 
 An operator instance has no Secret. The same function decides its status, and its check counts as passed.
 
@@ -414,7 +414,7 @@ The status controls sync now. Sync now is accepted only when the status is `work
 
 A resume of the schedule does not read the status. It lifts the pause that an admin started, also when the status shows another state. When no admin pause holds, the answer is 409 with `EDIT_UNAVAILABLE`.
 
-The instance row, the health row and the schedule answer carry `actions` beside the status. It lists the actions that the service accepts now. It holds `sync_now` when sync now is accepted. It holds `resume` when an admin pause holds, and `pause` when none holds. A connector without a sync CronWorkflow has no schedule actions, so its `actions` is empty. The main connector and each bundled connector have their own sync CronWorkflow. The step that decides the status also decides the actions, and both gates use it. The portal offers only the listed actions. The 409 answers stay for a direct call and for a race.
+The instance row, the health row and the schedule answer carry `actions` beside the status. It lists the actions that the service accepts now. It holds `sync_now` when sync now is accepted. It holds `resume` when an admin pause holds, and `pause` when none holds. A connector without a sync CronWorkflow has no schedule actions, so its `actions` is empty. The main connector and each bundled connector have their own sync CronWorkflow. The step that decides the status also decides the actions, and both gates use it. The portal offers only the listed actions. While the operator or an upgrade holds the pause, it offers neither `pause` nor `resume`. The schedule stays open to change, because the service accepts the change. The 409 answers stay for a direct call and for a race.
 
 The portal shows `checking` as "Checking", `working` as "Working", `failing` as "Failing" with the reason, and `paused` as "Paused". It uses these labels everywhere.
 

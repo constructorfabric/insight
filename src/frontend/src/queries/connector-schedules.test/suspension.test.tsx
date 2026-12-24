@@ -69,7 +69,7 @@ it("keeps the remounted panel pending and ignores an older Pause response", asyn
         reply = resolve;
       })
   );
-  act(() => hook.result.current.suspension.mutate({ etag, suspended: true }));
+  act(() => hook.result.current.suspension.mutate({ suspended: true }));
   await waitFor(() =>
     expect(api.putConnectorScheduleSuspension).toHaveBeenCalled()
   );
@@ -112,7 +112,7 @@ it("clears a lost Pause acknowledgement when the read confirms it and updates th
   vi.mocked(api.getConnectorSchedule).mockResolvedValue(paused);
 
   await act(async () => {
-    await hook.result.current.suspension.mutateAsync({ etag, suspended: true });
+    await hook.result.current.suspension.mutateAsync({ suspended: true });
   });
   await waitFor(() => {
     expect(hook.result.current.suspension.isError).toBe(false);
@@ -132,7 +132,7 @@ it("keeps a conflict visible after refreshing to another admin's state", async (
 
   await act(async () => {
     await expect(
-      hook.result.current.suspension.mutateAsync({ etag, suspended: true })
+      hook.result.current.suspension.mutateAsync({ suspended: true })
     ).rejects.toBe(conflict);
   });
   await waitFor(() => {
@@ -162,7 +162,7 @@ it("keeps a confirmed pause when a concurrent schedule save returns an older obs
   vi.mocked(api.putConnectorScheduleSuspension).mockResolvedValue(paused);
   vi.mocked(api.getConnectorSchedule).mockResolvedValue(paused);
   await act(async () => {
-    await hook.result.current.suspension.mutateAsync({ etag, suspended: true });
+    await hook.result.current.suspension.mutateAsync({ suspended: true });
   });
 
   const readReply = Promise.withResolvers<api.ScheduleRead>();
@@ -189,7 +189,7 @@ it("surfaces 412 even if the replacement workflow is already paused", async () =
 
   await act(async () => {
     await expect(
-      hook.result.current.suspension.mutateAsync({ etag, suspended: true })
+      hook.result.current.suspension.mutateAsync({ suspended: true })
     ).rejects.toBe(conflict);
   });
   await waitFor(() =>
@@ -202,11 +202,12 @@ it("refreshes the detail if its first read after a successful Pause fails", asyn
   const paused = observed(true, '"suspend-paused"');
   vi.mocked(api.putConnectorScheduleSuspension).mockResolvedValue(paused);
   vi.mocked(api.getConnectorSchedule)
+    .mockResolvedValueOnce(observed(false, etag))
     .mockRejectedValueOnce(new Error("temporary detail network outage"))
     .mockResolvedValue(paused);
 
   await act(async () => {
-    await hook.result.current.suspension.mutateAsync({ etag, suspended: true });
+    await hook.result.current.suspension.mutateAsync({ suspended: true });
   });
   await waitFor(() => {
     expect(hook.result.current.detail.data).toEqual(paused);
@@ -229,7 +230,7 @@ it("marks the detail unknown if both reads fail and keeps checking after recover
 
   await act(async () => {
     await expect(
-      hook.result.current.suspension.mutateAsync({ etag, suspended: true })
+      hook.result.current.suspension.mutateAsync({ suspended: true })
     ).rejects.toThrow();
   });
   await waitFor(() => expect(hook.result.current.detail.isError).toBe(true));
@@ -245,6 +246,7 @@ it("does not accept the cached detail when the browser goes offline during confi
   const paused = observed(true, '"suspend-paused"');
   vi.mocked(api.putConnectorScheduleSuspension).mockResolvedValue(paused);
   vi.mocked(api.getConnectorSchedule)
+    .mockResolvedValueOnce(observed(false, etag))
     .mockImplementationOnce(async () => {
       onlineManager.setOnline(false);
       throw new Error("offline during readback");
@@ -253,7 +255,7 @@ it("does not accept the cached detail when the browser goes offline during confi
   try {
     await act(async () => {
       await expect(
-        hook.result.current.suspension.mutateAsync({ etag, suspended: true })
+        hook.result.current.suspension.mutateAsync({ suspended: true })
       ).rejects.toThrow("Could not read back schedule suspension");
     });
     expect(hook.result.current.detail.data?.schedule.live?.suspended).toBe(
@@ -275,7 +277,7 @@ it("uses the stored acknowledgement while the cluster change is pending", async 
   };
   vi.mocked(api.putConnectorScheduleSuspension).mockResolvedValue(saved);
   vi.mocked(api.getConnectorSchedule).mockClear();
-  act(() => hook.result.current.suspension.mutate({ etag, suspended: true }));
+  act(() => hook.result.current.suspension.mutate({ suspended: true }));
   await waitFor(() =>
     expect(hook.result.current.suspension.isSuccess).toBe(true)
   );
@@ -283,5 +285,5 @@ it("uses the stored acknowledgement while the cluster change is pending", async 
     saved.schedule.suspension
   );
   expect(hook.result.current.detail.data?.schedule.live?.suspended).toBe(false);
-  expect(api.getConnectorSchedule).not.toHaveBeenCalled();
+  expect(api.getConnectorSchedule).toHaveBeenCalledOnce();
 });

@@ -559,13 +559,12 @@ If the admission step coalesces the run, the observer closes open Bronze attempt
 The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
 For a `connection` wait, the API returns the UTC start time in `holder_started_at` in RFC 3339 format.
 A `connection` wait has no warning or timeout.
-If the result contains no matching run, `holder_started_at` is null and the page shows a generic lock message.
+If the result contains no matching run, `holder_started_at` is null and the page says that the run waits for another sync.
 
 The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock (`lock`).
-The Connectors page shows the scheduler reason and renders a generic label from the flag.
-The Bronze step shows one summary for all withdrawn jobs, with their count. The last withdrawal decides whether it shows a wait to send again or a new job.
-The summary opens to list each distinct scheduler reason once.
-If the last wait closes without a new job, the summary shows only the cancellation for lack of capacity.
+The Connectors page renders a generic label from the flag. It does not show the scheduler reason.
+The **Load data** step shows one summary for all withdrawn jobs, with their count. The last withdrawal decides whether it shows a wait to try again or a new job.
+If the last wait closes without a new job, the summary shows only that there were not enough free resources.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
 
@@ -579,14 +578,14 @@ The table uses this order from top to bottom. The strip uses it from right to le
 
 Each active group shows the oldest sync first.
 The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
-The timeline starts at the workflow start time and includes the initial wait.
-The run duration starts at the earliest stage start time and excludes post-sync checks.
-If no stage starts before the run ends in the initial queue, the run duration is null.
+The page measures the duration of a run from the workflow start time. It includes the initial wait and excludes post-sync checks.
+The API field `duration_ms` excludes the initial wait. It starts at the earliest stage start time and excludes post-sync checks.
+If no stage starts before the run ends in the initial queue, `duration_ms` is null.
 If the observer misses the start of the latest Bronze attempt or all stage starts, the service uses elapsed workflow time.
 It subtracts recorded waits on the first attempt.
 A later transformation start cannot replace a missing Bronze start.
-Before the first stage starts, the table shows **Queued** with the elapsed wait time.
-The selected run shows this time once in **Run steps**.
+Before the first stage starts, the table shows **Queued** and no duration.
+The steps of the run show the total wait time once.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
 If the holder started on an earlier UTC day, the hint includes the day and month.
 The tooltip shows the full date and time in UTC.

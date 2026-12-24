@@ -52,7 +52,11 @@ export function createConnectorScheduleMocks(
     connector: string,
     sourceId: string,
     suspended: boolean
-  ) => void
+  ) => void,
+  decide?: (
+    connector: string,
+    sourceId: string
+  ) => Pick<ConnectorSchedule, "instance_status" | "actions"> | undefined
 ) {
   const states = new Map<string, MockSchedule>();
   const suspensionChanges = new Set<string>();
@@ -106,7 +110,8 @@ export function createConnectorScheduleMocks(
     if (state.live?.suspended && !state.read_error) state.status = "paused";
     Object.assign(
       state,
-      decision(state.suspension?.manual === true, state.live ?? null)
+      decide?.(state.connector, state.source_id) ??
+        decision(state.suspension?.manual === true, state.live ?? null)
     );
     state.resources = {
       requested: {},
@@ -317,7 +322,9 @@ export function createConnectorScheduleMocks(
               observed_at: new Date().toISOString(),
             }
           : null;
-        if (live) state.suspension.manual = live.suspended;
+        if (live && !decide) state.suspension.manual = live.suspended;
+        if (state.status === "paused" && !live?.suspended)
+          state.status = "inherited";
         if (!scenario && live?.origin && live.origin !== "api")
           state.inherited = { crons: live.crons, origin: live.origin };
       }

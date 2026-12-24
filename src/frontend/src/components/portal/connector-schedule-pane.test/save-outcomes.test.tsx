@@ -29,7 +29,9 @@ it("does not announce Applied after a refused save reloads the same revision", a
   const { rerender } = render(pane());
   await editCustom("0 7 * * *");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The schedule did not change."
+  );
   rerender(pane());
   await waitFor(() => expect(mocks.query.refetch).toHaveBeenCalled());
   expect(mocks.toast).not.toHaveBeenCalled();
@@ -47,7 +49,6 @@ it("announces a newer revision becoming Applied after a failed save", async () =
   await editCustom();
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByRole("alert");
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   const newer = read();
   newer.schedule.revision = 3;
   mocks.query.data = newer;
@@ -62,7 +63,7 @@ it("announces a newer revision becoming Applied after a failed save", async () =
     expect(mocks.toast).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "success",
-        title: expect.stringMatching(/^Schedule applied/),
+        title: expect.stringMatching(/^Schedule saved/),
       })
     )
   );
@@ -73,7 +74,7 @@ it("shows a neutral loading state until the schedule arrives", () => {
   mocks.query.isPending = true;
   const { rerender } = render(pane());
   expect(screen.getByText("Loading…")).toBeInTheDocument();
-  expect(screen.queryByText("Can't read")).not.toBeInTheDocument();
+  expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
   mocks.query.data = read();
   mocks.query.isPending = false;
   rerender(pane());
@@ -129,7 +130,7 @@ it.each([true, false])(
     if (!override) schedule.requested = null;
     render(pane());
     expect(screen.getByText("Paused")).toBeInTheDocument();
-    expect(screen.queryByText("Next (UTC)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Next:")).not.toBeInTheDocument();
     expect(mocks.toast).not.toHaveBeenCalled();
   }
 );
