@@ -22,7 +22,6 @@ insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 insight-print-config = { workspace = true }
 insight-migration = { workspace = true }
-insight-v3-core = { workspace = true }
 clickhouse = { workspace = true }
 
 sqlparser = { workspace = true, features = ["visitor"] }
@@ -64,7 +63,7 @@ tokio-util = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 futures-util = { workspace = true }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v5"] }
 chrono = { workspace = true }
 base64 = { workspace = true }
 zeroize = { workspace = true }
@@ -73,6 +72,10 @@ secrecy = { workspace = true }
 csv = { workspace = true }
 rust_xlsxwriter = { workspace = true }
 tracing = { workspace = true }
+regex = "1.11"
+redis = { workspace = true }
+bullmq = { workspace = true }
+chrono-tz = { workspace = true }
 tracing-subscriber = { workspace = true }
 opentelemetry = { workspace = true }
 clap = { workspace = true }
@@ -82,11 +85,11 @@ authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-audit = { workspace = true, features = ["test-support"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }
-insight-v3-core = { workspace = true, features = ["test-support"] }
 insight-mcp = { workspace = true, features = ["test-support"] }
 sea-orm = { workspace = true, features = ["mock"] }
 tower = { version = "0.5", features = ["util"] }
 clickhouse = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3.27"
+p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }
 zip = { version = "9.0", default-features = false, features = ["deflate"] }

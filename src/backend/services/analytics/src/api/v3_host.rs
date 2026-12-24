@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use crate::v3::host::AiCallError;
 use async_trait::async_trait;
-use insight_v3_core::host::AiCallError;
 use secrecy::ExposeSecret as _;
 use serde_json::Value;
 use toolkit_canonical_errors::CanonicalError;
@@ -36,7 +36,7 @@ impl V3MetricResults {
 }
 
 #[async_trait]
-impl insight_v3_core::host::MetricResults for V3MetricResults {
+impl crate::v3::host::MetricResults for V3MetricResults {
     async fn metric_results(&self, tenant: Uuid, request: Value) -> Result<Value, CanonicalError> {
         let ctx = service_context(tenant)?;
         let request: MetricResultsRequest = serde_json::from_value(request).map_err(|error| {
@@ -83,7 +83,7 @@ impl V3AiModel {
 }
 
 #[async_trait]
-impl insight_v3_core::host::AiModel for V3AiModel {
+impl crate::v3::host::AiModel for V3AiModel {
     async fn messages(&self, tenant: Uuid, mut request: Value) -> Result<Value, AiCallError> {
         let ai_assist = &self.state.config.ai_assist;
         if !self.state.config.effective(tenant).ai_enabled {

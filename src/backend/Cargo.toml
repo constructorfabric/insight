@@ -16,7 +16,6 @@ members = [
     "services/analytics",
     "services/connectors",
     "services/git-cli-proxy",
-    "services/insight-v3-core",
     "services/identity-resolution",
     "services/authenticator",
     "tools/routegen",
@@ -139,7 +138,6 @@ opentelemetry_sdk = { version = "0.32", features = ["metrics", "rt-tokio"] }
 opentelemetry-otlp = { version = "0.32", features = ["grpc-tonic", "http-proto", "metrics"] }
 
 insight-clickhouse = { path = "libs/insight-clickhouse" }
-insight-v3-core = { path = "services/insight-v3-core" }
 insight-external-sources = { path = "libs/insight-external-sources" }
 insight-http-metrics = { path = "libs/insight-http-metrics" }
 insight-http-retry-after = { path = "libs/insight-http-retry-after" }

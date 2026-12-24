@@ -45,10 +45,10 @@ CI_FILE_PROBES = {
     # The rust job wires sccache and the download cache through this action.
     ".github/actions/ci-cache": ("insight-print-config",),
     # Probes that together enter every conditional step of the producer jobs:
-    # analytics is the only covered crate with a database, insight-v3-core
-    # enters the migrate, live_test and include_ignored steps, ingestion-scripts is the
-    # only Python job with a ClickHouse.
-    ".github/workflows/ci.yml": (*_CI_PROBES_EVERY_LANG, "analytics", "insight-v3-core", "ingestion-scripts"),
+    # analytics is the only covered crate with a database and enters the migrate,
+    # live_test and include_ignored steps, identity-resolution enters the uncovered
+    # test step with a database, ingestion-scripts is the only Python job with a ClickHouse.
+    ".github/workflows/ci.yml": (*_CI_PROBES_EVERY_LANG, "analytics", "identity-resolution", "ingestion-scripts"),
     "scripts/ci": _CI_PROBES_EVERY_LANG,
     # The rust and python jobs start their live ClickHouse with this script.
     ".github/workflows/scripts/start-clickhouse.sh": ("insight-clickhouse", "ingestion-scripts"),

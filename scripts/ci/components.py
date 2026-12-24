@@ -141,52 +141,31 @@ COMPONENTS = [
         "root": "src/backend",
         "package": "analytics",
         # DB-backed integration tests: the CI rust job provisions a MariaDB
-        # service, runs `analytics migrate` once up front, then runs the
-        # `#[ignore]`d live_tests (INTEGRATION_TESTS_MARIADB_URL). live_ch
+        # service, runs the migrate script once up front, then runs the
+        # `#[ignore]`d live_tests (INTEGRATION_TESTS_MARIADB_URL; the v3 gear's
+        # on INTEGRATION_TESTS_V3_MARIADB_URL, its own database). live_ch
         # additionally provisions a ClickHouse for the CH-gated live tests
         # (INTEGRATION_TESTS_CLICKHOUSE_URL — see cf/insight#1564).
         "live_db": True,
         "live_ch": True,
+        "live_db_extra": ["insight_v3"],
+        "migrate": "services/analytics/tests/v3/migrate.sh",
         # A dependent run tests without coverage: the plain step must also run the live suites.
         "include_ignored": True,
+        "live_test": "services/analytics/tests/v3/ci.sh",
         # llvm-cov reports every instrumented file, including path-dependency
         # crates (insight-clickhouse) compiled into this binary. Those crates are
         # their OWN components with their own coverage jobs — counting them here
         # would let this service's report drag their number down to whatever this
         # service happens to exercise. Scope the report to this service's code.
-        # insight-v3-core is linked as a second gear and reports in its own job.
-        "cover_ignore_regex": "src/backend/(libs|services/insight-v3-core)/",
-        "paths": ["src/backend/services/analytics", "docs/components/backend/analytics/openapi.json"],
-    },
-    # cover=False: readiness and real ClickHouse migration/insert behavior are
-    # exercised by the live shell test below rather than llvm-cov. Formatting,
-    # Clippy, package tests, and the live test still gate every service change.
-    {
-        "name": "insight-v3-core",
-        "lang": "rust",
-        "root": "src/backend",
-        "package": "insight-v3-core",
-        "cover": False,
-        "live_ch": True,
-        # The definition store is MariaDB. The live test boots the analytics binary
-        # that hosts this gear, so it also needs the analytics database.
-        "live_db": True,
-        "live_db_name": "insight_v3",
-        "live_db_extra": ["analytics"],
-        "migrate": "services/insight-v3-core/tests/migrate.sh",
-        # The alert store and schedule suites are `#[ignore]`d on
-        # INTEGRATION_TESTS_MARIADB_URL / INTEGRATION_TESTS_REDIS_URL, which
-        # the job exports after starting both containers; without this flag a
-        # plain `cargo test` would never run them.
-        "include_ignored": True,
-        "live_test": "services/insight-v3-core/tests/ci.sh",
-        # INVARIANT: a test in this crate compares range-grains.json with the bucket grains of
+        # The v3 gear stays out of the gate: its live shell test covers readiness
+        # and the real ClickHouse migration and insert paths.
+        "cover_ignore_regex": "src/backend/(libs/|services/analytics/src/v3)",
+        # INVARIANT: a v3 test compares range-grains.json with the bucket grains of
         # the service. This entry runs that test when a change edits only the JSON file.
         "paths": [
-            "src/backend/services/insight-v3-core",
-            # The live test boots the gear in the analytics binary with this config.
-            "src/backend/services/analytics/src/main.rs",
-            "src/backend/services/analytics/config",
+            "src/backend/services/analytics",
+            "docs/components/backend/analytics/openapi.json",
             "docs/components/backend/insight-v3-core/openapi.json",
             "src/frontend/src/lib/custom/range-grains.json",
         ],
