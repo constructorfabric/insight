@@ -3,7 +3,7 @@
 Bronze: closed Jira issues whose changelog carries the close transition together with
 timeoriginalestimate and timespent (neither is on the issue snapshot), plus BambooHR
 employees placing the five members in one Engineering department. Gold serves
-accuracy = 100 - |100 - 100 * estimate / spent|, clamped, per person over the window;
+accuracy = 100 - |100 - 100 * spent / estimate|, clamped, per person over the window;
 the peer view is the department distribution, and an empty window serves null.
 """
 
@@ -58,9 +58,11 @@ def test_tasks_estimation_accuracy(spec: SpecRun) -> None:
     [
         pytest.param("2026-12-26", None, id="more than twice the estimate does not count"),
         pytest.param("2026-11-10", 40, id="less than half of the estimate counts"),
+        pytest.param("2026-11-12", 0, id="exactly twice the estimate counts"),
+        pytest.param("2026-11-14", None, id="no time spent does not count"),
     ],
 )
-def test_only_an_overrun_past_twice_the_estimate_is_left_out(
+def test_the_time_spent_decides_which_days_count(
     spec: SpecRun, day: str, value: int | None
 ) -> None:
     r = spec.call(

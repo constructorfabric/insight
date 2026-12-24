@@ -1104,7 +1104,7 @@ metrics:
     label: Code lines, any branch
     short_label: Code lines (all)
     description: Lines added to code files on any branch
-    explanation: 'Lines added to files classified as code. Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
+    explanation: 'Lines added to files classified as code. Tests, configuration, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1127,7 +1127,7 @@ metrics:
     label: Code lines
     short_label: Code lines
     description: Lines added to code files that reached the default branch
-    explanation: Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
+    explanation: Tests, configuration, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1149,7 +1149,7 @@ metrics:
     label: Code lines, other branches
     short_label: Code lines in flight
     description: Lines added to code files that have not reached the default branch
-    explanation: Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
+    explanation: Tests, configuration, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
     unit: lines
     format: integer
     direction: neutral
@@ -1255,7 +1255,7 @@ metrics:
     label: Test change share
     short_label: Test share
     description: Share of added code and test lines that are in test files
-    explanation: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. Documentation, configuration and generated files do not change the percentage. The expected level is different for each repository and type of change.
+    explanation: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. Documentation, configuration, third-party files and generated files do not change the percentage. The expected level is different for each repository and type of change.
     format: percent
     direction: neutral
     entity_type: person
@@ -2745,7 +2745,7 @@ metrics:
     label: Estimation accuracy
     short_label: Estimate %
     description: How close the time spent was to the estimate
-    explanation: 100 minus the average difference between the time spent and the original estimate, as a percentage of the estimate. 100 means that the time spent equals the estimate. Too much and too little time count equally. The issues closed on one day are compared together, and a day with more than twice the estimated time does not count.
+    explanation: 100 minus the average difference between the time spent and the original estimate, as a percentage of the estimate. 100 means that the time spent equals the estimate. Too much and too little time count equally. The issues closed on one day are compared together. A day with no time spent, or with more than twice the estimated time, does not count.
     format: percent
     direction: higher_is_better
     entity_type: person

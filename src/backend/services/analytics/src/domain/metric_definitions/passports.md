@@ -254,7 +254,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: code_lines_added
 - Formula: sum(code_lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Lines added to files classified as code. Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.
+- Notes: Lines added to files classified as code. Tests, configuration, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.
 
 ## git.default_branch_code_lines — Code lines
 
@@ -262,7 +262,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_code_lines_added
 - Formula: sum(default_code_lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
+- Notes: Tests, configuration, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
 
 ## git.non_default_branch_code_lines — Code lines, other branches
 
@@ -270,7 +270,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_code_lines_added
 - Formula: sum(non_default_code_lines_added)
 - Shape: integer, neutral, unit lines
-- Notes: Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
+- Notes: Tests, configuration, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
 
 ## git.lines_added — Lines added, any branch
 
@@ -302,7 +302,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: test_lines_added, test_and_code_lines_added
 - Formula: 100 * (test_lines_added / test_and_code_lines_added)
 - Shape: percent, neutral
-- Notes: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. Documentation, configuration and generated files do not change the percentage. The expected level is different for each repository and type of change.
+- Notes: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a folder named test, tests or __tests__, or has a test file name such as user_test.go. Insight knows the test file names of JavaScript, TypeScript, Python, Go, Rust, C# and the JVM languages. Documentation, configuration, third-party files and generated files do not change the percentage. The expected level is different for each repository and type of change.
 
 ## git.lines_removed — Lines removed, any branch
 
@@ -838,7 +838,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: estimation_error_pct, estimation_samples
 - Formula: estimation_error_pct / estimation_samples -> -1*x + 100, clamped to [0, 100]
 - Shape: percent, higher_is_better
-- Notes: 100 minus the average difference between the time spent and the original estimate, as a percentage of the estimate. 100 means that the time spent equals the estimate. Too much and too little time count equally. The issues closed on one day are compared together, and a day with more than twice the estimated time does not count.
+- Notes: 100 minus the average difference between the time spent and the original estimate, as a percentage of the estimate. 100 means that the time spent equals the estimate. Too much and too little time count equally. The issues closed on one day are compared together. A day with no time spent, or with more than twice the estimated time, does not count.
 
 ## tasks.logged_hours — Logged time
 
