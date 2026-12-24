@@ -1,6 +1,6 @@
 # INVARIANT: this default matches the major-7 row in
 # deploy/gitops/environments/local/airbyte-manifest-versions.sql.
-ARG BASE_IMAGE=airbyte/source-declarative-manifest:7.27.0@sha256:b68768a6ef880500de7b3b228f60045126e45b0f336e0bc6ff8a361d95162f69
+ARG BASE_IMAGE=airbyte/source-declarative-manifest:7.51.3@sha256:0a0d8aafeab32e19714a774dc909a52502d27b8fb99903c6eb61ef942b51c137
 FROM ${BASE_IMAGE}
 ARG AIRBYTE_COMMAND=source-declarative-manifest
 ENV AIRBYTE_COMMAND=${AIRBYTE_COMMAND}
