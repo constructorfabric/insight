@@ -46,8 +46,8 @@ env:
   # The compose stand shares the runner with its other services, so its
   # ClickHouse gets a share rather than the machine. Raise it here if a lane
   # starts failing with MEMORY_LIMIT_EXCEEDED.
-  # INVARIANT: the dbt closure build with INSIGHT_DATAPATH_DBT_THREADS above 1
-  # exceeds 3g. Lower this only together with the thread count.
+  # The tasks tree passes at 3g, 4g and 8g with 4 or 8 dbt threads, and
+  # ClickHouse stays near 2 GiB. 8g is headroom. Other trees were not measured.
   CLICKHOUSE_MEM_LIMIT: 8g
 
 permissions:
