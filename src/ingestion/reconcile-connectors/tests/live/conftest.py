@@ -232,6 +232,11 @@ class Stand:
         )
 
 
+@pytest.fixture(autouse=True)
+def no_cluster() -> None:
+    """Lift the guard of the unit tests: these tests drive the cluster of the stand."""
+
+
 @pytest.fixture(scope="session")
 def stand_env() -> dict[str, str]:
     env = _stand_env()

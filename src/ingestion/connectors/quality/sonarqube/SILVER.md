@@ -26,6 +26,7 @@ Each class copies batches from one SonarQube staging model with the tag `silver_
 The class uses `ref()` to select columns by name. It omits extraction times and adds `_copied_at`.
 Compilation rejects a missing feeder, a second feeder or a `silver:<class>` union contributor.
 The metrics read the corresponding classes.
+Each model leaves out the analyses of an instance that reconcile removed, and records no attempt for them.
 The models keep rows without a time limit. A tenant delete removes all Silver rows for that tenant.
 
 Each incremental run copies up to 8192 rows for analyses and project coverage.

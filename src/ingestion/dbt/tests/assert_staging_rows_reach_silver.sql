@@ -16,7 +16,9 @@
     deployment has not materialised is skipped rather than reported empty.
     Relations, not ref(): the classes are discovered at run time, and a ref()
     dbt cannot see at parse time fails compilation. Keys are compared as
-    hashes so the anti-join holds 8 bytes per row. -#}
+    hashes so the anti-join holds 8 bytes per row. The union leaves out the rows
+    of a removed connector instance, so they are not missing here either. -#}
+{%- do source('ingestion_history', 'connector_removals') -%}
 {%- set branches = [] -%}
 {%- if execute -%}
   {%- set models = graph.nodes.values() | selectattr('resource_type', 'equalto', 'model') | list -%}
@@ -30,7 +32,7 @@
       {%- for producer in models if found.group(1) in producer.tags and producer.unique_id != node.unique_id
                                     and producer.config.materialized != 'ephemeral' -%}
         {%- set rel = adapter.get_relation(database=none, schema=producer.schema, identifier=producer.alias or producer.name) -%}
-        {%- if rel -%}{%- do staged.append((producer.name, rel)) -%}{%- endif -%}
+        {%- if rel -%}{%- do staged.append((producer.name, without_removed_instances(rel, producer.tags))) -%}{%- endif -%}
       {%- endfor -%}
       {%- if staged | length > 0 -%}{%- do branches.append((node.name, served, staged)) -%}{%- endif -%}
     {%- endif -%}

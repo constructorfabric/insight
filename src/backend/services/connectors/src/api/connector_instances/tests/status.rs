@@ -523,7 +523,7 @@ async fn a_write_takes_its_slot_while_every_status_slot_is_taken() -> R {
     let harness = Harness::start(OWNER).await?;
     let _reads = harness.state.status_slots.acquire_many(4).await?;
 
-    let (status, _, created) = harness.create(TENANT_A, super::github(None)).await?;
+    let (status, _, created) = harness.create(TENANT_A, super::github()).await?;
 
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(harness.stub.workflows().await.len(), 1);

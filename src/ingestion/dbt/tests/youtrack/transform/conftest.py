@@ -32,6 +32,7 @@ sys.path.insert(0, str(INGESTION / "scripts"))
 
 from bronze import create_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
+from removals import create_removals  # noqa: E402
 
 SOURCE = "synthetic-youtrack"
 TENANT = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -189,6 +190,7 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
     client.command("CREATE DATABASE IF NOT EXISTS silver")
     client.command("CREATE DATABASE IF NOT EXISTS identity")
     client.command("CREATE DATABASE IF NOT EXISTS config")
+    create_removals(client.command)
     # No staging target is pre-created: a model this connector feeds is built
     # by the run that asserts over it.
     warehouse = Warehouse(client, profile)

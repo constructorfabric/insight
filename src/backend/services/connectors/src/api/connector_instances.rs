@@ -59,7 +59,7 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
         .summary("Add a connector instance to the caller's tenant (owner)")
         .authenticated()
         .no_license_required()
-        .json_request::<CreateRequest>(openapi, "The connector, its display name and its fields")
+        .json_request::<CreateRequest>(openapi, "The connector, its display name and its fields. A name that another instance of the connector in the tenant uses gets 409, without regard to letter case. The name of an instance that an operator manages does not count.")
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::CREATED,
@@ -104,7 +104,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .param(if_match())
         .json_request::<PatchRequest>(
             openapi,
-            "A JSON merge patch. A null value in `fields` clears an optional key. A null required key or a null `display_name` gets 400. A patch without `display_name` keeps the name.",
+            "A JSON merge patch. A null value in `fields` clears an optional key. A null required key or a null `display_name` gets 400. A patch without `display_name` keeps the name. A name that another instance of the connector in the tenant uses gets 409, without regard to letter case. The name of an instance that an operator manages does not count.",
         )
         .json_response_with_schema::<ConnectorInstance>(
             openapi,

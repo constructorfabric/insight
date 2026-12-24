@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Create every ClickHouse database this release owns, and provision the access
-# that reads them.
+# Create every ClickHouse database this release owns and the table of connector
+# removals, and provision the access that reads them.
 #
 # THE creation site: the deploy hook, the chart's pre-install Job and the
 # compose bootstrap all run this, and every migration and dbt hook may assume
@@ -89,6 +89,11 @@ for database in "${DATABASES[@]}"; do
   printf 'CREATE DATABASE IF NOT EXISTS `%s` %s %s' \
     "${database}" "${ON_CLUSTER}" "$(ch_database_engine "${database}")" | run_ch
 done
+
+# INVARIANT: here and not with the other migrations, which run after the upgrade. A
+# transform of the new release can run before them, and every silver union reads this table.
+echo "=== Creating the table of connector removals ==="
+ch_render_topology < "$SCRIPT_DIR/migrations/20261222000000_connector-removals.sql" | run_ch
 
 # INVARIANT: skipped as one block when access is the operator's — a deploy
 # that creates no role must revoke none either.
