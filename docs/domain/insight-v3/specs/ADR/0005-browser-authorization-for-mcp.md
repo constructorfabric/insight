@@ -53,7 +53,7 @@ not instead of it.
 
 ### Confirmation
 
-[tests/mcp.sh](../../../../src/backend/services/insight-v3-core/tests/mcp.sh)
+[tests/v3/mcp.sh](../../../../../src/backend/services/analytics/tests/v3/mcp.sh)
 runs the challenge without a credential and the authoring half only with a
 browser-issued token.
 

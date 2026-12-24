@@ -166,7 +166,7 @@ COMPONENTS = [
         "paths": [
             "src/backend/services/analytics",
             "docs/components/backend/analytics/openapi.json",
-            "docs/components/backend/insight-v3-core/openapi.json",
+            "docs/components/backend/analytics/openapi-v3.json",
             "src/frontend/src/lib/custom/range-grains.json",
         ],
     },
