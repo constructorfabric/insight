@@ -61,6 +61,7 @@ import {
 } from "@/lib/portal/connector-rows";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 import { useConnectorList } from "@/queries/connector-list";
+import { useIsOwner } from "@/queries/identity-me";
 import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +78,7 @@ export function ConnectorHealthPane() {
     isError,
     retry,
   } = useConnectorList();
+  const isOwner = useIsOwner();
   const stacked = useShellLayout() === "phone";
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
@@ -84,7 +86,8 @@ export function ConnectorHealthPane() {
   const addButton = useRef<HTMLButtonElement>(null);
 
   const entries = catalog.data ?? [];
-  const add = (
+  const catalogFailed = isOwner && catalog.isError;
+  const add = isOwner && (
     <Button
       ref={addButton}
       icon={<Plus />}
@@ -106,13 +109,13 @@ export function ConnectorHealthPane() {
 
   if (isPending)
     return (
-      <PaneShell action={add} catalogFailed={catalog.isError} dialogs={dialogs}>
+      <PaneShell action={add} catalogFailed={catalogFailed} dialogs={dialogs}>
         <CenteredSpinner className="min-h-[40vh]" />
       </PaneShell>
     );
   if (data === undefined || rows === undefined) {
     return (
-      <PaneShell action={add} catalogFailed={catalog.isError} dialogs={dialogs}>
+      <PaneShell action={add} catalogFailed={catalogFailed} dialogs={dialogs}>
         <ComingSoon
           variant="card"
           state="error"
@@ -134,7 +137,7 @@ export function ConnectorHealthPane() {
   return (
     <PaneShell
       action={rows.length > 0 && add}
-      catalogFailed={catalog.isError}
+      catalogFailed={catalogFailed}
       dialogs={dialogs}
       status={
         rows.length > 0 && (
@@ -174,7 +177,7 @@ export function ConnectorHealthPane() {
           <EmptyHeader>
             <EmptyDescription>{t("connectors.manage.empty")}</EmptyDescription>
           </EmptyHeader>
-          <EmptyActions>{add}</EmptyActions>
+          {add && <EmptyActions>{add}</EmptyActions>}
         </Empty>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
@@ -220,7 +223,7 @@ export function ConnectorHealthPane() {
                   if (entry && row.instance)
                     setDialog({ kind: "form", entry, instance: row.instance });
                 };
-                const offered = offeredActions(row, entry);
+                const offered = offeredActions(row, entry, isOwner);
                 const failure = failureReason(row);
                 const key = rowKey(row);
                 const open = expanded === key;

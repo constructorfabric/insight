@@ -46,6 +46,7 @@ vi.mock("@/queries/connector-health", () => ({
 }));
 vi.mock("@/queries/identity-me", () => ({
   useMe: () => ({ data: undefined }),
+  useIsOwner: () => true,
 }));
 vi.mock("@/queries/connector-schedule-author", () => ({
   useConnectorScheduleAuthor: () => "another admin",

@@ -156,7 +156,7 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
 - **Platform**: What's new, Platform usage.
 - Items shown only to people who may use them.
 - Connectors: per connector: state, last sync, records reported, recent syncs. Never read ≠ read with nothing recorded.
-- On the Connectors page, administrators add, change and remove the connectors of their tenant.
+- On the Connectors page, only owners add, change and remove the connectors of their tenant. An owner is also an administrator. Other administrators see no Add, Edit or Remove; they can still pause, resume and sync a connector and change its schedule.
   - Add connector opens the catalog, grouped by area. A search box filters the list by connector title and group name. A connector that the portal cannot draw shows "Ask your operator".
   - The form shows the catalog fields in their order. A secret field is a password input. On edit, a saved secret shows dots, and a new value replaces it. An optional saved secret has Clear.
   - Save closes the form. A notice says "Saved. Checking the connection." If the save changed nothing, the notice says "Saved".

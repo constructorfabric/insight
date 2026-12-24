@@ -301,6 +301,35 @@ describe("connector instance mocks", () => {
     ).resolves.toMatchObject({ status: { state: "checking" } });
   });
 
+  it("refuse each write of a caller who is not an owner, and still answer the reads", async () => {
+    const [existing] = await listConnectorInstances();
+    mocks = createConnectorInstanceMocks(
+      undefined,
+      undefined,
+      undefined,
+      () => false
+    );
+    server.use(...mocks.handlers);
+
+    const writes = [
+      createConnectorInstance({
+        connector: "github",
+        display_name: "Example Lab",
+        fields: {},
+      }),
+      patchConnectorInstance(existing, { display_name: "Example Lab" }),
+      deleteConnectorInstance(existing),
+    ];
+    for (const write of writes) expect((await refusal(write)).status).toBe(403);
+    expect(await listConnectorInstances()).toContainEqual(
+      expect.objectContaining({
+        source_id: existing.source_id,
+        display_name: existing.display_name,
+        revision: existing.revision,
+      })
+    );
+  });
+
   it("refuse a changed switch that decides where the password goes, when the password is not sent again", async () => {
     const created = await createConnectorInstance({
       connector: "active-directory",

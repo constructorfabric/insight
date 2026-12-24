@@ -74,6 +74,7 @@ import { AppTooltips, openTooltip } from "@/test/tooltip";
 
 vi.mock("@/queries/identity-me", () => ({
   useMe: () => ({ data: undefined }),
+  useIsOwner: () => true,
 }));
 
 import { ConnectorHealthPane } from "./connector-health";

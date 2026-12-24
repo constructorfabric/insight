@@ -1,9 +1,15 @@
-import { ADMIN_ROLE_ID } from "@/queries/identity-me";
+import type { MeRole } from "@/api/identity-client";
+import { ADMIN_ROLE_ID, OWNER_ROLE_ID } from "@/queries/identity-me";
 
 import { PEOPLE } from "./registry";
 
 const TENANT_ID = "00000000-0000-4000-8000-00000000c0de";
 const SEEDED_AT = "2026-09-01T09:00:00Z";
+
+export const CALLER_ROLES: readonly MeRole[] = [
+  { role_id: ADMIN_ROLE_ID, name: "admin" },
+  { role_id: OWNER_ROLE_ID, name: "owner" },
+];
 
 export interface MockPersonRole {
   person_role_id: string;

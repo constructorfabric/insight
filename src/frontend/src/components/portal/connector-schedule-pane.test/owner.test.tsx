@@ -37,6 +37,7 @@ vi.mock("@/auth/session-scope", () => ({
   sessionAuthorizationScope: () => "example-scope",
 }));
 vi.mock("@/queries/identity-me", () => ({
+  useIsOwner: () => true,
   useMe: () => ({
     data: { person_id: "00000000-0000-4000-8000-000000000001" },
   }),

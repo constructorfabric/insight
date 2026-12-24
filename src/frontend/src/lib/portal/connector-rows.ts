@@ -177,11 +177,12 @@ export interface OfferedActions {
 
 export function offeredActions(
   { status, actions, instance }: ConnectorRow,
-  entry: CatalogEntry | undefined
+  entry: CatalogEntry | undefined,
+  isOwner: boolean
 ): OfferedActions {
   const accepts = (action: ConnectorAction) =>
     actions?.includes(action) === true;
-  const editable = instance !== null && !instance.read_only;
+  const editable = isOwner && instance !== null && !instance.read_only;
 
   return {
     syncNow: accepts("sync_now"),

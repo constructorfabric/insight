@@ -8,7 +8,7 @@ import type { MetricDrilldownRequest } from "@/api/metric-drilldown-client";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { isPersonId } from "@/lib/metrics/entity";
 
-import { ADMIN_ASSIGNMENTS } from "./admin-assignments";
+import { ADMIN_ASSIGNMENTS, CALLER_ROLES } from "./admin-assignments";
 import { catalogueHandlers } from "./catalogue-handlers";
 import { seedConnectorScheduleScenarios } from "./connector-schedule-scenarios";
 import { createConnectorInstanceMocks } from "./connector-instances";
@@ -214,12 +214,7 @@ export const handlers = [
       person_id:
         defaultPerson?.person_id ?? "00000000-0000-0000-0000-0000000000bb",
       insight_tenant_id: "00000000-0000-4000-8000-00000000c0de",
-      roles: [
-        {
-          role_id: "a4d11000-0000-4000-8000-000000000001",
-          name: "admin",
-        },
-      ],
+      roles: CALLER_ROLES,
       visibility_policy: "org_chart",
     })
   ),

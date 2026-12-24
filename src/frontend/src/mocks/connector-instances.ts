@@ -12,6 +12,8 @@ import type {
   PatchInstanceBody,
 } from "@/api/connector-instances-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
+import { OWNER_ROLE_ID } from "@/queries/identity-me";
+import { CALLER_ROLES } from "./admin-assignments";
 import { MOCK_CATALOG } from "./connector-catalog";
 import type { SyncOutcome } from "./connector-sync-demo";
 
@@ -293,7 +295,9 @@ export function createConnectorInstanceMocks(
   ) => SyncOutcome | null = () => null,
   startFirstSync: (
     connection: Pick<MockConnection, "connector" | "sourceId" | "createdAt">
-  ) => void = () => {}
+  ) => void = () => {},
+  isOwner: () => boolean = () =>
+    CALLER_ROLES.some(({ role_id }) => role_id === OWNER_ROLE_ID)
 ) {
   const store = new Map<string, Stored>();
   const key = (connector: string, sourceId: string) =>
@@ -427,7 +431,11 @@ export function createConnectorInstanceMocks(
     );
   }
 
+  const notOwner = () =>
+    problem(403, "Only an owner can add, change or remove a connector.");
+
   function writable(request: Request, params: Record<string, unknown>) {
+    if (!isOwner()) return { refusal: notOwner() };
     const stored = store.get(
       key(String(params.connector), String(params.sourceId))
     );
@@ -476,6 +484,7 @@ export function createConnectorInstanceMocks(
     ),
     http.get(INSTANCES, () => HttpResponse.json({ instances: list() })),
     http.post(INSTANCES, async ({ request }) => {
+      if (!isOwner()) return notOwner();
       const body = (await request.json()) as CreateInstanceBody;
       const entry = entryOf(body.connector);
       if (!entry?.ui_supported)

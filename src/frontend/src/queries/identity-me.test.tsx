@@ -16,7 +16,13 @@ vi.mock("@/auth/session-scope", () => ({
     s == null ? null : (s as { scope: string }).scope,
 }));
 
-import { ADMIN_ROLE_ID, useIsAdmin, useVisibilityPolicy } from "./identity-me";
+import {
+  ADMIN_ROLE_ID,
+  OWNER_ROLE_ID,
+  useIsAdmin,
+  useIsOwner,
+  useVisibilityPolicy,
+} from "./identity-me";
 
 const getMe = vi.mocked(identityClient.getMe);
 
@@ -123,6 +129,36 @@ describe("useIsAdmin", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(getMe).not.toHaveBeenCalled();
     expect(result.current.isAdmin).toBe(false);
+  });
+});
+
+describe("useIsOwner", () => {
+  const admin = { role_id: ADMIN_ROLE_ID, name: "admin" };
+  const owner = { role_id: OWNER_ROLE_ID, name: "owner" };
+
+  it.each([
+    { who: "a member", roles: [], isAdmin: false, isOwner: false },
+    { who: "an admin", roles: [admin], isAdmin: true, isOwner: false },
+    { who: "an owner", roles: [admin, owner], isAdmin: true, isOwner: true },
+    { who: "the owner role alone", roles: [owner], isAdmin: true, isOwner: true },
+    {
+      who: "another role named owner",
+      roles: [{ ...owner, role_id: "01900000-0000-7000-8000-00000000aaaa" }],
+      isAdmin: false,
+      isOwner: false,
+    },
+  ])("reads the level of $who", async ({ roles, isAdmin, isOwner }) => {
+    getMe.mockResolvedValueOnce(me(roles));
+
+    const { result } = renderHook(
+      () => ({ admin: useIsAdmin(), isOwner: useIsOwner() }),
+      harness(),
+    );
+
+    expect(result.current.isOwner).toBe(false);
+    await waitFor(() => expect(result.current.admin.isPending).toBe(false));
+    expect(result.current.admin.isAdmin).toBe(isAdmin);
+    expect(result.current.isOwner).toBe(isOwner);
   });
 });
 

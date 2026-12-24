@@ -20,6 +20,7 @@ vi.mock("@/lib/portal/use-shell-layout", () => ({
   useShellLayout: () => "wide",
 }));
 vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
+vi.mock("@/queries/identity-me", () => ({ useIsOwner: () => true }));
 vi.mock("@/components/portal/connector-instances", () => ({
   ConnectorDialogs: () => null,
 }));

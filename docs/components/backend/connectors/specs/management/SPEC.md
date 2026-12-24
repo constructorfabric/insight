@@ -71,7 +71,7 @@ flowchart LR
 
 | Component | Role in connector management |
 |---|---|
-| Portal | Catalog picker, instance form, edit and delete. Admin only. Add, edit and delete are for owners only |
+| Portal | List, status and schedule for each admin. Catalog picker, instance form, edit and delete for owners only |
 | connectors service | Owns the catalog API and the instance API. The only writer of connector Secrets. Starts a reconcile run for an instance after each write |
 | Connector Secret | The store of one instance: plain and secret fields, tenant label, `managed-by` label |
 | Reconcile | Reads connector Secrets, checks the connection, provisions Airbyte objects and sync jobs. Same Secret contract, but the tenant comes from each Secret (section 5.4). Runs every 15 minutes, and for one instance when the service asks |
@@ -486,7 +486,7 @@ The same connector, `source_id` and tenant give the same config hash. The source
 | A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only; a check reason that holds a piece of a secret value is replaced by a fixed reason |
 | The connectors service reads platform secrets | Own namespace; no Secret access in the app namespace |
 | A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The API accepts an internal address |
-| A person without the role manages connectors | Admin role checked on every route, owner role on each write of an instance; the portal hides the actions |
+| A person who is not an owner manages connectors | Admin role checked on every route, and owner role on each create, change and delete; the portal hides the actions |
 | The connectors service deletes a sync Workflow or a tick Workflow | The admission policy allows the service to delete only a Workflow that runs `reconcile-instance` |
 
 Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airbyte's Postgres, the same as today. The operator turns on etcd encryption at rest on a hosted cluster.

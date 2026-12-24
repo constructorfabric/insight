@@ -463,7 +463,12 @@ it.each([
       instance: instance("github", "a"),
     };
 
-    expect(offeredActions(row, CATALOG[1])).toEqual(expected);
+    expect(offeredActions(row, CATALOG[1], true)).toEqual(expected);
+    expect(offeredActions(row, CATALOG[1], false)).toEqual({
+      ...expected,
+      edit: false,
+      remove: false,
+    });
   }
 );
 
@@ -491,7 +496,7 @@ it.each([
       instance: own,
     };
 
-    expect(offeredActions(row, { ...CATALOG[1], ui_supported })).toEqual({
+    expect(offeredActions(row, { ...CATALOG[1], ui_supported }, true)).toEqual({
       ...FULL,
       syncNow: false,
       edit,

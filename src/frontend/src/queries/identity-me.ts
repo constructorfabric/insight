@@ -3,12 +3,14 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   getMe,
   type MeResponse,
+  type MeRole,
   type VisibilityPolicy,
 } from "@/api/identity-client";
 import { useAuth } from "@/auth/use-auth";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 
 export const ADMIN_ROLE_ID = "a4d11000-0000-4000-8000-000000000001";
+export const OWNER_ROLE_ID = "a4d11000-0000-4000-8000-000000000003";
 
 const ME_STALE_TIME = 60 * 1000;
 
@@ -29,6 +31,14 @@ export function useMe(): UseQueryResult<MeResponse> {
   });
 }
 
+type Access = "member" | "admin" | "owner";
+
+function accessOf(roles: readonly MeRole[] = []): Access {
+  const holds = (id: string) => roles.some((role) => role.role_id === id);
+  if (holds(OWNER_ROLE_ID)) return "owner";
+  return holds(ADMIN_ROLE_ID) ? "admin" : "member";
+}
+
 export type AdminGate =
   | { isPending: true; isAdmin: false; isError: false; retry: () => void }
   | { isPending: false; isAdmin: boolean; isError: boolean; retry: () => void };
@@ -42,11 +52,15 @@ export function useIsAdmin(): AdminGate {
 
   return {
     isPending: false,
-    isAdmin:
-      me.data?.roles.some((role) => role.role_id === ADMIN_ROLE_ID) ?? false,
+    isAdmin: accessOf(me.data?.roles) !== "member",
     isError: me.isError,
     retry,
   };
+}
+
+export function useIsOwner(): boolean {
+  const me = useMe();
+  return accessOf(me.data?.roles) === "owner";
 }
 
 export interface VisibilityPolicyState {

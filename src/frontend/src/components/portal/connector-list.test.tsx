@@ -22,6 +22,7 @@ import {
 } from "vitest";
 
 const toast = vi.hoisted(() => vi.fn());
+const caller = vi.hoisted(() => ({ isOwner: true }));
 const shell = vi.hoisted(() => ({ layout: "wide" as "wide" | "phone" }));
 
 vi.mock("@/lib/portal/use-shell-layout", () => ({
@@ -32,8 +33,10 @@ vi.mock("@/api/fetch-with-auth", () => ({
     fetch(new URL(input, window.location.origin), init),
 }));
 vi.mock("@/auth/use-auth", () => ({ useAuth: () => ({ session: null }) }));
-vi.mock("@/queries/identity-me", () => ({
+vi.mock("@/queries/identity-me", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/queries/identity-me")>()),
   useMe: () => ({ data: undefined }),
+  useIsOwner: () => caller.isOwner,
 }));
 vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
@@ -60,6 +63,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 beforeEach(() => {
   toast.mockReset();
   shell.layout = "wide";
+  caller.isOwner = true;
   mocks = createConnectorMocks();
   server.use(...mocks.handlers);
 });
@@ -868,6 +872,128 @@ describe("adding and changing a connector", () => {
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     expect(
       await screen.findByRole("dialog", { name: "Edit GitHub · Example Lab" })
+    ).toBeInTheDocument();
+  });
+
+  describe("for an admin who is not an owner", () => {
+    const menuItems = (menu: HTMLElement) =>
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent);
+
+    it("shows the list, the status, the syncs and the schedule, and offers no Add, Edit or Remove", async () => {
+      caller.isOwner = false;
+      const user = userEvent.setup();
+      renderPage();
+      const row = /Jira\s*Example Shared/;
+
+      expect(within(await rowOf(row)).getByText("Working")).toBeInTheDocument();
+      expect(
+        within(await rowOf(row)).getByRole("button", { name: "Sync now" })
+      ).toBeEnabled();
+      const menu = await menuOf(user, row);
+      expect(menuItems(menu)).toEqual(["Pause schedule"]);
+      await user.click(
+        within(menu).getByRole("menuitem", { name: "Pause schedule" })
+      );
+      await within(await rowOf(row)).findByText("Paused");
+      expect(menuItems(await menuOf(user, row))).toEqual(["Resume schedule"]);
+      await user.keyboard("{Escape}");
+
+      await user.click(await rowOf(row));
+      expect(
+        await screen.findByRole("combobox", { name: "Runs" })
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Add connector" })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Edit" })
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers no Edit in the banner of a connector that fails because of its settings", async () => {
+      const user = fakeTimers();
+      await createConnectorInstance({
+        connector: "jira",
+        display_name: "Example Lab",
+        fields: {
+          jira_instance_url: "https://tracker.example.com",
+          jira_email: "admin@example.com",
+          jira_api_token: "bad-token",
+        },
+      });
+      caller.isOwner = false;
+      renderPage();
+      const row = /Jira\s*Example Lab/;
+      await settleChecks();
+      await waitFor(async () =>
+        expect(
+          within(await rowOf(row)).getByText("Failing")
+        ).toBeInTheDocument()
+      );
+
+      await user.click(await rowOf(row));
+      const banner = await screen.findByRole("alert");
+      expect(banner).toHaveTextContent(/refused/);
+      expect(within(banner).queryByRole("button")).toBeNull();
+    });
+
+    it("offers no Add in an empty list, and says nothing about a catalog that did not load", async () => {
+      caller.isOwner = false;
+      server.use(
+        http.get(`${CONNECTORS_BASE}/connectors`, () =>
+          HttpResponse.json({ instances: [] })
+        ),
+        http.get(`${CONNECTORS_BASE}/connector-health`, () =>
+          HttpResponse.json({
+            as_of: "2026-01-15T10:00:00Z",
+            connectors: [],
+          })
+        ),
+        http.get(
+          `${CONNECTORS_BASE}/connector-catalog`,
+          () => new HttpResponse(null, { status: 503 })
+        )
+      );
+      renderPage();
+
+      expect(await screen.findByText("No connectors yet.")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Add connector" })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Could not load the connectors you can add.")
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("shows the general failure when the service refuses a save or a removal of a caller who is no longer an owner", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = /Jira\s*Example Shared/;
+    const refused = () => new HttpResponse(null, { status: 403 });
+    server.use(
+      http.patch(`${CONNECTORS_BASE}/connectors/:connector/:id`, refused),
+      http.delete(`${CONNECTORS_BASE}/connectors/:connector/:id`, refused)
+    );
+
+    const form = await openForm(user, row, "Jira · Example Shared");
+    await user.type(within(form).getByLabelText(/^Name/), " 2");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    expect(
+      await within(form).findByText("Could not save. Try again.")
+    ).toBeInTheDocument();
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    await discard(user);
+
+    await user.click(
+      within(await menuOf(user, row)).getByRole("menuitem", { name: "Remove" })
+    );
+    const ask = await screen.findByRole("dialog", { name: /^Remove / });
+    await user.click(within(ask).getByRole("button", { name: "Remove" }));
+    expect(
+      await within(ask).findByText("Could not remove. Try again.")
     ).toBeInTheDocument();
   });
 
