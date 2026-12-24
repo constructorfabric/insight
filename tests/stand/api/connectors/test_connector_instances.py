@@ -81,12 +81,14 @@ def test_a_caller_without_the_admin_grant_reaches_no_instance(
 @pytest.mark.requires_seed("admin_operator", "dev_lead")
 @pytest.mark.security
 def test_an_admin_who_is_not_an_owner_writes_no_instance(
-    plain_admin_session: PersonaSession,
+    plain_admin_session: PersonaSession, stand_manifest: Manifest
 ) -> None:
     """The refusal comes before the checks of the form and of If-Match."""
     client = plain_admin_session.client
-    read = client.get(UNKNOWN)
-    assert read.status_code != 403, "an admin reads an instance without the owner role"
+    stored = stand_manifest.capabilities.connector_secrets
+    for path, expected in ((INSTANCES, 200 if stored else 503), (UNKNOWN, 404 if stored else 503)):
+        read = client.get(path)
+        assert read.status_code == expected, f"{path}: {read.status_code} {read.text[:300]}"
 
     for method, path, body in ROUTES:
         if method == "GET":
