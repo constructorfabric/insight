@@ -526,10 +526,7 @@ fn domain_error(error: Error) -> CanonicalError {
         }
         Error::StoreRefused(error) => {
             tracing::error!(%error, "Connector Secret store refused the request. The service does not retry it.");
-            CanonicalError::internal(
-                "The cluster refused the change. Ask an operator to examine the log of the connectors service.",
-            )
-            .create()
+            CanonicalError::internal("The change was refused. Ask your operator.").create()
         }
         Error::Ledger(error) => {
             if let Some(refusal) = super::error::quota_refusal("connector instances", &error) {
@@ -547,7 +544,7 @@ fn domain_error(error: Error) -> CanonicalError {
 
 fn unavailable() -> CanonicalError {
     CanonicalError::service_unavailable()
-        .with_detail("The connector instances cannot be read or written now. Try again later.")
+        .with_detail("The connectors cannot be read or changed now. Try again later.")
         .create()
 }
 

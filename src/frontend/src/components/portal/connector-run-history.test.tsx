@@ -18,7 +18,9 @@ const history = (runs = [waiting, running]) => (
 );
 
 const rows = () =>
-  within(screen.getByRole("table")).getAllByRole("row").slice(1);
+  within(screen.getByRole("table"))
+    .getAllByRole("row")
+    .filter((row) => within(row).queryByRole("button"));
 const bars = () =>
   within(screen.getByRole("list", { name: /statuses/ })).getAllByRole("button");
 const segments = () => bars().toReversed();
@@ -57,7 +59,7 @@ it("keeps a seven-hour connection wait neutral", () => {
   render(
     <AppTooltips>
       <ConnectorRunHistory
-        runs={[waiting]}
+        runs={[waiting, { ...waiting, sync_id: "older" }]}
         syncs={[]}
         limit={50}
         asOf="2026-01-15T18:40:00Z"
@@ -111,7 +113,7 @@ it("marks only running rows and segments with the motion-safe indicator", () => 
   }
 });
 
-it("includes the holder date across UTC midnight in the row and selected run", async () => {
+it("includes the holder date across UTC midnight in the row", async () => {
   const lock = {
     kind: "connection" as const,
     started_at: waiting.started_at,
@@ -124,8 +126,6 @@ it("includes the holder date across UTC midnight in the row and selected run", a
   render(history([next]));
   const text = "after 14 Jan · 22:30:00";
   const hint = within(rows()[0]).getByText(text);
-  const selected = screen.getByRole("region", { name: "Selected run" });
-  expect(within(selected).getByText(text)).toBeVisible();
   await userEvent.hover(hint);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
     "Waiting for the sync that started at 14 Jan 2026 · 22:30:00 UTC"
@@ -150,10 +150,8 @@ it("selects the queued row from its hint and shows the tooltip on focus", async 
 it("separates the initial wait from duration and names the holder in UTC", async () => {
   render(history([{ ...waiting, duration_ms: 1_200_000 }, running]));
   const [active, queued] = rows();
-  expect(within(queued).getAllByRole("cell")[2]).toHaveTextContent(
-    "Queued 20m 0s"
-  );
-  expect(active).toHaveTextContent("45m 0s so far");
+  expect(within(queued).getAllByRole("cell")[2]).toHaveTextContent(/^—$/);
+  expect(active).toHaveTextContent("50m 0s so far");
   const reason =
     "Waiting for the sync that started at 15 Jan 2026 · 11:10:00 UTC";
   const hint = within(queued).getByText("after 11:10:00");
@@ -164,40 +162,29 @@ it("separates the initial wait from duration and names the holder in UTC", async
   await userEvent.unhover(hint);
 
   await userEvent.click(segments()[1]);
-  const selected = screen.getByRole("region", { name: "Selected run" });
+  const selected = screen.getByRole("region", { name: "Steps" });
   expect(within(selected).getAllByText(/20m 0s/)).toHaveLength(1);
   expect(selected).not.toHaveTextContent("so far");
-  expect(within(selected).getByText("after 11:10:00")).toBeVisible();
   expect(selected).not.toHaveTextContent(/Waiting/);
-  const steps = within(selected).getByRole("list", { name: "Run steps (UTC)" });
+  const steps = within(selected).getByRole("list", { name: "Steps" });
   expect(within(steps).getByRole("listitem")).toHaveTextContent("Queued20m 0s");
   expect(steps).not.toHaveTextContent("Bronze");
 });
 
-it("lists a repeated scheduler reason once behind the withdrawal summary", async () => {
-  render(history([withdrawn]));
-  const steps = within(screen.getByRole("list", { name: "Run steps (UTC)" }));
-  const summary = steps.getByText(
-    "Load cancelled 8 times: no room on a node. Sent again."
-  );
-  const reason = steps.getByText(/Insufficient memory/);
-  expect(reason).not.toBeVisible();
-  await userEvent.click(summary);
-  expect(reason).toBeVisible();
+it("shows the status strip only when there is more than one run", () => {
+  const view = render(history([running]));
+  expect(screen.queryByRole("list", { name: /statuses/ })).toBeNull();
+
+  view.rerender(history([waiting, running]));
+  expect(segments()).toHaveLength(2);
 });
 
-it("collapses the scheduler reasons when another run opens and keeps them open on refresh", async () => {
-  const other = {
-    ...withdrawn,
-    sync_id: "other",
-    started_at: "2026-01-15T06:00:00Z",
-  };
-  const { rerender } = render(history([withdrawn, other]));
-  const reason = () => screen.getByText(/Insufficient memory/);
-  await userEvent.click(screen.getByText(/Load cancelled 8 times/));
-  rerender(history([{ ...withdrawn }, other]));
-  expect(reason()).toBeVisible();
-  await userEvent.click(segments()[1]);
-  expect(segments()[1]).toHaveAttribute("aria-pressed", "true");
-  expect(reason()).not.toBeVisible();
+it("sums up repeated withdrawals of the load in one line without the scheduler reason", () => {
+  render(history([withdrawn]));
+  const steps = within(screen.getByRole("list", { name: "Steps" }));
+
+  expect(
+    steps.getByText("Not enough free resources 8 times. The sync tried again.")
+  ).toBeVisible();
+  expect(steps.queryByText(/Insufficient memory/)).toBeNull();
 });

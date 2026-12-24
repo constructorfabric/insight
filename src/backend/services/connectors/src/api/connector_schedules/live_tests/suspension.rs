@@ -319,7 +319,7 @@ async fn a_resume_without_an_admin_pause_is_refused() -> R {
 
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(
-        refused["detail"], "The schedule has no pause that an admin started.",
+        refused["detail"], "There is no pause that you can end.",
         "{refused}"
     );
     Ok(())

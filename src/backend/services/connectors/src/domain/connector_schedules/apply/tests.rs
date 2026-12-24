@@ -538,3 +538,62 @@ async fn unknown_patches_are_fenced_before_rollback_or_confirmed_after_a_conflic
     }
     Ok(())
 }
+
+#[test]
+fn each_failed_change_is_logged_once_where_it_fails() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let cron = vec!["0 6 * * *".to_owned()];
+    for (scenario, requested, expected) in [
+        (None, &cron, "Sync job read failed."),
+        (Some(Scenario::Refuse(403)), &cron, "schedule patch failed"),
+        (
+            Some(Scenario::Mismatch),
+            &cron,
+            "The sync job did not take the accepted change.",
+        ),
+        (
+            Some(Scenario::AnnotationAbsent),
+            &Vec::new(),
+            "The sync job has no target for the change.",
+        ),
+    ] {
+        let mut result: R = Ok(());
+        let output = insight_log_context::test_support::capture_output(|| {
+            result = runtime.block_on(async {
+                let stub = match scenario {
+                    Some(scenario) => Some(Stub::start(scenario, "example-tracker", "main").await?),
+                    None => None,
+                };
+                let cluster = stub
+                    .as_ref()
+                    .map_or_else(Cluster::disabled, |stub| stub.cluster.clone());
+                let instance = Instance::parse("example-tracker", "main")?;
+                let (_, failure) = attempt(&cluster, TENANT, &instance, requested, 7).await;
+                assert!(failure.is_some(), "{expected}");
+                Ok(())
+            });
+        });
+        result?;
+
+        let problems: Vec<_> = output
+            .lines()
+            .map(serde_json::from_str::<serde_json::Value>)
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|line| line["level"] == "ERROR" || line["level"] == "WARN")
+            .collect();
+        let [problem] = problems.as_slice() else {
+            return Err(format!("should log one problem for {expected:?}: {output}").into());
+        };
+        assert_eq!(problem["level"], "ERROR", "{output}");
+        assert_eq!(problem["fields"]["message"], expected, "{output}");
+        assert_eq!(
+            problem["fields"]["connector"], "example-tracker",
+            "{output}"
+        );
+        assert_eq!(problem["fields"]["source_id"], "main", "{output}");
+    }
+    Ok(())
+}

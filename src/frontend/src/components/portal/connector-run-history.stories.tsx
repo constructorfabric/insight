@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TooltipProvider } from "@gears-frontx/ui-kit";
 
-import { compareHistory } from "@/lib/portal/connector-runs";
 import { ConnectorRunHistory } from "./connector-run-history";
 import {
   asOf,
@@ -11,7 +10,6 @@ import {
   waiting,
   withdrawn,
 } from "./connector-run-history.fixture";
-import { ConnectorRunSummary } from "./connector-run-summary";
 
 const meta = {
   title: "Portal/Connector Run History",
@@ -19,12 +17,6 @@ const meta = {
   parameters: { layout: "padded" },
   render: (args) => (
     <TooltipProvider>
-      <ConnectorRunSummary
-        current={args.runs.toSorted(compareHistory)[0]}
-        successful={args.runs.find((run) => run.status === "succeeded")}
-        asOf={args.asOf}
-        className="mb-4"
-      />
       <ConnectorRunHistory {...args} />
     </TooltipProvider>
   ),

@@ -1,18 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type {
-  ConnectorHealth,
-  SyncFact,
-  SyncStatus,
-} from "@/api/connector-health-client";
+import type { SyncFact, SyncStatus } from "@/api/connector-health-client";
 import {
   STALE_AFTER_INTERVALS,
   UNMEASURED,
   describeAge,
-  describeConnector,
   describeDuration,
   describeRecording,
-  describeSchedule,
   describeSync,
   formatDuration,
   formatRecords,
@@ -23,63 +17,6 @@ import {
 
 const MINUTE = 60_000;
 
-describe("the recorded schedule", () => {
-  it.each(["api", "annotation", "descriptor", "default"] as const)(
-    "keeps the muted schedule line independent of %s origin",
-    (origin) => {
-      const schedule = { crons: ["0 22 * * *"], origin, suspended: false };
-
-      expect(describeSchedule({ ...schedule, timezone: "UTC" })).toBe("UTC");
-      expect(describeSchedule({ ...schedule, timezone: null })).toBe(
-        "controller time"
-      );
-      expect(
-        describeSchedule({ ...schedule, timezone: "UTC", suspended: true })
-      ).toBe("UTC · suspended");
-      expect(
-        describeSchedule({ ...schedule, timezone: null, suspended: true })
-      ).toBe("controller time · suspended");
-    }
-  );
-
-  it.each([
-    ["Europe/Sofia", "annotation", "Europe/Sofia · suspended"],
-    [null, null, "controller time · suspended"],
-  ] as const)(
-    "shows suspension with timezone %s without origin %s",
-    (timezone, origin, text) => {
-      expect(
-        describeSchedule({
-          crons: ["0 22 * * *"],
-          timezone,
-          origin,
-          suspended: true,
-        })
-      ).toBe(text);
-    }
-  );
-  it.each([
-    ["Europe/Sofia", "annotation", "Europe/Sofia"],
-    [null, "descriptor", "controller time"],
-    [null, "default", "controller time"],
-    ["UTC", null, "UTC"],
-    [null, null, "controller time"],
-    [undefined, undefined, "controller time"],
-  ] as const)(
-    "describes timezone %s without origin %s",
-    (timezone, origin, text) => {
-      expect(
-        describeSchedule({
-          crons: ["0 22 * * *"],
-          timezone,
-          origin,
-          suspended: false,
-        })
-      ).toBe(text);
-    }
-  );
-});
-
 function sync(over: Partial<SyncFact> = {}): SyncFact {
   return {
     job_id: "8412",
@@ -87,15 +24,6 @@ function sync(over: Partial<SyncFact> = {}): SyncFact {
     started_at: "2026-01-15T09:00:00.000Z",
     duration_ms: 142_000,
     records_reported: 12_400,
-    ...over,
-  };
-}
-
-function row(over: Partial<ConnectorHealth> = {}): ConnectorHealth {
-  return {
-    connector: "example-tracker",
-    configured: true,
-    last_sync: sync(),
     ...over,
   };
 }
@@ -148,58 +76,20 @@ describe("which installation of a connector a row is", () => {
 });
 
 describe("what a row says", () => {
-  it.each<SyncStatus | null>([
-    "pending",
-    "running",
-    "incomplete",
-    "succeeded",
-    "failed",
-    "cancelled",
-    "unknown",
-    null,
-  ])(
-    "keeps the state word and tone independent of the schedule for %s",
-    (status) => {
-      const facts = row({
-        last_sync: status == null ? null : sync({ status }),
-      });
-      const verdict = describeConnector(facts);
-      for (const configured of [true, false]) {
-        const expected = configured
-          ? verdict
-          : describeConnector({ ...facts, configured });
-        for (const schedule of [
-          null,
-          { crons: ["0 10 * * *"], timezone: "UTC", suspended: false },
-          { crons: ["1 12 * * *"], timezone: "UTC", suspended: false },
-          { crons: ["0 0 1 1 *"], timezone: "UTC", suspended: false },
-          { crons: ["0 10 * * *"], timezone: "UTC", suspended: true },
-          { crons: ["unreadable"], timezone: null, suspended: false },
-        ]) {
-          expect(describeConnector({ ...facts, configured, schedule })).toEqual(
-            expected
-          );
-        }
-      }
-    }
-  );
-
   it("gives every recorded status its own word", () => {
     const words: Record<SyncStatus, string> = {
       pending: "queued",
       running: "syncing",
       incomplete: "sync incomplete",
-      succeeded: "Ready",
+      succeeded: "Succeeded",
       failed: "sync failed",
       cancelled: "sync cancelled",
       unknown: "state unknown",
     };
     for (const [status, label] of Object.entries(words)) {
-      expect(
-        describeConnector(
-          row({ last_sync: sync({ status: status as SyncStatus }) })
-        ).label
-      ).toBe(label);
+      expect(describeSync(sync({ status: status as SyncStatus })).label).toBe(
+        label
+      );
     }
   });
 
@@ -221,54 +111,29 @@ describe("what a row says", () => {
       "unknown",
     ];
     const labels = statuses.map(
-      (status) => describeConnector(row({ last_sync: sync({ status }) })).label
+      (status) => describeSync(sync({ status })).label
     );
-    for (const label of [...labels, "no longer configured", "never synced"]) {
+    for (const label of labels) {
       expect(label).not.toMatch(/deliver|healthy|fresh|up to date/i);
     }
   });
 
-  it("reads configuration before the sync outcome", () => {
-    const removed = describeConnector(
-      row({ configured: false, last_sync: sync({ status: "failed" }) })
-    );
-    expect(removed.state).toBe("no_longer_configured");
-    expect(removed.tone).not.toBe("failing");
-  });
-
-  it("separates never synced from no longer configured", () => {
-    expect(describeConnector(row({ last_sync: null })).state).toBe(
-      "never_synced"
-    );
-    expect(
-      describeConnector(row({ configured: false, last_sync: null })).state
-    ).toBe("no_longer_configured");
-  });
-
   it("gives an unreadable state its own tone, not the quiet one", () => {
-    const murky = describeConnector(
-      row({ last_sync: sync({ status: "unknown" }) })
-    );
+    const murky = describeSync(sync({ status: "unknown" }));
     expect(murky.tone).toBe("unknown");
     expect(murky.tone).not.toBe("ok");
     expect(murky.tone).not.toBe("idle");
   });
 
   it("keeps queued apart from syncing", () => {
-    const queued = describeConnector(
-      row({ last_sync: sync({ status: "pending" }) })
-    );
-    const running = describeConnector(
-      row({ last_sync: sync({ status: "running" }) })
-    );
+    const queued = describeSync(sync({ status: "pending" }));
+    const running = describeSync(sync({ status: "running" }));
     expect(queued.state).not.toBe(running.state);
     expect(queued.label).not.toBe(running.label);
   });
 
   it("reads a status this build has never heard of as unreadable", () => {
-    const view = describeConnector(
-      row({ last_sync: sync({ status: "materialising" as never }) })
-    );
+    const view = describeSync(sync({ status: "materialising" as never }));
     expect(view.state).toBe("state_unknown");
     expect(view.tone).toBe("unknown");
   });
@@ -314,13 +179,16 @@ describe("how long a sync has been going", () => {
     expect(view.text).toBe("22m 0s so far");
   });
 
-  it("a queued sync has no start to measure from, so it prints absence", () => {
-    const view = describeDuration(
-      sync({ status: "pending", started_at: null, duration_ms: null }),
-      AS_OF
-    );
-    expect(view).toEqual({ text: UNMEASURED, inFlight: false });
-  });
+  it.each([null, "2026-01-15T09:00:00.000Z"])(
+    "a queued sync has no duration yet: started_at %s",
+    (started_at) => {
+      const view = describeDuration(
+        sync({ status: "pending", started_at, duration_ms: null }),
+        AS_OF
+      );
+      expect(view).toEqual({ text: UNMEASURED, inFlight: false });
+    }
+  );
 
   it("a start the page cannot date prints absence rather than an epoch span", () => {
     const view = describeDuration(
@@ -359,11 +227,6 @@ describe("how long a sync has been going", () => {
 });
 
 describe("a contract-legal response with absent keys", () => {
-  it("a row with no last_sync key reads as never synced", () => {
-    const view = describeConnector({ connector: "a", configured: true });
-    expect(view.state).toBe("never_synced");
-  });
-
   it("absent measurements print as absence rather than throwing", () => {
     expect(formatRecords(undefined)).toBe(UNMEASURED);
     expect(formatDuration(undefined)).toBe(UNMEASURED);
@@ -477,9 +340,9 @@ describe("what the page says about its own freshness", () => {
       })
     );
     expect(view.state).toBe("unmeasured");
-    expect(view.label).toMatch(/last checked 6 h ago/i);
+    expect(view.label).toMatch(/updated 6 h ago/i);
     expect(view.label).not.toMatch(/stopped/i);
-    expect(view.detail).toMatch(/too few reads/i);
+    expect(view.detail).toBe("");
   });
 
   it("treats a zero measured interval as no measurement at all", () => {

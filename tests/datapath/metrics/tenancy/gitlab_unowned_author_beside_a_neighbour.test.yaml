@@ -1,0 +1,25 @@
+spec_version: 1
+description: >
+  Metric: git.commits of a GitLab author that no GitLab account claims, in two
+  GitLab sources of this tenant, with a second tenant in the same warehouse.
+
+  This tenant: erin authors one commit in source gitlab-test and one in source
+  gitlab-second. No GitLab account claims her address, so each source publishes
+  it as an unowned commit email. The neighbour (git/git_commits_gitlab under
+  another tenant) has the same unclaimed address in source gitlab-test, with
+  four more commits.
+
+  The unowned emails keep one row for each tenant, source and address. Erin
+  reads her two commits, one from each source, and none of the neighbour's.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/erin
+
+  bronze_gitlab.repositories:
+    - {$ref: ../templates/gitlab_git.yaml#/templates/project, unique_key: "gl-proj:101"}
+    - {$ref: ../templates/gitlab_git.yaml#/templates/project, unique_key: "gl-proj:second:101", insight_source_id: gitlab-second}
+
+  bronze_gitlab.commits:
+    - {$ref: ../templates/gitlab_git.yaml#/templates/commit, unique_key: "gl-c:unowned-1", sha: gl-unowned-1, author_name: Erin Epsilon, author_email: erin@example.com, committer_name: Erin Epsilon, committer_email: erin@example.com, additions: 3, deletions: 1, changed_files: 1}
+    - {$ref: ../templates/gitlab_git.yaml#/templates/commit, unique_key: "gl-c:second:unowned-2", insight_source_id: gitlab-second, sha: gl-unowned-2, author_name: Erin Epsilon, author_email: erin@example.com, committer_name: Erin Epsilon, committer_email: erin@example.com, additions: 5, deletions: 0, changed_files: 1}

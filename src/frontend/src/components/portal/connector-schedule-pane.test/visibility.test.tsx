@@ -26,10 +26,10 @@ it.each(["no_cronworkflow", "awaiting_reconcile"] as const)(
       const copy = screen.getByText(
         known
           ? reason === "awaiting_reconcile"
-            ? "The deployment schedule is shown after 12:15 UTC."
-            : "Starts by 12:15 UTC."
+            ? "The default schedule shows after 12:15."
+            : "Starts by 12:15."
           : reason === "awaiting_reconcile"
-            ? "The deployment schedule is shown after the next check."
+            ? "The default schedule shows after the next check."
             : "Takes effect after the next check."
       );
       expect(copy.closest("[data-slot]")).toHaveAttribute(
@@ -113,7 +113,7 @@ it("shows the next check for a saved schedule", async () => {
   expect(
     within(
       view.container.querySelector<HTMLElement>('[data-slot="schedule-hint"]')!
-    ).getByText("Starts by 12:01 UTC.")
+    ).getByText("Starts by 12:01.")
   ).toBeInTheDocument();
   schedule.next_reconcile_at = null;
   view.rerender(pane());
@@ -129,15 +129,15 @@ it("confirms an immediate application and previews three live runs in UTC", () =
   const view = render(pane());
   expect(screen.getByText("Set by admin")).toBeInTheDocument();
   expect(screen.queryByText(/Saved and applied at/)).not.toBeInTheDocument();
-  const preview = screen.getByText("Next (UTC)").parentElement!;
+  const preview = screen.getByText("Next:").parentElement!;
   expect(within(preview).getAllByRole("listitem")).toHaveLength(3);
   const first = preview.querySelector("time")!;
   expect(first).toHaveAttribute("datetime", "2026-01-15T12:05:00.000Z");
   expect(first).toHaveTextContent("12:05");
   schedule.live!.suspended = true;
   view.rerender(pane());
-  expect(screen.getByText("Suspended")).toBeInTheDocument();
-  expect(screen.queryByText(/First sync.*12:05/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Next:")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Suspended/)).not.toBeInTheDocument();
 });
 
 it("shows a default badge and keeps the reset origin in its tooltip", async () => {
@@ -149,23 +149,21 @@ it("shows a default badge and keeps the reset origin in its tooltip", async () =
   expect(screen.queryByText(/Reset at/)).not.toBeInTheDocument();
   await userEvent.hover(screen.getByText("Default").closest("[tabindex]")!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "Runs the connector's default schedule."
+    "The default schedule of this connector."
   );
-  expect(screen.getByText("Every day at 03:00")).not.toHaveTextContent("..");
+  expect(screen.getByRole("tooltip")).not.toHaveTextContent("..");
 });
 
 it("replaces the hourly minute, previews the draft and sends a numeric minute cron", async () => {
   mocks.query.data!.schedule.requested!.crons = ["0 * * * *"];
   mocks.save.mockResolvedValue(read());
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const minute = screen.getByRole("spinbutton", { name: "Minute" });
   expect(minute).toHaveValue("00");
   await userEvent.type(minute, "22");
   expect(minute).toHaveValue("22");
-  expect(screen.getByText("22 * * * *")).toBeInTheDocument();
   expect(
-    screen.getByText("Proposed runs (UTC)").parentElement!.querySelector("time")
+    screen.getByText("Next:").parentElement!.querySelector("time")
   ).toHaveTextContent("12:22");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(mocks.save).toHaveBeenCalledWith({
@@ -177,7 +175,6 @@ it("replaces the hourly minute, previews the draft and sends a numeric minute cr
 it("rejects out of range and empty minutes and wraps keyboard steps", async () => {
   mocks.query.data!.schedule.requested!.crons = ["0 * * * *"];
   render(pane());
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const minute = screen.getByRole("spinbutton", { name: "Minute" });
   await userEvent.type(minute, "75");
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -208,7 +205,6 @@ it.each(["daily", "hours-2", "weekdays"])(
   async (preset) => {
     mocks.query.data!.schedule.requested!.crons = ["0 * * * *"];
     const { container } = render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     await userEvent.clear(screen.getByRole("spinbutton", { name: "Minute" }));
     const runs = screen.getByRole("combobox", { name: "Runs" });
     await pickPreset(preset);
@@ -227,7 +223,32 @@ it.each(["daily", "hours-2", "weekdays"])(
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await pickTimePart("Minute", "30");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(screen.getAllByText("Proposed runs (UTC)")).toHaveLength(1);
+    expect(screen.getAllByText("Next:")).toHaveLength(1);
     expect(screen.queryByText(/your time/)).not.toBeInTheDocument();
+  }
+);
+
+it.each([
+  ["operator", "Applies when the schedule resumes."],
+  ["upgrade", "Applies when the schedule resumes."],
+  ["admin", "Starts by 12:15."],
+] as const)(
+  "says when a saved schedule applies while the %s holds the pause",
+  async (cause, text) => {
+    const { schedule } = mocks.query.data!;
+    schedule.pending_reason = "different_schedule";
+    schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
+    schedule.requested!.updated_at = "2026-01-15T11:00:00Z";
+    schedule.reconcile_interval_secs = 900;
+    const view = render(pane({ ...row, status: { state: "paused", cause } }));
+
+    const hint = view.container.querySelector<HTMLElement>(
+      '[data-slot="schedule-hint"]'
+    )!;
+    expect(within(hint).getByText(text)).toBeInTheDocument();
+    expect(screen.queryAllByRole("alert")).toHaveLength(
+      cause === "admin" ? 1 : 0
+    );
+    if (cause !== "admin") expect(hint).toHaveTextContent(text);
   }
 );

@@ -44,7 +44,7 @@ pub(crate) enum Error {
 
 fn request(
     row: Option<&StoredRequest>,
-    object: Option<&DynamicObject>,
+    observed: apply::Observation,
 ) -> Result<(HealthScheduleRequest, Option<AppliedSchedule>), Error> {
     let revision = row.as_ref().map_or(0, |row| row.revision);
     let crons = row
@@ -52,7 +52,6 @@ fn request(
         .map(|row| serde_json::from_value::<Vec<String>>(row.crons.clone()))
         .transpose()?
         .unwrap_or_default();
-    let observed = apply::observation(object)?;
     let status = status(&crons, observed.live.as_ref(), observed.inherited.as_ref()).0;
     let schedule = observed.live.map(|live| AppliedSchedule {
         crons: live.crons,
@@ -111,6 +110,7 @@ pub(crate) async fn enrich(
                 row.schedule = schedule;
             }
             Err(error) => {
+                tracing::warn!(%error, connector = row.connector, source_id = source, "Schedule read of the connector instance failed.");
                 row.schedule = None;
                 row.schedule_request = Some(HealthScheduleRequest {
                     revision: stored.as_ref().map_or(0, |row| row.revision),
@@ -118,7 +118,7 @@ pub(crate) async fn enrich(
                         .and_then(|row| serde_json::from_value(row.crons).ok())
                         .unwrap_or_default(),
                     last_observation: None,
-                    read_error: Some(error.to_string()),
+                    read_error: Some(apply::LIVE_UNREADABLE.to_owned()),
                 });
             }
         }
@@ -143,7 +143,9 @@ fn evaluate(
     {
         return Err(crate::domain::connector_schedules::Error::ClusterIdentity.into());
     }
-    request(stored, object)
+    let observed = apply::observation(object)?;
+    apply::log_resource_error(&instance, &observed);
+    request(stored, observed)
 }
 
 async fn read(

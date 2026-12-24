@@ -149,7 +149,7 @@ impl<'a> Check<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Part<'a> {
-    pub(crate) title: &'a str,
+    pub(crate) bundled_title: Option<&'a str>,
     pub(crate) last_finished: Option<SyncStatus>,
 }
 
@@ -195,7 +195,10 @@ impl Part<'_> {
             | SyncStatus::Cancelled
             | SyncStatus::Unknown => return None,
         };
-        Some(format!("The last sync of {} {outcome}.", self.title))
+        Some(match self.bundled_title {
+            Some(title) => format!("The last sync of {title} {outcome}."),
+            None => format!("The last sync {outcome}."),
+        })
     }
 }
 

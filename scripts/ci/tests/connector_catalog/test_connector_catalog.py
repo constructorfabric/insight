@@ -31,6 +31,14 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+HELP_PATTERNS = ("Needs ", "If empty, ")
+HELP_SENTENCES = {
+    "Use the format YYYY-MM-DD.",
+    "Without TLS, the password travels unencrypted.",
+    "On gitlab.com, enter false.",
+    "Each value is a regular expression that can match any part of the path.",
+    "Each value is a regular expression that can match any part of the repository slug.",
+}
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 
 
@@ -477,6 +485,26 @@ def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: 
     (proxy_url,) = (form_field for form_field in entries[connector].fields if form_field.key == "proxy_url")
 
     assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
+
+
+def test_every_help_sentence_follows_one_of_the_shared_patterns() -> None:
+    descriptors = sorted((REPO_ROOT / catalog.CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
+    connectors = [catalog.load_connector(REPO_ROOT, path) for path in descriptors]
+
+    free_form = [
+        f"{connector.descriptor.name}.{key}: {sentence}"
+        for connector in connectors
+        if not connector.descriptor.secret.from_connector
+        for key, form_field in catalog.form_properties(connector).items()
+        if form_field.description
+        for sentence in form_field.description.split(". ")
+        if not sentence.startswith(HELP_PATTERNS) and sentence not in HELP_SENTENCES
+    ]
+
+    assert free_form == [], (
+        f"{free_form}: start each help sentence with one of {HELP_PATTERNS}, "
+        f"use one of {HELP_SENTENCES}, or delete the help"
+    )
 
 
 def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:

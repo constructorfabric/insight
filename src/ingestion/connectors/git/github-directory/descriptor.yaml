@@ -2,7 +2,7 @@ name: github-directory
 title: "GitHub Directory"
 # Strict semver per ADR-0015.
 # Reconcile republishes a nocode manifest only on descriptor-version drift.
-version: "2.3.0"
+version: "2.3.1"
 # `nocode` = declarative-manifest connector (connector.yaml published to the
 # Airbyte builder), as opposed to `cdk`. MUST be `nocode`/absent for
 # declarative connectors: reconcile only branches on `nocode` vs `cdk` — any

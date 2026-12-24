@@ -267,17 +267,17 @@ with the current `ETag`; 409 when the counter is exhausted) → write → apply 
 | 503 | the database is unavailable, a pool connection, slot or instance lock is busy, or a client-refused or successfully fenced unchanged patch restores the previous row |
 
 A client-refused save or an unknown patch fenced at the confirmed previous schedule restores the
-previous row and returns 503 with a not-changed detail and the reason. Pool exhaustion before any
-write, a busy instance or exhausted save slots return a not-changed, try-again response. Reset without
-its deployment annotation returns 409. If restoration fails, the 503 detail says the request is saved but not
-applied and the service logs the failure. A patch timeout says the cluster did not answer in time;
-a server error says the cluster returned an error.
+previous row and returns 503. The detail says that the schedule did not change, and the service
+logs the reason. Pool exhaustion before any
+write, a busy instance or exhausted save slots return a response that says to try again. Reset without
+its deployment annotation returns 409. If restoration fails, the 503 detail says that the schedule is
+saved but not in use yet, and the service logs the failure. The detail names no cluster error.
 An accepted or unknown patch whose verification cannot be read keeps the saved request and returns
 200 with `status: null` and `read_error` (Unavailable). A readable job running a different schedule
 keeps the request as Waiting for reconcile unless a successful fence establishes that the previous schedule remains in effect. The editor
-reloads after a failed save and displays a short message for refusals, timeouts, server errors and
-restoration failures. It keeps the Reset reconcile instruction visible and puts the full server detail
-in an expandable Details disclosure. Initial loading uses a neutral label; Unavailable requires a completed failed read.
+reloads after a failed save and shows one sentence. The sentence says that the schedule did not change,
+or that the schedule is saved but not in use yet. If the default schedule is not known, the sentence says when
+to try a Reset again. The editor shows any other service sentence as it is. Initial loading uses a neutral label; Unavailable requires a completed failed read.
 
 **Audit events.** Each successful write emits one event to the `insight.audit.events` topic.
 These are the writes:
@@ -559,13 +559,12 @@ If the admission step coalesces the run, the observer closes open Bronze attempt
 The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
 For a `connection` wait, the API returns the UTC start time in `holder_started_at` in RFC 3339 format.
 A `connection` wait has no warning or timeout.
-If the result contains no matching run, `holder_started_at` is null and the page shows a generic lock message.
+If the result contains no matching run, `holder_started_at` is null and the page says that the run waits for another sync.
 
 The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock (`lock`).
-The Connectors page shows the scheduler reason and renders a generic label from the flag.
-The Bronze step shows one summary for all withdrawn jobs, with their count. The last withdrawal decides whether it shows a wait to send again or a new job.
-The summary opens to list each distinct scheduler reason once.
-If the last wait closes without a new job, the summary shows only the cancellation for lack of capacity.
+The Connectors page renders a generic label from the flag. It does not show the scheduler reason.
+The **Load data** step shows one summary for all withdrawn jobs, with their count. The last withdrawal decides whether it shows a wait to try again or a new job.
+If the last wait closes without a new job, the summary shows only that there were not enough free resources.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
 
@@ -579,14 +578,14 @@ The table uses this order from top to bottom. The strip uses it from right to le
 
 Each active group shows the oldest sync first.
 The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
-The timeline starts at the workflow start time and includes the initial wait.
-The run duration starts at the earliest stage start time and excludes post-sync checks.
-If no stage starts before the run ends in the initial queue, the run duration is null.
+The page measures the duration of a run from the workflow start time. It includes the initial wait and excludes post-sync checks.
+The API field `duration_ms` excludes the initial wait. It starts at the earliest stage start time and excludes post-sync checks.
+If no stage starts before the run ends in the initial queue, `duration_ms` is null.
 If the observer misses the start of the latest Bronze attempt or all stage starts, the service uses elapsed workflow time.
 It subtracts recorded waits on the first attempt.
 A later transformation start cannot replace a missing Bronze start.
-Before the first stage starts, the table shows **Queued** with the elapsed wait time.
-The selected run shows this time once in **Run steps**.
+Before the first stage starts, the table shows **Queued** and no duration.
+The steps of the run show the total wait time once.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
 If the holder started on an earlier UTC day, the hint includes the day and month.
 The tooltip shows the full date and time in UTC.

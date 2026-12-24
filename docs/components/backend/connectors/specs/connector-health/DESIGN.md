@@ -456,16 +456,14 @@ The page does not display the schedule origin; the API still serves it.
 A null schedule renders as `—` without a tooltip (FR-13). Header text may wrap onto two
 lines in this table; body cells retain their existing wrapping.
 
-A non-null schedule has a focusable button with `aria-describedby` linking to a tooltip
-on hover or keyboard focus. The tooltip shows the recorded cron expressions, one per line
-in monospace, with a muted line below: the timezone or `controller time`. When `suspended`
-is true the muted line appends ` · suspended`. Column text and tooltip explanations follow
-this precedence:
+A start time is plain text and takes no keyboard focus. A tooltip on hover gives the exact start
+time in UTC. `Unknown` takes keyboard focus, and its tooltip on hover or focus gives the reason. The schedule section of the expanded row states the schedule and the next starts.
+Column text and tooltip explanations follow this precedence:
 
-1. Suspended: `Suspended`, with `Suspended: no run is scheduled.` in the tooltip.
-2. Null timezone: `Unknown`, with `Next run unknown: this schedule runs in the Argo controller's timezone, which is not recorded.` in the tooltip.
-3. Any unreadable expression: `Unknown`, with `Next run unknown: a recorded expression cannot be read.` in the tooltip.
-4. Otherwise: the approximate relative interval, with the recorded schedule in the tooltip.
+1. Suspended, Checking, or Failing because of the settings: `—` without a tooltip.
+2. Null timezone: `Unknown`, with `The time zone of the schedule is unknown.` in the tooltip.
+3. Any unreadable expression: `Unknown`, with `The schedule cannot be read.` in the tooltip.
+4. Otherwise: the approximate relative interval, with the exact start time in UTC in the tooltip.
 
 Croner uses five fields and day-of-month/day-of-week OR semantics to match Argo's
 robfig/cron v3, including `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly`.
