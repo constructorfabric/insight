@@ -649,8 +649,12 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Removed data.** After a delete, reconcile records the removal in
   `ingestion_history.connector_removals` before it deletes an Airbyte or Argo object. The silver
   models leave the rows of a recorded instance out, and one dbt rebuild takes them out of silver and
-  gold. The rows stay in bronze and staging. The service neither reads nor writes this table.
-  Section 7.2 of the management spec gives the rules.
+  gold. The rows stay in bronze and staging. When Insight no longer ships a connector, reconcile only
+  marks its removal rebuilt, so its data can count until another rebuild covers the same models. The
+  rebuild keeps the rows in `class_git_ci_runs`, `class_git_deployments` and
+  `class_git_deployment_events` (`full_refresh=false`), so a custom metric on them still counts the
+  rows, but gold does not. The service neither reads nor writes `connector_removals`. Section 7.2 of
+  the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
   more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that
