@@ -125,7 +125,7 @@ request gets 401.
    Only a sync in progress has the progress indicator in its row and bar.
    The indicator stays still when the user requests less motion.
 
-   Before the first stage starts, the table shows **Queued** with the wait time.
+   Before the first stage starts, the table shows **Queued** and no duration.
    The duration of a run starts when the run starts and includes the wait time.
    The steps show the wait time once as **Queued**. Each step shows its duration and no date.
    A failed step shows why it failed when the service gives a known reason.

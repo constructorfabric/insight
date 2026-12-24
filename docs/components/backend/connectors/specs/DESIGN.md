@@ -580,7 +580,7 @@ If no stage starts before the run ends in the initial queue, `duration_ms` is nu
 If the observer misses the start of the latest Bronze attempt or all stage starts, the service uses elapsed workflow time.
 It subtracts recorded waits on the first attempt.
 A later transformation start cannot replace a missing Bronze start.
-Before the first stage starts, the table shows **Queued** with the elapsed wait time.
+Before the first stage starts, the table shows **Queued** and no duration.
 The steps of the run show the total wait time once.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
 If the holder started on an earlier UTC day, the hint includes the day and month.

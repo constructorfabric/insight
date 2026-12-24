@@ -311,16 +311,15 @@ restores the saved request. A paused sync job shows Paused regardless of its sav
 and its schedule strip shows no next runs. If one instance cannot be evaluated, its badge shows
 Unavailable with the reason while other instances keep their badges. If live jobs cannot be read,
 the API reports that failure explicitly.
-The sync history and last-checked stamp continue to describe the recorded sweep facts.
+The sync history and the "Updated" stamp continue to describe the recorded sweep facts.
 
 The Next sync column shows approximately how long until the earliest next scheduled start,
 computed from the live cron expressions and timezone against the viewer's clock when
 the row renders. It has no live timer and does not refresh when its tooltip opens. It rounds
 to the nearest whole minute below an hour, hour below a day, or day otherwise, marking the
 interval approximate (`in ~2 h`); below one minute it reads `in < 1 min`.
-The tooltip states the schedule in words and the timezone,
-and explains an unknown next start. Its button is keyboard focusable and exposes the
-tooltip through `aria-describedby`. This is a forecast from
+The value is plain text and takes no keyboard focus. On hover, a tooltip gives the exact start
+time in UTC, or explains an unknown next start. The expanded row lists the next starts. This is a forecast from
 recorded facts, never a measured fact or a late, fresh or stale verdict. The next start is
 unknown when the timezone is not recorded or an expression cannot be read; there is none
 when the CronWorkflow is suspended. The column reads `Unknown` for an unknown next start,
@@ -482,8 +481,8 @@ it; listing it would mean reading storage the reader deliberately holds no acces
 - [ ] On a ledger-less install the first sweep populates history from the mover's retained
       jobs (FR-3).
 - [ ] The page renders one row per connector with the fields of FR-5, expandable per FR-6.
-- [ ] Each instance shows its live applied schedule, timezone and suspension
-      in a tooltip; an absent schedule renders as
+- [ ] Each instance shows its live applied schedule and suspension
+      in its expanded row; an absent schedule renders as
       `—` without a tooltip. The Next sync column shows an approximate interval until the
       earliest next start, computed against the viewer's clock when the row renders with no
       live updates or refresh on tooltip opening, never a
