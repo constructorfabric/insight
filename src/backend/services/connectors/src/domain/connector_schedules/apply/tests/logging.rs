@@ -129,7 +129,7 @@ fn invalid_resource_settings_are_logged_once_with_the_connector() -> R {
         (
             false,
             serde_json::json!({
-                "message": "Resource settings read of the sync job failed. The settings in use are not known.",
+                "message": "Resource settings read of the sync job failed. The status of the resource settings is not known.",
                 "error": invalid,
                 "connector": "example-tracker",
                 "source_id": "main",

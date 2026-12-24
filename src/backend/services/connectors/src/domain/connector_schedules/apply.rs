@@ -59,7 +59,7 @@ pub(crate) fn log_resource_error(instance: &Instance, observed: &Observation) {
             %error,
             connector = instance.connector.as_str(),
             source_id = instance.source_id.as_str(),
-            "Resource settings read of the sync job failed. The settings in use are not known."
+            "Resource settings read of the sync job failed. The status of the resource settings is not known."
         );
     }
 }

@@ -102,7 +102,7 @@ fn invalid_resource_settings_are_logged_once_with_the_connector() -> R {
     assert_eq!(
         problems,
         [json!({
-            "message": "Resource settings read of the sync job failed. The settings in use are not known.",
+            "message": "Resource settings read of the sync job failed. The status of the resource settings is not known.",
             "error": "stored resource settings are invalid",
             "connector": "example-tracker",
             "source_id": "main",
