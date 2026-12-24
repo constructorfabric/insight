@@ -22,7 +22,7 @@ REPOSITORY = "git-test:acme/codelines"
 
 
 def test_only_code_paths_reach_the_metric_and_docs_outranks_config(spec: SpecRun) -> None:
-    """24 of 143 lines are code. The category split says where the other 119 went, and
+    """24 of 156 lines are code. The category split says where the other 132 went, and
     `docs/settings.yaml` is the load-bearing row: `.yaml` answers to the config rule too,
     so 47 under docs with no config row at all is the only place that order is visible."""
     r = spec.call(
@@ -56,9 +56,9 @@ def test_only_code_paths_reach_the_metric_and_docs_outranks_config(spec: SpecRun
         entity_id=ERIN,
         dimensions={"key": "repository", "value": REPOSITORY},
     ).equals(value=24)
-    r.row("git.lines_added", "period", entity_id=ERIN).equals(value=143)
+    r.row("git.lines_added", "period", entity_id=ERIN).equals(value=156)
 
-    for category, added in (("code", 24), ("test", 59), ("docs", 47), ("other", 13)):
+    for category, added in (("code", 24), ("test", 72), ("docs", 47), ("other", 13)):
         r.row(
             "git.lines_added",
             "breakdown",

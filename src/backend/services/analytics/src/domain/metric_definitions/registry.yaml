@@ -1104,12 +1104,7 @@ metrics:
     label: Code lines, any branch
     short_label: Code lines (all)
     description: Lines added to code files on any branch
-    explanation: >-
-      Lines added to files classified as code — tests, configuration, and
-      documentation excluded. A commit whose diff was never collected has no
-      classification, so its commit-level size stays out. Each change counts
-      once: when the same change content appears in more than one commit, the
-      lines belong to the first such commit.
+    explanation: 'Lines added to files classified as code. Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1132,11 +1127,7 @@ metrics:
     label: Code lines
     short_label: Code lines
     description: Lines added to code files that reached the default branch
-    explanation: >-
-      Code lines whose commit is reachable from the repository's default
-      branch, or was carried onto it by a merged pull request. Lines follow
-      their commit, so this rises as work merges. Dated by the commit, not by
-      the merge. Tests, configuration and documentation excluded.
+    explanation: Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1158,11 +1149,7 @@ metrics:
     label: Code lines, other branches
     short_label: Code lines in flight
     description: Lines added to code files that have not reached the default branch
-    explanation: >-
-      Code lines whose commit has not reached the repository's default branch —
-      work in flight, or abandoned. Lines follow their commit, so this falls as
-      work merges. Dated by the commit, not by the merge. Tests, configuration
-      and documentation excluded.
+    explanation: Tests, configuration, documentation and vendored files do not count. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
     unit: lines
     format: integer
     direction: neutral
@@ -1267,8 +1254,8 @@ metrics:
       - rate
     label: Test change share
     short_label: Test share
-    description: Share of implementation and test additions made in test files
-    explanation: Lines added to test files divided by lines added to code and test files. Documentation, configuration, and generated files do not affect the percentage. A result near zero can identify changes where tests are not evolving with implementation, but expected levels vary by repository and change type.
+    description: Share of added code and test lines that are in test files
+    explanation: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a test folder or has a test file name, such as user_test.go or UserTest.kt. Documentation, configuration and generated files do not change the percentage. The expected level is different for each repository and type of change.
     format: percent
     direction: neutral
     entity_type: person
