@@ -2,9 +2,7 @@
 
 Operator decisions binding a vendor value of a standardized field to the
 canonical value gold consumes. The file mirrors the table: one dictionary for
-every standardized field, no new format per field. A new field needs one
-`FIELD_DOMAINS` entry in the loader, which rejects any field it has no domain
-for. Every `*.tsv` here is packed
+every standardized field, no new format per field. Every `*.tsv` here is packed
 into the `insight-field-value-map` ConfigMap by `make field-value-map` (chained
 into `make deploy`) and applied by the umbrella's `clickhouse-field-value-map`
 hook Job on every upgrade. Files other than `defaults.tsv` land in
@@ -55,8 +53,8 @@ cancelled statuses are `closed:not_planned` and `closed:duplicate`. A close with
 a `duplicate` or `wontfix` resolution needs no `status_kind` row.
 
 A `field` outside the supported set is rejected — the loader names the set in
-the error. A new field needs its domain in the loader and in the
-`field_value_domain` macro, and its two lines in
+the error. A new field needs its domain in `FIELD_DOMAINS` of the loader and in
+the `field_value_domain` macro, and its two lines in
 `assert_field_values_are_canonical`: no new file, no new format.
 
 `valid_from`, `recorded_at` and `recorded_by` are not authored here — the loader

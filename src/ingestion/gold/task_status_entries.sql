@@ -80,8 +80,9 @@ fields_in_force AS (
 timeline AS (
     SELECT
         * EXCEPT (instant, status_stay, assignee_before, assignee_after),
+        assignee_after AS assignee_account_id,
         if(assignee_before = '' OR (assignee_after != '' AND assignee_after = author_account_id),
-           assignee_after, assignee_before) AS assignee_account_id
+           assignee_after, assignee_before) AS worker_account_id
     FROM fields_in_force
 ),
 
@@ -96,6 +97,7 @@ status_events AS (
         author_account_id,
         value_id AS status_id,
         assignee_account_id,
+        worker_account_id,
         resolution_id,
         lagInFrame(value_id, 1, '') OVER neighbours AS previous_status_id,
         lagInFrame(event_kind, 1, '') OVER neighbours AS previous_event_kind,
@@ -121,6 +123,7 @@ status_entries AS (
         author_account_id,
         status_id,
         assignee_account_id,
+        worker_account_id,
         resolution_id
     FROM status_events
     -- INVARIANT: a done status that no event recorded comes twice: at creation,
@@ -165,6 +168,8 @@ SELECT
     {{ task_account_source_type('s.data_source') }}                          AS account_source_type,
     e.insight_source_id                                                      AS account_source_id,
     e.assignee_account_id                                                    AS account_id,
+    coalesce(w.email, '')                                                    AS worker_entity_id,
+    e.worker_account_id                                                      AS worker_account_id,
     e.insight_source_id                                                      AS insight_source_id,
     s.data_source                                                            AS data_source,
     e.issue_id                                                               AS issue_id,
@@ -201,6 +206,10 @@ LEFT JOIN task_users AS u
     ON u.insight_tenant_id = e.insight_tenant_id
     AND u.insight_source_id = e.insight_source_id
     AND u.user_id = e.assignee_account_id
+LEFT JOIN task_users AS w
+    ON w.insight_tenant_id = e.insight_tenant_id
+    AND w.insight_source_id = e.insight_source_id
+    AND w.user_id = e.worker_account_id
 LEFT JOIN {{ ref('class_task_statuses') }} AS st FINAL
     ON st.insight_tenant_id = e.insight_tenant_id
     AND st.insight_source_id = e.insight_source_id

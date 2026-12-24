@@ -25,10 +25,10 @@ WITH
 moves AS (
     SELECT
         insight_tenant_id,
-        entity_id,
+        worker_entity_id AS entity_id,
         account_source_type,
         account_source_id,
-        account_id,
+        worker_account_id AS account_id,
         insight_source_id,
         data_source,
         issue_id,
@@ -47,7 +47,7 @@ moves AS (
             status_kind = 'verification', 'verification',
             is_done, 'closed',
             'work') AS phase,
-        uniqExactIf(issue_id, event_kind != 'synthetic_initial') OVER {{ moves_nearby }} >= 5 AS is_crowded
+        uniqExactIf(issue_id, event_kind = 'changelog') OVER {{ moves_nearby }} >= 5 AS is_crowded
     FROM {{ ref('task_status_entries') }}
 ),
 

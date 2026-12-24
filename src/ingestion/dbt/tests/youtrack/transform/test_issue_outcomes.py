@@ -391,6 +391,11 @@ def test_a_hand_over_in_the_same_instant_leaves_the_close_with_its_worker(tracke
         issue(tracker, (0, PROGRESS, DEV), (60 + number, DONE, author), issue_id=f"issue-{number}", assignee=after)
 
     assert outcomes(tracker) == [("close", 60 + number, DEV, False) for number in range(len(hand_overs))]
+    entries = tracker.rows(f"""SELECT account_id, worker_account_id FROM insight.task_status_entries
+        WHERE status_id = '{DONE["id"]}' ORDER BY issue_id""")
+    assert [(row["account_id"], row["worker_account_id"]) for row in entries] == [
+        (after or "", DEV) for _, after, _ in hand_overs
+    ]
 
 
 def test_an_unassigned_close_names_no_account(tracker: Warehouse) -> None:

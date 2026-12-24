@@ -15,8 +15,8 @@
 -- so the database accepts any word an operator writes. Gold guards its own
 -- read with the same domain, so a typo classifies as if unmapped without
 -- saying so — this test is what makes it visible. Each standardized `field`
--- declares its domain here; a field this test does not know is itself a
--- finding, because its values would constrain nothing.
+-- takes its domain from `field_value_domain`; a field this test does not know is
+-- itself a finding, because its values would constrain nothing.
 
 WITH latest_value_maps AS (
     SELECT

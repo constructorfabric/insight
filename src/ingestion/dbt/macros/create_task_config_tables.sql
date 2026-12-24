@@ -11,7 +11,7 @@
   mapping table for every standardized field: `field` names what is being
   standardized (`issue_type`, `resolution`, `status_kind`), `source_key` is the
   vendor's key for the value, `target_value` is the canonical value (domain per
-  field in `assert_field_values_are_canonical`), and `display_name` records the
+  field in the `field_value_domain` macro), and `display_name` records the
   vendor name the decision was made against, so a later rename of the value is
   detectable rather than silent. `field_value_defaults` assigns, per
   (tenant, source, field), the value unmapped keys fall to; no default row means

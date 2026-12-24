@@ -1188,7 +1188,8 @@ models:
       changing, for example the state an issue had when it moved into the
       project. An issue that enters a status again gets a new row, so count
       distinct issue_id to count issues. Deleted and trashed issues are
-      excluded, as in task_issue_state.
+      excluded, as in task_issue_state. When a `snapshot_diff` dates the done
+      status that the creation row carries, only the `snapshot_diff` row stays.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1204,12 +1205,19 @@ models:
       - name: account_source_id
         description: "Raw connector source id of the assignee account"
       - name: account_id
+        description: "Tracker account id of the assignee at the entry; '' when the issue had no assignee"
+      - name: worker_entity_id
+        description: "Normalized email of the worker_account_id account; '' when there is none or the account has no email"
+        tests:
+          - not_null
+      - name: worker_account_id
         description: >
-          Tracker account id of the assignee at the entry; '' when the issue had
-          no assignee. When one instant changes the status and the assignee, the
-          assignee before that instant holds the entry. The new assignee holds
-          it when nobody held the issue before or when that person made the
-          change.
+          Tracker account id of the person whose work the entry ends. It differs
+          from account_id when one instant changes the status and the assignee:
+          then it is the assignee before that instant. It is the new assignee
+          when nobody held the issue before or when that person made the change.
+        tests:
+          - not_null
       - name: insight_source_id
         description: "Connector source instance"
         tests:
@@ -1279,13 +1287,13 @@ models:
     description: >
       One row per close of finished work and one row per verification result.
       Consecutive statuses that all mean work, verification or a close are one
-      stay, and a stay shorter than 5 minutes does not count. A close gives no row
-      when the status kind is `cancelled` or the resolution in force is
+      stay, and a stay shorter than 5 minutes does not count. A close gives no
+      row when the status kind is `cancelled` or the resolution in force is
       `duplicate` or `wontfix`. A close that goes on to a verification status
       within 14 days belongs to that verification and gives no close row. A
       verification gives a row when the issue closes or when a person sends it
-      back to work. The account is the assignee at the entry into the close or
-      into the verification.
+      back to work. The account is the task_status_entries worker of the entry
+      into the close or into the verification.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1293,15 +1301,15 @@ models:
           - not_null
           - not_empty
       - name: entity_id
-        description: "Normalized email of the assignee at the entry; '' when the issue had no assignee or the account has no email"
+        description: "worker_entity_id of the entry into the close or the verification; '' when there is none"
         tests:
           - not_null
       - name: account_source_type
-        description: "Assignee account family in the identity store's vocabulary"
+        description: "Worker account family in the identity store's vocabulary"
       - name: account_source_id
-        description: "Raw connector source id of the assignee account"
+        description: "Raw connector source id of the worker account"
       - name: account_id
-        description: "Tracker account id of the assignee at the entry; '' when the issue had no assignee"
+        description: "worker_account_id of the entry into the close or the verification; '' when the issue had no assignee"
       - name: insight_source_id
         description: "Connector source instance"
         tests:
