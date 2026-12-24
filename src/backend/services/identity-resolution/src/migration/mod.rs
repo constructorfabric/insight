@@ -3,6 +3,7 @@ mod m20261030_000001_baseline;
 mod m20261124_000020_drop_previews_admin_role;
 mod m20261205_000021_org_chart_watermark;
 mod m20261208_000022_roles_tenant;
+mod m20261224_000023_owner_role;
 
 use insight_migration::squash;
 use sea_orm_migration::prelude::*;
@@ -45,6 +46,7 @@ impl MigratorTrait for Migrator {
         ));
         migrations.push(Box::new(m20261205_000021_org_chart_watermark::Migration));
         migrations.push(Box::new(m20261208_000022_roles_tenant::Migration));
+        migrations.push(Box::new(m20261224_000023_owner_role::Migration));
         migrations
     }
 }
@@ -109,6 +111,7 @@ mod tests {
                 include_str!("sql/022_roles_tenant.sql"),
                 6,
             ),
+            ("023_owner_role", include_str!("sql/023_owner_role.sql"), 2),
         ];
         for (name, script, expected) in cases {
             let stmts = split_statements(script);
@@ -129,7 +132,7 @@ mod tests {
 
     #[test]
     fn seeded_role_ids_and_names_are_stable() {
-        use crate::infra::db::roles_repo::ADMIN_ROLE_ID;
+        use crate::infra::db::roles_repo::{ADMIN_ROLE_ID, OWNER_ROLE_ID};
 
         let script = include_str!("sql/000_baseline.sql");
         let admin_hex = ADMIN_ROLE_ID.simple().to_string();
@@ -144,6 +147,13 @@ mod tests {
                 "{name}: the baseline must seed UNHEX('{hex}') under that name"
             );
         }
+
+        let owner_hex = OWNER_ROLE_ID.simple();
+        assert!(
+            include_str!("sql/023_owner_role.sql")
+                .contains(&format!("(UNHEX('{owner_hex}'), NULL, 'owner')")),
+            "the migration must add the owner role under OWNER_ROLE_ID"
+        );
     }
 
     #[test]
@@ -179,6 +189,7 @@ mod tests {
                 "m20261124_000020_drop_previews_admin_role",
                 "m20261205_000021_org_chart_watermark",
                 "m20261208_000022_roles_tenant",
+                "m20261224_000023_owner_role",
             ],
             "a squashed name that is renamed, reordered or dropped stops matching \
              the ledger rows existing installations already hold"

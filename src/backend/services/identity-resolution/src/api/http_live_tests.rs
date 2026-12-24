@@ -574,6 +574,27 @@ async fn me_names_the_caller_and_their_active_admin_role() -> TestResult {
 }
 
 #[tokio::test]
+async fn me_serves_an_owner_both_built_in_roles_with_their_ids() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let caller = f.person("me-owner@http-live.test").await?;
+    f.make_owner(caller).await?;
+
+    let (status, body) = get(app(&f, caller), "/v1/me").await?;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["roles"],
+        json!([
+            {"role_id": roles_repo::ADMIN_ROLE_ID, "name": "admin"},
+            {"role_id": roles_repo::OWNER_ROLE_ID, "name": "owner"},
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn me_with_no_grants_is_an_empty_list_not_an_error() -> TestResult {
     let Some(f) = fixture_or_skip().await? else {
         return Ok(());
@@ -2215,24 +2236,166 @@ async fn a_built_in_role_is_read_only() -> TestResult {
     };
     let caller = operator(&f).await?;
 
-    let (refused, answer) = delete(
-        app(&f, caller),
-        &format!("/v1/roles/{}", roles_repo::ADMIN_ROLE_ID),
-    )
-    .await?;
-    assert_eq!(
-        refused,
-        StatusCode::CONFLICT,
-        "a tenant admin deleted a built-in role: {answer}"
-    );
-    assert_eq!(answer["context"]["reason"], "role_built_in", "{answer}");
+    for (id, name) in [
+        (roles_repo::ADMIN_ROLE_ID, "admin"),
+        (roles_repo::OWNER_ROLE_ID, "owner"),
+    ] {
+        let (refused, answer) = delete(app(&f, caller), &format!("/v1/roles/{id}")).await?;
+        assert_eq!(
+            refused,
+            StatusCode::CONFLICT,
+            "a tenant admin deleted the built-in role {name}: {answer}"
+        );
+        assert_eq!(answer["context"]["reason"], "role_built_in", "{answer}");
 
-    let (taken, answer) = post(app(&f, caller), "/v1/roles", &json!({"name": "admin"})).await?;
-    assert_eq!(
-        taken,
-        StatusCode::CONFLICT,
-        "a tenant role must not shadow a built-in name: {answer}"
-    );
+        let (taken, answer) = post(app(&f, caller), "/v1/roles", &json!({"name": name})).await?;
+        assert_eq!(
+            taken,
+            StatusCode::CONFLICT,
+            "a tenant role must not shadow the built-in name {name}: {answer}"
+        );
+    }
+    Ok(())
+}
+
+async fn assignment_id(
+    f: &Fixture,
+    caller: Uuid,
+    person: Uuid,
+    role: Uuid,
+) -> anyhow::Result<String> {
+    let uri = format!("/v1/person-roles?person={person}&role={role}&active=true");
+    let (_, listed) = get(app(f, caller), &uri).await?;
+    listed["items"][0]["person_role_id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("{person} does not hold {role}: {listed}"))
+}
+
+#[tokio::test]
+async fn only_an_owner_grants_owner_and_only_to_an_admin() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let owner = f.person("owner@http-live.test").await?;
+    f.make_owner(owner).await?;
+    let admin = f.person("admin@http-live.test").await?;
+    f.make_admin(admin).await?;
+    let member = f.person("member@http-live.test").await?;
+
+    for (case, caller, person, status, reason) in [
+        (
+            "an admin to themselves",
+            admin,
+            admin,
+            StatusCode::FORBIDDEN,
+            json!("owner_role_required"),
+        ),
+        (
+            "an owner to a member",
+            owner,
+            member,
+            StatusCode::CONFLICT,
+            json!("owner_needs_admin"),
+        ),
+        (
+            "an owner to an admin",
+            owner,
+            admin,
+            StatusCode::CREATED,
+            Value::Null,
+        ),
+    ] {
+        let grant = json!({"person_id": person, "role_id": roles_repo::OWNER_ROLE_ID});
+        let (answered, body) = post(app(&f, caller), "/v1/person-roles", &grant).await?;
+
+        assert_eq!(answered, status, "{case}: {body}");
+        assert_eq!(body["context"]["reason"], reason, "{case}: {body}");
+    }
+    let (_, me) = get(app(&f, admin), "/v1/me").await?;
+    assert_eq!(role_names(&me)?, vec!["admin", "owner"]);
+    let (_, me) = get(app(&f, member), "/v1/me").await?;
+    assert!(role_names(&me)?.is_empty(), "the refused grant was written");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_owner_revokes_owner_and_an_owner_keeps_admin() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let owner = f.person("owner@http-live.test").await?;
+    f.make_owner(owner).await?;
+    let leaving = f.person("leaving-owner@http-live.test").await?;
+    f.make_owner(leaving).await?;
+    let admin = f.person("admin@http-live.test").await?;
+    f.make_admin(admin).await?;
+
+    for (case, caller, person, role, status, reason) in [
+        (
+            "an admin revokes an owner",
+            admin,
+            leaving,
+            roles_repo::OWNER_ROLE_ID,
+            StatusCode::FORBIDDEN,
+            json!("owner_role_required"),
+        ),
+        (
+            "an owner loses admin first",
+            owner,
+            leaving,
+            roles_repo::ADMIN_ROLE_ID,
+            StatusCode::CONFLICT,
+            json!("owner_keeps_admin"),
+        ),
+        (
+            "an owner revokes an owner",
+            owner,
+            leaving,
+            roles_repo::OWNER_ROLE_ID,
+            StatusCode::NO_CONTENT,
+            Value::Null,
+        ),
+        (
+            "the last owner steps down",
+            owner,
+            owner,
+            roles_repo::OWNER_ROLE_ID,
+            StatusCode::CONFLICT,
+            json!("last_owner_protected"),
+        ),
+        (
+            "a former owner loses admin",
+            admin,
+            leaving,
+            roles_repo::ADMIN_ROLE_ID,
+            StatusCode::NO_CONTENT,
+            Value::Null,
+        ),
+    ] {
+        let id = assignment_id(&f, admin, person, role).await?;
+        let (answered, body) = delete(app(&f, caller), &format!("/v1/person-roles/{id}")).await?;
+
+        assert_eq!(answered, status, "{case}: {body}");
+        assert_eq!(body["context"]["reason"], reason, "{case}: {body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_of_another_tenant_cannot_grant_owner_here() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let other = f.in_another_tenant();
+    let caller = f.person("owner-elsewhere@http-live.test").await?;
+    other.make_owner(caller).await?;
+    f.make_admin(caller).await?;
+
+    let grant = json!({"person_id": caller, "role_id": roles_repo::OWNER_ROLE_ID});
+    let (status, body) = post(app(&f, caller), "/v1/person-roles", &grant).await?;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     Ok(())
 }
 

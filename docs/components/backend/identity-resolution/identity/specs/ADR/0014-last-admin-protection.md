@@ -229,10 +229,15 @@ that never held `admin` to `tenants[].admins` and run `helm upgrade`.
 The hook Job `<release>-identity-resolution-seed-admins` grants it the
 `admin` role. The Job does not grant `admin` again to a person who held it.
 
+Update 2026-12-24 (ADR-0017): the rule stays, and `owner` has the same
+rule. `person_roles_repo::revoke` locks the assignments of both built-in
+roles, applies the rules of `src/domain/built_in_role.rs`, and writes. It
+replaces the two SQL statements above.
+
 ## Traceability
 
 - Endpoint: `src/backend/services/identity-resolution/src/api/person_roles.rs`
-- SQL: the guarded soft-delete in `infra/db/person_roles_repo.rs`
+- SQL: `revoke` in `infra/db/person_roles_repo.rs`
 - Tests: `OrgChartVisibilityEndpointsTests.PersonRoles_revoke_last_admin_returns_422_last_admin_protected`,
   `OrgChartVisibilityEndpointsTests.PersonRoles_revoke_admin_when_another_admin_exists_succeeds`
 - Related: ADR-0012 (admin-only reads), ADR-0013 (roles hard-delete guard)

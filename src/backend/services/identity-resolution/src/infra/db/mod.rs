@@ -238,6 +238,10 @@ mod tests {
         Ok(())
     }
 
+    fn bytes(id: uuid::Uuid) -> sea_orm::Value {
+        id.as_bytes().to_vec().into()
+    }
+
     async fn count(db: &DatabaseConnection, sql: &str) -> anyhow::Result<i64> {
         count_with(db, sql, []).await
     }
@@ -322,6 +326,54 @@ mod tests {
         let roles = count(&db, "SELECT COUNT(*) FROM roles").await?;
         assert!(roles >= 2, "the baseline re-run must keep the seeded roles");
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_tenant_role_named_owner_gives_the_name_to_the_built_in_role() -> anyhow::Result<()> {
+        const OWNER_ROLE: &str = "m20261224_000023_owner_role";
+
+        let Ok(url) = std::env::var("INTEGRATION_TESTS_MARIADB_URL") else {
+            eprintln!("skip: set INTEGRATION_TESTS_MARIADB_URL to run");
+            return Ok(());
+        };
+        let _serialized = LEDGER_MUTEX.lock().await;
+        let db = connect(&url).await?;
+        run_migrations(&url).await?;
+        let custom = uuid::Uuid::now_v7();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "INSERT INTO roles (role_id, insight_tenant_id, name) VALUES (?, ?, 'Owner')",
+            [bytes(custom), bytes(uuid::Uuid::now_v7())],
+        ))
+        .await?;
+
+        forget(&db, &[OWNER_ROLE]).await?;
+        run_migrations(&url).await?;
+
+        let renamed = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                "SELECT name FROM roles WHERE role_id = ?",
+                [bytes(custom)],
+            ))
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("the custom role vanished"))?
+            .try_get_by_index::<String>(0)?;
+        let owners = count(
+            &db,
+            "SELECT COUNT(*) FROM roles WHERE name = 'owner' AND insight_tenant_id IS NULL",
+        )
+        .await?;
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "DELETE FROM roles WHERE role_id = ?",
+            [bytes(custom)],
+        ))
+        .await?;
+
+        assert_eq!(renamed, format!("owner-{}", custom.simple()));
+        assert_eq!(owners, 1);
         Ok(())
     }
 

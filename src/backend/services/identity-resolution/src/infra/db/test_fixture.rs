@@ -6,8 +6,9 @@ use uuid::Uuid;
 
 use crate::domain::seed::SourceAccountKey;
 
-use super::{connect_single, roles_repo, subchart_repo};
+use super::{connect_single, subchart_repo};
 use crate::config::VisibilityPolicy;
+use crate::domain::built_in_role::BuiltInRole;
 
 const AUTOMATION: Uuid = Uuid::nil();
 
@@ -385,6 +386,15 @@ impl Fixture {
     }
 
     pub(crate) async fn make_admin(&self, person_id: Uuid) -> anyhow::Result<()> {
+        self.assign(person_id, BuiltInRole::Admin).await
+    }
+
+    pub(crate) async fn make_owner(&self, person_id: Uuid) -> anyhow::Result<()> {
+        self.make_admin(person_id).await?;
+        self.assign(person_id, BuiltInRole::Owner).await
+    }
+
+    async fn assign(&self, person_id: Uuid, role: BuiltInRole) -> anyhow::Result<()> {
         self.exec(
             "INSERT INTO person_roles (person_role_id, insight_tenant_id, person_id, role_id,
                  valid_from, author_person_id, reason)
@@ -393,7 +403,7 @@ impl Fixture {
                 bytes(Uuid::now_v7()),
                 bytes(self.tenant),
                 bytes(person_id),
-                bytes(roles_repo::ADMIN_ROLE_ID),
+                bytes(role.id()),
                 bytes(person_id),
                 FIXTURE_REASON.into(),
             ],

@@ -1,13 +1,16 @@
 use sea_orm::prelude::DateTime;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, Statement, TransactionTrait,
-    Value,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel, Statement,
+    TransactionTrait, Value,
 };
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::sql_named::bind_named;
-use super::tenant_scope::tenant_of;
+use super::tenant_scope::{Tenant, tenant_of};
+use crate::domain::built_in_role::{
+    Assignment, BuiltInRole, Refusal, check_owner_grant, check_revoke,
+};
 
 const COLUMNS: &str = "person_role_id, insight_tenant_id, person_id, role_id, \
      valid_from, valid_to, author_person_id, reason, created_at";
@@ -29,6 +32,10 @@ pub struct PersonRole {
 fn id(r: &sea_orm::QueryResult, col: &str) -> anyhow::Result<Uuid> {
     let bytes: Vec<u8> = r.try_get("", col)?;
     Ok(Uuid::from_slice(&bytes)?)
+}
+
+fn bytes(id: Uuid) -> Value {
+    id.as_bytes().to_vec().into()
 }
 
 fn row_to_person_role(r: &sea_orm::QueryResult) -> anyhow::Result<PersonRole> {
@@ -105,10 +112,53 @@ pub async fn list(
     rows.iter().map(row_to_person_role).collect()
 }
 
+async fn lock_built_in_assignments(
+    txn: &DatabaseTransaction,
+    tenant_id: Tenant,
+) -> anyhow::Result<Vec<Assignment>> {
+    const SQL: &str = r"
+        SELECT person_role_id, person_id, role_id
+        FROM person_roles
+        WHERE insight_tenant_id = @tenant_id
+          AND role_id IN (@admin_role_id, @owner_role_id)
+          AND valid_to IS NULL
+        FOR UPDATE
+    ";
+
+    let (sql, values) = bind_named(
+        SQL,
+        &[
+            ("tenant_id", tenant_id.into()),
+            ("admin_role_id", bytes(BuiltInRole::Admin.id())),
+            ("owner_role_id", bytes(BuiltInRole::Owner.id())),
+        ],
+    )?;
+    let rows = txn
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            &sql,
+            values,
+        ))
+        .await?;
+
+    let mut in_force = Vec::with_capacity(rows.len());
+    for row in &rows {
+        if let Some(role) = BuiltInRole::parse(id(row, "role_id")?) {
+            in_force.push(Assignment {
+                person_role_id: id(row, "person_role_id")?,
+                person_id: id(row, "person_id")?,
+                role,
+            });
+        }
+    }
+    Ok(in_force)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grant {
     Granted,
     UnknownRole,
+    Refused(Refusal),
 }
 
 #[expect(clippy::too_many_arguments)] // mirrors the columns of one assignment row
@@ -133,6 +183,17 @@ pub async fn insert(
     ";
 
     let tenant_id = tenant_of(ctx)?;
+    let txn = begin(db).await?;
+    match BuiltInRole::parse(role_id) {
+        Some(BuiltInRole::Owner) => {
+            let in_force = lock_built_in_assignments(&txn, tenant_id).await?;
+            if let Err(refusal) = check_owner_grant(person_id, author_person_id, &in_force) {
+                return Ok(Grant::Refused(refusal));
+            }
+        }
+        Some(BuiltInRole::Admin) | None => {}
+    }
+
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -147,7 +208,8 @@ pub async fn insert(
             tenant_id.into(),
         ],
     );
-    let inserted = db.execute_raw(stmt).await?.rows_affected();
+    let inserted = txn.execute_raw(stmt).await?.rows_affected();
+    txn.commit().await?;
     Ok(if inserted == 0 {
         Grant::UnknownRole
     } else {
@@ -155,8 +217,46 @@ pub async fn insert(
     })
 }
 
-pub async fn soft_delete(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Revoke {
+    Revoked,
+    NotInForce,
+    Refused(Refusal),
+}
+
+pub async fn revoke(
     db: &DatabaseConnection,
+    ctx: &SecurityContext,
+    person_role_id: Uuid,
+    author_person_id: Uuid,
+    reason: Option<&str>,
+) -> anyhow::Result<Revoke> {
+    let txn = begin(db).await?;
+    let in_force = lock_built_in_assignments(&txn, tenant_of(ctx)?).await?;
+    let built_in = in_force.iter().find(|a| a.person_role_id == person_role_id);
+    if let Some(assignment) = built_in
+        && let Err(refusal) = check_revoke(assignment, author_person_id, &in_force)
+    {
+        return Ok(Revoke::Refused(refusal));
+    }
+
+    let revoked = soft_delete(&txn, ctx, person_role_id, reason).await?;
+    txn.commit().await?;
+    Ok(if revoked == 0 {
+        Revoke::NotInForce
+    } else {
+        Revoke::Revoked
+    })
+}
+
+async fn begin(db: &DatabaseConnection) -> anyhow::Result<DatabaseTransaction> {
+    Ok(db
+        .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+        .await?)
+}
+
+pub(crate) async fn soft_delete(
+    db: &impl ConnectionTrait,
     ctx: &SecurityContext,
     person_role_id: Uuid,
     reason: Option<&str>,
@@ -181,76 +281,4 @@ pub async fn soft_delete(
         ],
     );
     Ok(db.execute_raw(stmt).await?.rows_affected())
-}
-
-pub async fn try_soft_delete_protecting_last_admin(
-    db: &DatabaseConnection,
-    ctx: &SecurityContext,
-    person_role_id: Uuid,
-    admin_role_id: Uuid,
-    reason: Option<&str>,
-) -> anyhow::Result<u64> {
-    const LOCK_SQL: &str = r"
-        SELECT COUNT(*)
-        FROM person_roles
-        WHERE insight_tenant_id = @tenant_id
-          AND role_id  = @admin_role_id
-          AND valid_to IS NULL
-        FOR UPDATE
-    ";
-    const SQL: &str = r"
-        UPDATE person_roles AS target
-        JOIN (
-            SELECT
-                pr.person_role_id,
-                pr.role_id,
-                (
-                    SELECT COUNT(*)
-                    FROM person_roles AS adm
-                    WHERE adm.insight_tenant_id = pr.insight_tenant_id
-                      AND adm.role_id           = @admin_role_id
-                      AND adm.valid_to IS NULL
-                ) AS active_admin_cnt
-            FROM person_roles AS pr
-            WHERE pr.person_role_id    = @person_role_id
-              AND pr.insight_tenant_id = @tenant_id
-              AND pr.valid_to IS NULL
-        ) AS row_with_count
-          ON row_with_count.person_role_id = target.person_role_id
-        SET target.valid_to = UTC_TIMESTAMP(6),
-            target.reason   = COALESCE(@reason, target.reason)
-        WHERE target.valid_to IS NULL
-          AND (
-              row_with_count.role_id <> @admin_role_id
-              OR row_with_count.active_admin_cnt > 1
-          )
-    ";
-    let tenant = ("tenant_id", tenant_of(ctx)?.into());
-    let admin = ("admin_role_id", admin_role_id.as_bytes().to_vec().into());
-    let target = ("person_role_id", person_role_id.as_bytes().to_vec().into());
-    let (lock_sql, lock_values) = bind_named(LOCK_SQL, &[tenant.clone(), admin.clone()])?;
-    let (sql, values) = bind_named(SQL, &[tenant, admin, target, ("reason", reason.into())])?;
-
-    let txn = db
-        .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
-        .await?;
-
-    txn.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::MySql,
-        &lock_sql,
-        lock_values,
-    ))
-    .await?;
-
-    let rows = txn
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::MySql,
-            &sql,
-            values,
-        ))
-        .await?
-        .rows_affected();
-
-    txn.commit().await?;
-    Ok(rows)
 }

@@ -71,6 +71,7 @@ Architecture-shaping decisions are captured as ADRs in
 - [`cpt-insightspec-adr-0013-roles-hard-delete-with-in-use-guard`](ADR/0013-roles-hard-delete-with-in-use-guard.md) — `roles` hard-DELETE guarded by active-assignment count (422 `urn:insight:error:role_in_use`).
 - [`cpt-insightspec-adr-0014-last-admin-protection`](ADR/0014-last-admin-protection.md) — Refuse to revoke the last active admin assignment in a tenant.
 - [`cpt-insightspec-adr-0016-tenant-from-gateway-jwt`](ADR/0016-tenant-from-gateway-jwt.md) — The tenant comes only from the verified gateway JWT; no tenant header, no config fallback on requests.
+- [`cpt-insightspec-adr-0017-owner-role`](ADR/0017-owner-role.md) — Built-in `owner` role above `admin`; only an owner grants or revokes it.
 
 #### Functional Drivers
 

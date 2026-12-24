@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
 use super::ops_repo::{self, PERSONS_SEED_OP};
+use super::person_roles_repo::Revoke;
 use super::persons_log_repo::MariaDbPersonsLogReader;
 use super::roles_repo::{self, ADMIN_ROLE_ID};
 use super::test_fixture::{FIXTURE_REASON, Fixture, fixture_or_skip};
@@ -133,15 +134,8 @@ async fn a_role_grant_is_invisible_and_irrevocable_from_another_tenant() -> Test
         0
     );
     assert_eq!(
-        person_roles_repo::try_soft_delete_protecting_last_admin(
-            &ours.db,
-            &other,
-            grant,
-            ADMIN_ROLE_ID,
-            None
-        )
-        .await?,
-        0,
+        person_roles_repo::revoke(&ours.db, &other, grant, person, None).await?,
+        Revoke::NotInForce,
         "another tenant must not revoke the grant"
     );
     assert!(roles_repo::has_active_role(&ours.db, &ctx, person, ADMIN_ROLE_ID).await?);

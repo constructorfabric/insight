@@ -19,8 +19,8 @@ use super::canonical_json::CanonicalJson;
 use super::error::PersonRoleError;
 use super::gate::Operator;
 use super::listing::PageLimit;
-use crate::infra::db::person_roles_repo::{self, Grant, PersonRole};
-use crate::infra::db::roles_repo::ADMIN_ROLE_ID;
+use crate::domain::built_in_role::Refusal;
+use crate::infra::db::person_roles_repo::{self, Grant, PersonRole, Revoke};
 
 const LIST_DEFAULT_LIMIT: u64 = 50;
 const LIST_MAX_LIMIT: u64 = 500;
@@ -147,6 +147,7 @@ pub async fn create_person_role(
                 "unknown_role",
             ));
         }
+        Grant::Refused(refusal) => return Err(refused(refusal)),
     }
     tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author.person_id(), "person_roles.create");
     audit::record(
@@ -216,46 +217,59 @@ pub async fn delete_person_role(
         _ => return Err(not_found(id)),
     };
 
-    let revoked = if existing.role_id == ADMIN_ROLE_ID {
-        person_roles_repo::try_soft_delete_protecting_last_admin(
-            &state.db,
-            &ctx,
-            id,
-            ADMIN_ROLE_ID,
-            reason.as_deref(),
-        )
-        .await
-    } else {
-        person_roles_repo::soft_delete(&state.db, &ctx, id, reason.as_deref()).await
-    }
-    .map_err(|e| {
-        tracing::error!(error = %e, "revoke person_role failed");
-        CanonicalError::internal("failed to revoke assignment").create()
-    })?;
-    if revoked == 1 {
-        tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author.person_id(), "person_roles.revoke");
-        audit::record(
-            &state,
-            &ctx,
-            &headers,
-            Action::PersonRoleDeleted,
-            (audit::PERSON_ROLE, id),
-            serde_json::json!({ "person_id": existing.person_id, "role_id": existing.role_id }),
-        );
-        return Ok(StatusCode::NO_CONTENT);
+    let revoke =
+        person_roles_repo::revoke(&state.db, &ctx, id, author.person_id(), reason.as_deref())
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "revoke person_role failed");
+                CanonicalError::internal("failed to revoke assignment").create()
+            })?;
+    match revoke {
+        Revoke::Revoked => {}
+        Revoke::NotInForce => return Err(not_found(id)),
+        Revoke::Refused(refusal) => return Err(refused(refusal)),
     }
 
-    let refetched = person_roles_repo::get_by_id(&state.db, &ctx, id)
-        .await
-        .map_err(read_err)?;
-    if refetched.is_none_or(|pr| pr.valid_to.is_some()) {
-        return Err(not_found(id));
-    }
-    Err(
-        PersonRoleError::aborted("cannot revoke the last active admin assignment in this tenant")
-            .with_reason("last_admin_protected")
+    tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author.person_id(), "person_roles.revoke");
+    audit::record(
+        &state,
+        &ctx,
+        &headers,
+        Action::PersonRoleDeleted,
+        (audit::PERSON_ROLE, id),
+        serde_json::json!({ "person_id": existing.person_id, "role_id": existing.role_id }),
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn refused(refusal: Refusal) -> CanonicalError {
+    match refusal {
+        Refusal::OwnerRequired => PersonRoleError::permission_denied()
+            .with_reason("owner_role_required")
             .create(),
-    )
+        Refusal::OwnerNeedsAdmin => aborted(
+            "only an admin can become an owner; grant the admin role first",
+            "owner_needs_admin",
+        ),
+        Refusal::OwnerKeepsAdmin => aborted(
+            "this person is an owner; revoke the owner role first",
+            "owner_keeps_admin",
+        ),
+        Refusal::LastAdmin => aborted(
+            "cannot revoke the last active admin assignment in this tenant",
+            "last_admin_protected",
+        ),
+        Refusal::LastOwner => aborted(
+            "cannot revoke the last active owner assignment in this tenant",
+            "last_owner_protected",
+        ),
+    }
+}
+
+fn aborted(message: &str, reason: &str) -> CanonicalError {
+    PersonRoleError::aborted(message)
+        .with_reason(reason)
+        .create()
 }
 
 fn not_found(id: Uuid) -> CanonicalError {

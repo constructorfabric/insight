@@ -5,6 +5,7 @@ use uuid::Uuid;
 use super::tenant_scope::tenant_of;
 
 pub const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
+pub const OWNER_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0003);
 
 /// A `LIMIT 1` probe, not `SELECT EXISTS`: the driver types an `EXISTS` scalar
 /// inconsistently, and a mistyped decode fails.

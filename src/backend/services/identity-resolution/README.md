@@ -70,7 +70,7 @@ open http://localhost:8082/docs   # OpenAPI docs page
 ## Upgrade note: roles get a tenant
 
 Migration `022_roles_tenant` adds `insight_tenant_id` to `roles`.
-A NULL tenant marks a built-in role (`admin`).
+A NULL tenant marks a built-in role (`admin`, `owner`).
 The migration gives each custom role a tenant:
 
 1. The tenant of the role's assignments.

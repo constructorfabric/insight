@@ -644,7 +644,7 @@ fn operator_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
 
     let router = OperationBuilder::post("/v1/person-roles")
         .operation_id("identity_resolution.person_roles.create")
-        .summary("Grant a role to a person (admin)")
+        .summary("Grant a role to a person (admin; owner to grant owner)")
         .authenticated()
         .no_license_required()
         .json_request::<person_roles::CreatePersonRoleRequest>(openapi, "Assignment to create")
@@ -687,7 +687,7 @@ fn operator_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
 
     let router = OperationBuilder::delete("/v1/person-roles/{id}")
         .operation_id("identity_resolution.person_roles.delete")
-        .summary("Revoke a role assignment (admin)")
+        .summary("Revoke a role assignment (admin; owner to revoke owner)")
         .authenticated()
         .path_param("id", "Role assignment id")
         .json_request::<person_roles::RevokeReasonRequest>(openapi, "Why the assignment is revoked")

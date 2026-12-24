@@ -1,3 +1,4 @@
+pub mod built_in_role;
 pub mod employee_id;
 pub mod job_context;
 pub mod login_bootstrap;

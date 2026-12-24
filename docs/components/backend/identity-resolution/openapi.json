@@ -2392,7 +2392,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Grant a role to a person (admin)"
+        "summary": "Grant a role to a person (admin; owner to grant owner)"
       }
     },
     "/v1/person-roles/{id}": {
@@ -2499,7 +2499,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Revoke a role assignment (admin)"
+        "summary": "Revoke a role assignment (admin; owner to revoke owner)"
       }
     },
     "/v1/persons": {

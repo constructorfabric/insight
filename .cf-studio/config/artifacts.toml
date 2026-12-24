@@ -292,6 +292,11 @@ kind = "ADR"
 path = "docs/components/backend/identity-resolution/identity/specs/ADR/0016-tenant-from-gateway-jwt.md"
 name = "ADR-0016: Tenant Only From the Verified Gateway JWT"
 
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0017-owner-role.md"
+name = "ADR-0017: Built-In Owner Role Above Admin"
+
 [[systems]]
 name = "Identity Resolution"
 slug = "ir"
