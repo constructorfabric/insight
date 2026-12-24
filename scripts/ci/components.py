@@ -398,6 +398,7 @@ COMPONENTS = [
             "src/ingestion/connectors/quality/allure",
             "src/ingestion/connectors/support/zendesk",
             "src/ingestion/connectors/testing/mock",
+            "src/ingestion/connectors/wiki/outline",
         ],
     },
     # The sample-data seeder. Its pytest suite otherwise runs only inside the

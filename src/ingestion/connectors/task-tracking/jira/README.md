@@ -42,7 +42,7 @@ stringData:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `jira_instance_url` | Yes | Jira Cloud URL, no trailing slash (e.g. `https://myorg.atlassian.net`) |
+| `jira_instance_url` | Yes | Jira Cloud URL (e.g. `https://myorg.atlassian.net`) |
 | `jira_email` | Yes | Atlassian account email for Basic Auth |
 | `jira_api_token` | Yes | Atlassian API token. Marked `airbyte_secret: true` — never logged |
 | `jira_start_date` | No | Earliest date to sync issues from, `YYYY-MM-DD`. Default `2020-01-01` |
