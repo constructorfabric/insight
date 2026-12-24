@@ -487,6 +487,26 @@ def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: 
     assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
 
 
+def free_form_sentences(description: str) -> list[str]:
+    sentences = re.split(r"(?<=\.)\s+", description.strip())
+    return [
+        sentence for sentence in sentences if not sentence.startswith(HELP_PATTERNS) and sentence not in HELP_SENTENCES
+    ]
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("Use the format YYYY-MM-DD. Without TLS, the password travels unencrypted.", []),
+        ("Without TLS, the password travels unencrypted.\nUse the format YYYY-MM-DD.\n", []),
+        ("Needs access to the reports.\nCreate a token in account settings.", ["Create a token in account settings."]),
+        ("If empty, Insight loads the last 7 days. Ask an administrator.", ["Ask an administrator."]),
+    ],
+)
+def test_the_help_check_reads_each_sentence_on_its_own(description: str, expected: list[str]) -> None:
+    assert free_form_sentences(description) == expected
+
+
 def test_every_help_sentence_follows_one_of_the_shared_patterns() -> None:
     descriptors = sorted((REPO_ROOT / catalog.CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
     connectors = [catalog.load_connector(REPO_ROOT, path) for path in descriptors]
@@ -497,8 +517,7 @@ def test_every_help_sentence_follows_one_of_the_shared_patterns() -> None:
         if not connector.descriptor.secret.from_connector
         for key, form_field in catalog.form_properties(connector).items()
         if form_field.description
-        for sentence in form_field.description.split(". ")
-        if not sentence.startswith(HELP_PATTERNS) and sentence not in HELP_SENTENCES
+        for sentence in free_form_sentences(form_field.description)
     ]
 
     assert free_form == [], (
