@@ -11,10 +11,11 @@ id on both the links and the journal.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
-from conftest import LINKS_SELECTOR, Scenario, case
+from conftest import DBT_DIR, LINKS_SELECTOR, Scenario, case
 from helpers import census_entry, event, field, issue, item, project_visibility
 from phased import Build, phased
 
@@ -100,6 +101,40 @@ def test_a_link_removed_and_added_again_is_two_intervals_on_each_side(scenario: 
     assert closed["is_cross_repository"] is False
     assert scenario.states(LINKS, issue="TST-1") == [[], ["1002"], [], ["1002"]]
     assert scenario.round_trip_holds()
+
+
+@case(
+    fields=[LINKS_FIELD],
+    issues=[
+        issue("TST-1", jira_id="1001", fields={LINKS: [_outward("1", BLOCKS, "1002", "TST-2")]}),
+        issue("TST-2", jira_id="1002", fields={LINKS: [_inward("1", BLOCKS, "1001", "TST-1")]}),
+    ],
+    events=[
+        event("TST-1", 101, "2026-01-06T10:00:00", [_added("TST-2", "blocks")], jira_id="1001"),
+        event("TST-2", 201, "2026-01-06T10:00:00", [_added("TST-1", "is blocked by")], jira_id="1002"),
+    ],
+)
+def test_link_occurrences_build_within_a_memory_budget_on_many_threads(scenario: Scenario) -> None:
+    """The inlined CTEs make the model about sixty joins. Without size statistics
+    from an earlier run, `parallel_hash` takes a hash table per thread for each."""
+    scenario.warehouse.dbt("compile", "--select", "jira__link_occurrences")
+    manifest = json.loads((DBT_DIR / "target/manifest.json").read_text())
+    model = manifest["nodes"]["model.ingestion.jira__link_occurrences"]
+    settings = model["config"]["query_settings"]
+    assert settings["join_algorithm"] == "hash"
+
+    cold = {"collect_hash_table_stats_during_joins": 0, "max_threads": 8}
+    budget = settings | cold | {"max_memory_usage": 100_000_000}
+    with scenario.warehouse.client() as client:
+        rebuilt = client.query(model["compiled_code"], settings=budget).named_results()
+    built = scenario.warehouse.rows(
+        "SELECT unique_key FROM staging.jira__link_occurrences FINAL WHERE insight_source_id = {source:String}",
+        {"source": scenario.source},
+    )
+
+    keys = sorted(r["unique_key"] for r in rebuilt if r["insight_source_id"] == scenario.source)
+    assert keys, "the scenario built no occurrence"
+    assert keys == sorted(r["unique_key"] for r in built)
 
 
 @case(
