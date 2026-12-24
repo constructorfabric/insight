@@ -47,7 +47,8 @@ moves AS (
             status_kind = 'verification', 'verification',
             is_done, 'closed',
             'work') AS phase,
-        uniqExactIf(issue_id, event_kind = 'changelog') OVER {{ moves_nearby }} >= 5 AS is_crowded
+        event_kind = 'changelog' AS is_recorded,
+        is_recorded AND uniqExactIf(issue_id, event_kind = 'changelog') OVER {{ moves_nearby }} >= 5 AS is_crowded
     FROM {{ ref('task_status_entries') }}
 ),
 
@@ -56,7 +57,7 @@ phase_moves AS (
     FROM (
         SELECT
             *,
-            max(is_crowded) OVER {{ moves_nearby }} AS is_bulk,
+            is_recorded AND max(is_crowded) OVER {{ moves_nearby }} AS is_bulk,
             lagInFrame(phase, 1, '') OVER (
                 PARTITION BY {{ issue_key }} ORDER BY event_order
                 ROWS BETWEEN 1 PRECEDING AND CURRENT ROW

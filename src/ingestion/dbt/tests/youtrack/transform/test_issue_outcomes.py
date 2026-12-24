@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 from conftest import SOURCE, TENANT, Warehouse
-from test_status_entries import bind_roles, state_field, status_values
+from test_status_entries import bind_roles, state_field, status_values, user
 
 MINUTE_MS = 60_000
 START_MS = 1767312000000
@@ -322,17 +322,27 @@ def test_a_return_belongs_to_the_person_who_ended_the_stay(tracker: Warehouse) -
 
 
 def test_a_return_that_no_event_recorded_counts(tracker: Warehouse) -> None:
-    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), now_in=PROGRESS)
+    for number in range(5):
+        issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), now_in=PROGRESS, issue_id=f"issue-{number}")
+        issue(tracker, (0, PROGRESS, DEV), (80, DONE, DEV), (120, PROGRESS, ""), issue_id=f"issue-1{number}")
+    issue(tracker, (0, PROGRESS, DEV), (120, DONE, DEV), now_in=PROGRESS, issue_id="issue-20")
 
-    assert outcomes(tracker) == [("close", 60, DEV, True)]
+    assert outcomes(tracker) == [
+        *[("close", 60, DEV, True)] * 5,
+        *[("close", 80, DEV, False)] * 5,
+        ("close", 120, DEV, True),
+    ]
 
 
 def test_new_issues_do_not_make_a_return_a_bulk_move(tracker: Warehouse) -> None:
     issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, OPEN, ""))
     for number in range(2, 6):
         issue(tracker, (200, PROGRESS, DEV), issue_id=f"issue-{number}", created=120)
+    for number, second in enumerate((0, 20, 40, 100, 110)):
+        issue(tracker, (0, PROGRESS, DEV), (80, DONE, DEV), (300 + second / 60, OPEN, ""), issue_id=f"issue-1{number}")
+    issue(tracker, (400, PROGRESS, DEV), issue_id="issue-20", created=301)
 
-    assert outcomes(tracker) == [("close", 60, DEV, True)]
+    assert outcomes(tracker) == [("close", 60, DEV, True)] + [("close", 80, DEV, True)] * 5
 
 
 def test_a_bulk_move_returns_no_work(tracker: Warehouse) -> None:
@@ -376,6 +386,8 @@ def test_an_assignee_set_together_with_the_close_holds_it(tracker: Warehouse) ->
 
 
 def test_a_hand_over_in_the_same_instant_leaves_the_close_with_its_worker(tracker: Warehouse) -> None:
+    user(tracker, DEV, "dev@example.com", "Dev")
+    user(tracker, TESTER, "tester@example.com", "Tester")
     hand_overs = ((DEV, TESTER, DEV), (DEV, None, DEV), (DEV, None, ""), (TESTER, DEV, DEV))
     for number, (before, after, author) in enumerate(hand_overs):
         activity(
@@ -391,10 +403,11 @@ def test_a_hand_over_in_the_same_instant_leaves_the_close_with_its_worker(tracke
         issue(tracker, (0, PROGRESS, DEV), (60 + number, DONE, author), issue_id=f"issue-{number}", assignee=after)
 
     assert outcomes(tracker) == [("close", 60 + number, DEV, False) for number in range(len(hand_overs))]
-    entries = tracker.rows(f"""SELECT account_id, worker_account_id FROM insight.task_status_entries
+    entries = tracker.rows(f"""SELECT account_id, worker_account_id, worker_entity_id
+        FROM insight.task_status_entries
         WHERE status_id = '{DONE["id"]}' ORDER BY issue_id""")
-    assert [(row["account_id"], row["worker_account_id"]) for row in entries] == [
-        (after or "", DEV) for _, after, _ in hand_overs
+    assert [(row["account_id"], row["worker_account_id"], row["worker_entity_id"]) for row in entries] == [
+        (after or "", DEV, "dev@example.com") for _, after, _ in hand_overs
     ]
 
 

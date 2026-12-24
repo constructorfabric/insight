@@ -55,7 +55,7 @@ a `duplicate` or `wontfix` resolution needs no `status_kind` row.
 A `field` outside the supported set is rejected — the loader names the set in
 the error. A new field needs its domain in `FIELD_DOMAINS` of the loader and in
 the `field_value_domain` macro, and its two lines in
-`assert_field_values_are_canonical`: no new file, no new format.
+`assert_field_values_are_canonical`. It needs no new file and no new format.
 
 `valid_from`, `recorded_at` and `recorded_by` are not authored here — the loader
 stamps them (`valid_from` epoch, i.e. the decision is the baseline for all

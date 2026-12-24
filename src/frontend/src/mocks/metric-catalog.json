@@ -1160,7 +1160,7 @@
     "label": "Reopen rate",
     "short_label": "Reopen %",
     "description": "Closed issues reopened shortly after",
-    "explanation": "Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, duplicate or won't fix does not count, and neither does a close undone in less than 5 minutes. A return by an excluded account or in a bulk move does not count. A close that moves on to verification within 14 days waits for its result. The field value map names the cancelled and the verification statuses.",
+    "explanation": "Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, duplicate or won't fix does not count, and neither does a close undone in less than 5 minutes. A return by an excluded account or in a bulk move does not count. A close that moves on to verification within 14 days does not count here. The verification return rate counts its result. The field value map names the cancelled and the verification statuses.",
     "format": "percent",
     "direction": "lower_is_better",
     "entity_type": "person",
