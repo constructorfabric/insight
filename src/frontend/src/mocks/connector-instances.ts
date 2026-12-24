@@ -76,17 +76,23 @@ const fieldProblem = (violations: Violation[]) =>
     })),
   });
 
+const nameInUse = () =>
+  conflict(
+    409,
+    "DISPLAY_NAME_IN_USE",
+    "Another connector instance of this type uses this name."
+  );
+
 const conflict = (status: number, code: string, description: string) =>
   problem(status, description, {
     violations: [{ type: code, subject: "connector instance", description }],
   });
 
-function slug(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-}
+const generateSourceId = (connector: string) =>
+  `${connector}-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+
+const comparableName = (name: string) =>
+  name.trim().toLowerCase().replaceAll("ς", "σ");
 
 function isEmpty(value: JsonValue | undefined): boolean {
   return (
@@ -301,6 +307,14 @@ export function createConnectorInstanceMocks(
 
   const entryOf = (connector: string) =>
     MOCK_CATALOG.find((entry) => entry.name === connector);
+  const isNameInUse = (connector: string, sourceId: string, name: string) =>
+    [...store.values()].some(
+      ({ instance }) =>
+        instance.managed_by === "connectors-api" &&
+        instance.connector === connector &&
+        instance.source_id !== sourceId &&
+        comparableName(instance.display_name) === comparableName(name)
+    );
   const createdAt = (stored: Stored) =>
     Date.parse(stored.instance.created_at ?? "") || 0;
 
@@ -474,13 +488,8 @@ export function createConnectorInstanceMocks(
         ...validate(entry, body.fields),
       ];
       if (violations.length > 0) return fieldProblem(violations);
-      const sourceId = `${entry.name}-${slug(name)}`;
-      if (store.has(key(entry.name, sourceId)))
-        return conflict(
-          409,
-          "SOURCE_ID_IN_USE",
-          "Another connector already uses this ID. Enter a different name."
-        );
+      const sourceId = generateSourceId(entry.name);
+      if (isNameInUse(entry.name, sourceId, name)) return nameInUse();
       if (
         store.size >= INSTANCE_LIMIT ||
         name.toLowerCase().startsWith(OVER_LIMIT_NAME)
@@ -536,6 +545,11 @@ export function createConnectorInstanceMocks(
       }
       const violations = validate(entry, merged);
       if (violations.length > 0) return fieldProblem(violations);
+      if (
+        body.display_name !== undefined &&
+        isNameInUse(entry.name, stored.instance.source_id, body.display_name)
+      )
+        return nameInUse();
       const { plain, secrets } = split(entry, merged);
       stored.secrets = secrets;
       if (body.display_name !== undefined)

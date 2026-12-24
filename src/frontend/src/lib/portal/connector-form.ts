@@ -400,7 +400,7 @@ const FAILED_TEXT = {
 export function saveRefusal(
   t: TFunction,
   error: unknown,
-  keys: ReadonlySet<string>,
+  entry: CatalogEntry | null,
   action: keyof typeof FAILED_TEXT = "save"
 ): SaveRefusal {
   const failed: SaveRefusal = {
@@ -422,16 +422,20 @@ export function saveRefusal(
       };
     case 409: {
       const code = body?.context?.violations?.[0]?.type ?? "";
-      if (code === "SOURCE_ID_IN_USE")
+      if (entry && code === "DISPLAY_NAME_IN_USE")
         return {
           kind: "fields",
-          problems: { display_name: t("connectors.manage.errors.name_in_use") },
+          problems: {
+            display_name: t("connectors.manage.errors.name_in_use", {
+              connector: entry.title,
+            }),
+          },
         };
       const text = CONFLICT_TEXT[code];
       return text ? { kind: "message", text: t(text) } : failed;
     }
     case 400:
-      return fieldRefusal(body, keys) ?? failed;
+      return fieldRefusal(body, entry) ?? failed;
     default:
       return failed;
   }
@@ -439,8 +443,11 @@ export function saveRefusal(
 
 function fieldRefusal(
   body: Refusal | null,
-  keys: ReadonlySet<string>
+  entry: CatalogEntry | null
 ): SaveRefusal | null {
+  const keys = new Set(
+    entry ? ["display_name", ...entry.fields.map(({ key }) => key)] : []
+  );
   const problems: Record<string, string> = {};
   const unplaced: string[] = [];
   for (const { field, description } of body?.context?.field_violations ?? []) {

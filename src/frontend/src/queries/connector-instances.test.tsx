@@ -64,8 +64,8 @@ function useList() {
   };
 }
 
-const stateOf = (rows: ConnectorInstance[] | undefined, sourceId: string) =>
-  rows?.find((row) => row.source_id === sourceId)?.status.state;
+const stateOf = (rows: ConnectorInstance[] | undefined, name: string) =>
+  rows?.find((row) => row.display_name === name)?.status.state;
 
 const GITHUB = {
   connector: "github",
@@ -82,7 +82,9 @@ describe("connector instance hooks", () => {
     const client = newClient();
     const parts = ["summary", "schedule", "syncs"];
     for (const part of parts) client.setQueryData([...HEALTH_KEY, part], {});
-    const { result } = renderHook(() => useList(), { wrapper: wrapper(client) });
+    const { result } = renderHook(() => useList(), {
+      wrapper: wrapper(client),
+    });
     await waitFor(() => expect(result.current.list.data).toBeDefined());
 
     await act(() =>
@@ -113,7 +115,7 @@ describe("connector instance hooks", () => {
       result.current.save.mutateAsync({ kind: "create", body: GITHUB })
     );
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "github-example-lab")).toBe(
+      expect(stateOf(result.current.list.data, GITHUB.display_name)).toBe(
         "checking"
       )
     );
@@ -122,7 +124,7 @@ describe("connector instance hooks", () => {
     await act(() => vi.advanceTimersByTimeAsync(6_000));
 
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "github-example-lab")).toBe(
+      expect(stateOf(result.current.list.data, GITHUB.display_name)).toBe(
         "working"
       )
     );
@@ -158,7 +160,7 @@ describe("connector instance hooks", () => {
     );
 
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "github-example-lab")).toBe(
+      expect(stateOf(result.current.list.data, GITHUB.display_name)).toBe(
         "checking"
       )
     );

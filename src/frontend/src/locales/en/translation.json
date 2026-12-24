@@ -1397,7 +1397,7 @@
         "unavailable": "Connector changes are not available now. Try again in a few minutes.",
         "limit": "You can have 20 connectors at most. Remove one to add another.",
         "read_only": "Your operator manages this connector. Ask them to change it.",
-        "name_in_use": "Another connector uses this name. Choose another name.",
+        "name_in_use": "Another {{connector}} connector uses this name.",
         "removed": "Someone removed this connector. Close this form.",
         "pause_failed": "Could not change the schedule. Try again.",
         "remove_stale": "Someone else changed this connector. Remove it anyway?"

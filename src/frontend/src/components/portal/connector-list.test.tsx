@@ -1502,16 +1502,66 @@ describe("adding and changing a connector", () => {
     ).toBeInTheDocument();
   });
 
+  it("adds a connector with a name and no id, and never shows the id that the service gives", async () => {
+    const user = userEvent.setup();
+    let sent: unknown;
+    server.use(
+      http.post(`${CONNECTORS_BASE}/connectors`, async ({ request }) => {
+        sent = await request.clone().json();
+      })
+    );
+    renderPage();
+
+    await addGitHub(user, "Example Lab", "example-token");
+    const row = await rowOf(/GitHub\s*Example Lab/);
+    await waitFor(() => expect(row).toHaveFocus());
+
+    expect(Object.keys(sent as object).toSorted()).toEqual([
+      "connector",
+      "display_name",
+      "fields",
+    ]);
+    expect(row.id).toMatch(/github-[0-9a-f]{12}$/);
+    await user.click(row);
+    expect(document.body).not.toHaveTextContent(/github-[0-9a-f]{12}/);
+  });
+
+  it("keeps the edit form open when a new name is in use", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await addGitHub(user, "Example Lab", "example-token");
+    const form = await openForm(
+      user,
+      /GitHub\s*Example Lab/,
+      "GitHub · Example Lab"
+    );
+    const name = within(form).getByLabelText(/^Name/);
+
+    await user.clear(name);
+    await user.type(name, "example corp");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(
+      await within(form).findByText("Another GitHub connector uses this name.")
+    ).toBeInTheDocument();
+    expect(name).toBeInvalid();
+    expect(name).toHaveValue("example corp");
+  });
+
   it("names the conflict in its place", async () => {
     const user = userEvent.setup();
     renderPage();
 
     const taken = await addGitHub(user, "Example Corp", "example-token");
     expect(
-      await within(taken).findByText(
-        "Another connector uses this name. Choose another name."
-      )
+      await within(taken).findByText("Another GitHub connector uses this name.")
     ).toBeInTheDocument();
+    const takenName = within(taken).getByLabelText(/^Name/);
+    expect(takenName).toBeInvalid();
+    expect(takenName).toHaveValue("Example Corp");
+    expect(within(taken).getByLabelText(/Access token/)).toHaveValue(
+      "example-token"
+    );
     await user.click(within(taken).getByRole("button", { name: "Cancel" }));
     await discard(user);
 

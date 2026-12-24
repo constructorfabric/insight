@@ -526,7 +526,6 @@ describe("requiredProblems", () => {
 });
 
 describe("saveRefusal", () => {
-  const keys = new Set(["display_name", "token"]);
   const problem = (status: number, context: unknown, detail = "Refused.") =>
     new ConnectorsApiError(status, { status, detail, context });
   const conflict = (status: number, type: string) =>
@@ -541,7 +540,7 @@ describe("saveRefusal", () => {
       ],
     });
 
-    expect(saveRefusal(i18n.t, error, keys)).toEqual({
+    expect(saveRefusal(i18n.t, error, ENTRY)).toEqual({
       kind: "fields",
       problems: { token: "Enter a value.", display_name: "Enter a name." },
     });
@@ -552,7 +551,7 @@ describe("saveRefusal", () => {
       field_violations: [{ field: "Content-Type", description: "Wrong type." }],
     });
 
-    expect(saveRefusal(i18n.t, error, keys)).toEqual(message("Wrong type."));
+    expect(saveRefusal(i18n.t, error, ENTRY)).toEqual(message("Wrong type."));
   });
 
   it("falls back to a plain sentence when the refusal holds no text", () => {
@@ -567,19 +566,18 @@ describe("saveRefusal", () => {
       },
     });
 
-    expect(saveRefusal(i18n.t, error, keys)).toEqual(
+    expect(saveRefusal(i18n.t, error, ENTRY)).toEqual(
       message("Could not save. Try again.")
     );
   });
 
   it.each([
     {
-      error: conflict(409, "SOURCE_ID_IN_USE"),
+      error: conflict(409, "DISPLAY_NAME_IN_USE"),
       refusal: {
         kind: "fields",
         problems: {
-          display_name:
-            "Another connector uses this name. Choose another name.",
+          display_name: "Another Example connector uses this name.",
         },
       },
     },
@@ -614,7 +612,7 @@ describe("saveRefusal", () => {
   ])(
     "answers $error.message with a plain sentence in its place",
     ({ error, refusal }) => {
-      expect(saveRefusal(i18n.t, error, keys)).toEqual(refusal);
+      expect(saveRefusal(i18n.t, error, ENTRY)).toEqual(refusal);
     }
   );
 });

@@ -258,14 +258,14 @@ it.each([
     ],
   },
   {
-    rule: "a connector with a status that only the health list has keeps its row, named by its source",
+    rule: "a connector with a status that only the health list has keeps its row, without a name",
     instances: [],
     rows: [health("example-tracker", "main")],
     expected: [
       {
         key: "example-tracker/main",
         title: "example-tracker",
-        name: "main",
+        name: "",
         state: "working",
         actions: ["sync_now", "pause"],
         sync: "job-example-tracker",

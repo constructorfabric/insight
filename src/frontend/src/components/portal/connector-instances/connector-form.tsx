@@ -151,7 +151,7 @@ export function ConnectorForm({
   async function reload() {
     const { data, isError } = await instances.refetch();
     if (isError) {
-      refuse(saveRefusal(t, null, new Set()));
+      refuse(saveRefusal(t, null, entry));
       return;
     }
     const latest = data?.find(
@@ -212,14 +212,10 @@ export function ConnectorForm({
             fields: createFields(entry, drafts),
           },
         };
-    const keys = new Set([
-      "display_name",
-      ...entry.fields.map((field) => field.key),
-    ]);
     save.mutate(write, {
       onSuccess: onSaved,
       onError: (error) => {
-        const next = saveRefusal(t, error, keys);
+        const next = saveRefusal(t, error, entry);
         if (next.kind === "stale") void reload();
         else refuse(next);
       },

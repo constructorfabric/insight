@@ -113,7 +113,7 @@ export function joinConnectorRows(
       {
         ...row,
         title: titleOf(row.connector),
-        name: row.source_id ?? "",
+        name: "",
         instance: null,
         includedWith: null,
       },

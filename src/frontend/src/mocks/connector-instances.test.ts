@@ -130,7 +130,7 @@ describe("connector instance mocks", () => {
 
     expect(created).toMatchObject({
       connector: "github",
-      source_id: "github-example-lab",
+      source_id: expect.stringMatching(/^github-[0-9a-f]{12}$/),
       status: { state: "checking" },
       actions: [],
       secret_fields: { github_token: { set: true } },
@@ -161,7 +161,12 @@ describe("connector instance mocks", () => {
     {
       rule: "a second instance with the same name",
       name: "Example Corp",
-      code: "SOURCE_ID_IN_USE",
+      code: "DISPLAY_NAME_IN_USE",
+    },
+    {
+      rule: "a name that differs only in capitals and outer spaces",
+      name: "  EXAMPLE corp ",
+      code: "DISPLAY_NAME_IN_USE",
     },
     {
       rule: "an instance past the limit",
@@ -181,6 +186,49 @@ describe("connector instance mocks", () => {
     expect(error.body).toMatchObject({
       context: { violations: [{ type: code }] },
     });
+  });
+
+  it.each([
+    {
+      rule: "another connector type has the name",
+      connector: "github",
+      display_name: "Example Shared",
+      fields: GITHUB_FIELDS,
+    },
+    {
+      rule: "only an operator connector has the name",
+      connector: "zoom",
+      display_name: "main",
+      fields: {
+        zoom_account_id: "example-account",
+        zoom_client_id: "example-client",
+        zoom_client_secret: "example-secret",
+      },
+    },
+  ])("create an instance when $rule", async ({ rule: _rule, ...body }) => {
+    await expect(createConnectorInstance(body)).resolves.toMatchObject({
+      connector: body.connector,
+      display_name: body.display_name,
+    });
+  });
+
+  it("refuse a rename to the name of another instance, but let an instance change the capitals of its own", async () => {
+    const lab = await createConnectorInstance({
+      connector: "github",
+      display_name: "Example Lab",
+      fields: GITHUB_FIELDS,
+    });
+
+    const error = await refusal(
+      patchConnectorInstance(lab, { display_name: " example CORP" })
+    );
+    expect(error.status).toBe(409);
+    expect(error.body).toMatchObject({
+      context: { violations: [{ type: "DISPLAY_NAME_IN_USE" }] },
+    });
+    await expect(
+      patchConnectorInstance(lab, { display_name: "EXAMPLE LAB" })
+    ).resolves.toMatchObject({ display_name: "EXAMPLE LAB" });
   });
 
   it("refuse a change made against an old revision", async () => {

@@ -34,8 +34,6 @@ export type ConnectorDialog =
 
 type FocusTarget = "opener" | "add" | ConnectorInstanceRef;
 
-const NO_FIELDS: ReadonlySet<string> = new Set();
-
 export function ConnectorDialogs({
   dialog,
   catalog,
@@ -66,8 +64,7 @@ export function ConnectorDialogs({
     catalog.flatMap((entry) => entry.bundled_connectors.map(({ name }) => name))
   );
   const addable = catalog.filter((entry) => !bundled.has(entry.name));
-  const refusal =
-    remove.error && saveRefusal(t, remove.error, NO_FIELDS, "remove");
+  const refusal = remove.error && saveRefusal(t, remove.error, null, "remove");
   const removing = remove.isPending || (remove.isError && instances.isFetching);
   const removedToo =
     dialog.kind === "remove"
