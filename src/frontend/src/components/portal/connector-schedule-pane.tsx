@@ -79,7 +79,10 @@ export function ConnectorSchedulePane({
       observed &&
       observed.revision >= seen.revision &&
       observed.revision !== failedRevision
-        ? scheduleTransitionMessage(observed)
+        ? scheduleTransitionMessage(
+            observed,
+            syncsOnSchedule(row, observed.live)
+          )
         : "";
     setSeen({
       identity,

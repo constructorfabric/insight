@@ -1,7 +1,8 @@
-import { mocks, pane, pickTimePart, read } from "./fixtures";
+import { mocks, pane, pickTimePart, read, row } from "./fixtures";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
+import type { ConnectorHealth } from "@/api/connector-health-client";
 import { ConnectorsApiError } from "@/api/connectors-client";
 
 it("shows the coming runs in UTC and UTC-only exact attribution and badge tooltips", async () => {
@@ -67,6 +68,24 @@ it("announces the next sync in UTC in both toast and live region", () => {
     view.container.querySelector('[aria-live="polite"]')
   ).toHaveTextContent(message);
   expect(view.container.textContent).not.toMatch(/your time|14:30/);
+});
+
+it("announces a saved schedule without a next sync for a connector that fails because of its settings", () => {
+  const failing = {
+    ...row,
+    status: { state: "failing", reason: "GitHub refused the credentials." },
+    actions: ["pause"],
+  } satisfies ConnectorHealth;
+  const view = render(pane(failing));
+  const next = read();
+  next.schedule.status = "applied";
+  mocks.query.data = next;
+  view.rerender(pane(failing));
+
+  expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({
+    type: "success",
+    title: "Schedule saved",
+  });
 });
 
 it("shows reconcile hints and their exact badge tooltip in UTC", async () => {

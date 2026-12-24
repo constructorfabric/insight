@@ -79,12 +79,13 @@ export function scheduleIsOverdue(
 
 export function scheduleTransitionMessage(
   schedule: ConnectorSchedule,
+  syncs: boolean,
   now = new Date()
 ): string {
   if (schedule.status !== "applied") return "";
   const live = schedule.live;
   const next =
-    live?.timezone && !live.suspended
+    syncs && live?.timezone
       ? scheduleRuns(live.crons, live.timezone, now)[0]
       : null;
   return next
