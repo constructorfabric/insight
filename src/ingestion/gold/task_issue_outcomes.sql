@@ -17,8 +17,8 @@
 {% set issue_key = 'insight_tenant_id, insight_source_id, issue_id' %}
 {% set moves_nearby %}(
             PARTITION BY insight_tenant_id, insight_source_id, project_key, status_id, author_account_id
-            ORDER BY toUnixTimestamp(entered_at)
-            RANGE BETWEEN 60 PRECEDING AND 60 FOLLOWING
+            ORDER BY toUnixTimestamp64Milli(toDateTime64(entered_at, 3))
+            RANGE BETWEEN 60000 PRECEDING AND 60000 FOLLOWING
         ){% endset %}
 
 WITH
@@ -48,6 +48,12 @@ moves AS (
             is_done, 'closed',
             'work') AS phase,
         event_kind = 'changelog' AS is_recorded,
+        -- INVARIANT: a `snapshot_diff` 1 ms after the entry before it has no
+        -- known time: the trackers date it so only to sort it.
+        event_kind = 'snapshot_diff' AND entered_at <= lagInFrame(entered_at) OVER (
+            PARTITION BY {{ issue_key }} ORDER BY event_order
+            ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+        ) + INTERVAL 1 MILLISECOND AS is_undated,
         is_recorded AND uniqExactIf(issue_id, event_kind = 'changelog') OVER {{ moves_nearby }} >= 5 AS is_crowded
     FROM {{ ref('task_status_entries') }}
 ),
@@ -70,9 +76,7 @@ phase_moves AS (
 stays AS (
     SELECT
         * EXCEPT (previous_phase),
-        -- INVARIANT: a `snapshot_diff` can carry the time of the event before it
-        -- plus 1 ms. That is a sort position, not the length of the stay.
-        leadInFrame(if(event_kind = 'snapshot_diff', NULL, toNullable(entered_at))) OVER (
+        leadInFrame(if(is_undated, NULL, toNullable(entered_at))) OVER (
             PARTITION BY {{ issue_key }} ORDER BY event_order
             ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
         ) AS left_at

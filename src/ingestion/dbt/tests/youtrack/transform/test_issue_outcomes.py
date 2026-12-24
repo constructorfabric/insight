@@ -105,6 +105,7 @@ def issue(
     assignee: str | None = DEV,
     created: int = -24 * 60,
     now_in: State | None = None,
+    resolved: int | None = None,
     extra_fields: tuple[dict[str, object], ...] = (),
 ) -> None:
     """An issue created in OPEN that takes each step (minute, state, author) in turn."""
@@ -134,7 +135,14 @@ def issue(
                     *extra_fields,
                 ]
             ),
-            "issue_json": json.dumps({"summary": "Synthetic issue", "description": "", "links": []}),
+            "issue_json": json.dumps(
+                {
+                    "summary": "Synthetic issue",
+                    "description": "",
+                    "links": [],
+                    "resolved": None if resolved is None else START_MS + resolved * MINUTE_MS,
+                }
+            ),
         },
         OBSERVED,
     )
@@ -334,6 +342,29 @@ def test_a_return_that_no_event_recorded_counts(tracker: Warehouse) -> None:
     ]
 
 
+def test_a_close_that_the_source_dates_ends_the_stay_at_that_date(tracker: Warehouse) -> None:
+    name_status_kinds(tracker)
+    for number, resolved in enumerate((62, 130)):
+        issue(
+            tracker,
+            (0, PROGRESS, DEV),
+            (10, DONE, DEV),
+            (20, PROGRESS, TESTER),
+            (60, VERIFY, DEV),
+            now_in=DONE,
+            resolved=resolved,
+            issue_id=f"issue-{number}",
+        )
+
+    assert outcomes(tracker) == [
+        ("close", 10, DEV, True),
+        ("close", 10, DEV, True),
+        ("close", 62, DEV, False),
+        ("close", 130, DEV, False),
+        ("verification", 130, DEV, False),
+    ]
+
+
 def test_new_issues_do_not_make_a_return_a_bulk_move(tracker: Warehouse) -> None:
     issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, OPEN, ""))
     for number in range(2, 6):
@@ -355,6 +386,7 @@ def test_a_bulk_move_returns_no_work(tracker: Warehouse) -> None:
         5000: ([*bulk[:4], ("issue", PROGRESS, DEV, 100)], True),
         6000: ([*bulk[:4], ("issue", OPEN, TESTER, 100)], True),
         7000: ([*bulk[:4], ("OTHER", PROGRESS, TESTER, 100)], True),
+        8000: ([*[("issue", PROGRESS, TESTER, 0)] * 4, ("issue", PROGRESS, TESTER, 60.9)], True),
     }
     for closed, (moves, _) in groups.items():
         for number, (project, state, author, second) in enumerate(moves):

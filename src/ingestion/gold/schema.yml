@@ -1343,8 +1343,8 @@ models:
           return in a bulk move: one account moves at least 5 issues of one
           project into one status, all within 60 seconds of one of these moves.
           Only `changelog` moves count, and those with no known author group as
-          one account. An issue that such a move sends back and that closes
-          again has two close rows.
+          one account. An issue that such a move sends back for 5 minutes or
+          longer, and that closes again, has two close rows.
         tests:
           - not_null
 
