@@ -14,7 +14,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs
 - Formula: sum(runs)
 - Shape: integer, higher_is_better
-- Notes: Every CI pipeline run that finished, whatever its trigger or its result, dated by the day the run started. A run still in progress does not count until it finishes. A run that waits for a manual approval can count. History starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
+- Notes: Every CI pipeline run that finished, whatever its trigger or its result, dated by the day the run started. A run still in progress does not count until it finishes. A run that waits for a manual approval can count. A GitLab run that was cancelled or skipped before it started does not count. History starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
 
 ## ci.gate_pass_rate — Gate pass rate
 
@@ -230,7 +230,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commit_count
 - Formula: sum(commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: Different commits on any branch across the connected git sources. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits.
+- Notes: Different commits on any branch across the connected git sources. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
 
 ## git.default_branch_commits — Commits
 
@@ -238,7 +238,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_commit_count
 - Formula: sum(default_commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: A commit joins this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge. Merge commits do not count. After a squash merge the original branch commits count, not the squash commit. The squash commit counts only when Insight does not have all the original commits. A rebased copy or a cherry-pick of a collected commit does not count.
+- Notes: A commit joins this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge. Merge commits do not count. After a squash merge the original branch commits count, not the squash commit. The squash commit counts too when Insight does not have all the original commits, or when GitLab also makes a merge commit. A rebased copy or a cherry-pick of a collected commit does not count.
 
 ## git.non_default_branch_commits — Commits, other branches
 
@@ -246,7 +246,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_commit_count
 - Formula: sum(non_default_commit_count)
 - Shape: integer, neutral, unit commits
-- Notes: Work in progress, or abandoned work. A commit leaves this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge. A commit counts here when its source does not report the branch. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits.
+- Notes: Work in progress, or abandoned work. A commit leaves this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge. A commit counts here when its source does not report the branch. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
 
 ## git.code_lines — Code lines, any branch
 
@@ -438,7 +438,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commit_day
 - Formula: distinct_count(commit_day)
 - Shape: integer, neutral, unit days
-- Notes: Each calendar day counts once, also when the person has commits in more than one repository. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits.
+- Notes: Each calendar day counts once, also when the person has commits in more than one repository. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
 
 ## git.default_branch_active_days — Active commit days
 
@@ -446,7 +446,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_commit_day
 - Formula: distinct_count(default_commit_day)
 - Shape: integer, neutral, unit days
-- Notes: Each calendar day counts once, also when the person has commits in more than one repository. A day joins this metric when the branch of the commit merges, so the number for a past period can rise. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits.
+- Notes: Each calendar day counts once, also when the person has commits in more than one repository. A day joins this metric when the branch of the commit merges, so the number for a past period can rise. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
 
 ## git.commits_per_active_day — Commits per active day, any branch
 
