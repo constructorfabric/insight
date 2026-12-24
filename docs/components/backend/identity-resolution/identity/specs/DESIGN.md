@@ -554,7 +554,9 @@ tenant of that admin, the runner (`src/admin_seed_runner.rs`):
    a revoked admin, the runner logs a warning with the recovery step.
 4. For an admin with `owner: true`, writes an active `owner` row with the
    same rule. The person must have an active `admin` row, so the runner
-   gives no `owner` role to a revoked admin (ADR-0017).
+   gives no `owner` role to a revoked admin (ADR-0017). Each grant writes
+   one audit log line with the person. When an admin wrote the binding of
+   the account, the line is a warning that names this admin.
 
 An account with a binding from a connector or an operator keeps its
 person. That person becomes the admin. An account decided as

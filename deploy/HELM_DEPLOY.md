@@ -534,7 +534,11 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
 - With `clickhouse.createDatabases: false`, no job creates that table before the upgrade. Silver builds fail from the upgrade until the `insight-clickhouse-migrate` hook creates it.
 - If you keep your own copy of the Grafana values, add the alert rule `insight-connector-removal-not-rebuilt` from [`deploy/gitops/system/grafana/values.yaml`](gitops/system/grafana/values.yaml) to it. The upgrade of this chart does not change your copy. This rule is the only alert for a removed connector that analytics still counts because its rebuild fails.
 - Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.
-- After the upgrade that adds the `owner` role, nobody can add, change or remove a connector until the values name an owner. Existing connectors continue to sync. Set `owner: true` on one entry or more of `tenants[].admins` in each tenant, then run the upgrade. The person must have the `admin` role: the hook Job grants `admin` to a person who never held it.
+- The release that adds the `owner` role lets only an owner add, change or remove a connector. In the values of the same upgrade, set `owner: true` on one entry or more of `tenants[].admins` in each tenant. Until the values name an owner, nobody can add, change or remove a connector. Existing connectors continue to sync. The person must have the `admin` role: the hook Job grants `admin` to a person who never held it.
+
+  After this upgrade, list the active owners of each tenant with an admin token: `GET /api/identity/v1/person-roles?role=a4d11000-0000-4000-8000-000000000003&active=true`. Compare them with the values. Revoke `owner` from each person that the values do not name. The hook Job logs one line for each owner that it grants, with the `person_id`. Examine each line with the event `tenant_owner_seeded_on_operator_binding`: an admin bound that account to that person.
+
+  A tenant role with the name `owner` gets the name `owner-<role id>`. Its assignments stay.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
 ## Step 5 — Verify the install

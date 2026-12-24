@@ -213,7 +213,7 @@ The rule has two copies, Bash and Rust. One file of shared test vectors keeps th
 
 All routes are under `/api/connectors/v1`. The reads are for each admin. `POST`, `PATCH` and `DELETE` are for owners only. The tenant always comes from the caller's token, never from the path, the query or the body.
 
-An admin who is not an owner gets 403 on a write, with the reason `owner_role_required` and the text "Only an owner can add, change or remove a connector." The service checks the role before it reads the path, the headers or the body. So the answer says nothing about an instance or a field. Pause, resume, sync now and schedule changes stay with each admin.
+An admin who is not an owner gets 403 on a write, with the reason `owner_role_required` and the text "Only an owner can add, change or remove a connector." The service checks the role before it checks the ids of the path, the headers or the body. So the refusal says nothing about an instance or a field. A path that the service cannot decode gets 400 for each caller. Pause, resume, sync now and schedule changes stay with each admin.
 
 | Method and path | Does |
 |---|---|

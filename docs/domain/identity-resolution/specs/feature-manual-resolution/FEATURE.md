@@ -307,6 +307,8 @@ Automatic resolution errs in both directions — under-merge (one human as two p
 
 The system **MUST** expose bind (single and bulk), merge, detach and exclude; each appends binding observations authored by the operator with a machine-readable reason and **MUST NOT** update or delete any existing row. A correction **MUST NOT** rebuild the tenant's derived caches: that work is whole-tenant and superlinear in the tenant's size, so it belongs to the persons-seed's own schedule, not to a request. The journal is what every read path reads, so a correction takes effect the moment it commits.
 
+A caller who does not hold the `owner` role **MUST** get 403 `owner_role_required` when a person in the correction holds it. The persons are those that the request names and those that the accounts belong to now. The system then appends nothing (identity ADR-0017).
+
 **Implements**:
 - `cpt-ir-flow-manual-resolution-review-and-bind`
 - `cpt-ir-flow-manual-resolution-merge`

@@ -49,6 +49,8 @@ A person who holds `owner` also holds `admin`. `POST` and `DELETE` on
 |---|---|---|
 | Grant `owner` | The caller holds `owner` | 403 `owner_role_required` |
 | Grant `owner` | The person holds `admin` | 409 `owner_needs_admin` |
+| Grant `owner` | The person does not hold `owner` | 409 `already_owner` |
+| Grant `owner` | `valid_from` is not in the future | 400 on `valid_from` |
 | Revoke `owner` | The caller holds `owner` | 403 `owner_role_required` |
 | Revoke `owner` | The tenant keeps one owner | 409 `last_owner_protected` |
 | Revoke `admin` | The person does not hold `owner` | 409 `owner_keeps_admin` |
@@ -59,6 +61,20 @@ repository locks the `admin` and `owner` assignments of the tenant with
 `SELECT … FOR UPDATE`, applies the rules, and writes in the same
 transaction. Two requests at the same time cannot break a rule.
 
+A binding decides which person an account signs in as. So the same role
+protects the accounts of an owner. A request to bind, merge, detach or
+exclude gets 403 `owner_role_required` when the caller is not an owner
+and one person in it holds `owner`:
+
+- a person that the request names;
+- a person that an account in the request belongs to now, in each
+  instance of its source.
+
+The service then writes nothing, also for the other items of the request.
+
+A view-as session of an owner is also for owners only. The authenticator
+applies this rule.
+
 `tenants[].admins[].owner: true` in the umbrella values names the first
 owners. The `seed-admins` runner grants the role, with the semantics of
 the `admin` seed.
@@ -68,15 +84,21 @@ the `admin` seed.
 - An owner is necessary to add, change or remove a connector. The
   connectors service applies this rule.
 - An install has no owner until its values name one.
-- The last owner cannot step down. The seed does not grant `owner` again
-  to a person who held it, so without this rule the tenant could lose
-  its only owner for good.
+- An admin still corrects the accounts of each person who is not an owner.
+
+This change also made two choices that the requirement did not name:
+
+- Nobody can revoke the last owner. The seed grants `owner` only to a
+  person who never held it. Without this rule, a tenant could lose its
+  only owner permanently.
 - A tenant role with the name `owner` gets the name `owner-<role id>` in
-  the migration. Its assignments stay.
+  the migration. Its assignments stay. The authenticator reads roles by
+  name, so only the built-in role can have this name.
 
 ### Confirmation
 
-- Unit tests of the rules in `src/domain/built_in_role.rs`.
+- Unit tests of the rules in `src/domain/built_in_role.rs`. The unit test
+  and the end-to-end test of the view-as rule are in the authenticator.
 - Live tests in `src/api/http_live_tests.rs` and
   `src/infra/db/person_roles_live_tests.rs`. One live test runs a grant
   of `owner` and a revoke of `admin` at the same time.
@@ -84,5 +106,6 @@ the `admin` seed.
 ## Traceability
 
 - Endpoint: `src/backend/services/identity-resolution/src/api/person_roles.rs`
+- Endpoint: `src/backend/services/identity-resolution/src/api/resolution.rs`
 - Writes: `insert` and `revoke` in `infra/db/person_roles_repo.rs`
 - Related: ADR-0012 (admin-only reads), ADR-0014 (last-admin protection)
