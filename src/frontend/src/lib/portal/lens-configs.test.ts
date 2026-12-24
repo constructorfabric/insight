@@ -165,6 +165,7 @@ describe("DIRECTION_LENSES registry", () => {
     expect(notes.find((note) => note.startsWith("Tests"))).toMatch(
       /other than \.md, \.mdx, \.rst and \.adoc/,
     );
+    expect(notes.find((note) => note.startsWith("Tests"))).toMatch(/user_test\.go/);
     expect(notes.find((note) => note.startsWith("Other"))).toMatch(/\.ipynb/);
   });
 

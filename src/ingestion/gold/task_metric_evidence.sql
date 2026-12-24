@@ -185,7 +185,7 @@ estimation_rows AS (
         data_source,
         id_readable,
         title,
-        is_done AND ifNull(time_estimate_seconds, 0) > 0 AND time_spent_seconds IS NOT NULL AS estimated,
+        is_done AND ifNull(time_estimate_seconds, 0) > 0 AND ifNull(time_spent_seconds, 0) > 0 AS estimated,
         time_estimate_seconds,
         time_spent_seconds
     FROM issue_facts
@@ -288,7 +288,6 @@ issue_measures AS (
         tuple('estimation_samples', 1 / estimated_issues)
     ] AS estimation_measure
     WHERE estimated
-      AND spent_pct_of_estimate > 0
       AND spent_pct_of_estimate <= 200
 
     UNION ALL

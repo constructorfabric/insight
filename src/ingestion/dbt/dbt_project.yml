@@ -126,12 +126,12 @@ vars:
     - '\\.test\\.'
     - '__tests__/'
     - '(^|/)tests?/'
-    - '_test\\.go$'
+    - '\\.e2e-spec\\.'
+    - '_test\\.(go|[cm]?[jt]sx?)$'
     - '(^|/)test_[^/]*\\.py$'
     - '(_test|(^|/)tests)\\.py$'
     - '(^|[/_])tests?\\.rs$'
     - '(?-i:Tests?|TestCase)\\.(cs|groovy|java|kt|scala)$'
-    - '(?-i:Spec|Suite)\\.(groovy|scala)$'
 
   # Extensions of the GitHub Linguist v9.8.1 programming and markup languages, without .ipynb and .1-.9.
   # Linguist: MIT License, Copyright (c) 2017 GitHub, Inc.

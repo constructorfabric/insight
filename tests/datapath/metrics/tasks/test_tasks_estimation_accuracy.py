@@ -57,9 +57,11 @@ def test_tasks_estimation_accuracy(spec: SpecRun) -> None:
     ("day", "value"),
     [
         pytest.param("2026-12-26", None, id="more than twice the estimate does not count"),
-        pytest.param("2026-11-10", 40, id="less than half of the estimate counts"),
+        pytest.param(
+            "2026-11-10", 40, id="less than half counts, an issue without logged time does not"
+        ),
         pytest.param("2026-11-12", 0, id="exactly twice the estimate counts"),
-        pytest.param("2026-11-14", None, id="no time spent does not count"),
+        pytest.param("2026-11-14", None, id="a day without logged time does not count"),
     ],
 )
 def test_the_time_spent_decides_which_days_count(

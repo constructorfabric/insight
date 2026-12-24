@@ -18,9 +18,10 @@ description: >
   underrun of the same size cost the same. The IC case requests erin (5):
   value=100, median=80, range_min=60, range_max=100, p25=70, p75=90.
 
-  erin closes four more issues with the same estimate, one on each day:
+  erin closes five more issues with the same estimate:
     * 2026-12-26 took 90000 (25h), more than twice the estimate: not counted
-    * 2026-11-10 took 14400 (4h): 40
+    * 2026-11-10 took 14400 (4h), and one more issue took 0: 40, because an
+      issue without logged time does not count
     * 2026-11-12 took 72000 (20h), exactly twice the estimate: 0
     * 2026-11-14 took 0: not counted
   Empty window 2025-01 -> no items.
@@ -66,6 +67,7 @@ bronze:
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "41102", jira_id: "41102", unique_key: jira-test-EAE-3, id_readable: EAE3, created: "2026-11-01T09:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "41103", jira_id: "41103", unique_key: jira-test-EAE-4, id_readable: EAE4, created: "2026-11-01T09:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "41104", jira_id: "41104", unique_key: jira-test-EAE-5, id_readable: EAE5, created: "2026-11-01T09:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "41105", jira_id: "41105", unique_key: jira-test-EAE-6, id_readable: EAE6, created: "2026-11-01T09:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
 
   bronze_jira.jira_issue_history:
     # One close event per issue; items carries Status + estimate + spent.
@@ -78,3 +80,4 @@ bronze:
     - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: EAE3, jira_id: "41102", changelog_id: "55007", unique_key: jira-test-EAE3-55007, created_at: "2026-11-10T09:00:00.000+0000", author_account_id: erin-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"},{"field":"timeoriginalestimate","fieldId":"timeoriginalestimate","from":null,"fromString":null,"to":"36000","toString":"36000"},{"field":"timespent","fieldId":"timespent","from":null,"fromString":null,"to":"14400","toString":"14400"}]' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: EAE4, jira_id: "41103", changelog_id: "55008", unique_key: jira-test-EAE4-55008, created_at: "2026-11-12T09:00:00.000+0000", author_account_id: erin-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"},{"field":"timeoriginalestimate","fieldId":"timeoriginalestimate","from":null,"fromString":null,"to":"36000","toString":"36000"},{"field":"timespent","fieldId":"timespent","from":null,"fromString":null,"to":"72000","toString":"72000"}]' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: EAE5, jira_id: "41104", changelog_id: "55009", unique_key: jira-test-EAE5-55009, created_at: "2026-11-14T09:00:00.000+0000", author_account_id: erin-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"},{"field":"timeoriginalestimate","fieldId":"timeoriginalestimate","from":null,"fromString":null,"to":"36000","toString":"36000"},{"field":"timespent","fieldId":"timespent","from":null,"fromString":null,"to":"0","toString":"0"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: EAE6, jira_id: "41105", changelog_id: "55010", unique_key: jira-test-EAE6-55010, created_at: "2026-11-10T09:00:00.000+0000", author_account_id: erin-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"},{"field":"timeoriginalestimate","fieldId":"timeoriginalestimate","from":null,"fromString":null,"to":"36000","toString":"36000"},{"field":"timespent","fieldId":"timespent","from":null,"fromString":null,"to":"0","toString":"0"}]' }

@@ -128,8 +128,8 @@ computed at read time so taxonomy changes apply retroactively. `vendored`
 `git_vendored_path_patterns` var) is excluded from the `code_lines_added`
 measure and surfaced distinctly under the `vendored` category in the total
 `lines_added` breakdown. The `git_test_path_patterns` var holds the test paths:
-test folders and the test file names of JavaScript, TypeScript, Python, Go,
-Rust, C# and the JVM languages.
+test folders and the usual test file names of JavaScript, TypeScript, Python,
+Go, Rust, C#, Java, Kotlin, Scala and Groovy.
 
 `fct_git_*` and `mtr_git_*` have no reader in the serving path; new metric
 work targets the gold observation model.
