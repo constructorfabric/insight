@@ -1,4 +1,12 @@
-{{ config(materialized='table', schema='staging', engine=insight_engine('MergeTree'), order_by=['insight_tenant_id', 'insight_source_id', 'issue_id', 'field_id', 'event_id'], tags=['youtrack', 'staging']) }}
+{#- WORKAROUND: a row carries the raw JSON of its activity, so the default insert block of 256 MB is sorted in memory. -#}
+{{ config(
+    materialized='table',
+    schema='staging',
+    engine=insight_engine('MergeTree'),
+    order_by=['insight_tenant_id', 'insight_source_id', 'issue_id', 'field_id', 'event_id'],
+    query_settings={'join_algorithm': 'hash', 'min_insert_block_size_bytes': 67108864},
+    tags=['youtrack', 'staging'],
+) }}
 
 WITH raw AS (
     SELECT {{ bronze_tenant() }} AS insight_tenant_id, coalesce(insight_source_id, '') AS insight_source_id,
