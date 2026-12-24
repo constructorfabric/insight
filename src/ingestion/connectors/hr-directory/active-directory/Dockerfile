@@ -16,7 +16,6 @@ RUN echo "security epoch ${SECURITY_EPOCH}" \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=lock /requirements.txt /tmp/requirements.txt
-# INVARIANT: uv.lock replaces flagged base packages: cryptography, urllib3.
 RUN pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
