@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "ai_seat_cost_two_instances"
 
