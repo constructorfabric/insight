@@ -268,7 +268,12 @@ async fn set_suspension_locked(
         {
             Ok((observed, _)) => (observed, false),
             Err(error) => {
-                tracing::warn!(%error, "The saved schedule suspension awaits confirmation.");
+                tracing::warn!(
+                    %error,
+                    connector = instance.connector.as_str(),
+                    source_id = instance.source_id.as_str(),
+                    "The saved schedule suspension awaits confirmation."
+                );
                 (apply::observe(&cluster, tenant, instance).await?, true)
             }
         };
@@ -279,7 +284,7 @@ async fn set_suspension_locked(
         Ok(response)
     }
     .await;
-    release(guard.release().await);
+    release(instance, guard.release().await);
     let mut response = result?;
     timing::enrich(&mut response, &cluster).await;
     Ok(response)
@@ -354,8 +359,8 @@ async fn save_locked(
     }
     if let Change::Resources(patch) = &change {
         let stored = Resources::stored(previous.as_ref().and_then(|row| row.resources.as_ref()))?;
-        if let Err(error) = resources_capacity::validate(&cluster, patch, &stored).await {
-            release(guard.release().await);
+        if let Err(error) = resources_capacity::validate(&cluster, instance, patch, &stored).await {
+            release(instance, guard.release().await);
             return Err(error);
         }
     }
@@ -416,7 +421,7 @@ async fn save_locked(
     };
     #[cfg(test)]
     save_hooks::checkpoint(instance, "release").await;
-    release(guard.release().await);
+    release(instance, guard.release().await);
     #[cfg(test)]
     save_hooks::checkpoint(instance, "finished").await;
     let mut response = response?;
@@ -424,9 +429,14 @@ async fn save_locked(
     Ok(response)
 }
 
-fn release(result: Result<(), Error>) {
+fn release(instance: &Instance, result: Result<(), Error>) {
     if let Err(error) = result {
-        tracing::error!(error = %error, "schedule lock release failed");
+        tracing::error!(
+            error = %error,
+            connector = instance.connector.as_str(),
+            source_id = instance.source_id.as_str(),
+            "schedule lock release failed"
+        );
     }
 }
 

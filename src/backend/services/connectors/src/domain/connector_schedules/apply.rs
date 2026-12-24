@@ -115,7 +115,12 @@ pub(super) async fn confirm_suspension(
             .is_err_and(crate::infra::cluster::Error::conflict);
         let ambiguous = result.as_ref().is_err_and(|error| !error.refused());
         if let Err(error) = &result {
-            tracing::warn!(%error, "The sync job suspension patch failed.");
+            tracing::warn!(
+                %error,
+                connector = instance.connector.as_str(),
+                source_id = instance.source_id.as_str(),
+                "The sync job suspension patch failed."
+            );
         }
         object = read_suspension_target(cluster, tenant, instance).await?;
         let mut live = workflow::live(&object)?;

@@ -1,4 +1,4 @@
-use super::{Error, Resources, resources::ResourcePatch, validation::Violation};
+use super::{Error, Instance, Resources, resources::ResourcePatch, validation::Violation};
 use crate::infra::cluster::{
     Cluster,
     capacity::{AirbytePlacement, NodeCapacity, Request},
@@ -6,6 +6,7 @@ use crate::infra::cluster::{
 
 pub(super) async fn validate(
     cluster: &Cluster,
+    instance: &Instance,
     patch: &ResourcePatch,
     stored: &Resources,
 ) -> Result<(), Error> {
@@ -16,7 +17,12 @@ pub(super) async fn validate(
     let nodes = match cluster.node_capacity().await {
         Ok(nodes) => nodes,
         Err(error) => {
-            tracing::warn!(%error, "Node capacity read failed. Use resource range validation.");
+            tracing::warn!(
+                %error,
+                connector = instance.connector.as_str(),
+                source_id = instance.source_id.as_str(),
+                "Node capacity read failed. Use resource range validation."
+            );
             return Ok(());
         }
     };
