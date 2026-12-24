@@ -72,6 +72,8 @@ struct SeedTenant {
 struct SeedAdminEntry {
     source_type: String,
     external_id: String,
+    #[serde(default)]
+    owner: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,6 +81,7 @@ pub struct TenantAdmin {
     pub tenant: Uuid,
     pub source_type: String,
     pub external_id: String,
+    pub owner: bool,
 }
 
 impl TenantAdmin {
@@ -163,6 +166,7 @@ fn parse_admin(
         tenant,
         source_type: principal.source_type.to_owned(),
         external_id: principal.external_id.to_owned(),
+        owner: entry.owner,
     })
 }
 
@@ -211,6 +215,26 @@ mod tests {
                 (tenant_b, "ms-entra", "oid-1")
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_admin_is_an_owner_only_when_the_entry_says_so() -> R {
+        for (case, flag, expected) in [
+            ("no flag", "", false),
+            ("owner: false", r#", "owner": false"#, false),
+            ("owner: true", r#", "owner": true"#, true),
+        ] {
+            let json = format!(
+                r#"{{"tenants": [{{"tenantId": "{TENANT_A}", "admins": [
+                    {{"sourceType": "ms-entra", "externalId": "oid-1"{flag}}}
+                ]}}]}}"#
+            );
+
+            let owners: Vec<bool> = parse(&json)?.iter().map(|admin| admin.owner).collect();
+
+            assert_eq!(owners, vec![expected], "{case}");
+        }
         Ok(())
     }
 
@@ -273,6 +297,7 @@ mod tests {
             tenant: Uuid::parse_str(TENANT_A)?,
             source_type: "ms-entra".to_owned(),
             external_id: "oid-1".to_owned(),
+            owner: false,
         };
 
         let row = admin.binding(now());
@@ -292,6 +317,7 @@ mod tests {
                 tenant: Uuid::parse_str(tenant)?,
                 source_type: "ms-entra".to_owned(),
                 external_id: "oid-1".to_owned(),
+                owner: false,
             }
             .binding(now())
             .person_id)
@@ -312,6 +338,7 @@ mod tests {
             tenant: Uuid::parse_str(TENANT_A)?,
             source_type: "ms-entra".to_owned(),
             external_id: "oid-1".to_owned(),
+            owner: false,
         };
 
         let keys = with_seed_keys(&[observed.clone(), admin.account()]);

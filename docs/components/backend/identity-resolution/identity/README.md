@@ -36,7 +36,8 @@ The admins of each tenant come from `tenants[].admins` in the umbrella
 values. The hook Job `<release>-identity-resolution-seed-admins` runs
 `identity-resolution seed-admins --file <json>` after each install and
 upgrade. For each admin, it binds the IdP account to a person in the
-tenant and grants that person the `admin` role. The chart refuses the
+tenant and grants that person the `admin` role. An admin with
+`owner: true` also gets the `owner` role. The chart refuses the
 removed key `identityResolution.bootstrapAdminPersonId`.
 
 ## API surface

@@ -324,6 +324,7 @@ tenants:                             # REQUIRED: one Keycloak realm for each ten
     admins:                          # the admins of the tenant. A hook Job grants them `admin` on each install and upgrade
       - idp: "<IDP_ALIAS>"           # a provider alias of this tenant
         externalId: "<ADMIN_IDP_SUBJECT>"  # the value of the idpSubClaim of that provider for the person
+        owner: true                  # also grants `owner`. Only an owner can add, change or remove a connector
     # settings:                      # optional: overrides of install values for this tenant only
     #   metricCatalog: { tenantMetricsEnabled: true }
     #   aiAssist: { enabled: true, adminOnly: false }
@@ -524,6 +525,7 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
 - The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.232 first, then this release.
 - Before an upgrade that changes the Keycloak minor version, back up the Keycloak database: see [Keycloak upgrade](../docs/operations/KEYCLOAK-UPGRADE.md).
 - Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.
+- After the upgrade that adds the `owner` role, nobody can add, change or remove a connector until the values name an owner. Existing connectors continue to sync. Set `owner: true` on one entry or more of `tenants[].admins` in each tenant, then run the upgrade. The person must have the `admin` role: the hook Job grants `admin` to a person who never held it.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
 ## Step 5 — Verify the install

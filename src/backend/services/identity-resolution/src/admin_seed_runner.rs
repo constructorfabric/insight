@@ -5,10 +5,11 @@ use anyhow::Context as _;
 use sea_orm::DatabaseConnection;
 use tracing::Instrument as _;
 
+use crate::domain::built_in_role::BuiltInRole;
 use crate::domain::job_context::job_ctx;
 use crate::domain::tenant_admin_seed::{self, TenantAdmin};
 use crate::infra::db::SeedLockGuard;
-use crate::infra::db::tenant_admin_seed_repo::{self, AdminRole, SeedError, Seeded};
+use crate::infra::db::tenant_admin_seed_repo::{self, SeedError, Seeded, SeededRole};
 
 const LOCK_WAIT: LockWait = LockWait {
     per_tenant_secs: 60,
@@ -150,13 +151,21 @@ fn log_skipped_not_a_person(admin: &TenantAdmin) {
 }
 
 fn log_seeded(admin: &TenantAdmin, seeded: Seeded) {
-    match seeded.role {
-        AdminRole::Granted | AdminRole::AlreadyActive => log_admin_seeded(admin, seeded),
-        AdminRole::Revoked => log_revoked_admin_kept(admin, seeded),
+    let owner = seeded.owner.map(|owner| (BuiltInRole::Owner, owner));
+    for (role, outcome) in [(BuiltInRole::Admin, seeded.admin)]
+        .into_iter()
+        .chain(owner)
+    {
+        match outcome {
+            SeededRole::Granted | SeededRole::AlreadyActive => {
+                log_role_seeded(admin, seeded, role, outcome);
+            }
+            SeededRole::Revoked => log_revoked_role_kept(admin, seeded, role),
+        }
     }
 }
 
-fn log_admin_seeded(admin: &TenantAdmin, seeded: Seeded) {
+fn log_role_seeded(admin: &TenantAdmin, seeded: Seeded, role: BuiltInRole, outcome: SeededRole) {
     tracing::info!(
         target: "audit",
         event = "tenant_admin_seeded",
@@ -165,12 +174,13 @@ fn log_admin_seeded(admin: &TenantAdmin, seeded: Seeded) {
         external_id = %admin.external_id,
         person_id = %seeded.person_id,
         binding_written = seeded.binding_written,
-        role_granted = seeded.role == AdminRole::Granted,
+        role = ?role,
+        role_granted = outcome == SeededRole::Granted,
         "Tenant admin seed completed."
     );
 }
 
-fn log_revoked_admin_kept(admin: &TenantAdmin, seeded: Seeded) {
+fn log_revoked_role_kept(admin: &TenantAdmin, seeded: Seeded, role: BuiltInRole) {
     tracing::warn!(
         target: "audit",
         event = "tenant_admin_seed_revoked_kept",
@@ -178,7 +188,8 @@ fn log_revoked_admin_kept(admin: &TenantAdmin, seeded: Seeded) {
         source_type = %admin.source_type,
         external_id = %admin.external_id,
         person_id = %seeded.person_id,
-        "Tenant admin seed did not grant admin. The admin role of the person was revoked. Grant the role in the UI, or remove the account from tenants[].admins."
+        role = ?role,
+        "Tenant admin seed did not grant the role. A revoke ended the role, or ended the admin role that an owner needs. Grant the role again, or change tenants[].admins."
     );
 }
 
@@ -201,6 +212,7 @@ mod tests {
             tenant: f.tenant,
             source_type: SOURCE_TYPE.to_owned(),
             external_id: external_id.to_owned(),
+            owner: false,
         }
     }
 

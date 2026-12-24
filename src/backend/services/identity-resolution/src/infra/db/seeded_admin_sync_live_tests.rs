@@ -7,7 +7,7 @@ use crate::domain::tenant_admin_seed::TenantAdmin;
 use super::persons_repo::resolve_login_person_id;
 use super::roles_repo::active_roles_of_person;
 use super::seed_repo::MariaDbSeedStore;
-use super::tenant_admin_seed_repo::{AdminRole, seed_admin};
+use super::tenant_admin_seed_repo::{SeededRole, seed_admin};
 use super::test_fixture::{Fixture, SOURCE_TYPE, fixture_or_skip};
 
 type TestResult = anyhow::Result<()>;
@@ -23,6 +23,7 @@ fn admin_of(f: &Fixture, external_id: &str) -> TenantAdmin {
         tenant: f.tenant,
         source_type: SOURCE_TYPE.to_owned(),
         external_id: external_id.to_owned(),
+        owner: false,
     }
 }
 
@@ -109,7 +110,7 @@ async fn a_directory_account_of_a_seeded_admin_joins_the_seeded_person() -> Test
 
     let again = seed_admin(&f.db, &f.service_ctx()?, &admin, now()).await?;
     assert_eq!(again.person_id, seeded.person_id);
-    assert_eq!(again.role, AdminRole::AlreadyActive);
+    assert_eq!(again.admin, SeededRole::AlreadyActive);
     Ok(())
 }
 

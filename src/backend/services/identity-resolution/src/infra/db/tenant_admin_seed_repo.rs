@@ -7,9 +7,10 @@ use uuid::Uuid;
 use super::lock_retry::{RetryPolicy, retry_on_lock_conflict};
 use super::persons_repo::resolve_login_person_id;
 use super::resolution_repo::{is_lock_conflict, mysql_error_number};
-use super::roles_repo::{ADMIN_ROLE_ID, has_active_role};
+use super::roles_repo::has_active_role;
 use super::sql_named::bind_named;
 use super::tenant_scope::tenant_of;
+use crate::domain::built_in_role::BuiltInRole;
 use crate::domain::tenant_admin_seed::{TENANT_ADMIN_SEED_REASON, TenantAdmin};
 
 const MYSQL_ER_AUTOINC_READ_FAILED: u16 = 1467;
@@ -23,11 +24,12 @@ const INSERT_RETRY: RetryPolicy = RetryPolicy {
 pub struct Seeded {
     pub person_id: Uuid,
     pub binding_written: bool,
-    pub role: AdminRole,
+    pub admin: SeededRole,
+    pub owner: Option<SeededRole>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdminRole {
+pub enum SeededRole {
     Granted,
     AlreadyActive,
     Revoked,
@@ -59,25 +61,41 @@ pub async fn seed_admin(
         .await?
         .ok_or(SeedError::DecidedNotAPerson)?;
 
-    let granted = retry_on_lock_conflict(
-        "tenant admin seed role",
-        &INSERT_RETRY,
-        is_insert_conflict,
-        || grant_admin_if_never_held(db, ctx, person_id),
-    )
-    .await?;
-    let role = if granted {
-        AdminRole::Granted
-    } else if has_active_role(db, ctx, person_id, ADMIN_ROLE_ID).await? {
-        AdminRole::AlreadyActive
+    let admin_role = seed_role(db, ctx, person_id, BuiltInRole::Admin).await?;
+    let owner_role = if admin.owner {
+        Some(seed_role(db, ctx, person_id, BuiltInRole::Owner).await?)
     } else {
-        AdminRole::Revoked
+        None
     };
 
     Ok(Seeded {
         person_id,
         binding_written,
-        role,
+        admin: admin_role,
+        owner: owner_role,
+    })
+}
+
+async fn seed_role(
+    db: &DatabaseConnection,
+    ctx: &SecurityContext,
+    person_id: Uuid,
+    role: BuiltInRole,
+) -> anyhow::Result<SeededRole> {
+    let granted = retry_on_lock_conflict(
+        "tenant admin seed role",
+        &INSERT_RETRY,
+        is_insert_conflict,
+        || grant_if_never_held(db, ctx, person_id, role),
+    )
+    .await?;
+
+    Ok(if granted {
+        SeededRole::Granted
+    } else if has_active_role(db, ctx, person_id, role.id()).await? {
+        SeededRole::AlreadyActive
+    } else {
+        SeededRole::Revoked
     })
 }
 
@@ -148,11 +166,13 @@ async fn bind_if_unbound_in_tenant(
     Ok(result.rows_affected() > 0)
 }
 
-// INVARIANT: an ended admin row counts, so a revoke made in the UI survives the next upgrade.
-async fn grant_admin_if_never_held(
+// INVARIANT: an ended row counts, so a revoke made in the UI survives the next upgrade.
+// INVARIANT: only a person with an active admin row gets another built-in role.
+async fn grant_if_never_held(
     db: &DatabaseConnection,
     ctx: &SecurityContext,
     person_id: Uuid,
+    role: BuiltInRole,
 ) -> anyhow::Result<bool> {
     const SQL: &str = r"
         INSERT INTO person_roles
@@ -166,6 +186,13 @@ async fn grant_admin_if_never_held(
               AND person_id         = @person_id
               AND role_id           = @role_id
         )
+        AND (@role_id = @admin_role_id OR EXISTS (
+            SELECT 1 FROM person_roles
+            WHERE insight_tenant_id = @tenant_id
+              AND person_id         = @person_id
+              AND role_id           = @admin_role_id
+              AND valid_to IS NULL
+        ))
     ";
 
     let tenant_id = tenant_of(ctx)?;
@@ -175,7 +202,11 @@ async fn grant_admin_if_never_held(
             ("person_role_id", Uuid::now_v7().as_bytes().to_vec().into()),
             ("tenant_id", tenant_id.as_bytes().to_vec().into()),
             ("person_id", person_id.as_bytes().to_vec().into()),
-            ("role_id", ADMIN_ROLE_ID.as_bytes().to_vec().into()),
+            ("role_id", role.id().as_bytes().to_vec().into()),
+            (
+                "admin_role_id",
+                BuiltInRole::Admin.id().as_bytes().to_vec().into(),
+            ),
             ("author_person_id", Uuid::nil().as_bytes().to_vec().into()),
             ("reason", TENANT_ADMIN_SEED_REASON.into()),
         ],

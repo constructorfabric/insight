@@ -1,6 +1,6 @@
 {{/*
 insight.tenantAdmins returns the input of `identity-resolution seed-admins` as
-JSON: {"tenants": [{"tenantId", "admins": [{"sourceType", "externalId"}]}]}.
+JSON: {"tenants": [{"tenantId", "admins": [{"sourceType", "externalId", "owner"}]}]}.
 It lists only the tenants with admins. The source type of an admin is the
 sourceType of its provider: the login looks up the person under the same
 source type.
@@ -19,7 +19,7 @@ source type.
     {{- end -}}
     {{- $admins := list -}}
     {{- range $admin := $t.admins -}}
-      {{- $admins = append $admins (dict "sourceType" (get $sourceTypes $admin.idp) "externalId" $admin.externalId) -}}
+      {{- $admins = append $admins (dict "sourceType" (get $sourceTypes $admin.idp) "externalId" $admin.externalId "owner" ($admin.owner | default false)) -}}
     {{- end -}}
     {{- $seed = append $seed (dict "tenantId" $t.tenantId "admins" $admins) -}}
   {{- end -}}

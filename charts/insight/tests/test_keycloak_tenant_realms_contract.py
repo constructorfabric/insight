@@ -351,6 +351,7 @@ TENANT_B = "tenants[1]"
         (f"{TENANT_A}.admins[0].externalId=", "admins[0].externalId must be the value of the idpSubClaim"),
         (f"{TENANT_A}.admins[0].externalId=12345", "a quoted string without spaces"),
         (f"{TENANT_A}.admins[0].externalId=two words", "a quoted string without spaces"),
+        (f"{TENANT_A}.admins[0].owner=yes", "admins[0].owner must be true or false"),
         (
             f"{TENANT_A}.admins[1].idp=upstream,{TENANT_A}.admins[1].externalId=tenant-a-admin",
             'admins[1] repeats admin "upstream/tenant-a-admin"',

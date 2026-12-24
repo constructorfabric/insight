@@ -147,6 +147,7 @@ Do these steps:
        admins:
          - idp: entra
            externalId: 3f2a1b4c-0000-4000-8000-000000000000  # the oid of the first admin
+           owner: true  # the admin can add, change and remove connectors
    ```
 
    The comment above `tenants` in
@@ -184,7 +185,7 @@ The deploy does these things:
 - The authenticator gets the host `beta.insight.example` in its host map and
   restarts.
 - A hook Job gives each admin in `admins` a person and the `admin` role in
-  tenant B only.
+  tenant B only. An admin with `owner: true` also gets the `owner` role.
 
 Verify the tenant:
 
@@ -193,7 +194,8 @@ Verify the tenant:
 2. Sign in as a first admin. Insight opens, and the admin sees the admin
    pages.
 3. Open `https://beta.insight.example/auth/me`. The `tenant_id` is the UUID of
-   tenant B, and `roles` has `admin`.
+   tenant B, and `roles` has `admin`. For an owner, `roles` also has
+   `owner`.
 4. Copy the value of the cookie `__Host-sid` from the browser. Send it to the
    host of another tenant. The answer must be `401`:
 

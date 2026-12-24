@@ -91,7 +91,10 @@ def test_each_admin_is_seeded_under_the_source_type_of_the_login(chart_dependenc
 
     assert _seed_input(docs) == {
         "tenants": [
-            {"tenantId": TENANT_A, "admins": [{"sourceType": "corp-directory", "externalId": "tenant-a-admin"}]}
+            {
+                "tenantId": TENANT_A,
+                "admins": [{"sourceType": "corp-directory", "externalId": "tenant-a-admin", "owner": False}],
+            }
         ]
     }
 
@@ -109,10 +112,30 @@ def test_the_provider_source_type_names_the_admin_of_a_brokered_install(
 
     assert _seed_input(docs) == {
         "tenants": [
-            {"tenantId": TENANT_A, "admins": [{"sourceType": "upstream-source", "externalId": "tenant-a-admin"}]},
-            {"tenantId": TENANT_B, "admins": [{"sourceType": "partner-source", "externalId": "tenant-b-admin"}]},
+            {
+                "tenantId": TENANT_A,
+                "admins": [{"sourceType": "upstream-source", "externalId": "tenant-a-admin", "owner": False}],
+            },
+            {
+                "tenantId": TENANT_B,
+                "admins": [{"sourceType": "partner-source", "externalId": "tenant-b-admin", "owner": False}],
+            },
         ]
     }
+
+
+def test_only_an_admin_with_the_owner_flag_is_seeded_as_an_owner(chart_dependencies: None, tmp_path: Path) -> None:
+    tenants = _tenants()
+    tenants[0]["admins"] = [
+        {"idp": "upstream", "externalId": "first", "owner": True},
+        {"idp": "upstream", "externalId": "second", "owner": False},
+        {"idp": "upstream", "externalId": "third"},
+    ]
+
+    docs = _documents("--values", str(TWO_TENANTS), "--values", _values_file(tmp_path, tenants))
+
+    seeded = {admin["externalId"]: admin["owner"] for admin in _seed_input(docs)["tenants"][0]["admins"]}
+    assert seeded == {"first": True, "second": False, "third": False}
 
 
 def test_the_job_runs_the_seed_after_every_install_and_upgrade(chart_dependencies: None) -> None:

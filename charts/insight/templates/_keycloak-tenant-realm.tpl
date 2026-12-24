@@ -125,6 +125,9 @@ tenants becomes two Keycloak users, each with its own tenant.
     {{- if not (and (kindIs "string" $admin.externalId) (regexMatch "^\\S+$" $admin.externalId)) -}}
       {{- fail (printf "%s.externalId must be the value of the idpSubClaim of the IdP %q for the admin: a quoted string without spaces." $adminAt $admin.idp) -}}
     {{- end -}}
+    {{- if and (hasKey $admin "owner") (not (kindIs "bool" $admin.owner)) -}}
+      {{- fail (printf "%s.owner must be true or false, got %q." $adminAt (toString $admin.owner)) -}}
+    {{- end -}}
     {{- $key := printf "%s/%s" $admin.idp $admin.externalId -}}
     {{- if hasKey $admins $key -}}
       {{- fail (printf "%s repeats admin %q of realm %q." $adminAt $key $t.realm) -}}

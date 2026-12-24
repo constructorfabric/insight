@@ -531,7 +531,7 @@ each install and upgrade. Its input comes from `tenants[].admins`:
   "tenants": [
     {
       "tenantId": "<uuid>",
-      "admins": [{"sourceType": "ms-entra", "externalId": "<idp-subject>"}]
+      "admins": [{"sourceType": "ms-entra", "externalId": "<idp-subject>", "owner": true}]
     }
   ]
 }
@@ -552,6 +552,9 @@ tenant of that admin, the runner (`src/admin_seed_runner.rs`):
    `tenant-admin-seed` when the person has no `admin` row. An ended row
    also counts, so a revoke in the UI stays after the next upgrade. For
    a revoked admin, the runner logs a warning with the recovery step.
+4. For an admin with `owner: true`, writes an active `owner` row with the
+   same rule. The person must have an active `admin` row, so the runner
+   gives no `owner` role to a revoked admin (ADR-0017).
 
 An account with a binding from a connector or an operator keeps its
 person. That person becomes the admin. An account decided as

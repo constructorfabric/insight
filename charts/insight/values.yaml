@@ -604,6 +604,8 @@ keycloakConfig:
 # person (with idpSubClaim: oid, the Entra object ID, not sub): the login is
 # looked up by that value. After each install and upgrade, a hook Job gives
 # each admin a person and the admin role in the tenant. It removes nothing.
+# owner: true on an admin gives the person the owner role too. Only an owner
+# can add, change or remove a connector, and grant or revoke the owner role.
 # suspended: true stops the tenant. Its realm is disabled, the
 # authenticator refuses every sign-in and token of the tenant and revokes its
 # sessions and MCP grants when it starts, and its connector schedules pause
@@ -651,6 +653,7 @@ keycloakConfig:
 #     admins:
 #       - idp: entra
 #         externalId: 3f2a1b4c-0000-4000-8000-000000000000  # the oid of the admin (idpSubClaim: oid)
+#         owner: true               # default false
 #     settings:
 #       metricCatalog:
 #         tenantMetricsEnabled: true  # analytics.metricCatalog.tenantMetricsEnabled

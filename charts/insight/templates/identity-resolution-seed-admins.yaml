@@ -19,7 +19,8 @@ data:
   tenant-admins.json: {{ toJson $seed | quote }}
 ---
 # Gives each admin in tenants[].admins a person, a binding and the admin role
-# in its tenant. Runs after every install and upgrade, after the migrate hook.
+# in its tenant, and the owner role to an admin with owner: true. Runs after
+# every install and upgrade, after the migrate hook.
 # It writes only what is missing and removes nothing.
 apiVersion: batch/v1
 kind: Job

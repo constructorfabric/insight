@@ -378,7 +378,19 @@ The Job does not grant `admin` again to a person who held it before.
 To restore a revoked admin, grant the role in the UI. To restore a
 tenant with no admin, list another account in `admins`. The Job skips
 an account excluded as not-a-person and logs an error.
-The admin then signs in with no connector data. The chart refuses
+The admin then signs in with no connector data.
+
+`owner: true` on an entry of `admins` also grants the `owner` role. Only
+an owner can add, change or remove a connector, and grant or revoke
+`owner`. Name one owner or more in each tenant: without an owner, nobody
+in the tenant can do these actions. The Job has the same rules for
+`owner` as for `admin`: it grants the role one time, and it never
+removes the role. Removal of `owner: true` from the values revokes
+nothing. To revoke `owner`, an owner sends
+`DELETE /v1/person-roles/{id}` to identity-resolution. The Job does not
+grant `owner` to a person whose `admin` role was revoked.
+
+The chart refuses
 `identityResolution.bootstrapAdminPersonId` and
 `authenticator.oidc.resolveBy: email` with `admins`.
 
