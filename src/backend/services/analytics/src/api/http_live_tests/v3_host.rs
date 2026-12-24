@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use insight_v3_core::host::MetricResults as _;
+use crate::v3::host::MetricResults as _;
 use serde_json::{Value, json};
 use uuid::Uuid;
 

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
+use crate::v3::host::{AiCallError, AiModel as _};
 use axum::http::HeaderMap;
-use insight_v3_core::host::{AiCallError, AiModel as _};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use uuid::Uuid;

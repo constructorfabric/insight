@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "ci" / "changed.py"
 BUILD_IMAGES = ROOT / ".github" / "workflows" / "build-images.yml"
 RUST_IMAGE_FILTERS = ROOT / ".github" / "workflows" / "scripts" / "rust-image-filters.py"
-HEALTH_SCRIPT = ROOT / "src" / "backend" / "services" / "insight-v3-core" / "tests" / "health.sh"
+HEALTH_SCRIPT = ROOT / "src" / "backend" / "services" / "analytics" / "tests" / "v3" / "health.sh"
 CI_DIR = ROOT / "scripts" / "ci"
 sys.path.insert(0, str(CI_DIR))
 
@@ -68,9 +68,10 @@ class ChangedCliTests(unittest.TestCase):
         filters = subprocess.run(
             ["python3", str(RUST_IMAGE_FILTERS)], cwd=ROOT, capture_output=True, text=True, check=True
         ).stdout
-        self.assertNotIn("insight_v3_core:", filters)
+        self.assertNotIn("insight-v3-core", filters)
+        self.assertNotIn("insight_v3_core", filters)
         analytics = filters.split("analytics:\n", 1)[1].split("\nauthenticator:", 1)[0]
-        self.assertIn("  - 'src/backend/services/insight-v3-core/!(helm)/**'", analytics)
+        self.assertIn("  - 'src/backend/services/analytics/!(helm)/**'", analytics)
 
     def test_compare_ref_selects_the_diff_base(self) -> None:
         result = subprocess.run(
@@ -80,44 +81,43 @@ class ChangedCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"rust": [], "python": [], "js": []})
 
-    def test_insight_v3_core_change_schedules_its_rust_job(self) -> None:
+    def test_insight_v3_core_change_schedules_the_analytics_job(self) -> None:
         completed = subprocess.CompletedProcess(
-            args=["git", "diff"], returncode=0, stdout="src/backend/services/insight-v3-core/src/gear.rs\n"
+            args=["git", "diff"], returncode=0, stdout="src/backend/services/analytics/src/v3/gear.rs\n"
         )
 
         with patch.object(changed.subprocess, "run", return_value=completed):
             matrix = changed.changed_components("origin/main", COMPONENTS)
 
-        jobs = [job for job in matrix["rust"] if job["name"] == "insight-v3-core"]
-        self.assertEqual(len(jobs), 1)
+        self.assertEqual([job["name"] for job in matrix["rust"]], ["analytics"])
         self.assertEqual(
-            jobs[0],
+            matrix["rust"][0],
             {
-                "name": "insight-v3-core",
+                "name": "analytics",
                 "root": "src/backend",
-                "package": "insight-v3-core",
+                "package": "analytics",
                 "all_features": True,
                 "lint": True,
-                "cover": False,
+                "cover": True,
                 "test": True,
                 "clippy": True,
                 "live_db": True,
                 "live_ch": True,
-                "live_test": "services/insight-v3-core/tests/ci.sh",
+                "live_test": "services/analytics/tests/v3/ci.sh",
                 "include_ignored": True,
-                "live_db_name": "insight_v3",
-                "live_db_extra": "analytics",
-                "migrate": "services/insight-v3-core/tests/migrate.sh",
-                "cover_ignore_regex": "",
+                "live_db_name": "analytics",
+                "live_db_extra": "insight_v3",
+                "migrate": "services/analytics/tests/v3/migrate.sh",
+                "cover_ignore_regex": "src/backend/(libs/|services/analytics/src/v3)",
             },
         )
 
-    def test_only_analytics_insight_v3_core_and_connectors_run_their_ignored_live_suites(self) -> None:
+    def test_only_analytics_and_connectors_run_their_ignored_live_suites(self) -> None:
         """The plain test step passes `--include-ignored` only for these crates."""
         matrix = changed.all_components(COMPONENTS)
 
         flagged = {job["name"] for job in matrix["rust"] if job["include_ignored"]}
-        self.assertEqual(flagged, {"analytics", "insight-v3-core", "connectors"})
+        self.assertEqual(flagged, {"analytics", "connectors"})
 
     def test_only_ingestion_scripts_gets_a_clickhouse_among_python_jobs(self) -> None:
         """The tenant migration's integration suite skips without a ClickHouse,
@@ -143,19 +143,9 @@ class ChangedCliTests(unittest.TestCase):
         with patch.object(changed.subprocess, "run", return_value=completed):
             matrix = changed.changed_components("origin/main", COMPONENTS)
 
-        core_job = next(job for job in matrix["rust"] if job["name"] == "insight-v3-core")
-        self.assertTrue(core_job["test"])
-
-    def test_a_change_to_the_analytics_host_runs_insight_v3_core_tests(self) -> None:
-        completed = subprocess.CompletedProcess(
-            args=["git", "diff"], returncode=0, stdout="src/backend/services/analytics/src/main.rs\n"
-        )
-
-        with patch.object(changed.subprocess, "run", return_value=completed):
-            matrix = changed.changed_components("origin/main", COMPONENTS)
-
-        core_job = next(job for job in matrix["rust"] if job["name"] == "insight-v3-core")
-        self.assertTrue(core_job["test"])
+        analytics = next(job for job in matrix["rust"] if job["name"] == "analytics")
+        self.assertEqual((analytics["test"], analytics["cover"]), (True, False))
+        self.assertTrue(analytics["include_ignored"], "a dependent run must still run the live suites")
 
     def test_seed_only_diff_schedules_the_seed_component(self) -> None:
         completed = subprocess.CompletedProcess(
@@ -221,19 +211,10 @@ class ChangedCliTests(unittest.TestCase):
 
         self.assertEqual([(job["name"], job["test"], job["cover"]) for job in matrix], [("git-cli-proxy", True, True)])
 
-    def test_service_change_tests_the_services_that_link_it(self) -> None:
-        matrix = rust_matrix("src/backend/services/insight-v3-core/src/gear.rs")
-
-        analytics = next(job for job in matrix if job["name"] == "analytics")
-        self.assertEqual((analytics["test"], analytics["cover"]), (True, False))
-        self.assertTrue(analytics["include_ignored"], "a dependent run must still run the live suites")
-
     def test_a_crate_file_outside_the_workspace_does_not_test_dependents(self) -> None:
-        matrix = rust_matrix(
-            "src/frontend/src/lib/custom/range-grains.json", reverse={"insight-v3-core": {"analytics"}}
-        )
+        matrix = rust_matrix("src/frontend/src/lib/custom/range-grains.json", reverse={"analytics": {"dependent"}})
 
-        self.assertEqual([job["name"] for job in matrix], ["insight-v3-core"])
+        self.assertEqual([job["name"] for job in matrix], ["analytics"])
 
     def test_dependents_are_found_through_intermediate_crates(self) -> None:
         reverse = {"base": {"middle"}, "middle": {"top"}, "top": set()}
