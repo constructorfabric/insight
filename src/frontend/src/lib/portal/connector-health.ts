@@ -19,6 +19,10 @@ export function settingsFailure({ status, actions }: Decided): string | null {
     : null;
 }
 
+export function pausedByOthers(status: Decided["status"]): boolean {
+  return status?.state === "paused" && status.cause !== "admin";
+}
+
 export function settingsBlockSync(row: Decided): boolean {
   return row.status?.state === "checking" || settingsFailure(row) !== null;
 }

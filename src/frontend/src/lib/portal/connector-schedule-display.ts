@@ -2,8 +2,10 @@ import i18n from "@/i18n";
 
 import type {
   ConnectorSchedule,
+  InstanceStatus,
   ScheduleOrigin,
 } from "@/api/connector-health-client";
+import { pausedByOthers } from "./connector-health";
 import { lowerFirst, scheduleWords } from "./connector-schedule-editor";
 import { scheduleRuns, scheduleTime } from "./connector-schedule-time";
 
@@ -28,8 +30,11 @@ export function deploymentScheduleAvailability(
 
 export function scheduleStartHint(
   schedule: ConnectorSchedule,
-  format: (value: string) => string = scheduleTime
+  format: (value: string) => string = scheduleTime,
+  instance?: InstanceStatus | null
 ) {
+  if (pausedByOthers(instance))
+    return i18n.t("connectors.schedule.starts_on_resume");
   if (schedule.pending_reason === "awaiting_reconcile")
     return deploymentScheduleAvailability(schedule.next_reconcile_at, format);
   return schedule.next_reconcile_at

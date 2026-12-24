@@ -205,6 +205,7 @@ export function ConnectorSchedulePane({
       {schedule && (schedule.read_error || !blocked) && (
         <ConnectorScheduleStatus
           schedule={schedule}
+          status={row.status}
           reconcileIntervalSecs={reconcileIntervalSecs}
           onSaveAgain={() => void saveAgain()}
           saving={write.isPending}

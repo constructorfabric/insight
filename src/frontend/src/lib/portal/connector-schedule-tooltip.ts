@@ -6,6 +6,7 @@ import type {
   InstanceStatus,
   ScheduleRequestState,
 } from "@/api/connector-health-client";
+import { pausedByOthers } from "@/lib/portal/connector-health";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import { scheduleStatusView } from "@/lib/portal/connector-schedule-status";
 import {
@@ -71,10 +72,12 @@ export function resetScheduleTooltip(
 function pendingTooltip(
   schedule: ConnectorSchedule,
   person: string,
-  running: ScheduleTooltipRow[]
+  running: ScheduleTooltipRow[],
+  instance: InstanceStatus | null | undefined
 ): ScheduleTooltipContent {
   const { pending_reason, requested, inherited } = schedule;
-  const hint = scheduleStartHint(schedule);
+  const hint = scheduleStartHint(schedule, undefined, instance);
+  if (pausedByOthers(instance)) return { status: hint, rows: [] };
   if (pending_reason === "awaiting_reconcile")
     return { status: hint, rows: running };
 
@@ -161,7 +164,7 @@ export function scheduleTooltip(
         rows: running,
       };
     case "pending":
-      return pendingTooltip(schedule, person, running);
+      return pendingTooltip(schedule, person, running, instance);
     case "applied": {
       const saved = isScheduleOverride(requested);
       const deployment =

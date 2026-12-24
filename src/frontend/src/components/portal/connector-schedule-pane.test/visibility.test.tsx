@@ -227,3 +227,28 @@ it.each(["daily", "hours-2", "weekdays"])(
     expect(screen.queryByText(/your time/)).not.toBeInTheDocument();
   }
 );
+
+it.each([
+  ["operator", "Applies when the schedule resumes."],
+  ["upgrade", "Applies when the schedule resumes."],
+  ["admin", "Starts by 12:15."],
+] as const)(
+  "says when a saved schedule applies while the %s holds the pause",
+  async (cause, text) => {
+    const { schedule } = mocks.query.data!;
+    schedule.pending_reason = "different_schedule";
+    schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
+    schedule.requested!.updated_at = "2026-01-15T11:00:00Z";
+    schedule.reconcile_interval_secs = 900;
+    const view = render(pane({ ...row, status: { state: "paused", cause } }));
+
+    const hint = view.container.querySelector<HTMLElement>(
+      '[data-slot="schedule-hint"]'
+    )!;
+    expect(within(hint).getByText(text)).toBeInTheDocument();
+    expect(screen.queryAllByRole("alert")).toHaveLength(
+      cause === "admin" ? 1 : 0
+    );
+    if (cause !== "admin") expect(hint).toHaveTextContent(text);
+  }
+);

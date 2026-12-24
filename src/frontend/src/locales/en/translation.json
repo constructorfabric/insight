@@ -1232,6 +1232,7 @@
       "live_unrecorded": "The schedule in use is not known yet.",
       "live_unreadable": "The schedule in use cannot be read now.",
       "starts_by": "Starts by {{time}}.",
+      "starts_on_resume": "Applies when the schedule resumes.",
       "shown_after": "The default schedule shows after {{time}}.",
       "next_pass": "Takes effect after the next check.",
       "with_timezone": "{{words}} ({{timezone}})",

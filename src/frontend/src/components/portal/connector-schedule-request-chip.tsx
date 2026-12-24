@@ -65,7 +65,8 @@ function RequestStatus({
             }
           : scheduleTooltip(
               schedule ?? row.schedule_request ?? undefined,
-              person
+              person,
+              row.status
             )
       }
     >
