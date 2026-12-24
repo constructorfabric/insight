@@ -140,8 +140,6 @@ definitions:
     <<: *session_error_handler
     response_filters:
       - type: HttpResponseFilter
-        # INVARIANT: the predicate renders a bool. CDK 7.27 treats a rendered None
-        # as true, so `next_cursor and ...` fails every last page of a day.
         predicate: "{{ response.get('next_cursor') not in (none, '') and not response.get('query_id') }}"
         action: FAIL
         failure_type: system_error
@@ -291,8 +289,7 @@ streams:
           type: CursorPagination
           page_size: 100
           cursor_value: "{{ {'cursor': response.get('next_cursor'), 'query_id': response.get('query_id')} }}"
-          # INVARIANT: the literal equals page_size. CDK 7.27 gives the stop
-          # condition no `page_size` variable and fails the read on it.
+          # INVARIANT: the literal equals page_size.
           stop_condition: "{{ not response.get('next_cursor') or last_page_size < 100 }}"
         page_size_option:
           type: RequestOption
