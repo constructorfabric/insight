@@ -23,6 +23,7 @@ from .profiles import (
     DEV_SEED_SOURCE_ID,
     DEV_SEED_SOURCE_TYPE,
     ORG_CHART_SOURCE_TYPE,
+    OWNER_ROLE_NAME,
     TENANT_OTHER,
     TWIN_EMAIL_OBSERVED_AT,
     Person,
@@ -368,12 +369,39 @@ def seed_org_chart(
     return cur.rowcount
 
 
+def role_grants(
+    tenant_uuid: str,
+    roster: Iterable[Person],
+    role_ids: dict[str, bytes],
+) -> list[tuple[bytes, bytes, bytes, bytes, bytes, str]]:
+    """The `person_roles` rows of the roster: admin and owner for the operator.
+
+    The primary keys derive from the person, so `INSERT IGNORE` absorbs a repeat.
+    """
+    return [
+        (
+            _bin(str(uuid_mod.uuid5(uuid_mod.NAMESPACE_OID, f"{key_prefix}:{p.uuid}"))),
+            _bin(tenant_uuid),
+            _bin(p.uuid),
+            role_ids[role],
+            _bin(AUTHOR_PERSON_UUID),
+            _REASON_ADMIN,
+        )
+        for p in roster
+        if p.role == "admin"
+        for role, key_prefix in (
+            (ADMIN_ROLE_NAME, "person_role"),
+            (OWNER_ROLE_NAME, "person_role:owner"),
+        )
+    ]
+
+
 def seed_person_roles(
     cur: pymysql.cursors.Cursor,
     tenant_uuid: str,
     roster: Iterable[Person],
 ) -> int:
-    """Grant the `admin` role to every roster person whose role is `admin`.
+    """Grant `admin` and `owner` to every roster person whose role is `admin`.
 
     This — not a realm role — is what admits a caller to the admin-gated
     identity API. `require_admin` resolves the caller from the gateway JWT and
@@ -381,18 +409,22 @@ def seed_person_roles(
     Without this step the whole admin surface answers 403 to everybody, the CEO
     included.
 
-    The `roles` row itself is created by the identity-resolution migrations, so
-    it is looked up by name rather than inserted: a missing one means the
+    The `roles` rows are created by the identity-resolution migrations, so they
+    are looked up by name rather than inserted: a missing one means the
     migrations have not run, and failing loudly beats seeding a dangling grant.
     """
-    cur.execute("SELECT role_id FROM roles WHERE name = %s", (ADMIN_ROLE_NAME,))
-    row = cur.fetchone()
-    if row is None:
+    names = (ADMIN_ROLE_NAME, OWNER_ROLE_NAME)
+    cur.execute(
+        "SELECT name, role_id FROM roles WHERE insight_tenant_id IS NULL AND name IN (%s, %s)",
+        names,
+    )
+    role_ids = dict(cur.fetchall())
+    missing = [name for name in names if name not in role_ids]
+    if missing:
         raise RuntimeError(
-            f"no {ADMIN_ROLE_NAME!r} row in identity.roles — the "
+            f"no {missing} row in identity.roles — the "
             "identity-resolution migrations have not been applied to this stand"
         )
-    role_id = row[0]
 
     sql = """
         INSERT IGNORE INTO person_roles (
@@ -402,21 +434,7 @@ def seed_person_roles(
             %s, %s, %s, %s, '2000-01-01 00:00:00', NULL, %s, %s
         )
     """
-    rows = [
-        (
-            # Derived from the person rather than random, so re-seeding is
-            # idempotent: INSERT IGNORE can only absorb a repeat if the primary
-            # key repeats too.
-            _bin(str(uuid_mod.uuid5(uuid_mod.NAMESPACE_OID, f"person_role:{p.uuid}"))),
-            _bin(tenant_uuid),
-            _bin(p.uuid),
-            role_id,
-            _bin(AUTHOR_PERSON_UUID),
-            _REASON_ADMIN,
-        )
-        for p in roster
-        if p.role == "admin"
-    ]
+    rows = role_grants(tenant_uuid, roster, role_ids)
     if not rows:
         return 0
     cur.executemany(sql, rows)

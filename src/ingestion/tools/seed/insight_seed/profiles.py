@@ -81,9 +81,10 @@ SUPPORT_LEAD_UUID = "aaaaaaaa-0000-0000-0000-000000000040"
 # than an `aaaaaaaa-` lead slot, because it is not a member of the organisation.
 ADMIN_OPERATOR_UUID = "cccccccc-0000-0000-0000-000000000001"
 
-# Name of the `identity.roles` row the operator is granted. The row itself is
+# Names of the `identity.roles` rows the operator is granted. The rows are
 # created by the identity-resolution migrations, not by this seed.
 ADMIN_ROLE_NAME = "admin"
+OWNER_ROLE_NAME = "owner"
 
 # Author for every dev-seed observation (the nil UUID == "system").
 AUTHOR_PERSON_UUID = config.SYSTEM_AUTHOR_ID

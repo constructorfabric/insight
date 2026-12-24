@@ -40,7 +40,7 @@ from ..schemas import (
     Visibility,
     VisibilityList,
 )
-from .views import forest_emails, in_force
+from .views import built_in_role_id, forest_emails, in_force
 
 #: Each admin listing with the model that describes it. Parametrising over the
 #: pair rather than over the path alone is what makes the 200 cases assert a
@@ -62,18 +62,7 @@ def _roles(client: ApiClient) -> RoleList:
 
 
 def _admin_role_id(client: ApiClient) -> str:
-    """The `admin` role's id, read from the catalogue rather than hardcoded.
-
-    The row is created by the identity migrations, so its id is not this
-    repository's to know.
-    """
-    catalogue = _roles(client)
-    for role in catalogue.items:
-        if role.name == "admin":
-            return str(role.role_id)
-    raise AssertionError(
-        f"no 'admin' role in the catalogue: {[role.name for role in catalogue.items]}"
-    )
+    return built_in_role_id(client, "admin")
 
 
 def _forest(session: PersonaSession) -> SubchartForest:
@@ -252,6 +241,31 @@ def test_person_role_grant_and_revoke_round_trip(
         assert cleanup.status_code in {204, 404}, (
             f"cleanup of the test's admin assignment failed ({cleanup.status_code})"
         )
+
+
+@pytest.mark.requires_seed("admin_operator", "dev_lead")
+@pytest.mark.security
+def test_an_admin_who_is_not_an_owner_cannot_grant_or_revoke_owner(
+    admin_operator_session: PersonaSession, plain_admin_session: PersonaSession
+) -> None:
+    """Only an owner decides who is an owner, so no admin can add themselves."""
+    operator = admin_operator_session.client
+    owner_role = built_in_role_id(operator, "owner")
+    listing = identity_path("/v1/person-roles")
+    owners = operator.get(f"{listing}?role={owner_role}&active=true").parse(PersonRoleList).items
+    assert [str(owner.person_id) for owner in owners] == [admin_operator_session.person.uuid]
+
+    granted = plain_admin_session.client.post(
+        listing, json_body={"person_id": plain_admin_session.person.uuid, "role_id": owner_role}
+    )
+    if granted.status_code == 201:
+        leaked = scratch.track(listing, "person_role_id", granted.parse(PersonRole).person_role_id)
+        operator.delete(f"{listing}/{leaked}")
+    revoked = plain_admin_session.client.delete(f"{listing}/{owners[0].person_role_id}")
+
+    for case, response in (("grant", granted), ("revoke", revoked)):
+        assert response.status_code == 403, f"{case}: {response.status_code} {response.text[:300]}"
+        assert response.parse(ProblemDocument).context["reason"] == "owner_role_required", case
 
 
 @pytest.mark.requires_seed("admin_operator", "dev_lead")

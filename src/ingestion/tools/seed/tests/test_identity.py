@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import unittest
+import uuid
 from typing import Any
 
 from insight_seed import identity, profiles
@@ -115,6 +116,27 @@ class SeedLoginIdsTests(unittest.TestCase):
         )
         self.assertEqual(second_run_count, 0, "re-run must be a no-op for every pair")
         self.assertEqual(cur.insert_count, len(roster))
+
+
+class RoleGrantsTest(unittest.TestCase):
+    def test_only_the_operator_is_an_admin_and_an_owner(self) -> None:
+        operator = profiles.Person(
+            uuid=profiles.ADMIN_OPERATOR_UUID,
+            email="operator@company.nonpresent",
+            team=None,
+            role="admin",
+            parent_uuid=None,
+            first_name="Ada",
+            last_name="Operator",
+        )
+        role_ids = {"admin": b"admin-id", "owner": b"owner-id"}
+
+        rows = identity.role_grants(_TENANT, [*_roster(), operator], role_ids)
+
+        granted = [(row[2], row[3]) for row in rows]
+        person = uuid.UUID(operator.uuid).bytes
+        self.assertEqual(granted, [(person, b"admin-id"), (person, b"owner-id")])
+        self.assertEqual(len({row[0] for row in rows}), 2, "each grant needs its own key")
 
 
 if __name__ == "__main__":

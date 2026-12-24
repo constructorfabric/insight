@@ -22,7 +22,7 @@ import pytest
 from insight_stand import ADMIN_ROLE, ApiClient, PersonaSession, identity_path
 
 from ..schemas import MeResponse, VisibilityPolicy
-from .test_admin import _admin_role_id
+from .views import built_in_role_id
 
 ME = identity_path("/v1/me")
 
@@ -43,10 +43,10 @@ def test_an_unauthenticated_caller_never_reaches_any_of_this(api_client: ApiClie
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_the_admin_operator_sees_their_admin_role_under_its_fixed_id(
+def test_the_admin_operator_sees_both_built_in_roles_under_their_ids(
     admin_operator_session: PersonaSession,
 ) -> None:
-    """The one seeded holder of the `person_roles` row gets it named back.
+    """The one seeded holder of `admin` and `owner` gets both named back.
 
     Both halves of the item matter: the SPA gates on `role_id` (the stable
     constant), while `name` is what an operator reads in any debugging output —
@@ -58,9 +58,10 @@ def test_the_admin_operator_sees_their_admin_role_under_its_fixed_id(
         f"/v1/me answered about {me.person_id}, but the session belongs to "
         f"{admin_operator_session.person.uuid} — the caller must come from the JWT"
     )
-    admin_role_id = _admin_role_id(admin_operator_session.client)
     roles = {(str(role.role_id), role.name) for role in me.roles}
-    assert (admin_role_id, "admin") in roles, f"admin grant missing from {roles}"
+    client = admin_operator_session.client
+    expected = {(built_in_role_id(client, name), name) for name in ("admin", "owner")}
+    assert roles == expected, f"/v1/me lists {roles}"
 
 
 @pytest.mark.reliability

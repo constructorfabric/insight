@@ -97,9 +97,9 @@ The authenticator logs these sign-in failures only, because they have no tenant:
 | `schedule_resources_saved` | `admin` | connectors | `connector_instance` | An admin changed the resource overrides of a connector instance. |
 | `sync_started` | `admin` | connectors | `connector_instance` | An admin started a sync. |
 | `sync_cancelled` | `admin` | connectors | `connector_instance` | An admin cancelled a sync. |
-| `connector_instance_created` | `admin` | connectors | `connector_instance` | An admin added a connector instance. The details hold the new Secret revision and the keys of the fields that the request sent, never their values. |
-| `connector_instance_updated` | `admin` | connectors | `connector_instance` | An admin changed the display name or the fields of a connector instance. The details hold the new Secret revision and the keys of the fields that the merge patch sent, never their values. `renamed` is true when the patch sent `display_name`. |
-| `connector_instance_deleted` | `admin` | connectors | `connector_instance` | An admin deleted a connector instance. |
+| `connector_instance_created` | `admin` | connectors | `connector_instance` | An owner added a connector instance. The details hold the new Secret revision and the keys of the fields that the request sent, never their values. |
+| `connector_instance_updated` | `admin` | connectors | `connector_instance` | An owner changed the display name or the fields of a connector instance. The details hold the new Secret revision and the keys of the fields that the merge patch sent, never their values. `renamed` is true when the patch sent `display_name`. |
+| `connector_instance_deleted` | `admin` | connectors | `connector_instance` | An owner deleted a connector instance. |
 | `ai_settings_saved` | `admin` | analytics | `ai_settings` | An admin saved the AI settings. |
 | `ai_settings_deleted` | `admin` | analytics | `ai_settings` | An admin deleted the AI settings. |
 | `ai_context_created` | `admin` | analytics | `ai_context` | An admin added a tenant-scope AI context entry. A person-scope entry emits no event. |

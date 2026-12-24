@@ -16,7 +16,9 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from ..schemas import Subchart, SubchartForest, SubchartNode
+from insight_stand import ApiClient, identity_path
+
+from ..schemas import RoleList, Subchart, SubchartForest, SubchartNode
 
 
 def walk(node: SubchartNode) -> list[SubchartNode]:
@@ -38,6 +40,15 @@ def forest_emails(forest: SubchartForest) -> set[str]:
 
 def subchart_emails(subchart: Subchart) -> set[str]:
     return node_emails(subchart.root)
+
+
+def built_in_role_id(client: ApiClient, name: str) -> str:
+    """The id of a built-in role, read from the catalogue rather than hardcoded."""
+    response = client.get(identity_path("/v1/roles"))
+    assert response.status_code == 200, f"roles: {response.status_code} {response.text[:300]}"
+    ids = {role.name: str(role.role_id) for role in response.parse(RoleList).items}
+    assert name in ids, f"no {name!r} role in the catalogue: {sorted(ids)}"
+    return ids[name]
 
 
 class Temporal(Protocol):

@@ -24,10 +24,13 @@ from insight_stand import (
     PersonaSession,
     artifact_dir,
     default_manifest_path,
+    identity_path,
 )
 
 from . import scratch
+from .identity.views import built_in_role_id
 from .operations import deployed_operations
+from .schemas import PersonRole
 from .v3.personal_lines import (  # noqa: F401  (fixtures for v3/ and tenancy/)
     personal_lines,
     personal_metric,
@@ -67,6 +70,38 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         + "\n",
         encoding="utf-8",
     )
+
+
+@pytest.fixture
+def plain_admin_session(
+    admin_operator_session: PersonaSession, session_for: Callable[[str], PersonaSession]
+) -> Iterator[PersonaSession]:
+    """An admin who is not an owner: the dev lead, with `admin` for one test.
+
+    The seed grants `admin` to the operator only, because the last-admin case in
+    `test_conflicts.py` needs a sole admin. So the grant is a scratch row here.
+    """
+    session = session_for("dev_lead")
+    operator = admin_operator_session.client
+    created = operator.post(
+        identity_path("/v1/person-roles"),
+        json_body={
+            "person_id": session.person.uuid,
+            "role_id": built_in_role_id(operator, "admin"),
+            "reason": "stand admin who is not an owner",
+        },
+    )
+    assert created.status_code == 201, f"grant admin: {created.status_code} {created.text[:300]}"
+    assignment = scratch.track(
+        identity_path("/v1/person-roles"),
+        "person_role_id",
+        created.parse(PersonRole).person_role_id,
+    )
+    try:
+        yield session
+    finally:
+        revoked = operator.delete(identity_path(f"/v1/person-roles/{assignment}"))
+        assert revoked.status_code == 204, f"revoke admin: {revoked.status_code}"
 
 
 @pytest.fixture

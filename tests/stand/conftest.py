@@ -512,7 +512,8 @@ def admin_operator_session(
     """The account that actually opens the admin-gated identity API.
 
     It holds the `admin` row in `identity.person_roles`, which `require_admin`
-    resolves from the gateway JWT — the only thing that gate looks at.
+    resolves from the gateway JWT — the only thing that gate looks at. It also
+    holds the `owner` row, which the writes of a connector instance require.
 
     Deliberately outside the org chart: no team, no edge in either direction. So
     it contributes no activity data, sees nobody in `/v1/subchart`, and cannot

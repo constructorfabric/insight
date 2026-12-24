@@ -1,4 +1,4 @@
-"""`/v1/connectors` on connectors — a tenant admin adds, changes and removes connector instances.
+"""`/v1/connectors` on connectors — an owner adds, changes and removes connector instances.
 
     GET    /v1/connectors                          200 on an install with a Secret store · 503 without one · 403
     POST   /v1/connectors                          400 per-field problems · 415 wrong-ct · 403
@@ -7,7 +7,7 @@
     DELETE /v1/connectors/{connector}/{source_id}  428 no If-Match · 400 weak If-Match · 404 unknown instance · 403
 
 Each write puts the credentials of a tenant into a Kubernetes Secret, so the
-admin gate and the tenant boundary are the whole of the security. A
+role gates and the tenant boundary are the whole of the security. A
 regression that dropped the gate would let any signed-in caller replace the
 credentials of a connector.
 
@@ -76,6 +76,28 @@ def test_a_caller_without_the_admin_grant_reaches_no_instance(
         f"grant: {response.text[:300]}"
     )
     assert response.parse(ProblemDocument).status == 403
+
+
+@pytest.mark.requires_seed("admin_operator", "dev_lead")
+@pytest.mark.security
+def test_an_admin_who_is_not_an_owner_writes_no_instance(
+    plain_admin_session: PersonaSession,
+) -> None:
+    """The refusal comes before the checks of the form and of If-Match."""
+    client = plain_admin_session.client
+    read = client.get(UNKNOWN)
+    assert read.status_code != 403, "an admin reads an instance without the owner role"
+
+    for method, path, body in ROUTES:
+        if method == "GET":
+            continue
+        response = client.request(method, path, json_body=body)
+        assert response.status_code == 403, (
+            f"{method}: {response.status_code} {response.text[:300]}"
+        )
+        problem = response.parse(ProblemDocument)
+        assert problem.context["reason"] == "owner_role_required", method
+        assert problem.detail == "Only an owner can add, change or remove a connector.", method
 
 
 @pytest.mark.requires_seed("admin_operator")
@@ -168,7 +190,7 @@ def test_a_body_with_a_key_that_the_operation_does_not_have_is_refused(
         ("stand-unknown-connector", "the catalog has no such connector"),
     ],
 )
-def test_a_connector_that_an_admin_cannot_add_is_refused(
+def test_a_connector_that_an_owner_cannot_add_is_refused(
     admin_operator_session: PersonaSession, connector: str, why: str
 ) -> None:
     response = admin_operator_session.client.post(
@@ -228,8 +250,8 @@ def test_an_unparsable_instance_path_is_a_bad_request(
 def test_a_change_or_a_delete_needs_one_strong_etag(
     admin_operator_session: PersonaSession, method: str, if_match: str | None, expected: int
 ) -> None:
-    """Without the ETag of what the admin read, a write could undo the change
-    of another admin, so it is refused before the service reads the instance."""
+    """Without the ETag of what the owner read, a write could undo the change
+    of another owner, so it is refused before the service reads the instance."""
     headers = {"Content-Type": MERGE_PATCH} if method == "PATCH" else {}
     if if_match is not None:
         headers["If-Match"] = if_match
