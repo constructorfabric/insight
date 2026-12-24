@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use crate::domain::built_in_role::BuiltInRole;
 use crate::domain::resolution::EXCLUDED_PERSON;
+use crate::domain::seed::Author;
 use crate::domain::tenant_admin_seed::TenantAdmin;
 
 use super::person_roles_repo::soft_delete;
@@ -145,6 +146,7 @@ async fn a_rerun_writes_nothing() -> TestResult {
         again,
         Seeded {
             person_id: first.person_id,
+            bound_by: Author::System,
             binding_written: false,
             admin: SeededRole::AlreadyActive,
             owner: None,
@@ -244,6 +246,27 @@ async fn an_admin_named_as_owner_later_becomes_an_owner() -> TestResult {
     assert_eq!(before.owner, None);
     assert_eq!(after.admin, SeededRole::AlreadyActive);
     assert_eq!(after.owner, Some(SeededRole::Granted));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_seed_names_who_bound_the_account_of_an_owner() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let holder = f.person("holder@tenant-admin-seed.test").await?;
+    let author = Uuid::from_u128(0xAD);
+    f.bound_at("system-bound", holder, FIXTURE_REASON, 60)
+        .await?;
+    f.bound_by_operator_at("operator-bound", holder, author, 60)
+        .await?;
+
+    let by_system = seed(&f, &owner_of(&f, "system-bound")).await?;
+    let by_operator = seed(&f, &owner_of(&f, "operator-bound")).await?;
+
+    assert_eq!(by_system.bound_by, Author::System);
+    assert_eq!(by_operator.bound_by, Author::Operator(author));
+    assert_eq!(by_operator.person_id, holder);
     Ok(())
 }
 

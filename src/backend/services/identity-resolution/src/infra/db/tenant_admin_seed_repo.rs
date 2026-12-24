@@ -5,12 +5,13 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::lock_retry::{RetryPolicy, retry_on_lock_conflict};
-use super::persons_repo::resolve_login_person_id;
+use super::persons_repo::{LoginBinding, resolve_login_binding};
 use super::resolution_repo::{is_lock_conflict, mysql_error_number};
 use super::roles_repo::has_active_role;
 use super::sql_named::bind_named;
 use super::tenant_scope::tenant_of;
 use crate::domain::built_in_role::BuiltInRole;
+use crate::domain::seed::Author;
 use crate::domain::tenant_admin_seed::{TENANT_ADMIN_SEED_REASON, TenantAdmin};
 
 const MYSQL_ER_AUTOINC_READ_FAILED: u16 = 1467;
@@ -23,6 +24,7 @@ const INSERT_RETRY: RetryPolicy = RetryPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seeded {
     pub person_id: Uuid,
+    pub bound_by: Author,
     pub binding_written: bool,
     pub admin: SeededRole,
     pub owner: Option<SeededRole>,
@@ -57,7 +59,10 @@ pub async fn seed_admin(
     )
     .await?;
 
-    let person_id = resolve_login_person_id(db, ctx, &admin.source_type, &admin.external_id)
+    let LoginBinding {
+        person_id,
+        author: bound_by,
+    } = resolve_login_binding(db, ctx, &admin.source_type, &admin.external_id)
         .await?
         .ok_or(SeedError::DecidedNotAPerson)?;
 
@@ -70,6 +75,7 @@ pub async fn seed_admin(
 
     Ok(Seeded {
         person_id,
+        bound_by,
         binding_written,
         admin: admin_role,
         owner: owner_role,

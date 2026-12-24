@@ -7,6 +7,7 @@ use tracing::Instrument as _;
 
 use crate::domain::built_in_role::BuiltInRole;
 use crate::domain::job_context::job_ctx;
+use crate::domain::seed::Author;
 use crate::domain::tenant_admin_seed::{self, TenantAdmin};
 use crate::infra::db::SeedLockGuard;
 use crate::infra::db::tenant_admin_seed_repo::{self, SeedError, Seeded, SeededRole};
@@ -156,11 +157,14 @@ fn log_seeded(admin: &TenantAdmin, seeded: Seeded) {
         .into_iter()
         .chain(owner)
     {
-        match outcome {
-            SeededRole::Granted | SeededRole::AlreadyActive => {
+        match (role, outcome, seeded.bound_by) {
+            (BuiltInRole::Owner, SeededRole::Granted, Author::Operator(author)) => {
+                log_owner_of_operator_binding(admin, seeded, author);
+            }
+            (_, SeededRole::Granted | SeededRole::AlreadyActive, _) => {
                 log_role_seeded(admin, seeded, role, outcome);
             }
-            SeededRole::Revoked => log_revoked_role_kept(admin, seeded, role),
+            (_, SeededRole::Revoked, _) => log_revoked_role_kept(admin, seeded, role),
         }
     }
 }
@@ -180,6 +184,19 @@ fn log_role_seeded(admin: &TenantAdmin, seeded: Seeded, role: BuiltInRole, outco
     );
 }
 
+fn log_owner_of_operator_binding(admin: &TenantAdmin, seeded: Seeded, author: uuid::Uuid) {
+    tracing::warn!(
+        target: "audit",
+        event = "tenant_owner_seeded_on_operator_binding",
+        tenant_id = %admin.tenant,
+        source_type = %admin.source_type,
+        external_id = %admin.external_id,
+        person_id = %seeded.person_id,
+        binding_author_person_id = %author,
+        "Tenant admin seed granted the owner role. An admin bound the account to this person. Check that the person is the owner that tenants[].admins names."
+    );
+}
+
 fn log_revoked_role_kept(admin: &TenantAdmin, seeded: Seeded, role: BuiltInRole) {
     tracing::warn!(
         target: "audit",
@@ -195,12 +212,16 @@ fn log_revoked_role_kept(admin: &TenantAdmin, seeded: Seeded, role: BuiltInRole)
 
 #[cfg(test)]
 mod tests {
+    use insight_log_context::test_support::capture_output;
+    use uuid::Uuid;
+
     use crate::domain::resolution::EXCLUDED_PERSON;
+    use crate::domain::seed::Author;
     use crate::domain::tenant_admin_seed::TenantAdmin;
     use crate::infra::db::persons_repo::resolve_login_person_id;
     use crate::infra::db::test_fixture::{FIXTURE_REASON, Fixture, SOURCE_TYPE, fixture_or_skip};
 
-    use super::{LockWait, seed_each};
+    use super::{LockWait, Seeded, SeededRole, log_seeded, seed_each};
 
     const SHORT_WAIT: LockWait = LockWait {
         per_tenant_secs: 1,
@@ -216,7 +237,7 @@ mod tests {
         }
     }
 
-    async fn login(f: &Fixture, external_id: &str) -> anyhow::Result<Option<uuid::Uuid>> {
+    async fn login(f: &Fixture, external_id: &str) -> anyhow::Result<Option<Uuid>> {
         resolve_login_person_id(&f.db, &f.service_ctx()?, SOURCE_TYPE, external_id).await
     }
 
@@ -297,6 +318,49 @@ mod tests {
             "the tenant must wait once, not once per admin: {waited:?}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn an_owner_grant_on_the_binding_of_an_admin_is_a_warning() {
+        let admin = TenantAdmin {
+            tenant: Uuid::from_u128(1),
+            source_type: SOURCE_TYPE.to_owned(),
+            external_id: "runner-owner".to_owned(),
+            owner: true,
+        };
+        let author = Uuid::from_u128(0xAD);
+
+        for (case, bound_by, owner, warns) in [
+            ("system", Author::System, SeededRole::Granted, false),
+            ("admin", Author::Operator(author), SeededRole::Granted, true),
+            (
+                "admin, a second run",
+                Author::Operator(author),
+                SeededRole::AlreadyActive,
+                false,
+            ),
+        ] {
+            let output = capture_output(|| {
+                log_seeded(
+                    &admin,
+                    Seeded {
+                        person_id: Uuid::from_u128(2),
+                        bound_by,
+                        binding_written: false,
+                        admin: SeededRole::AlreadyActive,
+                        owner: Some(owner),
+                    },
+                );
+            });
+
+            assert_eq!(output.contains("WARN"), warns, "{case}: {output}");
+            assert_eq!(
+                output.contains(&author.to_string()),
+                warns,
+                "{case}: {output}"
+            );
+            assert_eq!(output.lines().count(), 2, "{case}: {output}");
+        }
     }
 
     #[test]

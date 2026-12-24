@@ -14,6 +14,7 @@ use crate::domain::person_card::{self, CARD_VALUE_TYPES, PersonCard};
 use crate::domain::profile::SAFE_PROFILE_ATTRIBUTE_TYPES;
 use crate::domain::provenance::UNCONFIRMED_MINT_REASONS;
 use crate::domain::resolution::EXCLUDED_PERSON;
+use crate::domain::seed::Author;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BatchProfileReadError {
@@ -206,10 +207,27 @@ pub async fn resolve_login_person_id(
     source_type: &str,
     external_id: &str,
 ) -> anyhow::Result<Option<Uuid>> {
+    let binding = resolve_login_binding(db, ctx, source_type, external_id).await?;
+    Ok(binding.map(|binding| binding.person_id))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoginBinding {
+    pub person_id: Uuid,
+    pub author: Author,
+}
+
+pub async fn resolve_login_binding(
+    db: &DatabaseConnection,
+    ctx: &SecurityContext,
+    source_type: &str,
+    external_id: &str,
+) -> anyhow::Result<Option<LoginBinding>> {
     const SQL: &str = r"
         WITH ranked AS (
             SELECT
                 person_id,
+                author_person_id,
                 id,
                 ROW_NUMBER() OVER (
                     PARTITION BY insight_tenant_id, insight_source_type, insight_source_id, value_type, value_id
@@ -222,7 +240,7 @@ pub async fn resolve_login_person_id(
               AND insight_source_type = ?
               AND value_id = ?
         )
-        SELECT person_id
+        SELECT person_id, author_person_id
         FROM ranked
         WHERE rn = 1
           AND person_id != ?
@@ -244,8 +262,12 @@ pub async fn resolve_login_person_id(
 
     match db.query_one_raw(stmt).await? {
         Some(row) => {
-            let bytes: Vec<u8> = row.try_get("", "person_id")?;
-            Ok(Some(Uuid::from_slice(&bytes)?))
+            let person_id: Vec<u8> = row.try_get("", "person_id")?;
+            let author: Vec<u8> = row.try_get("", "author_person_id")?;
+            Ok(Some(LoginBinding {
+                person_id: Uuid::from_slice(&person_id)?,
+                author: Author::from_wire(Uuid::from_slice(&author)?),
+            }))
         }
         None => Ok(None),
     }
