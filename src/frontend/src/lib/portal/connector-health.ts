@@ -27,31 +27,34 @@ export function settingsBlockSync(row: Decided): boolean {
   return row.status?.state === "checking" || settingsFailure(row) !== null;
 }
 
-export interface NextRunView {
-  text: string;
-  detail: string;
+export function syncsOnSchedule(
+  row: Decided,
+  live: Pick<AppliedSchedule, "suspended"> | null | undefined
+): boolean {
+  return (
+    row.status?.state !== "paused" &&
+    !settingsBlockSync(row) &&
+    live?.suspended !== true
+  );
 }
 
+export type NextRunView =
+  { text: string; at: string } | { text: string; reason: string };
+
 export function describeNextRun(
-  schedule: AppliedSchedule,
+  schedule: Pick<AppliedSchedule, "crons" | "timezone">,
   now: Date
 ): NextRunView {
-  if (schedule.suspended) {
-    return {
-      text: i18n.t("connectors.suspended"),
-      detail: i18n.t("connectors.suspended_detail"),
-    };
-  }
   if (schedule.timezone == null) {
     return {
       text: i18n.t("connectors.unknown"),
-      detail: i18n.t("connectors.unknown_timezone"),
+      reason: i18n.t("connectors.unknown_timezone"),
     };
   }
 
   const unreadable = {
     text: i18n.t("connectors.unknown"),
-    detail: i18n.t("connectors.unknown_expression"),
+    reason: i18n.t("connectors.unknown_expression"),
   };
   try {
     let earliest = Infinity;
@@ -76,14 +79,14 @@ export function describeNextRun(
     if (!Number.isFinite(delay) && schedule.crons.length > 0) {
       return {
         text: i18n.t("connectors.unknown"),
-        detail: i18n.t("connectors.no_next_run"),
+        reason: i18n.t("connectors.no_next_run"),
       };
     }
     if (!Number.isFinite(delay)) return unreadable;
 
     return {
       text: describeNextRunDelay(delay),
-      detail: `${formatStarted(new Date(earliest).toISOString())} UTC`,
+      at: `${formatStarted(new Date(earliest).toISOString())} UTC`,
     };
   } catch {
     return unreadable;

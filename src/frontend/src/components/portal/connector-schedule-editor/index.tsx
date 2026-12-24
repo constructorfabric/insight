@@ -131,8 +131,7 @@ export function ConnectorScheduleEditor({
   const upcoming = draft
     ? canBuild && { crons, timezone: "UTC" }
     : settled &&
-      live?.timezone &&
-      !live.suspended && { crons: live.crons, timezone: live.timezone };
+      live?.timezone && { crons: live.crons, timezone: live.timezone };
 
   const conflict =
     typeof error === "string" ? null : error.conflict.schedule.requested;

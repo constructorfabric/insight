@@ -456,8 +456,8 @@ The page does not display the schedule origin; the API still serves it.
 A null schedule renders as `—` without a tooltip (FR-13). Header text may wrap onto two
 lines in this table; body cells retain their existing wrapping.
 
-The value is plain text and takes no keyboard focus. A tooltip on hover gives the exact start
-time in UTC. The schedule section of the expanded row states the schedule and the next starts.
+A start time is plain text and takes no keyboard focus. A tooltip on hover gives the exact start
+time in UTC. `Unknown` takes keyboard focus, and its tooltip on hover or focus gives the reason. The schedule section of the expanded row states the schedule and the next starts.
 Column text and tooltip explanations follow this precedence:
 
 1. Suspended, Checking, or Failing because of the settings: `—` without a tooltip.

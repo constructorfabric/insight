@@ -13,7 +13,11 @@ import { ConnectorScheduleEditor } from "./connector-schedule-editor";
 import { saveError } from "./connector-schedule-editor/save-error";
 import { scheduleTransitionMessage } from "@/lib/portal/connector-schedule-display";
 import { scheduleClockPhrase } from "@/lib/portal/connector-schedule-time";
-import { instanceKey, settingsBlockSync } from "@/lib/portal/connector-health";
+import {
+  instanceKey,
+  settingsBlockSync,
+  syncsOnSchedule,
+} from "@/lib/portal/connector-health";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import {
   useConnectorSchedule,
@@ -195,7 +199,7 @@ export function ConnectorSchedulePane({
         <ConnectorScheduleEditor
           read={query.data}
           saving={write.isPending}
-          syncs={!paused && !blocked}
+          syncs={syncsOnSchedule(row, schedule.live)}
           runsControl={runsControl}
           save={save}
           reload={reload}

@@ -170,6 +170,9 @@ export function createConnectorSyncDemo(
     const { connector, sourceId, cron, status, actions, unapplied } =
       connection;
     const history = historyOf(connection).map((run) => view(run, now));
+    const finished = history.find(
+      ({ status }) => status === "succeeded" || status === "failed"
+    );
     const manual = schedules.read(connector, sourceId).suspension.manual;
     return {
       connector,
@@ -184,6 +187,15 @@ export function createConnectorSyncDemo(
       }),
       status,
       actions,
+      last_sync: finished
+        ? {
+            job_id: finished.sync_id,
+            status: finished.status,
+            started_at: finished.started_at,
+            duration_ms: finished.duration_ms,
+            records_reported: finished.records_reported,
+          }
+        : null,
       latest_run: history[0] ?? null,
       last_successful_run:
         history.find((run) => run.status === "succeeded") ?? null,

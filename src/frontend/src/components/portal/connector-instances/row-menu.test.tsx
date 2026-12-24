@@ -74,7 +74,6 @@ it("shows Remove alone with no separator above it", async () => {
           suspension: null,
           edit: false,
           remove: true,
-          afterFailure: null,
         }}
         onEdit={vi.fn()}
         onRemove={vi.fn()}
@@ -105,7 +104,6 @@ it("says that a pause was refused and leaves the menu ready to try again", async
           suspension: "pause",
           edit: false,
           remove: false,
-          afterFailure: null,
         }}
         onEdit={vi.fn()}
         onRemove={vi.fn()}

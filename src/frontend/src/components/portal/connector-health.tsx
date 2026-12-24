@@ -39,21 +39,18 @@ import {
 } from "@/components/portal/connector-instances";
 import { ConnectorStatus } from "@/components/portal/connector-instances/connector-status";
 import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
-import {
-  hasActiveSync,
-  isActiveRun,
-  projectRun,
-} from "@/lib/portal/connector-runs";
+import { hasActiveSync, projectRun } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
 import { ConnectorSyncAction } from "./connector-sync-action";
-import { ConnectorLastSync } from "./connector-run-state";
+import { ConnectorLastSync, RunTooltip } from "./connector-run-state";
 import { ConnectorScheduleRequestChip } from "@/components/portal/connector-schedule-request-chip";
 import {
   UNMEASURED,
   describeNextRun,
   describeRecording,
   panelIdFor,
-  settingsBlockSync,
+  settingsFailure,
+  syncsOnSchedule,
 } from "@/lib/portal/connector-health";
 import {
   failureReason,
@@ -109,21 +106,19 @@ export function ConnectorHealthPane() {
 
   if (isPending)
     return (
-      <PaneShell action={add} catalogFailed={catalog.isError}>
+      <PaneShell action={add} catalogFailed={catalog.isError} dialogs={dialogs}>
         <CenteredSpinner className="min-h-[40vh]" />
-        {dialogs}
       </PaneShell>
     );
-  if (isError || data === undefined || rows === undefined) {
+  if (data === undefined || rows === undefined) {
     return (
-      <PaneShell action={add} catalogFailed={catalog.isError}>
+      <PaneShell action={add} catalogFailed={catalog.isError} dialogs={dialogs}>
         <ComingSoon
           variant="card"
           state="error"
           label={t("connectors.load_failed")}
           onRetry={retry}
         />
-        {dialogs}
       </PaneShell>
     );
   }
@@ -140,6 +135,7 @@ export function ConnectorHealthPane() {
     <PaneShell
       action={rows.length > 0 && add}
       catalogFailed={catalog.isError}
+      dialogs={dialogs}
       status={
         rows.length > 0 && (
           <div
@@ -158,6 +154,11 @@ export function ConnectorHealthPane() {
         )
       }
     >
+      {isError && (
+        <p role="alert" className="text-sm text-warning">
+          {t("connectors.load_failed")}
+        </p>
+      )}
       {data.schedule_read_error && (
         <p role="alert" className="text-sm text-warning">
           {t("connectors.schedules_unread")}
@@ -347,18 +348,7 @@ export function ConnectorHealthPane() {
                               <Alert variant="destructive">
                                 <TriangleAlert />
                                 <AlertDescription>{failure}</AlertDescription>
-                                {offered.afterFailure === "sync_now" &&
-                                  syncActions &&
-                                  !(run && isActiveRun(run)) && (
-                                    <AlertAction>
-                                      <ConnectorSyncAction
-                                        row={row}
-                                        run={run}
-                                        startable
-                                      />
-                                    </AlertAction>
-                                  )}
-                                {offered.afterFailure === "edit" && (
+                                {offered.edit && settingsFailure(row) && (
                                   <AlertAction>
                                     <Button
                                       type="button"
@@ -396,7 +386,6 @@ export function ConnectorHealthPane() {
           </Table>
         </div>
       )}
-      {dialogs}
     </PaneShell>
   );
 }
@@ -405,11 +394,13 @@ function PaneShell({
   status,
   action,
   catalogFailed,
+  dialogs,
   children,
 }: {
   status?: ReactNode;
   action: ReactNode;
   catalogFailed: boolean;
+  dialogs: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -433,6 +424,7 @@ function PaneShell({
         </p>
       )}
       {children}
+      {dialogs}
     </div>
   );
 }
@@ -479,17 +471,12 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
       ? {
           crons: request.crons,
           timezone: "UTC",
-          suspended: row.schedule?.suspended ?? false,
         }
       : row.schedule;
-  const schedule =
-    planned?.suspended ||
-    row.status?.state === "paused" ||
-    settingsBlockSync(row)
-      ? null
-      : planned;
   const nextRun =
-    schedule == null ? null : describeNextRun(schedule, new Date());
+    planned && syncsOnSchedule(row, row.schedule)
+      ? describeNextRun(planned, new Date())
+      : null;
 
   return (
     <TableCell className="align-middle">
@@ -497,12 +484,16 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
         data-slot="schedule-next"
         className="flex items-center gap-1.5 leading-5 whitespace-nowrap"
       >
-        {schedule == null ? (
+        {nextRun === null ? (
           <span className="text-muted-foreground">{UNMEASURED}</span>
+        ) : "reason" in nextRun ? (
+          <RunTooltip lines={[nextRun.reason]} propagateClick>
+            {nextRun.text}
+          </RunTooltip>
         ) : (
           <Tooltip>
-            <TooltipTrigger render={<span />}>{nextRun?.text}</TooltipTrigger>
-            <TooltipContent role="tooltip">{nextRun?.detail}</TooltipContent>
+            <TooltipTrigger render={<span />}>{nextRun.text}</TooltipTrigger>
+            <TooltipContent role="tooltip">{nextRun.at}</TooltipContent>
           </Tooltip>
         )}
         <ConnectorScheduleRequestChip row={row} />

@@ -23,7 +23,7 @@ function expectStart(
 ): void {
   expect(describeNextRun(recorded, now)).toEqual({
     text,
-    detail: `${formatStarted(expected)} UTC`,
+    at: `${formatStarted(expected)} UTC`,
   });
 
   const starts = recorded.crons.map((cron) =>
@@ -150,21 +150,12 @@ describe("the next scheduled start", () => {
     );
   });
 
-  it("suspension takes precedence over unreadable expressions and missing timezone", () => {
-    expect(
-      describeNextRun(
-        schedule({ suspended: true, timezone: null, crons: ["@every 5m"] }),
-        NOW
-      )
-    ).toEqual({ text: "Paused", detail: "Paused: no sync is scheduled." });
-  });
-
   it("a missing timezone takes precedence over unreadable expressions", () => {
     expect(
       describeNextRun(schedule({ timezone: null, crons: ["unreadable"] }), NOW)
     ).toEqual({
       text: "Unknown",
-      detail: "The time zone of the schedule is unknown.",
+      reason: "The time zone of the schedule is unknown.",
     });
   });
 
@@ -184,7 +175,7 @@ describe("the next scheduled start", () => {
   ])("refuses unreadable expressions %j without throwing", (...crons) => {
     expect(describeNextRun(schedule({ crons }), NOW)).toEqual({
       text: "Unknown",
-      detail: "The schedule cannot be read.",
+      reason: "The schedule cannot be read.",
     });
   });
 
@@ -195,7 +186,7 @@ describe("the next scheduled start", () => {
         describeNextRun(schedule({ crons: [expression], timezone: "UTC" }), NOW)
       ).toEqual({
         text: "Unknown",
-        detail: "This schedule has no coming run.",
+        reason: "This schedule has no coming run.",
       });
     }
   );
@@ -210,7 +201,7 @@ describe("the next scheduled start", () => {
         describeNextRun(schedule({ crons, timezone: "UTC" }), NOW)
       ).toEqual({
         text: "in ~1 h",
-        detail: "15 Jan 2026 · 13:00:00 UTC",
+        at: "15 Jan 2026 · 13:00:00 UTC",
       });
     }
   );
@@ -222,7 +213,7 @@ describe("the next scheduled start", () => {
     ] as const) {
       expect(describeNextRun(recorded, now)).toEqual({
         text: "Unknown",
-        detail: "The schedule cannot be read.",
+        reason: "The schedule cannot be read.",
       });
     }
   });

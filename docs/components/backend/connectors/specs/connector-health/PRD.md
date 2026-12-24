@@ -318,8 +318,8 @@ computed from the live cron expressions and timezone against the viewer's clock 
 the row renders. It has no live timer and does not refresh when its tooltip opens. It rounds
 to the nearest whole minute below an hour, hour below a day, or day otherwise, marking the
 interval approximate (`in ~2 h`); below one minute it reads `in < 1 min`.
-The value is plain text and takes no keyboard focus. On hover, a tooltip gives the exact start
-time in UTC, or explains an unknown next start. The expanded row lists the next starts. This is a forecast from
+A start time is plain text and takes no keyboard focus. On hover, a tooltip gives the exact start
+time in UTC. `Unknown` takes keyboard focus. On hover or focus, a tooltip gives the reason. The expanded row lists the next starts. This is a forecast from
 recorded facts, never a measured fact or a late, fresh or stale verdict. The next start is
 unknown when the timezone is not recorded or an expression cannot be read; there is none
 when the CronWorkflow is suspended. The column reads `Unknown` for an unknown next start,

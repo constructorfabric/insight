@@ -134,13 +134,20 @@ function byTitleThenName(left: ConnectorRow, right: ConnectorRow): number {
   );
 }
 
+const FAILED_SYNCS: ReadonlySet<string> = new Set(["failed", "incomplete"]);
+
 export function failureReason({
   status,
   actions,
   latest_run,
-}: Pick<ConnectorHealth, "status" | "actions" | "latest_run">): string | null {
+  last_sync,
+}: Pick<ConnectorHealth, "status" | "actions" | "latest_run" | "last_sync">):
+  string | null {
   if (status?.state !== "failing") return null;
-  if (settingsFailure({ status, actions }) || !latest_run) return status.reason;
+  // INVARIANT: the service names a bundled connector only when the last sync of the main one did not fail.
+  const own = FAILED_SYNCS.has(last_sync?.status ?? "");
+  if (settingsFailure({ status, actions }) || !own || !latest_run)
+    return status.reason;
 
   const run = projectRun(latest_run);
   const failed =
@@ -166,7 +173,6 @@ export interface OfferedActions {
   suspension: "pause" | "resume" | null;
   edit: boolean;
   remove: boolean;
-  afterFailure: "edit" | "sync_now" | null;
 }
 
 export function offeredActions(
@@ -176,7 +182,6 @@ export function offeredActions(
   const accepts = (action: ConnectorAction) =>
     actions?.includes(action) === true;
   const editable = instance !== null && !instance.read_only;
-  const edit = editable && entry?.ui_supported === true;
 
   return {
     syncNow: accepts("sync_now"),
@@ -187,15 +192,7 @@ export function offeredActions(
         : accepts("pause")
           ? "pause"
           : null,
-    edit,
+    edit: editable && entry?.ui_supported === true,
     remove: editable,
-    afterFailure:
-      status?.state !== "failing"
-        ? null
-        : accepts("sync_now")
-          ? "sync_now"
-          : edit
-            ? "edit"
-            : null,
   };
 }

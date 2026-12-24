@@ -1070,8 +1070,6 @@
     "duration": "Duration",
     "records_reported": "Records reported",
     "next_sync": "Next sync",
-    "suspended": "Paused",
-    "suspended_detail": "Paused: no sync is scheduled.",
     "unknown": "Unknown",
     "unknown_timezone": "The time zone of the schedule is unknown.",
     "unknown_expression": "The schedule cannot be read.",

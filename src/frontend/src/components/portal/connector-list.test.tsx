@@ -832,7 +832,7 @@ describe("adding and changing a connector", () => {
     await expectPaneFailing(user, row);
   });
 
-  it("offers Edit in the banner of a connector that fails because of its settings, and Sync now after a failed sync", async () => {
+  it("offers Edit in the banner of a connector that fails because of its settings, and only the reason after a failed sync", async () => {
     const user = fakeTimers();
     renderPage();
     await addGitHub(user, "Example Lab", "bad-token");
@@ -847,10 +847,8 @@ describe("adding and changing a connector", () => {
     ).not.toBeInTheDocument();
     await user.click(await rowOf(/GitHub\s*Example Corp/));
     const failedSync = await screen.findByRole("alert");
-    expect(failedSync).toHaveTextContent(`${SYNC_FAILURE}Sync now`);
-    expect(
-      within(failedSync).getByRole("button", { name: "Sync now" })
-    ).toBeEnabled();
+    expect(failedSync).toHaveTextContent(SYNC_FAILURE);
+    expect(within(failedSync).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     await expectStatusCell(/GitHub\s*Example Corp/, "Failing", SYNC_FAILURE);
 

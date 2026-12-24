@@ -640,8 +640,9 @@ describe("the pane prints what it was served", () => {
       render(<ConnectorHealthPane />);
 
       expect(nextSync()).toHaveTextContent(/^Unknown$/);
-      await userEvent.hover(nextSync());
+      await act(async () => nextSync().focus());
       expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+      expect(nextSync()).toHaveAccessibleDescription(reason);
     }
   );
 

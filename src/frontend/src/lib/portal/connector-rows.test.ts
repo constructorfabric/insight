@@ -395,7 +395,6 @@ const FULL: OfferedActions = {
   suspension: "pause",
   edit: true,
   remove: true,
-  afterFailure: null,
 };
 const HELD: OfferedActions = {
   ...FULL,
@@ -409,13 +408,13 @@ it.each([
     "failing because of a sync",
     { state: "failing", reason: "The last sync failed." },
     ["sync_now", "pause"],
-    { ...FULL, afterFailure: "sync_now" },
+    FULL,
   ],
   [
     "failing because of its settings",
     { state: "failing", reason: "GitHub refused the credentials." },
     ["pause"],
-    { ...FULL, syncNow: false, afterFailure: "edit" },
+    { ...FULL, syncNow: false },
   ],
   ["checking", { state: "checking" }, ["pause"], { ...FULL, syncNow: false }],
   [
@@ -523,20 +522,32 @@ it.each([
     "It failed.",
   ],
   ["no recorded run", ["sync_now"], null, "It failed."],
+  [
+    "a bundled connector that failed, and a run of its own that did not start",
+    ["sync_now"],
+    failedRun("airbyte_job_failed", "not_started"),
+    "It failed.",
+    "succeeded",
+  ],
 ] satisfies [
   string,
   ConnectorAction[],
   ConnectorHealth["latest_run"] | null,
   string,
-][])("states why a connector fails: %s", (_case, actions, latest_run, text) => {
-  expect(
-    failureReason({
-      status: { state: "failing", reason: "It failed." },
-      actions,
-      latest_run,
-    })
-  ).toBe(text);
-});
+  string?,
+][])(
+  "states why a connector fails: %s",
+  (_case, actions, latest_run, text, lastSync = "failed") => {
+    expect(
+      failureReason({
+        status: { state: "failing", reason: "It failed." },
+        actions,
+        latest_run,
+        last_sync: { status: lastSync } as ConnectorHealth["last_sync"],
+      })
+    ).toBe(text);
+  }
+);
 
 it("gives no failure reason for a connector that does not fail", () => {
   expect(
