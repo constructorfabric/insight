@@ -54,6 +54,7 @@ FROM latest_value_maps
 WHERE is_deleted = 0
   AND NOT (field = 'issue_type' AND target_value IN ('bug', 'task', 'unknown'))
   AND NOT (field = 'resolution' AND target_value IN ('fixed', 'duplicate', 'wontfix', 'unknown'))
+  AND NOT (field = 'status_kind' AND target_value IN ('cancelled', 'verification', 'unknown'))
 
 UNION ALL
 
@@ -68,3 +69,4 @@ FROM latest_defaults
 WHERE is_deleted = 0
   AND NOT (field = 'issue_type' AND default_value IN ('bug', 'task', 'unknown'))
   AND NOT (field = 'resolution' AND default_value IN ('fixed', 'duplicate', 'wontfix', 'unknown'))
+  AND NOT (field = 'status_kind' AND default_value IN ('cancelled', 'verification', 'unknown'))

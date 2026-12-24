@@ -26,6 +26,7 @@ role_history AS (
         fh.event_order                                                        AS event_order,
         fh.event_at                                                           AS event_at,
         CAST(fh.event_kind AS String)                                         AS event_kind,
+        ifNull(fh.author_id, '')                                              AS author_account_id,
         r.role                                                                AS role,
         -- INVARIANT: a YouTrack value set wider than one has no single value;
         -- `task_issue_state` and `task_status_spans` read it the same way.
@@ -43,7 +44,7 @@ role_history AS (
 -- The assignee in force at each history row: the latest assignee value at or
 -- before it. INVARIANT: the initial markers of an issue are one instant, and
 -- within an instant the assignee sorts before the status. The rank between
--- initial markers follows field ids, not time.
+-- rows of one instant follows field ids or the source's list order, not time.
 timeline AS (
     SELECT
         insight_tenant_id,
@@ -52,13 +53,14 @@ timeline AS (
         event_order,
         event_at,
         event_kind,
+        author_account_id,
         role,
         value_id,
         ifNull(anyLast(if(role = 'assignee', toNullable(value_id), NULL)) OVER (
             PARTITION BY insight_tenant_id, insight_source_id, issue_id
             ORDER BY
                 event_kind != 'synthetic_initial',
-                if(event_kind = 'synthetic_initial', toInt64(0), event_order),
+                if(event_kind = 'synthetic_initial', toInt64(0), toUnixTimestamp64Milli(toDateTime64(event_at, 3))),
                 role = 'status',
                 event_order
             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
@@ -74,6 +76,7 @@ status_events AS (
         event_order,
         event_at,
         event_kind,
+        author_account_id,
         value_id AS status_id,
         assignee_account_id,
         lagInFrame(value_id, 1, '') OVER (
@@ -93,11 +96,59 @@ status_entries AS (
         event_order,
         event_at,
         event_kind,
+        author_account_id,
         status_id,
         assignee_account_id
     FROM status_events
     WHERE status_id != ''
       AND status_id != previous_status_id
+),
+
+-- INVARIANT: the latest row per key first, the tombstone and domain filter
+-- after, as in `task_issue_state`: a retraction is a newer row, and a filter
+-- before LIMIT 1 BY would bring the older decision back.
+status_kind_map AS (
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        source_key,
+        target_value
+    FROM (
+        SELECT
+            insight_tenant_id,
+            insight_source_id,
+            source_key,
+            target_value,
+            is_deleted
+        FROM {{ source('config', 'field_value_map') }} FINAL
+        WHERE field = 'status_kind'
+          AND valid_from <= now64(3)
+        ORDER BY valid_from DESC, recorded_at DESC
+        LIMIT 1 BY insight_tenant_id, insight_source_id, source_key
+    )
+    WHERE is_deleted = 0
+      AND target_value IN ('cancelled', 'verification', 'unknown')
+),
+
+status_kind_default AS (
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        default_value
+    FROM (
+        SELECT
+            insight_tenant_id,
+            insight_source_id,
+            default_value,
+            is_deleted
+        FROM {{ source('config', 'field_value_defaults') }} FINAL
+        WHERE field = 'status_kind'
+          AND valid_from <= now64(3)
+        ORDER BY valid_from DESC, recorded_at DESC
+        LIMIT 1 BY insight_tenant_id, insight_source_id
+    )
+    WHERE is_deleted = 0
+      AND default_value IN ('cancelled', 'verification', 'unknown')
 ),
 
 -- INVARIANT: no email filter, and the entry joins this LEFT. An account with
@@ -132,8 +183,13 @@ SELECT
     e.status_id                                                              AS status_id,
     st.status_name                                                           AS status_name,
     st.status_category                                                       AS status_category,
+    coalesce(
+        nullIf(toString(km.target_value), ''),
+        nullIf(toString(kd.default_value), ''),
+        'unknown')                                                           AS status_kind,
     e.event_at                                                               AS entered_at,
     e.event_kind                                                             AS event_kind,
+    e.author_account_id                                                      AS author_account_id,
     e.event_order                                                            AS event_order
 FROM status_entries AS e
 INNER JOIN {{ ref('task_issue_state') }} AS s
@@ -148,3 +204,10 @@ LEFT JOIN {{ ref('class_task_statuses') }} AS st FINAL
     ON st.insight_tenant_id = e.insight_tenant_id
     AND st.insight_source_id = e.insight_source_id
     AND st.status_id = e.status_id
+LEFT JOIN status_kind_map AS km
+    ON km.insight_tenant_id = e.insight_tenant_id
+    AND km.insight_source_id = e.insight_source_id
+    AND km.source_key = e.status_id
+LEFT JOIN status_kind_default AS kd
+    ON kd.insight_tenant_id = e.insight_tenant_id
+    AND kd.insight_source_id = e.insight_source_id

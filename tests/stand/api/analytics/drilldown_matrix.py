@@ -264,6 +264,7 @@ MATRIX: Sequence[Expectation] = (
     Expectation("tasks.reopen_rate", "task", Tier.EXACT_RATIO, scale=100.0),
     Expectation("tasks.resolution_time", "task", Tier.EXACT_MEDIAN),
     Expectation("tasks.stale_in_progress", "task", Tier.EXACT_COUNT),
+    Expectation("tasks.verification_return_rate", "task", Tier.EXACT_RATIO, scale=100.0),
     Expectation(
         "tasks.worklog_accuracy", "task", Tier.EXACT_RATIO, scale=100.0, transform=_PERCENT
     ),

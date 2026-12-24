@@ -1,0 +1,89 @@
+spec_version: 1
+description: >
+  Task Delivery - tasks.verification_return_rate and what tasks.reopen_rate
+  takes as a close of finished work that came back.
+
+  This tenant maps status Rejected(7) -> cancelled and In Review(8) ->
+  verification under field=status_kind, and binds one tracker account to the
+  excluded person.
+
+  Alice has four review results and one of them is a return: 25%. Her three
+  closes never came back. One of her issues closes, moves on to review and
+  closes again: the first close waits for the review, so it is one close.
+
+  Bob has four closes and one of them came back: 25%. A rejected issue that is
+  taken up again, a move by the excluded account and a close that lasts two
+  minutes are no returns. The issue that did come back is held by carol now,
+  and its close stays with bob, who held it at the close.
+
+identity_accounts:
+  - {source_type: jira, source_id: jira-test, account_id: robot-jira-acct, person: excluded}
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+    - $ref: ../templates/people.yaml#/templates/bob
+    - $ref: ../templates/people.yaml#/templates/carol
+
+  bronze_jira.jira_user:
+    - $ref: ../templates/jira_task.yaml#/templates/alice_user
+    - $ref: ../templates/jira_task.yaml#/templates/bob_user
+    - $ref: ../templates/jira_task.yaml#/templates/carol_user
+
+  bronze_jira.jira_statuses:
+    - $ref: ../templates/jira_task.yaml#/templates/status_open
+    - $ref: ../templates/jira_task.yaml#/templates/status_in_progress
+    - $ref: ../templates/jira_task.yaml#/templates/status_closed
+    - $ref: ../templates/jira_task.yaml#/templates/status_rejected
+    - $ref: ../templates/jira_task.yaml#/templates/status_in_review
+
+  bronze_jira.jira_fields:
+    - $ref: ../templates/jira_task.yaml#/templates/field_status
+    - $ref: ../templates/jira_task.yaml#/templates/field_assignee
+    - $ref: ../templates/jira_task.yaml#/templates/field_issuetype
+
+  config.field_value_map:
+    - $ref: ../templates/jira_task.yaml#/templates/value_status_rejected
+    - $ref: ../templates/jira_task.yaml#/templates/value_status_in_review
+
+  config.field_value_defaults:
+    - $ref: ../templates/jira_task.yaml#/templates/jira_issue_type_default_unknown
+    - $ref: ../templates/jira_task.yaml#/templates/jira_resolution_default_unknown
+
+  bronze_jira.jira_issue:
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "42001", jira_id: "42001", unique_key: jira-test-VRA-1, id_readable: VRA-1, created: "2026-03-20T00:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"alice-jira-acct","displayName":"Alice Alpha"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "42002", jira_id: "42002", unique_key: jira-test-VRA-2, id_readable: VRA-2, created: "2026-03-20T00:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"alice-jira-acct","displayName":"Alice Alpha"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "42003", jira_id: "42003", unique_key: jira-test-VRA-3, id_readable: VRA-3, created: "2026-03-20T00:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"alice-jira-acct","displayName":"Alice Alpha"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "42004", jira_id: "42004", unique_key: jira-test-VRB-1, id_readable: VRB-1, created: "2026-03-20T00:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"bob-jira-acct","displayName":"Bob Beta"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "42005", jira_id: "42005", unique_key: jira-test-VRB-2, id_readable: VRB-2, created: "2026-03-20T00:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"bob-jira-acct","displayName":"Bob Beta"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "42006", jira_id: "42006", unique_key: jira-test-VRB-3, id_readable: VRB-3, created: "2026-03-20T00:00:00", custom_fields_json: '{"status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"bob-jira-acct","displayName":"Bob Beta"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "42007", jira_id: "42007", unique_key: jira-test-VRB-4, id_readable: VRB-4, created: "2026-03-20T00:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"carol-jira-acct","displayName":"Carol Gamma"}}' }
+
+  bronze_jira.jira_issue_history:
+    # alice: review sends it back once, then passes it
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-1, jira_id: "42001", changelog_id: "78001", unique_key: jira-test-VRA-1-78001, created_at: "2026-03-21T09:00:00.000+0000", author_account_id: alice-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"In Review","to":"8"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-1, jira_id: "42001", changelog_id: "78002", unique_key: jira-test-VRA-1-78002, created_at: "2026-03-22T09:00:00.000+0000", author_account_id: carol-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Review","from":"8","toString":"In Progress","to":"3"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-1, jira_id: "42001", changelog_id: "78003", unique_key: jira-test-VRA-1-78003, created_at: "2026-03-23T09:00:00.000+0000", author_account_id: alice-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"In Review","to":"8"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-1, jira_id: "42001", changelog_id: "78004", unique_key: jira-test-VRA-1-78004, created_at: "2026-03-24T09:00:00.000+0000", author_account_id: carol-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Review","from":"8","toString":"Closed","to":"6"}]' }
+    # alice: review passes it
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-2, jira_id: "42002", changelog_id: "78005", unique_key: jira-test-VRA-2-78005, created_at: "2026-03-21T09:00:00.000+0000", author_account_id: alice-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"In Review","to":"8"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-2, jira_id: "42002", changelog_id: "78006", unique_key: jira-test-VRA-2-78006, created_at: "2026-03-22T09:00:00.000+0000", author_account_id: carol-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Review","from":"8","toString":"Closed","to":"6"}]' }
+    # alice: closed, moved on to review, then passed
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-3, jira_id: "42003", changelog_id: "78007", unique_key: jira-test-VRA-3-78007, created_at: "2026-03-21T09:00:00.000+0000", author_account_id: alice-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-3, jira_id: "42003", changelog_id: "78008", unique_key: jira-test-VRA-3-78008, created_at: "2026-03-22T09:00:00.000+0000", author_account_id: alice-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"Closed","from":"6","toString":"In Review","to":"8"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRA-3, jira_id: "42003", changelog_id: "78009", unique_key: jira-test-VRA-3-78009, created_at: "2026-03-23T09:00:00.000+0000", author_account_id: carol-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Review","from":"8","toString":"Closed","to":"6"}]' }
+    # bob: rejected, taken up again, then finished
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-1, jira_id: "42004", changelog_id: "78010", unique_key: jira-test-VRB-1-78010, created_at: "2026-03-21T09:00:00.000+0000", author_account_id: bob-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Rejected","to":"7"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-1, jira_id: "42004", changelog_id: "78011", unique_key: jira-test-VRB-1-78011, created_at: "2026-03-22T09:00:00.000+0000", author_account_id: carol-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"Rejected","from":"7","toString":"In Progress","to":"3"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-1, jira_id: "42004", changelog_id: "78012", unique_key: jira-test-VRB-1-78012, created_at: "2026-03-23T09:00:00.000+0000", author_account_id: bob-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]' }
+    # bob: finished, then moved by an excluded account
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-2, jira_id: "42005", changelog_id: "78013", unique_key: jira-test-VRB-2-78013, created_at: "2026-03-21T09:00:00.000+0000", author_account_id: bob-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-2, jira_id: "42005", changelog_id: "78014", unique_key: jira-test-VRB-2-78014, created_at: "2026-03-22T09:00:00.000+0000", author_account_id: robot-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"Closed","from":"6","toString":"In Progress","to":"3"}]' }
+    # bob: closed by mistake for two minutes, then finished
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-3, jira_id: "42006", changelog_id: "78015", unique_key: jira-test-VRB-3-78015, created_at: "2026-03-21T09:00:00.000+0000", author_account_id: bob-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-3, jira_id: "42006", changelog_id: "78016", unique_key: jira-test-VRB-3-78016, created_at: "2026-03-21T09:02:00.000+0000", author_account_id: bob-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"Closed","from":"6","toString":"In Progress","to":"3"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-3, jira_id: "42006", changelog_id: "78017", unique_key: jira-test-VRB-3-78017, created_at: "2026-03-22T09:00:00.000+0000", author_account_id: bob-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]' }
+    # bob: finished, handed to carol, then reopened by her
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-4, jira_id: "42007", changelog_id: "78018", unique_key: jira-test-VRB-4-78018, created_at: "2026-03-21T09:00:00.000+0000", author_account_id: bob-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-4, jira_id: "42007", changelog_id: "78019", unique_key: jira-test-VRB-4-78019, created_at: "2026-03-22T09:00:00.000+0000", author_account_id: carol-jira-acct, items: '[{"field":"assignee","fieldId":"assignee","fromString":"Bob Beta","from":"bob-jira-acct","toString":"Carol Gamma","to":"carol-jira-acct"}]' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_history, id_readable: VRB-4, jira_id: "42007", changelog_id: "78020", unique_key: jira-test-VRB-4-78020, created_at: "2026-03-22T10:00:00.000+0000", author_account_id: carol-jira-acct, items: '[{"field":"Status","fieldId":"status","fromString":"Closed","from":"6","toString":"In Progress","to":"3"}]' }

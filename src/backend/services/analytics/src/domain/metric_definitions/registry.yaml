@@ -351,6 +351,12 @@ sources:
       - key: reopened_within_14d
         evidence_granularity: event
         evidence_presentation: *issue_counted
+      - key: verification_results
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: verification_returns
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
       - key: worklog_seconds
         evidence_granularity: event
         evidence_presentation: *issue_measured
@@ -2671,7 +2677,7 @@ metrics:
     label: Reopen rate
     short_label: Reopen %
     description: Closed issues reopened shortly after
-    explanation: Share of issue closes followed by a reopen within 14 days.
+    explanation: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, a status kept for less than 5 minutes, a move by an excluded account and a bulk move do not count.
     format: percent
     direction: lower_is_better
     entity_type: person
@@ -2684,6 +2690,28 @@ metrics:
         measure_key: reopened_within_14d
       - input_role: denominator
         measure_key: close_events
+    dimensions: []
+  - metric_key: tasks.verification_return_rate
+    source_key: task
+    subject: quality
+    tags:
+      - rate
+    label: Verification return rate
+    short_label: Returned %
+    description: Issues that verification sent back to work
+    explanation: Share of verification results where a person sent the issue back to work instead of closing it. It needs the verification statuses of the tracker in the field value map.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+      missing_numerator: zero
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: verification_returns
+      - input_role: denominator
+        measure_key: verification_results
     dimensions: []
   - metric_key: tasks.due_date_compliance
     source_key: task

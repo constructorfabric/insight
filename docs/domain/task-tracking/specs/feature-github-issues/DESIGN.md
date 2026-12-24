@@ -94,7 +94,8 @@ wrong.
 > them.
 
 Produced: `tasks_closed`, `bugs_fixed`, `closed_task`, `closed_unknown_type`,
-`resolution_days`, `close_events`, `reopened_within_14d`, `due_date_on_time`, `due_date_with_due`,
+`resolution_days`, `close_events`, `reopened_within_14d`, `verification_results`,
+`verification_returns`, `due_date_on_time`, `due_date_with_due`,
 `slip_days_total`, `late_count`, and `stale_in_progress` subject to the caveat
 in [section 5](#5-making-gold-source-neutral).
 

@@ -806,7 +806,15 @@ is an order statistic instead, and always answers with one that did.
 - Reads: reopened_within_14d, close_events
 - Formula: 100 * (reopened_within_14d / close_events), missing numerator = 0
 - Shape: percent, lower_is_better
-- Notes: Share of issue closes followed by a reopen within 14 days.
+- Notes: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, a status kept for less than 5 minutes, a move by an excluded account and a bulk move do not count.
+
+## tasks.verification_return_rate — Verification return rate
+
+- Source: task (task_metric_observations)
+- Reads: verification_returns, verification_results
+- Formula: 100 * (verification_returns / verification_results), missing numerator = 0
+- Shape: percent, lower_is_better
+- Notes: Share of verification results where a person sent the issue back to work instead of closing it. It needs the verification statuses of the tracker in the field value map.
 
 ## tasks.due_date_compliance — Due date compliance
 

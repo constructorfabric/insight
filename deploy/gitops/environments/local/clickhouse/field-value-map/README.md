@@ -32,11 +32,22 @@ insight_tenant_id  insight_source_id  data_source  field  source_key  display_na
 | `insight_tenant_id` | the tenant the row belongs to, a lowercase UUID; a row without one is rejected |
 | `insight_source_id` | the connector instance the value came from                                    |
 | `data_source`       | `github`, `jira`, …                                                           |
-| `field`             | what is standardized — currently only `issue_type`                            |
+| `field`             | what is standardized: `issue_type`, `resolution` or `status_kind`             |
 | `source_key`        | the vendor's key for the value (see the `create_task_config_tables` macro)    |
 | `display_name`      | the name the decision was made against, so a later rename is detectable       |
-| `target_value`      | canonical value; domain per field — for `issue_type`: `bug`, `task`, `unknown` |
+| `target_value`      | canonical value; domain per field, listed below                              |
 | `note`              | free text for whoever reads the row next                                      |
+
+| field         | target values                              | source key    |
+|---------------|--------------------------------------------|---------------|
+| `issue_type`  | `bug`, `task`, `unknown`                   | issue type id |
+| `resolution`  | `fixed`, `duplicate`, `wontfix`, `unknown` | resolution id |
+| `status_kind` | `cancelled`, `verification`, `unknown`     | status id     |
+
+`status_kind` names the statuses the reopen and verification metrics treat
+apart: `cancelled` closes an issue with no finished work (a duplicate, a won't
+fix), `verification` holds work that waits for a check. With no row a status
+reads as `unknown`, and only its lifecycle category counts.
 
 A `field` outside the supported set is rejected — the loader names the set in
 the error. Extending the dictionary to a new field means adding its domain to
@@ -49,9 +60,10 @@ history; `recorded_by=gitops`).
 ## Defaults
 
 `defaults.tsv` assigns, per (tenant, source, field), the value an unmapped
-source key falls to. It is required: with no row an unmapped key silently
-reaches gold's hardcoded `unknown` terminal, which reads exactly like a
-decision nobody made. The default covers a key only until an operator maps it.
+source key falls to. It is required for `issue_type` and `resolution`: with no
+row an unmapped key silently reaches gold's hardcoded `unknown` terminal, which
+reads exactly like a decision nobody made. The default covers a key only until
+an operator maps it.
 `assert_bound_values_are_mapped` reports each key with no `field_value_map`
 row, also when a default exists. To keep one key unclassified, map that key to
 `unknown`. `assert_task_field_value_defaults_exist`
