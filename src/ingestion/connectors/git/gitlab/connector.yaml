@@ -3185,6 +3185,7 @@ spec:
         items:
           type: string
         title: Excluded project patterns
+        description: Each value is a regular expression that can match any part of the path.
         order: 7
       gitlab_instance_users:
         type: string

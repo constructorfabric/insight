@@ -379,7 +379,7 @@
         {
           "credential_route": false,
           "default": [],
-          "description": null,
+          "description": "Each value is a regular expression that can match any part of the repository slug.",
           "format": null,
           "items": "string",
           "key": "bitbucket_exclude_repositories",
@@ -1454,7 +1454,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Needs the permission read.",
+          "description": "Needs an OAuth client that an administrator created, with the permission read.",
           "format": null,
           "items": null,
           "key": "zendesk_secret",

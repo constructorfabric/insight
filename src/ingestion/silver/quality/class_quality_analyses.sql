@@ -35,5 +35,5 @@ SELECT
     reported_line_coverage_pct,
     _version,
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
-FROM {{ feeder }} FINAL
+FROM {{ without_removed_instances(feeder ~ ' FINAL', ['sonarqube']) }}
 {{ sonarqube_silver_batch(feeder) }}

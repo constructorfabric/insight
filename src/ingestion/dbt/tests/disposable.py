@@ -21,6 +21,7 @@ sys.path.insert(0, str(INGESTION / "scripts"))
 
 from bronze import create_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
+from removals import create_removals  # noqa: E402
 
 
 def prepare(connectors: tuple[str, ...], profile_dir: Path) -> None:
@@ -41,6 +42,7 @@ def prepare(connectors: tuple[str, ...], profile_dir: Path) -> None:
     )
     for database in ("staging", "silver", "identity", "config", "insight"):
         client.command(f"CREATE DATABASE IF NOT EXISTS {database}")
+    create_removals(client.command)
     client.close()
     (profile_dir / "profiles.yml").write_text(
         yaml.safe_dump(build_profile("local", connection, correlated_subqueries=True))

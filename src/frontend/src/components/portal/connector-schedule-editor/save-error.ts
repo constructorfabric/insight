@@ -18,5 +18,5 @@ export function saveError(error: unknown, nextCheck?: string | null): string {
       : i18n.t("connectors.save_error.reset_error");
   if (detail.startsWith("The schedule did not change"))
     return i18n.t("connectors.save_error.not_changed");
-  return i18n.t("connectors.save_error.save_error");
+  return detail || i18n.t("connectors.save_error.save_error");
 }

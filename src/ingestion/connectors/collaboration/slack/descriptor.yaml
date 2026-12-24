@@ -20,5 +20,3 @@ connection:
 secret:
   required_fields:
     - slack_start_date
-operator_fields:
-  - slack_bot_token

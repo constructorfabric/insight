@@ -83,7 +83,7 @@ it("shows a neutral loading state until the schedule arrives", () => {
 });
 
 it.each([
-  "The schedule did not change because another change is running. Try again.",
+  "The schedule did not change because Insight is busy. Try again.",
   "The schedule did not change. Try again. If this repeats, ask your operator.",
 ])("states a refused save and what to do next: %s", async (detail) => {
   mocks.query.refetch.mockResolvedValue({ data: read() });

@@ -2935,6 +2935,7 @@ spec:
           type: string
         default: []
         title: Excluded repository patterns
+        description: Each value is a regular expression that can match any part of the repository slug.
         examples:
           - ['\.rospecs$', '\.vhispecs$']
         order: 11

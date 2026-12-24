@@ -52,6 +52,7 @@ sys.path.insert(0, str(INGESTION_DIR / "scripts"))
 
 from bronze import create_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
+from removals import create_removals  # noqa: E402
 
 # What the prod staging step selects. Building it is its own assertion — that
 # the field-history models coexist with every other Jira staging model — and
@@ -274,6 +275,7 @@ def warehouse() -> Warehouse:
         wh.execute("CREATE DATABASE IF NOT EXISTS identity")
         wh.execute("CREATE DATABASE IF NOT EXISTS config")
         wh.execute("CREATE DATABASE IF NOT EXISTS insight")
+        create_removals(wh.execute)
         create_bronze("jira", port=wh.port, user=wh.user, password=wh.password, database="default")
         # Parse here rather than inside whichever test runs first, so a broken
         # project reads as a setup error and costs one test no seconds.

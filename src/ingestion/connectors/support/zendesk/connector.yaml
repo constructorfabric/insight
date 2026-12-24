@@ -850,7 +850,7 @@ spec:
       zendesk_secret:
         type: string
         title: OAuth client secret
-        description: Needs the permission read.
+        description: Needs an OAuth client that an administrator created, with the permission read.
         airbyte_secret: true
         order: 4
       zendesk_start_date:

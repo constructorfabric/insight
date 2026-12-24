@@ -75,7 +75,7 @@ class Warehouse:
             host=self.host, port=self.port, username=self.user, password=self.password, database=database
         )
 
-    def execute(self, sql: str, parameters: dict[str, str] | None = None) -> None:
+    def execute(self, sql: str, parameters: dict[str, str | int | None] | None = None) -> None:
         """Run a statement. Identifiers ride `parameters` as `{name:Identifier}`,
         never the string — ClickHouse quotes them server-side."""
         with self.client() as client:

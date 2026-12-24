@@ -21,6 +21,7 @@ src/ingestion/reconcile-connectors/
 ├── main.sh                  CLI dispatch
 ├── lib/                     sourceable libs (no top-level CLI)
 ├── python/                  pure-python helpers (CLI via argparse)
+│   ├── connector_removals.py  the record of removed instances, and its rebuild
 │   └── sweep/               the sync-history sweep (reads stdin, not argv)
 └── templates/               Argo/K8s YAML templates
 ```
@@ -130,7 +131,8 @@ To remove such an instance on purpose, do one of these steps:
 
 - Run reconcile for that instance by hand:
   `bash src/ingestion/reconcile-connectors/main.sh reconcile --tenant <tenant> --connector <connector> --source-id <source_id>`.
-- Delete its source in Airbyte.
+- Delete its source in Airbyte. Reconcile does not see this removal, so the data
+  of the instance still counts in analytics.
 
 A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
@@ -171,6 +173,39 @@ reads that pause before it suspends the earlier one, and it does not read the
 suspend of a retired CronWorkflow as a pause. Without the schedules database,
 reconcile creates the new CronWorkflow with `spec.suspend: true` and does not
 apply it, so the next apply keeps the pause.
+
+### The data of a removed instance
+
+Before reconcile deletes the first object of an instance, it writes a row to
+`ingestion_history.connector_removals`. This is true for each removal: the prune,
+the removal of a connector with no Secret, and the run for one instance. When the
+write fails, reconcile deletes nothing, counts a failure, and tries again at the
+next tick. The silver models leave out the rows of each recorded instance. The
+rows stay in bronze and staging.
+
+After the last tenant, the run starts one Workflow of the WorkflowTemplate
+`connector-removal-rebuild` for all removals that wait. The annotation
+`insight.cyberfabric.com/removals` of the Workflow names them. While a rebuild
+runs, reconcile starts no other one. A later tick reads the finished Workflow and
+sets `rebuilt_at` in the removal rows. After a failed rebuild, a full tick logs an
+ERROR, counts a failure, and starts a new one after 1 hour. Each further failure
+doubles the wait, up to 24 hours. A removal that no failed rebuild took does not
+wait. A run for one instance logs a WARN and counts no failure. The Grafana alert
+`insight-connector-removal-not-rebuilt` fires when a removal waits for more than 6
+hours. To start a rebuild sooner, correct the cause and delete the failed
+`connector-removal-rebuild` Workflows. Reconcile leaves a connector that Insight
+no longer ships out of the rebuild, and sets `rebuilt_at`. `--no-sync-trigger`
+also skips the rebuild, and the next run without the option starts it.
+
+Each pass that configures an instance takes its removal record back. When that
+write fails, the pass continues, counts a failure, and tries again at the next tick.
+
+Two removals write no record, so analytics still counts the data. Reconcile logs a
+WARN for a source whose name holds no instance. It also removes the sources of a
+connector that Insight no longer ships.
+
+The writes use `RECONCILE_SWEEP_CLICKHOUSE_USERNAME` and
+`RECONCILE_SWEEP_CLICKHOUSE_PASSWORD`. A run without them removes no instance.
 
 ### A tenant change
 

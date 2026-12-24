@@ -32,6 +32,7 @@ on:
       - src/ingestion/dbt/tests/active_directory/**
       - src/ingestion/dbt/tests/disposable.py
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/dbt_project.yml
       - src/ingestion/scripts/bootstrap-db/**
       - src/ingestion/scripts/dbt_profiles.py
@@ -68,6 +69,7 @@ on:
       - src/ingestion/dbt/tests/active_directory/**
       - src/ingestion/dbt/tests/disposable.py
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/dbt_project.yml
       - src/ingestion/scripts/bootstrap-db/**
       - src/ingestion/scripts/dbt_profiles.py
