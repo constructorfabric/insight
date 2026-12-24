@@ -117,10 +117,8 @@ pub async fn current_bindings(
     Ok(map)
 }
 
-/// The persons that the accounts name now, in each instance of their source.
-///
-/// INVARIANT: a login names a source and an account, never an instance. So this
-/// read partitions and compares as `resolve_login_person_id` does.
+// INVARIANT: a login names a source and an account, never an instance. So this
+// read covers each instance of the source, as `resolve_login_binding` does.
 pub async fn persons_behind_accounts(
     db: &DatabaseConnection,
     ctx: &SecurityContext,
