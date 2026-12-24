@@ -36,7 +36,7 @@ _SHARED_RUST_SUFFIXES = (".rs", ".toml", ".lock")
 _SHARED_BACKEND_DIRS = ("src/backend/libs/", "src/backend/plugins/")
 _DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
-# CI files that no component owns. A change to one of them runs the listed
+# CI files and shared fixtures that no component owns. A change to one of them runs the listed
 # components, so each producer job that uses the file runs once and exercises
 # it. Each language has a probe that produces coverage, so the gate's report
 # handling runs too.
@@ -52,6 +52,7 @@ CI_FILE_PROBES = {
     "scripts/ci": _CI_PROBES_EVERY_LANG,
     # The rust and python jobs start their live ClickHouse with this script.
     ".github/workflows/scripts/start-clickhouse.sh": ("insight-clickhouse", "ingestion-scripts"),
+    "tests/fixtures/connector-schedule-refusals.json": ("connectors", "frontend"),
 }
 
 

@@ -409,14 +409,7 @@ COMPONENTS = [
     },
     # `src/frontend/helm` falls under this path but has no measured lines, so it
     # never moves the number.
-    # INVARIANT: one component owns a path. A changed service sentence already runs the
-    # connectors tests, so the frontend owns the fixture that repeats the sentence.
-    {
-        "name": "frontend",
-        "lang": "js",
-        "root": "src/frontend",
-        "paths": ["src/frontend", "tests/fixtures/connector-schedule-refusals.json"],
-    },
+    {"name": "frontend", "lang": "js", "root": "src/frontend", "paths": ["src/frontend"]},
 ]
 
 

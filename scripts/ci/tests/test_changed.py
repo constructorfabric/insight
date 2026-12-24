@@ -364,6 +364,14 @@ class ChangedCliTests(unittest.TestCase):
         self.assertTrue(matrix["rust"][0]["live_ch"] and matrix["rust"][0]["cover"])
         self.assertTrue(matrix["python"][0]["live_ch"])
 
+    def test_schedule_refusals_change_runs_the_service_and_portal_tests(self) -> None:
+        matrix = self._matrix_for("tests/fixtures/connector-schedule-refusals.json\n")
+
+        self.assertEqual([job["name"] for job in matrix["rust"]], ["connectors"])
+        self.assertTrue(matrix["rust"][0]["test"])
+        self.assertEqual([job["name"] for job in matrix["js"]], ["frontend"])
+        self.assertEqual(matrix["python"], [])
+
     def test_other_workflow_or_action_change_runs_no_job(self) -> None:
         matrix = self._matrix_for(".github/workflows/security.yml\n.github/actions/install-scanners/action.yml\n")
 
