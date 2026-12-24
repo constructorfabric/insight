@@ -16,8 +16,7 @@ RUN echo "security epoch ${SECURITY_EPOCH}" \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=lock /requirements.txt /tmp/requirements.txt
-# INVARIANT: uv.lock replaces flagged base packages: nltk (override of the CDK pin), cryptography, urllib3.
-# WORKAROUND: pip cannot apply the nltk override, so the full closure installs with --no-deps.
+# INVARIANT: uv.lock replaces flagged base packages: cryptography, urllib3.
 RUN pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
@@ -27,12 +26,9 @@ COPY . /airbyte/integration_code
 # virtualenv (CVE-2026-113718 and 10 more), filelock (CVE-2026-112940; the CDK's
 # pyrate-limiter wants it only as an extra) and msgpack (CVE-2026-114613), with
 # CacheControl and poetry-plugin-export that hold them.
-# pip check accepts only the nltk override conflict; any other line fails the build.
 RUN pip install --no-cache-dir --no-deps --no-build-isolation /airbyte/integration_code \
     && pip uninstall -y poetry dulwich poetry-plugin-export cachecontrol virtualenv filelock msgpack \
-    && ! pip check --no-cache-dir 2>&1 | grep -v \
-        -e '^No broken requirements found\.$' \
-        -e '^airbyte-cdk [^ ]* has requirement nltk==3\.9\.4, but you have nltk 3\.10\.4\.$'
+    && pip check --no-cache-dir
 
 RUN useradd --create-home --no-log-init --shell /bin/bash airbyte_user
 USER airbyte_user

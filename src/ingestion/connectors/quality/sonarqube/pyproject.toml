@@ -25,7 +25,6 @@ source-sonarqube = "source_sonarqube.source:main"
 
 [tool.uv]
 exclude-newer = "7 days"
-override-dependencies = ["nltk>=3.10.4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
