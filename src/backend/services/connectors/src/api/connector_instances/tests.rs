@@ -1613,17 +1613,28 @@ async fn a_caller_without_the_admin_role_reaches_no_instance_route() -> R {
 #[tokio::test]
 async fn an_admin_who_is_not_an_owner_reads_instances_and_writes_none() -> R {
     let mut harness = Harness::start(ADMIN).await?;
+    let mut saved = github_secret("github-example-org");
+    saved["metadata"]["annotations"]["insight.cyberfabric.com/display-name"] = json!("Example Org");
+    harness.stub.put_secret(saved).await;
+    let before = harness.stub.secrets().await;
     let url = "/v1/connectors/github/github-example-org";
     let revision = ("If-Match", "\"1\"");
     let patch = ("Content-Type", MERGE_PATCH);
 
     for (case, method, url, headers, body) in [
         (
-            "a valid create",
+            "a create with a name in use",
             Method::POST,
             "/v1/connectors",
             vec![],
             Some(github()),
+        ),
+        (
+            "a create that names a source id",
+            Method::POST,
+            "/v1/connectors",
+            vec![],
+            Some(json!({"connector": "github", "source_id": "x", "display_name": "New"})),
         ),
         (
             "a create with no field",
@@ -1681,11 +1692,11 @@ async fn an_admin_who_is_not_an_owner_reads_instances_and_writes_none() -> R {
     let (listed, _, _) = harness
         .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
         .await?;
-    let (absent, _, _) = harness.call(TENANT_A, Method::GET, url, &[], None).await?;
+    let (read, _, _) = harness.call(TENANT_A, Method::GET, url, &[], None).await?;
 
     assert_eq!(listed, StatusCode::OK);
-    assert_eq!(absent, StatusCode::NOT_FOUND);
-    assert!(harness.stub.secrets().await.is_empty());
+    assert_eq!(read, StatusCode::OK);
+    assert_eq!(harness.stub.secrets().await, before);
     assert!(drain(&mut harness.records).is_empty());
     Ok(())
 }
