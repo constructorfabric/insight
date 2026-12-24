@@ -3067,7 +3067,7 @@
                 }
               }
             },
-            "description": "Resource requests exceed node capacity"
+            "description": "No node can run the pods of the sync with these resource settings"
           },
           "428": {
             "content": {

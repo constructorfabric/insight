@@ -35,8 +35,8 @@ async fn get(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance =
-        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
+    let instance = Instance::parse(&connector, &source_id)
+        .map_err(|problem| error::invalid(&problem.field, problem.problem))?;
     let response = domain::get(
         &state.db,
         state.schedule_db_timeout,
@@ -46,7 +46,7 @@ async fn get(
         &instance,
     )
     .await
-    .map_err(domain_error)?;
+    .map_err(|error| domain_error(&instance, error))?;
     let response = with_status(
         &state,
         &catalog,
@@ -70,8 +70,8 @@ async fn put(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance =
-        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
+    let instance = Instance::parse(&connector, &source_id)
+        .map_err(|problem| error::invalid(&problem.field, problem.problem))?;
     let request = request.map_err(|_| {
         error::invalid(
             "body",
@@ -79,7 +79,7 @@ async fn put(
         )
     })?;
     let crons = body::validated(&headers, &request)?;
-    let revision = if_match(&headers).map_err(domain_error)?;
+    let revision = if_match(&headers).map_err(|error| domain_error(&instance, error))?;
     let response = domain::save(
         &state,
         tenant,
@@ -89,7 +89,7 @@ async fn put(
         ctx.subject_id(),
     )
     .await
-    .map_err(domain_error)?;
+    .map_err(|error| domain_error(&instance, error))?;
     let crons = response
         .requested
         .as_ref()
@@ -128,14 +128,14 @@ async fn patch(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance =
-        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
+    let instance = Instance::parse(&connector, &source_id)
+        .map_err(|problem| error::invalid(&problem.field, problem.problem))?;
     body::require_json(&headers)?;
     let Json(resources) = request.map_err(|error| error::invalid("body", error.body_text()))?;
     resources
         .validate()
-        .map_err(|error| domain_error(error.into()))?;
-    let revision = if_match(&headers).map_err(domain_error)?;
+        .map_err(|problem| error::invalid(&problem.field, problem.problem))?;
+    let revision = if_match(&headers).map_err(|error| domain_error(&instance, error))?;
     let response = domain::save(
         &state,
         tenant,
@@ -149,7 +149,7 @@ async fn patch(
         domain::Error::LockBusy => {
             error::busy("The resource settings did not change because Insight is busy. Try again.")
         }
-        error => domain_error(error),
+        error => domain_error(&instance, error),
     })?;
     audit(
         &state,
@@ -181,9 +181,9 @@ async fn delete(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance =
-        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
-    let revision = if_match(&headers).map_err(domain_error)?;
+    let instance = Instance::parse(&connector, &source_id)
+        .map_err(|problem| error::invalid(&problem.field, problem.problem))?;
+    let revision = if_match(&headers).map_err(|error| domain_error(&instance, error))?;
     let response = domain::save(
         &state,
         tenant,
@@ -193,7 +193,7 @@ async fn delete(
         ctx.subject_id(),
     )
     .await
-    .map_err(domain_error)?;
+    .map_err(|error| domain_error(&instance, error))?;
     audit(
         &state,
         &ctx,
@@ -225,11 +225,11 @@ async fn put_suspension(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance =
-        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
+    let instance = Instance::parse(&connector, &source_id)
+        .map_err(|problem| error::invalid(&problem.field, problem.problem))?;
     body::require_json(&headers)?;
     let Json(request) = request.map_err(|error| error::invalid("body", error.body_text()))?;
-    let etag = suspension_if_match(&headers).map_err(domain_error)?;
+    let etag = suspension_if_match(&headers).map_err(|error| domain_error(&instance, error))?;
     let response = domain::set_suspension(
         &state,
         tenant,
@@ -239,7 +239,7 @@ async fn put_suspension(
         ctx.subject_id(),
     )
     .await
-    .map_err(domain_error)?;
+    .map_err(|error| domain_error(&instance, error))?;
     let pending = response
         .suspension
         .as_ref()

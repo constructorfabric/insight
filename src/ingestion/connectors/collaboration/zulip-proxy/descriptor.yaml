@@ -1,6 +1,6 @@
 name: zulip-proxy
 title: "Zulip"
-version: "2.2.1"
+version: "2.2.2"
 schedule: 0 3 * * *
 dbt_select: tag:zulip-proxy+
 workflow: sync
