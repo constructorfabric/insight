@@ -357,7 +357,7 @@ fn violations(body: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
+async fn an_owner_adds_changes_and_deletes_an_instance() -> R {
     let harness = Harness::start(OWNER).await?;
 
     let (status, headers, created) = harness.create(TENANT_A, github()).await?;
@@ -1698,6 +1698,33 @@ async fn an_admin_who_is_not_an_owner_reads_instances_and_writes_none() -> R {
     assert_eq!(read, StatusCode::OK);
     assert_eq!(harness.stub.secrets().await, before);
     assert!(drain(&mut harness.records).is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_write_refused_to_a_caller_who_is_not_an_owner_logs_one_warning() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut failure = None;
+    let logs = insight_log_context::test_support::capture_output(|| {
+        let flow = async {
+            let harness = Harness::start(ADMIN).await?;
+            harness.create(TENANT_A, github()).await?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        failure = runtime.block_on(flow).err().map(|error| error.to_string());
+    });
+
+    assert_eq!(failure, None);
+    let denials: Vec<&str> = logs
+        .lines()
+        .filter(|line| line.contains("owner check denied"))
+        .collect();
+    assert_eq!(denials.len(), 1, "{logs}");
+    assert!(denials[0].contains("\"level\":\"WARN\""), "{logs}");
+    assert!(denials[0].contains("\"caller\":\""), "{logs}");
+    assert!(!logs.contains(TOKEN), "{logs}");
     Ok(())
 }
 

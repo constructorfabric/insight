@@ -168,6 +168,10 @@ async fn identity_failures_are_server_errors() -> R {
 async fn only_an_admin_who_is_an_owner_passes_the_owner_check() -> R {
     let admin = json!({"role_id": "a4d11000-0000-4000-8000-000000000001"});
     let owner = json!({"role_id": "a4d11000-0000-4000-8000-000000000003"});
+    let ctx = toolkit_security::SecurityContext::builder()
+        .subject_id(uuid::Uuid::from_u128(1))
+        .subject_tenant_id(uuid::Uuid::from_u128(2))
+        .build()?;
     for (case, roles, expected) in [
         ("owner", json!([admin, owner]), StatusCode::OK),
         ("admin", json!([admin]), StatusCode::FORBIDDEN),
@@ -183,6 +187,7 @@ async fn only_an_admin_who_is_an_owner_passes_the_owner_check() -> R {
         let server = tokio::spawn(async move { axum::serve(listener, app).await });
         let result = require_owner(
             &state(&format!("http://{address}"))?,
+            &ctx,
             &bearer_headers()?,
             denied,
         )

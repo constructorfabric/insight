@@ -91,12 +91,18 @@ pub(crate) async fn require_admin(
 
 pub(crate) async fn require_owner(
     state: &AppState,
+    ctx: &SecurityContext,
     headers: &HeaderMap,
     denied: fn() -> CanonicalError,
 ) -> Result<(), CanonicalError> {
     if caller_access(state, headers).await?.is_owner() {
         return Ok(());
     }
+    tracing::warn!(
+        caller = %ctx.subject_id(),
+        tenant_id = %ctx.subject_tenant_id(),
+        "owner check denied: caller has no active owner role"
+    );
     Err(denied())
 }
 

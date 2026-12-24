@@ -219,7 +219,7 @@ async fn create(
     headers: HeaderMap,
     body: Result<Json<Map<String, Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    require_owner(&state, &headers, owner_only).await?;
+    require_owner(&state, &ctx, &headers, owner_only).await?;
     let request: CreateRequest = object(body)?;
     let keys: Vec<String> = request.fields.keys().cloned().collect();
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
@@ -263,7 +263,7 @@ async fn update(
     Path((connector, source_id)): Path<(String, String)>,
     body: Result<Json<Map<String, Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    require_owner(&state, &headers, owner_only).await?;
+    require_owner(&state, &ctx, &headers, owner_only).await?;
     let instance = path_instance(&connector, &source_id)?;
     let revision = if_match_revision(&headers)?;
     require_media_type(&headers, MERGE_PATCH)?;
@@ -297,7 +297,7 @@ async fn delete(
     headers: HeaderMap,
     Path((connector, source_id)): Path<(String, String)>,
 ) -> Result<StatusCode, CanonicalError> {
-    require_owner(&state, &headers, owner_only).await?;
+    require_owner(&state, &ctx, &headers, owner_only).await?;
     let instance = path_instance(&connector, &source_id)?;
     let revision = if_match_revision(&headers)?;
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
