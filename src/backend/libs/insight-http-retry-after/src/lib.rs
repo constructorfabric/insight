@@ -44,7 +44,7 @@ pub fn quota_refusal(operation: &str, retry_after: Duration) -> CanonicalError {
         retry_after_secs = retry_after.as_secs(),
         "The warehouse refused a read: the quota of the tenant is spent."
     );
-    WarehouseQuotaError::resource_exhausted("The warehouse quota of this tenant is spent.")
+    WarehouseQuotaError::resource_exhausted("Insight reached its read limit. Try again later.")
         .with_quota_violation(operation, "the quota interval of the tenant is spent")
         .with_quota_violation_retry_after_seconds(retry_after.as_secs())
         .create()
