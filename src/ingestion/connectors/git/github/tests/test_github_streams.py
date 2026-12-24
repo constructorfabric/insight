@@ -1172,6 +1172,26 @@ def test_a_resumed_commit_authors_sync_lists_from_one_window_before_the_saved_da
 
 
 @freezegun.freeze_time(_FROZEN)
+def test_a_commit_pushed_late_with_a_date_below_the_cursor_is_read_by_the_next_sync(http_mocker: HttpMocker) -> None:
+    config = GithubConfigBuilder().build()
+    http_mocker.get(HttpRequest(_REPOS_URL, query_params=ANY_QUERY_PARAMS), _repos_page())
+    http_mocker.get(
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS),
+        [
+            _commits_page(_commit_row("a" * 40, "2026-06-15T10:00:00+00:00")),
+            _commits_page(_commit_row("b" * 40, "2026-06-08T10:00:00+00:00")),
+        ],
+    )
+
+    first = read_stream(_CONNECTOR, "commits", config)
+    assert not first.errors
+    resumed = read_stream(_CONNECTOR, "commits", config, state=[m.state for m in first.state_messages][-1:])
+
+    assert not resumed.errors
+    assert "b" * 40 in [r.record.data["sha"] for r in resumed.records]
+
+
+@freezegun.freeze_time(_FROZEN)
 def test_a_future_dated_commit_never_becomes_the_commits_cursor(http_mocker: HttpMocker) -> None:
     """A committer clock set ahead would otherwise become the saved cursor, and
     every later sync would ask for commits since a date that has not come. The
