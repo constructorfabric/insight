@@ -254,7 +254,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: code_lines_added
 - Formula: sum(code_lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Lines added to files classified as code. Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a test folder, for example test or tests. A file is also a test when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.
+- Notes: Lines added to files classified as code. Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.
 
 ## git.default_branch_code_lines — Code lines
 
@@ -262,7 +262,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_code_lines_added
 - Formula: sum(default_code_lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a test folder, for example test or tests. A file is also a test when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
+- Notes: Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
 
 ## git.non_default_branch_code_lines — Code lines, other branches
 
@@ -270,7 +270,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_code_lines_added
 - Formula: sum(non_default_code_lines_added)
 - Shape: integer, neutral, unit lines
-- Notes: Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a test folder, for example test or tests. A file is also a test when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
+- Notes: Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
 
 ## git.lines_added — Lines added, any branch
 
@@ -302,7 +302,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: test_lines_added, test_and_code_lines_added
 - Formula: 100 * (test_lines_added / test_and_code_lines_added)
 - Shape: percent, neutral
-- Notes: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a test folder, for example test or tests. A file is also a test when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Documentation, third-party files and generated files do not change the percentage. A configuration or data file counts only when it is a test file. The expected level is different for each repository and type of change.
+- Notes: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. Documentation, third-party files and generated files do not change the percentage. A configuration or data file counts only when it is a test file. The expected level is different for each repository and type of change.
 
 ## git.lines_removed — Lines removed, any branch
 
