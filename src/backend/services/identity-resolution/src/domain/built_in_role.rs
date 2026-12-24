@@ -26,7 +26,6 @@ impl BuiltInRole {
     }
 }
 
-/// One assignment of a built-in role that is in force.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Assignment {
     pub person_role_id: Uuid,
@@ -69,7 +68,7 @@ pub fn check_owner_grant(
     Ok(())
 }
 
-/// `persons` are all the persons whose accounts the correction takes or gives.
+// INVARIANT: `persons` holds each person whose accounts the correction takes or gives.
 pub fn check_correction(
     persons: &[Uuid],
     caller: Uuid,
