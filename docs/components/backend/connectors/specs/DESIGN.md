@@ -489,7 +489,8 @@ It includes the configured Airbyte replication containers and init request when 
 The size check includes cordoned and unready nodes. The service returns HTTP 422 if the request cannot fit.
 The reason code is `UNSCHEDULABLE` when smaller values can fit, and the message asks for smaller values.
 The reason code is `NO_MACHINE` when no value can fit, and the message sends the admin to the operator.
-That occurs when no node matches the Airbyte node selector, or when the fixed requests of the pod exceed each matching node.
+That occurs when no node matches the Airbyte node selector, or when the cluster lists no node.
+It also occurs when the fixed requests of the pod exceed each matching node.
 A node list error leaves the standard field validation in effect.
 A refused patch restores the previous database row. Uncertain writes use the schedule's readback and fence rules.
 
