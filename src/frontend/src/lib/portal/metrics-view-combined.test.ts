@@ -29,7 +29,6 @@ function definition(key: string): MetricDefinition {
     direction: "higher_is_better",
     dimensions: [],
     is_enabled: true,
-    origin: "builtin",
     schema_status: "ok",
     schema_error_code: null,
     first_observed_date: "2026-01-01",

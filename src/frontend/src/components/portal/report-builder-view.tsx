@@ -26,6 +26,7 @@ import { ReportPreviewDialog } from "@/components/portal/report-builder-preview"
 import { usePortalPeriod } from "@/hooks/use-portal-period";
 import { offeredMetricFilter } from "@/lib/insight/groups";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
+import { isPersonalKey } from "@/lib/portal/personal-metrics";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { byFamily } from "@/lib/reports/families";
 import {
@@ -312,13 +313,13 @@ function reportPersonIds(
 }
 
 function metricReason(metric: {
+  metric_key: string;
   schema_status: string;
   last_observed_date: string | null;
-  origin: string;
 }): string | null {
   if (metric.schema_status === "error")
     return "This metric is not computing on this installation";
-  if (metric.origin !== "custom" && metric.last_observed_date == null) {
+  if (!isPersonalKey(metric.metric_key) && metric.last_observed_date == null) {
     return "No data source is connected for this metric yet";
   }
   return null;

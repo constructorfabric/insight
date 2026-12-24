@@ -216,7 +216,7 @@ The tenant is the signed `tenant_id` claim of the gateway JWT, resolved by the s
 - Definition → Input → Measure: a definition reads one measure (value) or two (numerator and denominator).
 - Definition → Dimension: the dimensions a reader may filter or group by, a subset of the source's dimensions.
 - Definition → Tag: free tags returned with the listing.
-- A tenant definition with the same key as a built-in one takes its place for that tenant while it is usable; a disabled or failing tenant row falls back to the built-in one.
+- A key has one built-in definition. Every tenant reads the same catalogue. Tenant-owned metrics are v3 personal metrics, which `insight-v3-core` stores.
 
 Direction (`higher_is_better`, `lower_is_better`, `neutral`) is descriptive: it is returned with every reading and used in no computation.
 
@@ -232,7 +232,7 @@ Every reading starts from a definition. The definitions come from the built-in r
 
 ##### Responsibility scope
 
-Embed `registry.yaml` at build time and reconcile it into the definition tables on `migrate`: upsert sources, measures and dimensions; replace each definition with its inputs, dimensions and tags in one transaction; disable built-in rows the registry no longer lists. Resolve the definitions a request names, preferring a usable tenant row to the built-in one and falling back to the built-in row when the tenant row is disabled or in error; refuse a key with no usable row. A row is usable when it is enabled, its schema status is `ok` or `unchecked`, and its source and measures are enabled and not in error. Serve the full listing to the portal. Render the metric passports document from the registry.
+Embed `registry.yaml` at build time and reconcile it into the definition tables on `migrate`: upsert sources, measures and dimensions; replace each definition with its inputs, dimensions and tags in one transaction; disable built-in rows the registry no longer lists. Resolve the built-in definitions a request names; refuse a key with no usable row. A row is usable when it is enabled, its schema status is `ok` or `unchecked`, and its source and measures are enabled and not in error. Serve the full listing to the portal. Render the metric passports document from the registry.
 
 ##### Responsibility boundaries
 
@@ -463,7 +463,7 @@ sequenceDiagram
     FE->>GW: POST /api/analytics/v1/metric-results
     GW->>AA: Forward with JWT
     AA->>AA: Verify JWT, read tenant and subject
-    AA->>MDB: Load definitions (tenant rows first)
+    AA->>MDB: Load built-in definitions
     AA->>AA: Validate bounds, keys, views
     AA->>IR: POST /v1/visible-persons (forwarded bearer)
     IR-->>AA: Visible subset
@@ -516,15 +516,15 @@ The analytics database is `mariadb.database` in a chart install and `analytics` 
 
 | Table | Holds | Written by | Read by |
 |-------|-------|------------|---------|
-| `metric_sources` | One row per source: kind, observation and evidence relation, origin, schema status | Reconcile, validator | Registry, drilldown capability, listing |
+| `metric_sources` | One row per source: kind, observation and evidence relation, schema status | Reconcile, validator | Registry, drilldown capability, listing |
 | `metric_source_measures` | Measures per source with evidence granularity, alias collapse and presentation | Reconcile | Registry |
 | `metric_source_dimensions` | Dimensions a source exposes | Reconcile | Registry |
-| `metric_definitions` | Definitions: key, labels, format, direction, entity type, computation, transform, peer cohort key, origin, enabled flag, schema status, observed dates | Reconcile, validator | Metric results, listing, drilldown, reports |
+| `metric_definitions` | Definitions: key, labels, format, direction, entity type, computation, transform, peer cohort key, enabled flag, schema status, observed dates | Reconcile, validator | Metric results, listing, drilldown, reports |
 | `metric_definition_inputs` | Measure bindings by role | Reconcile | Registry, drilldown capability |
 | `metric_definition_dimensions` | Dimensions a definition allows | Reconcile | Registry |
 | `metric_definition_tags` | Tags per definition | Reconcile | Listing |
 
-Built-in rows carry a NULL tenant and `origin = 'builtin'`. The schema also allows a tenant row with `origin = 'custom'`, but no route writes one. A stored generated sentinel stands in for the NULL tenant so a key is unique among built-in rows and within each tenant; a tenant row may reuse a built-in key. CHECK constraints on these tables pin key shapes and enumerated values, and the startup probe refuses to run without them. Triggers reset a source's evidence status to unchecked when its relations, measures, granularity or presentation change.
+The catalogue holds built-in rows only. Each row has a NULL tenant and `origin = 'builtin'`. Requests and the validator read only rows with a NULL tenant. Only the reconcile step of `migrate` reads `origin`: it disables a built-in row that the registry no longer lists. The columns `insight_tenant_id` and `origin` stay for one release, because older replicas read them. A stored generated sentinel stands in for the NULL tenant, so a key is unique among built-in rows. CHECK constraints on these tables pin key shapes and enumerated values, and the startup probe refuses to run without them. Triggers reset a source's evidence status to unchecked when its relations, measures, granularity or presentation change.
 
 #### Product Tables
 
