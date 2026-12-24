@@ -26,6 +26,7 @@ import type {
 } from "@/api/connector-instances-client";
 import {
   asksSecretsAgain,
+  changedByOthers,
   changedFields,
   createFields,
   fieldSections,
@@ -169,8 +170,10 @@ export function ConnectorForm({
       others.add("display_name");
     setChanged(others);
     if (advanced.some((field) => others.has(field.key))) setAdvancedOpen(true);
-    setDrafts(rebaseDrafts(base.initial, drafts, latestDrafts));
-    if (name === base.instance?.display_name) setName(latest.display_name);
+    setDrafts((current) => rebaseDrafts(base.initial, current, latestDrafts));
+    setName((current) =>
+      current === base.instance?.display_name ? latest.display_name : current
+    );
     setBase({ instance: latest, initial: latestDrafts });
     refuse({ kind: "stale" });
   }
@@ -215,9 +218,8 @@ export function ConnectorForm({
     save.mutate(write, {
       onSuccess: onSaved,
       onError: (error) => {
-        const next = saveRefusal(t, error, entry);
-        if (next.kind === "stale") void reload();
-        else refuse(next);
+        if (write.kind === "change" && changedByOthers(error)) void reload();
+        else refuse(saveRefusal(t, error, entry));
       },
     });
   }

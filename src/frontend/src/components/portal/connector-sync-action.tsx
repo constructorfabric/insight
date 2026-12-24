@@ -1,5 +1,5 @@
 import { Button } from "@gears-frontx/ui-kit";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -8,7 +8,11 @@ import type {
 } from "@/api/connector-health-client";
 import { refusalSentence } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { rowLabel, type ConnectorRow } from "@/lib/portal/connector-rows";
+import {
+  rowId,
+  rowLabel,
+  type ConnectorRow,
+} from "@/lib/portal/connector-rows";
 import { isActiveRun } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncAction } from "@/queries/connector-health";
@@ -25,6 +29,8 @@ export function ConnectorSyncAction({
   const { t } = useTranslation();
   const mutation = useConnectorSyncAction(row, run?.sync_id);
   const [approval, setApproval] = useState<SyncAction | null>(null);
+  const [asking, setAsking] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   const activeRun = run && isActiveRun(run) ? run : null;
   const waiting =
     mutation.isPending ||
@@ -42,46 +48,48 @@ export function ConnectorSyncAction({
   );
   const cancel = approval?.kind === "cancel";
   const approvalStale =
-    approval?.kind === "cancel"
+    asking &&
+    (approval?.kind === "cancel"
       ? activeRun?.sync_id !== approval.runId ||
         (activeRun.execution_started_at ?? activeRun.started_at) !==
           approval.executionStartedAt
-      : activeRun !== null || !startable;
-
-  const button = (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      className={cn("w-24", activeRun && !waiting && "text-destructive")}
-      aria-busy={waiting}
-      disabled={waiting}
-      onClick={() => {
-        mutation.reset();
-        setApproval(
-          activeRun
-            ? {
-                kind: "cancel",
-                runId: activeRun.sync_id,
-                executionStartedAt:
-                  activeRun.execution_started_at ?? activeRun.started_at,
-              }
-            : { kind: "start", requestId: crypto.randomUUID() }
-        );
-      }}
-    >
-      {label}
-    </Button>
-  );
+      : activeRun !== null || !startable);
 
   return (
     <>
-      {button}
-      <ConfirmDialog
-        open={approval !== null}
-        onOpenChange={(open) => {
-          if (!open) setApproval(null);
+      <Button
+        ref={button}
+        type="button"
+        size="sm"
+        variant="outline"
+        className={cn("w-24", activeRun && !waiting && "text-destructive")}
+        aria-busy={waiting}
+        disabled={waiting}
+        onClick={() => {
+          mutation.reset();
+          setAsking(true);
+          setApproval(
+            activeRun
+              ? {
+                  kind: "cancel",
+                  runId: activeRun.sync_id,
+                  executionStartedAt:
+                    activeRun.execution_started_at ?? activeRun.started_at,
+                }
+              : { kind: "start", requestId: crypto.randomUUID() }
+          );
         }}
+      >
+        {label}
+      </Button>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        finalFocus={() =>
+          button.current?.disabled === false
+            ? button.current
+            : document.getElementById(rowId(row))
+        }
         title={t(
           cancel
             ? "connectors.actions.confirm_cancel"
@@ -114,7 +122,7 @@ export function ConnectorSyncAction({
         }
         onConfirm={() => {
           if (approval && !approvalStale && !waiting)
-            mutation.mutate(approval, { onSuccess: () => setApproval(null) });
+            mutation.mutate(approval, { onSuccess: () => setAsking(false) });
         }}
       />
     </>

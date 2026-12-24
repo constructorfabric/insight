@@ -216,6 +216,9 @@ function DateInput({
       onChange={(event) =>
         onChange({ kind: "date", value: event.target.value })
       }
+      onKeyDown={(event) => {
+        if (event.key === "ArrowDown") setOpen(true);
+      }}
       onBlur={onLeave}
       end={
         <Popover open={open} onOpenChange={setOpen}>
@@ -235,10 +238,11 @@ function DateInput({
           <PopoverContent align="end" className="w-auto p-0">
             <Calendar
               mode="single"
+              required
               defaultMonth={selected}
               selected={selected}
               onSelect={(date) => {
-                onChange({ kind: "date", value: date ? pickedDay(date) : "" });
+                onChange({ kind: "date", value: pickedDay(date) });
                 setOpen(false);
               }}
             />

@@ -174,15 +174,22 @@ describe("ConnectorField", () => {
     );
     expect(last(seen)).toEqual({ kind: "date", value: "2026-01-15" });
     expect(start).toHaveValue("2026-01-15");
+
+    start.focus();
+    await user.keyboard("{ArrowDown}");
+    await user.click(
+      await screen.findByRole("button", { name: /January 15th, 2026/ })
+    );
+    expect(start).toHaveValue("2026-01-15");
   });
 
   it.each([
-    [{ format: "date" }, { kind: "date", value: "" }],
-    [{ type: "array" }, { kind: "list", value: [], typed: "" }],
-  ] satisfies [Partial<CatalogField>, FieldDraft][])(
-    "marks the box of a refused field invalid: %j",
-    (of, initial) => {
-      const { container } = render(
+    ["textbox", { format: "date" }, { kind: "date", value: "" }],
+    ["combobox", { type: "array" }, { kind: "list", value: [], typed: "" }],
+  ] satisfies [string, Partial<CatalogField>, FieldDraft][])(
+    "marks the %s of a refused field invalid and describes the problem",
+    (role, of, initial) => {
+      render(
         <Harness
           of={field(of)}
           initial={initial}
@@ -191,11 +198,11 @@ describe("ConnectorField", () => {
         />
       );
 
-      expect(
-        container.querySelector(
-          'input[class*="_input"][aria-invalid="true"], div[class*="_chips"][aria-invalid="true"]'
-        )
-      ).not.toBeNull();
+      const box = screen.getByRole(role);
+      expect(box).toBeInvalid();
+      expect(box).toHaveAccessibleDescription(
+        expect.stringContaining("Enter a value.")
+      );
     }
   );
 

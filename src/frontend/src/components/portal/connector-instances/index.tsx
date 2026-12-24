@@ -7,9 +7,8 @@ import type {
   CatalogEntry,
   ConnectorInstance,
 } from "@/api/connector-instances-client";
-import { ConnectorsApiError } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { saveRefusal } from "@/lib/portal/connector-form";
+import { changedByOthers, saveRefusal } from "@/lib/portal/connector-form";
 import {
   bundledTitles,
   rowAfterRemoval,
@@ -53,6 +52,8 @@ export function ConnectorDialogs({
   const saving = useConnectorInstanceSaving();
   const [unsaved, setUnsaved] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [shown, setShown] = useState(dialog);
+  if (dialog.kind !== "closed" && dialog !== shown) setShown(dialog);
   const focusOnClose = useRef<FocusTarget>("opener");
   const empty = rows.length === 0;
 
@@ -65,7 +66,8 @@ export function ConnectorDialogs({
   );
   const addable = catalog.filter((entry) => !bundled.has(entry.name));
   const refusal = remove.error && saveRefusal(t, remove.error, null, "remove");
-  const removing = remove.isPending || (remove.isError && instances.isFetching);
+  const removing =
+    remove.isPending || (changedByOthers(remove.error) && instances.isFetching);
   const removedToo =
     dialog.kind === "remove"
       ? bundledTitles(
@@ -105,11 +107,12 @@ export function ConnectorDialogs({
   }
 
   function saved(instance: ConnectorInstance) {
-    close(dialog.kind === "form" && dialog.instance ? "opener" : instance);
-    toast.add({
-      type: "info",
-      title: t("connectors.manage.saved_checking"),
-    });
+    close(instance);
+    toast.add(
+      instance.status.state === "checking"
+        ? { type: "info", title: t("connectors.manage.saved_checking") }
+        : { type: "success", title: t("connectors.manage.saved") }
+    );
   }
 
   return (
@@ -126,16 +129,16 @@ export function ConnectorDialogs({
           showCloseButton={!saving}
           finalFocus={returnFocus}
         >
-          {dialog.kind === "pick" && (
+          {shown.kind === "pick" && (
             <ConnectorPicker
               catalog={addable}
               onPick={(entry) => onChange({ kind: "form", entry })}
             />
           )}
-          {dialog.kind === "form" && (
+          {shown.kind === "form" && (
             <ConnectorForm
-              entry={dialog.entry}
-              instance={dialog.instance}
+              entry={shown.entry}
+              instance={shown.instance}
               onSaved={saved}
               onCancel={leaveForm}
               onUnsavedChange={setUnsaved}
@@ -183,10 +186,7 @@ export function ConnectorDialogs({
           onConfirm={() =>
             remove.mutate(dialog.instance, {
               onError: (error) => {
-                if (
-                  error instanceof ConnectorsApiError &&
-                  (error.status === 412 || error.status === 404)
-                )
+                if (changedByOthers(error))
                   void reload(dialog.instance, dialog.title);
               },
               onSuccess: () => {

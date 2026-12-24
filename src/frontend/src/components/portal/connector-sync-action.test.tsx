@@ -99,6 +99,31 @@ describe("connector sync actions", () => {
     );
   });
 
+  it("keeps its question until the dialog is gone", async () => {
+    const finished = Promise.withResolvers<void>();
+    Element.prototype.getAnimations = () =>
+      [{ finished: finished.promise }] as unknown as Animation[];
+    try {
+      render(<ConnectorSyncAction startable row={row} run={active} />, {
+        wrapper: AppTooltips,
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Cancel sync" })
+      );
+      const dialog = screen.getByRole("dialog", { name: "Cancel this sync?" });
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Keep syncing" })
+      );
+
+      expect(dialog).toBeInTheDocument();
+      expect(dialog).toHaveAccessibleName("Cancel this sync?");
+      expect(within(dialog).getByText("Keep syncing")).toBeInTheDocument();
+    } finally {
+      finished.resolve();
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    }
+  });
+
   it("disables confirmation if a different run becomes active", async () => {
     const { rerender } = render(
       <ConnectorSyncAction startable row={row} run={active} />,

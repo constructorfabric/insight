@@ -40,9 +40,13 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   toast: { add: toast },
 }));
 
-import type { ConnectorInstance } from "@/api/connector-instances-client";
+import {
+  listConnectorInstances,
+  type ConnectorInstance,
+} from "@/api/connector-instances-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { createConnectorMocks } from "@/mocks/connectors";
+import { INSTANCES_KEY } from "@/queries/connector-instances";
 import { toastsOf } from "@/test/toast";
 
 import { ConnectorHealthPane } from "./connector-health";
@@ -71,6 +75,7 @@ function renderPage() {
       <ConnectorHealthPane />
     </QueryClientProvider>
   );
+  return client;
 }
 
 const rowOf = (name: RegExp) => screen.findByRole("row", { name });
@@ -1604,9 +1609,6 @@ describe("adding and changing a connector", () => {
       expect.stringContaining("Changed by someone else")
     );
     expect(
-      within(form).getByText("Changed by someone else").className
-    ).toContain("variantWarning");
-    expect(
       within(form).getByLabelText(/Jira Cloud URL/)
     ).not.toHaveAccessibleDescription(
       expect.stringContaining("Changed by someone else")
@@ -1617,6 +1619,180 @@ describe("adding and changing a connector", () => {
 
     await user.click(within(form).getByRole("button", { name: "Save" }));
     expect(await rowOf(/Jira\s*Example Renamed/)).toBeInTheDocument();
+  });
+
+  it("keeps the form and its text when a later read of the list fails", async () => {
+    const user = userEvent.setup();
+    const client = renderPage();
+    const form = await FORMS.add(user);
+    await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
+    server.use(
+      http.get(
+        `${CONNECTORS_BASE}/connectors`,
+        () => new HttpResponse(null, { status: 503 })
+      )
+    );
+
+    await act(() => client.invalidateQueries({ queryKey: INSTANCES_KEY }));
+
+    expect(
+      await screen.findByText("The list of connectors did not load.")
+    ).toBeInTheDocument();
+    expect(form).toBeInTheDocument();
+    expect(within(form).getByLabelText(/^Name/)).toHaveValue("Example Lab");
+    expect(
+      screen.getByRole("row", { name: /Example Corp/, hidden: true })
+    ).toBeInTheDocument();
+  });
+
+  it("says that someone removed the connector when Save finds none", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const form = await FORMS.edit(user);
+    const list = await listConnectorInstances();
+    server.use(
+      http.get(`${CONNECTORS_BASE}/connectors`, () =>
+        HttpResponse.json({
+          instances: list.filter((row) => row.display_name !== "Example Corp"),
+        })
+      ),
+      http.patch(
+        `${CONNECTORS_BASE}/connectors/:connector/:sourceId`,
+        () => new HttpResponse(null, { status: 404 })
+      )
+    );
+    await user.type(within(form).getByLabelText(/^Name/), " 2");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(
+      await within(form).findByText(
+        "Someone removed this connector. Close this form."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("keeps what the admin types while a save that is refused as old is on its way", async () => {
+    const user = userEvent.setup();
+    const answer = Promise.withResolvers<void>();
+    server.use(
+      http.patch(
+        `${CONNECTORS_BASE}/connectors/:connector/:sourceId`,
+        async () => {
+          await answer.promise;
+          return new HttpResponse(null, { status: 412 });
+        }
+      )
+    );
+    renderPage();
+    const form = await openForm(
+      user,
+      /Jira\s*Example Shared/,
+      "Jira · Example Shared"
+    );
+    const name = within(form).getByLabelText(/^Name/);
+    const email = within(form).getByLabelText(/Email/);
+    await user.type(name, " 2");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await user.type(name, "3");
+    await user.clear(email);
+    await user.type(email, "typed@example.com");
+    answer.resolve();
+
+    await within(form).findByText(/Someone else changed this connector/);
+    expect(name).toHaveValue("Example Shared 23");
+    expect(email).toHaveValue("typed@example.com");
+  });
+
+  it("moves the focus to the row after a save from the banner, and after a sync starts", async () => {
+    const user = fakeTimers();
+    renderPage();
+    await addGitHub(user, "Example Lab", "bad-token");
+    await settleChecks();
+    const row = /GitHub\s*Example Lab/;
+    await user.click(await rowOf(row));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const form = await screen.findByRole("dialog", { name: /^Edit GitHub/ });
+    await user.type(
+      within(form).getByLabelText(/Access token/),
+      "example-token"
+    );
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(async () => expect(await rowOf(row)).toHaveFocus());
+
+    const corp = /GitHub\s*Example Corp/;
+    await user.click(
+      within(await rowOf(corp)).getByRole("button", { name: "Sync now" })
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Start sync now?" })
+      ).getByRole("button", { name: "Sync now" })
+    );
+    await waitFor(async () => expect(await rowOf(corp)).toHaveFocus());
+  });
+
+  it("keeps the form in the dialog until the dialog is gone", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const form = await FORMS.edit(user);
+    const finished = Promise.withResolvers<void>();
+    Element.prototype.getAnimations = () =>
+      [{ finished: finished.promise }] as unknown as Animation[];
+    try {
+      await user.click(within(form).getByRole("button", { name: "Cancel" }));
+
+      expect(form).toBeInTheDocument();
+      expect(within(form).getByLabelText(/^Name/)).toHaveValue("Example Corp");
+    } finally {
+      finished.resolve();
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    }
+  });
+
+  it("says only Saved when a save starts no check", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const form = await FORMS.edit(user);
+    const corp = (await listConnectorInstances()).find(
+      (row) => row.display_name === "Example Corp"
+    );
+    server.use(
+      http.patch(`${CONNECTORS_BASE}/connectors/:connector/:sourceId`, () =>
+        HttpResponse.json(corp)
+      )
+    );
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({ type: "success", title: "Saved" })
+    );
+  });
+
+  it("keeps the reason of a failed removal while the list is read again", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.delete(
+        `${CONNECTORS_BASE}/connectors/:connector/:sourceId`,
+        () => new HttpResponse(null, { status: 503 })
+      )
+    );
+    const client = renderPage();
+    await removeRow(user, /GitHub\s*Example Corp/);
+    const confirm = await screen.findByRole("dialog", { name: /^Remove / });
+    const reason = await within(confirm).findByRole("alert");
+    server.use(
+      http.get(`${CONNECTORS_BASE}/connectors`, () => new Promise(() => {}))
+    );
+
+    act(() => {
+      void client.invalidateQueries({ queryKey: INSTANCES_KEY });
+    });
+    await waitFor(() => expect(client.isFetching()).toBeGreaterThan(0));
+
+    expect(reason).toBeInTheDocument();
+    expect(
+      within(confirm).getByRole("button", { name: "Remove" })
+    ).toBeEnabled();
   });
 
   it("removes a connector after a confirmation that names the effect", async () => {

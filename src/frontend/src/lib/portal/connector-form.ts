@@ -397,6 +397,10 @@ const FAILED_TEXT = {
   remove: "connectors.manage.errors.remove_failed",
 } as const;
 
+export const changedByOthers = (error: unknown) =>
+  error instanceof ConnectorsApiError &&
+  (error.status === 404 || error.status === 412);
+
 export function saveRefusal(
   t: TFunction,
   error: unknown,
