@@ -60,6 +60,9 @@ global:
     enabled: false
   mcp:
     enabled: false
+    # The analytics query_sql tool. It reads the rows of every tenant, so an
+    # install with more than one tenant must set it to false.
+    querySql: true
     # Public origin of this Insight instance, for example https://insight.example.com.
     publicUrl: ""
     # Where the MCP servers fetch signing keys: through the in-cluster gateway, because a pod may not reach publicUrl.
@@ -168,14 +171,14 @@ airbyte:
 ingestion:
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/constructorfabric/insight-toolbox:2026.12.23.15.42-5582fbf" # e.g. "ghcr.io/constructorfabric/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/constructorfabric/insight-toolbox:2026.12.23.23.59-79ec840" # e.g. "ghcr.io/constructorfabric/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/constructorfabric/insight-seed:2026.12.23.15.42-5582fbf" # e.g. "ghcr.io/constructorfabric/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/constructorfabric/insight-seed:2026.12.23.23.59-79ec840" # e.g. "ghcr.io/constructorfabric/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -610,8 +613,8 @@ keycloakConfig:
 # default). Set false or remove the key to resume; users sign in again.
 # See "Suspend a tenant" in deploy/gitops/README.md.
 # With more than one tenant, the chart refuses global.insightV3Core.deploy,
-# global.sqlApi.enabled and global.mcp.enabled: these features read the rows
-# of every tenant (#4378, #4379).
+# global.sqlApi.enabled and global.mcp.querySql with global.mcp.enabled:
+# these features read the rows of every tenant (#4378, #4379).
 # settings: overrides of install values for this tenant. A key that is not set
 # keeps the install value. Only the keys in the example are allowed; another
 # key fails the render. A tenant can turn AI assist on while the install keeps
@@ -673,8 +676,9 @@ tenants: []
 #       lastName: Example
 #       orgUnit: development
 localLoginUsers: {}
-# Delete the ClickHouse and MariaDB data of one tenant. With tenantId
-# set, a hook Job runs after each install and upgrade. Without apply it only
+# Delete the ClickHouse and MariaDB data and the insight-v3-core Redis jobs of
+# one tenant. With tenantId set, a hook Job runs after each install and
+# upgrade. Without apply it only
 # counts the rows to delete; the report is in the log of the Job pod. The Job
 # refuses a tenant that is not in `tenants` or not suspended. In an install
 # with more than one tenant, it also refuses when a relation with no tenant
@@ -713,9 +717,11 @@ analytics:
     credentialsSecret: insight-mcp-creds
     clickhouseUser: insight_mcp
     clickhousePasswordKey: clickhouse-password
-  # Explaining a metric with an LLM. Off everywhere until an operator turns it
-  # on, and turning it on without `tokenEncryptionKey` stops the service at
-  # boot rather than accepting keys it cannot seal.
+  # Explaining a metric with an LLM, and the v3 chat. Off everywhere until an
+  # operator turns it on, and turning it on without `tokenEncryptionKey` stops
+  # the service at boot rather than accepting keys it cannot seal. The chat
+  # needs `enabled` and the deployment key `apiKey` (or `api-key` in
+  # `credentialsSecret`): without the key, the chat answers 500.
   aiAssist:
     enabled: false
     # Base64 of 32 random bytes: `openssl rand -base64 32`. Seals the Anthropic
@@ -723,8 +729,8 @@ analytics:
     # each person has to paste theirs again.
     tokenEncryptionKey: ""
     # One Anthropic key for the whole stand. Set it and nobody stores their
-    # own: every explanation is paid for by this key, and the SPA offers no
-    # place to paste a personal one.
+    # own: every explanation and every chat call is paid for by this key, and
+    # the SPA offers no place to paste a personal one.
     apiKey: ""
     # A Secret with `token-encryption-key` and, optionally, `api-key`. When set,
     # the pod reads both keys from it, and the two values above are ignored.
@@ -770,8 +776,6 @@ analytics:
     serviceKey:
       secret: ""
       key: "key.pem"
-    mcp:
-      allowInsecurePrivateNetwork: false
     # Metric alerts. Checks are scheduled through Redis, so the Redis named
     # here must persist (AOF or RDB on a volume): one run as a plain cache
     # loses every scheduled check and queued notification on restart. This

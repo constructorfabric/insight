@@ -1,18 +1,18 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Request, State};
 use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode_header};
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock};
+use uuid::Uuid;
 
-use crate::domain::access::TenantId;
+use crate::grant::{Grant, SubjectType};
+use crate::resource::Resource;
 
 #[cfg(test)]
 mod tests;
@@ -20,14 +20,8 @@ mod tests;
 const MAX_JWKS_BYTES: usize = 1024 * 1024;
 const JWKS_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
 
-pub(crate) const MCP_SCOPE: &str = "mcp:author";
-
-pub(crate) const MCP_PATH: &str = "/mcp/v3";
-
-const PERSON_SUBJECT_TYPES: [&str; 2] = ["user", "api_token"];
-
 #[derive(Debug, Deserialize)]
-pub(crate) struct McpAccessClaims {
+struct McpAccessClaims {
     sub: String,
     tenant_id: String,
     roles: String,
@@ -43,22 +37,6 @@ pub(crate) struct McpAccessClaims {
     _jti: String,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct McpAdministrator(pub(crate) String);
-
-/// The tenant the verified MCP token names.
-#[derive(Debug, Clone)]
-pub(crate) struct McpTenant(pub(crate) String);
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct McpDataWrite;
-
-impl McpAccessClaims {
-    pub(crate) fn may_write_data(&self) -> bool {
-        crate::domain::data_write::may_write_data(&self.sub_type, self.scope.split_whitespace())
-    }
-}
-
 #[derive(Debug)]
 pub(crate) enum AuthFailure {
     Unauthorized,
@@ -66,8 +44,9 @@ pub(crate) enum AuthFailure {
     Unavailable,
 }
 
+/// Checks MCP access tokens against the authenticator's signing keys.
 #[derive(Clone)]
-pub(crate) struct TokenVerifier {
+pub struct TokenVerifier {
     inner: Arc<TokenVerifierInner>,
 }
 
@@ -95,17 +74,19 @@ struct JwksRefresh {
 }
 
 impl TokenVerifier {
-    pub(crate) fn new(
+    /// # Errors
+    ///
+    /// The public URL is not an origin this server can trust, or the HTTP client does not build.
+    pub fn new(
         public_url: &str,
         jwks_url: &str,
         allow_insecure_private_network: bool,
     ) -> anyhow::Result<Self> {
         validate_public_url(public_url, allow_insecure_private_network)?;
         let issuer = public_url.trim_end_matches('/').to_owned();
-        let jwks_url = if jwks_url.trim().is_empty() {
-            format!("{issuer}/.well-known/jwks.json")
-        } else {
-            jwks_url.trim().to_owned()
+        let jwks_url = match jwks_url.trim() {
+            "" => format!("{issuer}/.well-known/jwks.json"),
+            configured => configured.to_owned(),
         };
         let client = insight_http_client::client_builder()?
             .connect_timeout(Duration::from_secs(3))
@@ -124,11 +105,16 @@ impl TokenVerifier {
         })
     }
 
+    pub(crate) fn public_host(&self) -> Option<&str> {
+        self.inner.public_url.host_str()
+    }
+
     pub(crate) async fn verify(
         &self,
         token: &str,
         request_host: &str,
-    ) -> Result<McpAccessClaims, AuthFailure> {
+        resource: Resource,
+    ) -> Result<Grant, AuthFailure> {
         let header = decode_header(token).map_err(|_| AuthFailure::Unauthorized)?;
         if header.alg != Algorithm::ES256 {
             return Err(AuthFailure::Unauthorized);
@@ -145,7 +131,7 @@ impl TokenVerifier {
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_issuer(&[self.inner.issuer.as_str()]);
         let audience = self
-            .audience_on(request_host)
+            .audience_on(request_host, resource)
             .ok_or(AuthFailure::Unauthorized)?;
         validation.set_audience(&[audience.as_str()]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
@@ -153,20 +139,21 @@ impl TokenVerifier {
             .map_err(|error| decode_failure(&error))?
             .claims;
 
-        if !PERSON_SUBJECT_TYPES.contains(&claims.sub_type.as_str())
-            || claims
-                .scope
-                .split_whitespace()
-                .all(|scope| scope != MCP_SCOPE)
-            || claims.roles.split_whitespace().all(|role| role != "admin")
-            || claims.iss != self.inner.issuer
-            || claims.aud != audience
-            || claims.iat > claims.exp
-        {
-            return Err(AuthFailure::InsufficientScope);
+        if claims.iss != self.inner.issuer || claims.aud != audience || claims.iat > claims.exp {
+            return Err(AuthFailure::Unauthorized);
         }
+        let tenant = Uuid::parse_str(&claims.tenant_id).map_err(|_| AuthFailure::Unauthorized)?;
+        let subject_type =
+            SubjectType::parse(&claims.sub_type).ok_or(AuthFailure::InsufficientScope)?;
 
-        Ok(claims)
+        Grant::new(
+            claims.sub,
+            subject_type,
+            tenant,
+            &claims.scope,
+            &claims.roles,
+        )
+        .ok_or(AuthFailure::Unauthorized)
     }
 
     pub(crate) fn challenge(
@@ -174,12 +161,14 @@ impl TokenVerifier {
         status: StatusCode,
         error: &str,
         request_host: &str,
+        resource: Resource,
     ) -> Response {
         let origin = self
             .origin_on(request_host)
             .unwrap_or_else(|| self.inner.issuer.clone());
         let value = format!(
-            "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource{MCP_PATH}\", scope=\"{MCP_SCOPE}\", error=\"{error}\""
+            "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource{}\", scope=\"{}\", error=\"{error}\"",
+            resource.path, resource.scope
         );
 
         let mut response = status.into_response();
@@ -203,9 +192,9 @@ impl TokenVerifier {
         Some(url.origin().ascii_serialization())
     }
 
-    fn audience_on(&self, request_host: &str) -> Option<String> {
+    fn audience_on(&self, request_host: &str, resource: Resource) -> Option<String> {
         self.origin_on(request_host)
-            .map(|origin| format!("{origin}{MCP_PATH}"))
+            .map(|origin| format!("{origin}{}", resource.path))
     }
 
     async fn cached_jwks(&self) -> Result<JwkSet, AuthFailure> {
@@ -247,12 +236,12 @@ impl TokenVerifier {
             .send()
             .await
             .map_err(|error| {
-                tracing::warn!(%error, "could not fetch the MCP JWKS");
+                tracing::warn!(%error, "MCP JWKS fetch failed");
                 AuthFailure::Unavailable
             })?
             .error_for_status()
             .map_err(|error| {
-                tracing::warn!(%error, "the MCP JWKS endpoint returned an error");
+                tracing::warn!(%error, "MCP JWKS endpoint returned an error");
                 AuthFailure::Unavailable
             })?;
 
@@ -264,7 +253,7 @@ impl TokenVerifier {
         }
 
         let bytes = response.bytes().await.map_err(|error| {
-            tracing::warn!(%error, "could not read the MCP JWKS response");
+            tracing::warn!(%error, "MCP JWKS response read failed");
             AuthFailure::Unavailable
         })?;
         if bytes.len() > MAX_JWKS_BYTES {
@@ -272,7 +261,7 @@ impl TokenVerifier {
         }
 
         let jwks = serde_json::from_slice::<JwkSet>(&bytes).map_err(|error| {
-            tracing::warn!(%error, "could not parse the MCP JWKS response");
+            tracing::warn!(%error, "MCP JWKS response parse failed");
             AuthFailure::Unavailable
         })?;
 
@@ -282,79 +271,10 @@ impl TokenVerifier {
     }
 }
 
-pub(crate) async fn authenticate(
-    State(verifier): State<TokenVerifier>,
-    headers: HeaderMap,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    let result = match bearer_token(&headers) {
-        Some(token) => verifier.verify(token, forwarded_host(&headers)).await,
-        None => Err(AuthFailure::Unauthorized),
-    };
-
-    match result {
-        Ok(claims) => {
-            if claims.may_write_data() {
-                request.extensions_mut().insert(McpDataWrite);
-            }
-            request.extensions_mut().insert(McpTenant(claims.tenant_id));
-            request
-                .extensions_mut()
-                .insert(McpAdministrator(claims.sub));
-            next.run(request).await
-        }
-        Err(AuthFailure::Unauthorized) => verifier.challenge(
-            StatusCode::UNAUTHORIZED,
-            "invalid_token",
-            forwarded_host(&headers),
-        ),
-        Err(AuthFailure::InsufficientScope) => verifier.challenge(
-            StatusCode::FORBIDDEN,
-            "insufficient_scope",
-            forwarded_host(&headers),
-        ),
-        Err(AuthFailure::Unavailable) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
-}
-
-fn forwarded_host(headers: &HeaderMap) -> &str {
-    headers
-        .get("x-forwarded-host")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-}
-
-/// SAFETY: the server works in one tenant (the install tenant) until it
-/// reads the tenant per call (#4593). A token of any other tenant is refused.
-pub(crate) async fn same_tenant(
-    State(tenant): State<TenantId>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let named = request
-        .extensions()
-        .get::<McpTenant>()
-        .and_then(|McpTenant(raw)| uuid::Uuid::parse_str(raw).ok())
-        .and_then(TenantId::new);
-    if named != Some(tenant) {
-        tracing::warn!("MCP refused a token of another tenant");
-        return StatusCode::FORBIDDEN.into_response();
-    }
-
-    next.run(request).await
-}
-
-pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .filter(|token| !token.is_empty() && !token.chars().any(char::is_whitespace))
-}
-
-pub(crate) fn validate_public_url(
+/// # Errors
+///
+/// The URL is not an HTTPS origin, a loopback HTTP origin, or (when allowed) a private-network HTTP origin.
+pub fn validate_public_url(
     public_url: &str,
     allow_insecure_private_network: bool,
 ) -> anyhow::Result<()> {
@@ -383,6 +303,26 @@ pub(crate) fn validate_public_url(
     );
 
     Ok(())
+}
+
+pub(crate) fn forwarded_host(headers: &HeaderMap) -> &str {
+    headers
+        .get("x-forwarded-host")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    if headers.get_all(AUTHORIZATION).iter().count() != 1 {
+        return None;
+    }
+
+    headers
+        .get(AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .filter(|token| !token.is_empty() && !token.chars().any(char::is_whitespace))
 }
 
 /// A backend outage is not a bad token: `Provider` means the crypto facade

@@ -105,8 +105,3 @@ gears:
       route_prefix: "/v3"
       clickhouse_url: ""
       clickhouse_database: "insight"
-      mcp:
-        enabled: false
-        bind_addr: "0.0.0.0:8087"
-        public_url: ""
-        allow_insecure_private_network: false

@@ -62,23 +62,4 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if .Values.global.mcp.enabled }}
-- name: APP__gears__insight_v3_core__config__mcp__enabled
-  value: "true"
-- name: APP__gears__insight_v3_core__config__mcp__bind_addr
-  value: "0.0.0.0:{{ include "insight-analytics.v3McpPort" . }}"
-- name: APP__gears__insight_v3_core__config__mcp__public_url
-  value: {{ required "global.mcp.publicUrl is required when MCP is enabled" .Values.global.mcp.publicUrl | quote }}
-- name: APP__gears__insight_v3_core__config__mcp__jwks_url
-  value: {{ tpl ((((.Values.global).mcp).jwksUrl) | default "") . | quote }}
-- name: APP__gears__insight_v3_core__config__mcp__allow_insecure_private_network
-  value: {{ or (((.Values.global).mcp).allowInsecurePrivateNetwork) .Values.v3.mcp.allowInsecurePrivateNetwork | quote }}
-{{- end }}
-{{- end }}
-
-{{/*
-INVARIANT: the gateway route /mcp/v3 names this port (gateway values.yaml); change both together.
-*/}}
-{{- define "insight-analytics.v3McpPort" -}}
-8087
 {{- end }}

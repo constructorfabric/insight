@@ -45,10 +45,12 @@ RUN set -eux; \
 # adapter the cluster rig proves is the one the migrate hook runs. certifi is
 # pinned beside it: this layer is served from the registry build cache until
 # the pins or the line change, so a certifi advisory (GHSA-6q48-6c7w-9gw2)
-# only reaches the image through an explicit pin.
+# only reaches the image through an explicit pin. bullmq runs the BullMQ scripts
+# of the tenant delete: keep it at a release whose scripts match the bullmq crate
+# of insight-v3-core.
 COPY scripts/bootstrap-db/pins.env /tmp/pins.env
 RUN . /tmp/pins.env && \
-    pip install --no-cache-dir "dbt-clickhouse==${DBT_CLICKHOUSE_VERSION}" "dbt-core==${DBT_CORE_VERSION}" "certifi==2026.10.19" "pydantic>=2,<3" && \
+    pip install --no-cache-dir "dbt-clickhouse==${DBT_CLICKHOUSE_VERSION}" "dbt-core==${DBT_CORE_VERSION}" "certifi==2026.10.19" "pydantic>=2,<3" "bullmq==3.6.4" && \
     printf 'PyMySQL==%s --hash=sha256:%s\n' "$PYMYSQL_VERSION" "$PYMYSQL_WHEEL_SHA256" > /tmp/schedule-requirements.txt && \
     pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /tmp/schedule-requirements.txt && \
     rm /tmp/pins.env /tmp/schedule-requirements.txt

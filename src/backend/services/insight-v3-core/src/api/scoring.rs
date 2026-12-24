@@ -8,6 +8,7 @@ use axum::Router;
 use axum::extract::{Extension, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use insight_audit::{Action, Target};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
@@ -15,6 +16,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
 use super::AppState;
+use super::audit::{Audit, SCORING_CONFIG, SCORING_RUN};
 use super::errors::ApiErrors;
 use crate::domain::access::{Caller, PersonId, TenantId};
 use crate::domain::definition::DefinitionId;
@@ -277,6 +279,7 @@ async fn save_config(
     let caller = admin(&state, &auth).await?;
     let role_id = asked_role(query.role.as_deref())?;
     let version = store_config(&state, &caller, role_id, config, query.expected_version).await?;
+    audit_config(&Audit::of_request(&state, &auth, caller), role_id, version);
     Ok(Json(json!({ "version": version })).into_response())
 }
 
@@ -351,7 +354,25 @@ async fn recalculate(
         ));
     }
     let body = run_calculation(&state, caller).await?;
+    audit_run(&Audit::of_request(&state, &auth, caller), &body);
     Ok(Json(body).into_response())
+}
+
+pub(crate) fn audit_config(audit: &Audit<'_>, role_id: Uuid, version: u64) {
+    audit.emit(
+        Action::ScoringConfigSaved,
+        Target::new(SCORING_CONFIG, role_id.to_string()),
+        json!({ "version": version }),
+    );
+}
+
+pub(crate) fn audit_run(audit: &Audit<'_>, published: &Value) {
+    let run_id = published["run_id"].as_str().unwrap_or_default();
+    audit.emit(
+        Action::ScoringRunPublished,
+        Target::new(SCORING_RUN, run_id),
+        json!({ "scored": published["scored"] }),
+    );
 }
 
 pub(crate) async fn run_calculation(
@@ -656,7 +677,6 @@ async fn cohort(
         state,
         caller,
         &formulas,
-        &bearer,
         &roster,
         &ids,
         &window.from,
@@ -667,7 +687,6 @@ async fn cohort(
         state,
         caller,
         &formulas,
-        &bearer,
         &roster,
         &ids,
         &window.compare_from,
@@ -692,15 +711,10 @@ fn each_role(
         .collect()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the cohort read names the window and the roster"
-)]
 async fn read_cohort(
     state: &AppState,
     caller: &Caller,
     formulas: &[(Uuid, &Formula)],
-    bearer: &Bearer,
     roster: &[RosterPerson],
     ids: &[PersonId],
     from: &str,
@@ -719,7 +733,7 @@ async fn read_cohort(
     let personal_ids: Vec<String> = personal.into_iter().collect();
     let builtin = read_builtin(
         state,
-        bearer,
+        caller.tenant,
         &FactorKeys {
             keys: &builtin_keys,
             scored: &builtin_keys.iter().cloned().collect(),
@@ -972,7 +986,7 @@ struct FactorKeys<'a> {
 
 async fn read_builtin(
     state: &AppState,
-    bearer: &Bearer,
+    tenant: TenantId,
     asked: &FactorKeys<'_>,
     people: &[PersonId],
     from: &str,
@@ -981,26 +995,12 @@ async fn read_builtin(
     if asked.keys.is_empty() || people.is_empty() {
         return Ok(FactorRead::empty());
     }
-    let base = state.analytics_url();
-    if base.is_empty() {
-        tracing::error!("analytics_url is empty, so a built-in factor cannot be read");
+    let Some(analytics) = state.metric_results() else {
+        tracing::error!("The host gives no metric results. Scoring cannot read a built-in factor.");
         return Err(CanonicalError::internal(
-            "analytics_url is empty, so a built-in factor cannot be read",
+            "this service has no built-in metric results, so a built-in factor cannot be read",
         )
         .create());
-    }
-    let http = match insight_http_client::client_builder() {
-        Ok(builder) => builder
-            .timeout(ANALYTICS_TIMEOUT)
-            .build()
-            .map_err(|error| {
-                tracing::error!(%error, "Building the analytics client failed.");
-                ScoringApiError::internal()
-            })?,
-        Err(error) => {
-            tracing::error!(%error, "Building the analytics client failed.");
-            return Err(ScoringApiError::internal());
-        }
     };
     let mut values = Vec::new();
     let mut rules = HashMap::new();
@@ -1008,31 +1008,7 @@ async fn read_builtin(
     let inclusive_to = inclusive_end(to)?;
     for request in factor_requests(asked.keys, asked.presence, people, from, &inclusive_to) {
         let body = &request.body;
-        let response = http
-            .post(format!("{base}/v1/metric-results"))
-            .header(axum::http::header::AUTHORIZATION, bearer.header_value())
-            .json(body)
-            .send()
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "the analytics factor read did not connect");
-                ScoringApiError::internal()
-            })?;
-        if !response.status().is_success() {
-            let status = response.status();
-            if status.is_client_error() {
-                let body = response.text().await.unwrap_or_default();
-                let detail = analytics_detail(status.as_u16(), &body);
-                tracing::error!(status = %status, detail, "analytics refused the factor read");
-                return Err(ScoringApiError::invalid_field("config", detail));
-            }
-            tracing::error!(status = %status, "analytics refused the factor read");
-            return Err(ScoringApiError::internal());
-        }
-        let answer: Value = response.json().await.map_err(|error| {
-            tracing::error!(%error, "the analytics factor read was not json");
-            ScoringApiError::internal()
-        })?;
+        let answer = builtin_results(analytics.as_ref(), tenant, body.clone()).await?;
         let rows = builtin_rows(&answer, asked.scored).map_err(|failure| uncomputed(&failure))?;
         values.extend(rows);
         absent.extend(
@@ -1052,6 +1028,34 @@ async fn read_builtin(
         values,
         rules,
         absent,
+    })
+}
+
+async fn builtin_results(
+    analytics: &dyn crate::host::MetricResults,
+    tenant: TenantId,
+    body: Value,
+) -> Result<Value, CanonicalError> {
+    let read = tokio::time::timeout(
+        ANALYTICS_TIMEOUT,
+        analytics.metric_results(tenant.uuid(), body),
+    )
+    .await;
+    let Ok(answered) = read else {
+        tracing::error!("The built-in factor read passed its time limit. The run stops.");
+        return Err(ScoringApiError::timed_out(
+            "the built-in factor read passed its time limit",
+        ));
+    };
+    answered.map_err(|error| {
+        let status = error.status_code();
+        if (400..500).contains(&status) {
+            let detail = analytics_detail(status, error.detail());
+            tracing::error!(status, detail, "Analytics refused the built-in factor read.");
+            return ScoringApiError::invalid_field("config", detail);
+        }
+        tracing::error!(status, error = %error.detail(), "Analytics failed the built-in factor read.");
+        ScoringApiError::internal()
     })
 }
 
@@ -2082,17 +2086,8 @@ fn finite_number(value: Option<&Value>) -> Option<f64> {
     })
 }
 
-fn analytics_detail(status: u16, body: &str) -> String {
-    let message = serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("message")
-                .and_then(Value::as_str)
-                .or_else(|| value.get("detail").and_then(Value::as_str))
-                .map(|text| text.chars().take(180).collect::<String>())
-        })
-        .unwrap_or_default();
+fn analytics_detail(status: u16, detail: &str) -> String {
+    let message: String = detail.chars().take(180).collect();
     if message.is_empty() {
         format!("analytics refused a built-in factor ({status})")
     } else {
@@ -3540,6 +3535,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_nightly_run_is_audited_once_as_the_service_in_its_tenant() {
+        let tenant_b = crate::domain::access::TenantId::new(Uuid::from_u128(0xb))
+            .unwrap_or_else(|| panic!("not nil"));
+        let readings = vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)];
+        let (emitter, mut records) =
+            insight_audit::Emitter::recording(super::super::audit::SERVICE);
+        let state = state()
+            .with_preset_scores(PresetReadings {
+                not_applicable: rates(),
+                now: readings.clone(),
+                prior: readings,
+            })
+            .with_audit(emitter);
+
+        let ran =
+            crate::api::scoring_nightly::run_nightly(&state, tenant_b, day("2026-12-03")).await;
+
+        let published = ran.unwrap_or_else(|error| panic!("{error:?}"));
+        let mut seen = Vec::new();
+        while let Ok(record) = records.try_recv() {
+            seen.push(
+                record
+                    .envelope()
+                    .unwrap_or_else(|error| panic!("a record holds an envelope: {error}")),
+            );
+        }
+        assert_eq!(seen.len(), 1, "one run is one event: {seen:?}");
+        let event = &seen[0];
+        assert_eq!(event.action, insight_audit::Action::ScoringRunPublished);
+        assert_eq!(Uuid::from(event.tenant_id), tenant_b.uuid());
+        assert_eq!(
+            event.actor.subject_type,
+            insight_audit::SubjectType::Service
+        );
+        assert_eq!(event.actor.id, super::super::audit::SERVICE);
+        assert_eq!(event.target.target_type, super::SCORING_RUN);
+        assert_eq!(
+            event.target.id,
+            published["run_id"].as_str().unwrap_or_default()
+        );
+        assert_eq!(
+            event.request_id,
+            event.event_id.to_string(),
+            "no request: the event id stands in"
+        );
+    }
+
+    #[tokio::test]
     async fn a_run_of_the_current_default_takes_its_sources_from_the_default() {
         let source = source_of_an_old_default_run("2.0").await;
 
@@ -4917,7 +4960,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_night_run_reads_the_calculation_from_analytics() {
-        let url = serve_analytics(true, true).await;
+        let url = serve_analytics(true, true);
         let state = Arc::new(live_scores(url));
         let ran = crate::api::scoring_nightly::run_nightly(
             &state,
@@ -4942,7 +4985,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_night_run_gives_n_a_to_stale_work_when_the_task_source_has_no_row() {
-        let url = serve_analytics(true, false).await;
+        let url = serve_analytics(true, false);
         let state = Arc::new(live_scores(url));
         let ran = crate::api::scoring_nightly::run_nightly(
             &state,
@@ -4969,7 +5012,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_night_run_stops_when_analytics_omits_the_calculation() {
-        let url = serve_analytics(false, true).await;
+        let url = serve_analytics(false, true);
         let state = live_scores(url);
         let Err(error) = crate::api::scoring_nightly::run_nightly(
             &state,
@@ -4988,60 +5031,63 @@ mod tests {
         );
     }
 
-    async fn serve_analytics(include_computation: bool, source_rows: bool) -> String {
-        use axum::routing::post;
-        use tokio::net::TcpListener;
+    #[derive(Debug)]
+    struct StandIn {
+        include_computation: bool,
+        source_rows: bool,
+    }
 
-        let app = axum::Router::new().route(
-            "/v1/metric-results",
-            post(move |axum::Json(body): axum::Json<Value>| async move {
-                let people = body["entity"]["ids"].clone();
-                let metrics = body
-                    .get("metrics")
-                    .and_then(Value::as_array)
-                    .map(|metrics| {
-                        metrics
-                            .iter()
-                            .filter_map(|metric| {
-                                let key = metric.get("metric_key")?.as_str()?;
-                                let kind = if key == "git.default_branch_merge_rate"
-                                    || key == "tasks.reopen_rate"
-                                {
-                                    "ratio"
-                                } else {
-                                    "sum"
-                                };
-                                let views: Vec<Value> = metric["views"]
-                                    .as_array()?
-                                    .iter()
-                                    .map(|view| answered_view(view, &people, source_rows))
-                                    .collect();
-                                let mut row = serde_json::json!({
-                                    "metric_key": key,
-                                    "views": views,
-                                });
-                                if include_computation {
-                                    row["computation"] = serde_json::json!(kind);
-                                }
-                                Some(row)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                axum::Json(serde_json::json!({ "metrics": metrics }))
-            }),
-        );
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .unwrap_or_else(|error| panic!("the analytics stand-in listens: {error}"));
-        let port = listener
-            .local_addr()
-            .unwrap_or_else(|error| panic!("the analytics stand-in has a port: {error}"))
-            .port();
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-        format!("http://127.0.0.1:{port}")
+    #[async_trait::async_trait]
+    impl crate::host::MetricResults for StandIn {
+        async fn metric_results(
+            &self,
+            _tenant: Uuid,
+            body: Value,
+        ) -> Result<Value, toolkit_canonical_errors::CanonicalError> {
+            let people = body["entity"]["ids"].clone();
+            let metrics = body
+                .get("metrics")
+                .and_then(Value::as_array)
+                .map(|metrics| {
+                    metrics
+                        .iter()
+                        .filter_map(|metric| {
+                            let key = metric.get("metric_key")?.as_str()?;
+                            let kind = if key == "git.default_branch_merge_rate"
+                                || key == "tasks.reopen_rate"
+                            {
+                                "ratio"
+                            } else {
+                                "sum"
+                            };
+                            let views: Vec<Value> = metric["views"]
+                                .as_array()?
+                                .iter()
+                                .map(|view| answered_view(view, &people, self.source_rows))
+                                .collect();
+                            let mut row = serde_json::json!({
+                                "metric_key": key,
+                                "views": views,
+                            });
+                            if self.include_computation {
+                                row["computation"] = serde_json::json!(kind);
+                            }
+                            Some(row)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Ok(serde_json::json!({ "metrics": metrics }))
+        }
+    }
+
+    fn serve_analytics(include_computation: bool, source_rows: bool) -> Arc<toolkit::ClientHub> {
+        let hub = Arc::new(toolkit::ClientHub::new());
+        hub.register::<dyn crate::host::MetricResults>(Arc::new(StandIn {
+            include_computation,
+            source_rows,
+        }));
+        hub
     }
 
     fn answered_view(view: &Value, people: &Value, source_rows: bool) -> Value {
@@ -5058,7 +5104,7 @@ mod tests {
         serde_json::json!({ "view": "source_presence", "values": values })
     }
 
-    fn live_scores(analytics: String) -> AppState {
+    fn live_scores(analytics: Arc<toolkit::ClientHub>) -> AppState {
         let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
         let report = Uuid::parse_str(REPORT).unwrap_or(Uuid::nil());
         AppState::new(
@@ -5078,7 +5124,7 @@ mod tests {
             crate::api::Datasets::offline("http://offline.invalid"),
             Catalog::fixed(Vec::new()),
         )
-        .with_analytics_url(analytics)
+        .with_host(analytics)
         .with_test_bearer("Bearer test-token")
     }
 

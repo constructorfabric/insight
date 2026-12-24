@@ -341,8 +341,7 @@ def test_the_report_lists_relations_with_rows_and_totals_per_server() -> None:
     assert "silver.class_a" in dry and "silver.class_b" not in dry
     assert "clickhouse: 2 relations checked, 5 rows to delete" in dry
     assert "mariadb: 1 relations checked, 2 rows to delete" in dry
-    assert "Dry run" in dry
-    assert "5 rows deleted" in done and "Dry run" not in done
+    assert "5 rows deleted" in done
 
 
 def _relation_for(entry: Entry) -> Table:

@@ -1,6 +1,6 @@
-{{- /* The pod that runs v3 reads the known tenants at boot: the checksum restarts it when `tenants` changes. */ -}}
+{{- /* The pod that runs v3 reads the known and the scored tenants at boot: the checksum restarts it when `tenants` changes. */ -}}
 {{- $v3 := (.Values.global).insightV3Core | default dict }}
-{{- $tenants := dict "checksum/known-tenants" (include "insight.knownTenants" . | sha256sum) }}
+{{- $tenants := dict "checksum/known-tenants" (printf "%s %s" (include "insight.knownTenants" .) (include "insight.v3.scoringTenants" .) | sha256sum) }}
 {{- $pods := list (list "analytics" "insight-analytics.deployment" $v3.deploy) }}
 {{- range $pod := $pods }}
 {{- $service := index $.Subcharts (index $pod 0) }}

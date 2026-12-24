@@ -3,16 +3,18 @@ use std::sync::Arc;
 
 use axum::http::request::Parts;
 use clickhouse::test::{Mock, handlers};
+use insight_audit::{Action, Envelope, Record};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
-use crate::domain::access::PersonId;
+use crate::domain::access::{PersonId, TenantId};
 use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem, WidgetSize};
 use crate::domain::personal::{Direction, MetricFormat, PersonalSettings};
 use crate::domain::query::metric_query::{People, Warehouse};
@@ -100,6 +102,17 @@ fn built_with(
     warehouse: &str,
     identity: Option<IdentityClient>,
 ) -> CustomSurfaces {
+    let state = state_with(catalog, datasets, warehouse, identity);
+
+    CustomSurfaces::new(Arc::new(state))
+}
+
+fn state_with(
+    catalog: Catalog,
+    datasets: crate::api::Datasets,
+    warehouse: &str,
+    identity: Option<IdentityClient>,
+) -> AppState {
     let client =
         || insight_clickhouse::Client::new(insight_clickhouse::Config::new(warehouse, "insight"));
 
@@ -110,16 +123,14 @@ fn built_with(
         identity
     });
 
-    let state = Arc::new(AppState::new(
+    AppState::new(
         Warehouse::for_tests(client(), People::new("identity")),
         Arc::new(MemoryDefinitions::new()),
         ChatClient::keyless(),
         identity,
         datasets,
         catalog,
-    ));
-
-    CustomSurfaces::new(state, crate::domain::access::TenantId::TEST)
+    )
 }
 
 fn metric_body() -> Value {
@@ -180,20 +191,33 @@ struct NoTable {
 }
 
 fn parts(caller: Option<&str>) -> Extension<Parts> {
-    let Extension(mut parts) = parts_without_data_write(caller);
-    parts.extensions.insert(super::super::auth::McpDataWrite);
-    Extension(parts)
+    parts_of(caller, insight_mcp::SubjectType::User, TenantId::TEST)
 }
 
 fn parts_without_data_write(caller: Option<&str>) -> Extension<Parts> {
+    parts_of(caller, insight_mcp::SubjectType::ApiToken, TenantId::TEST)
+}
+
+fn parts_of(
+    caller: Option<&str>,
+    subject_type: insight_mcp::SubjectType,
+    tenant: TenantId,
+) -> Extension<Parts> {
     let Ok(request) = axum::http::Request::builder().body(()) else {
         panic!("an empty request builds");
     };
     let (mut parts, ()) = request.into_parts();
     if let Some(caller) = caller {
-        parts
-            .extensions
-            .insert(super::super::auth::McpAdministrator(caller.to_owned()));
+        let Some(grant) = insight_mcp::Grant::new(
+            caller.to_owned(),
+            subject_type,
+            tenant.uuid(),
+            "mcp:author",
+            "admin",
+        ) else {
+            panic!("a real tenant makes a grant");
+        };
+        parts.extensions.insert(grant);
     }
 
     Extension(parts)
@@ -580,11 +604,8 @@ fn put_metric_tells_a_client_how_to_fold_the_groups_after_the_top() {
 
 #[test]
 fn the_instructions_point_a_client_at_the_discovery_tool_first() {
-    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
 
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
     assert!(instructions.contains("list_datasets"), "{instructions}");
 }
 
@@ -827,11 +848,14 @@ async fn deleting_a_definition_that_was_never_stored_says_so() {
 #[tokio::test]
 async fn running_a_metric_that_was_never_stored_says_so() {
     let result = surfaces()
-        .run_metric(Parameters(RunRequest {
-            id: "absent".to_owned(),
-            range: None,
-            bucket: None,
-        }))
+        .run_metric(
+            administrator(),
+            Parameters(RunRequest {
+                id: "absent".to_owned(),
+                range: None,
+                bucket: None,
+            }),
+        )
         .await;
 
     assert_refused(&result, "was not found");
@@ -840,11 +864,14 @@ async fn running_a_metric_that_was_never_stored_says_so() {
 #[tokio::test]
 async fn a_range_the_server_does_not_know_is_refused_by_the_tool() {
     let result = surfaces()
-        .run_metric(Parameters(RunRequest {
-            id: "absent".to_owned(),
-            range: Some("P14D".to_owned()),
-            bucket: None,
-        }))
+        .run_metric(
+            administrator(),
+            Parameters(RunRequest {
+                id: "absent".to_owned(),
+                range: Some("P14D".to_owned()),
+                bucket: None,
+            }),
+        )
         .await;
 
     assert_refused(&result, "P14D");
@@ -906,11 +933,14 @@ async fn a_bucketed_run_answers_its_rows_without_the_periods_the_portal_reads() 
 
     let answer = assert_accepted(
         &surfaces
-            .run_metric(Parameters(RunRequest {
-                id: metric,
-                range: Some("2026-09-09/2026-09-12".to_owned()),
-                bucket: None,
-            }))
+            .run_metric(
+                administrator(),
+                Parameters(RunRequest {
+                    id: metric,
+                    range: Some("2026-09-09/2026-09-12".to_owned()),
+                    bucket: None,
+                }),
+            )
             .await,
     );
 
@@ -1012,7 +1042,9 @@ async fn a_metric_that_declares_a_clock_and_a_cap_is_stored() -> R {
 
 #[tokio::test]
 async fn with_nothing_declared_the_listing_says_who_declares_a_dataset() {
-    let result = surfaces_without_a_dataset().list_datasets().await;
+    let result = surfaces_without_a_dataset()
+        .list_datasets(administrator())
+        .await;
 
     assert_eq!(result.is_error, Some(false), "{result:?}");
     let said = format!("{result:?}");
@@ -1410,7 +1442,7 @@ async fn a_declared_dataset_is_listed_for_a_metric_to_read() {
     );
     assert_eq!(stored["declaration"], reviews());
 
-    let listed = assert_accepted(&surfaces.list_datasets().await);
+    let listed = assert_accepted(&surfaces.list_datasets(administrator()).await);
     let Some(datasets) = listed["datasets"].as_str() else {
         panic!("the listing describes the datasets: {listed}");
     };
@@ -1717,11 +1749,8 @@ async fn folders_of(surfaces: &CustomSurfaces, dashboard: &str) -> Value {
 
 #[test]
 fn the_instructions_name_the_folder_tools() {
-    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
 
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
     for tool in [
         "list_folders",
         "create_folder",
@@ -1968,11 +1997,8 @@ async fn tags_of(surfaces: &CustomSurfaces, dashboard: &str) -> Value {
 
 #[test]
 fn the_instructions_name_the_tag_tools() {
-    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
 
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
     for tool in ["list_tags", "set_dashboard_tags"] {
         assert!(instructions.contains(tool), "{tool}: {instructions}");
     }
@@ -2469,7 +2495,7 @@ async fn personal_of(surfaces: &CustomSurfaces, metric: &str) -> Option<Personal
     let id = DefinitionId::parse(metric).unwrap_or_else(|error| panic!("an id: {error}"));
 
     surfaces
-        .view()
+        .view(TenantId::TEST)
         .store()
         .personal_of(&id)
         .await
@@ -2806,7 +2832,7 @@ async fn recalculating_scores_without_an_administrator_is_refused_and_stores_no_
         .await;
 
     assert_refused(&refused, "only an administrator");
-    let stored = surfaces.view().scoring().has_run().await;
+    let stored = surfaces.view(TenantId::TEST).scoring().has_run().await;
     assert!(matches!(stored, Ok(false)), "{stored:?}");
 }
 
@@ -2833,7 +2859,12 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
 #[tokio::test]
 async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
     let surfaces = surfaces();
-    let Ok(created) = surfaces.view().scoring().create_role("Analyst").await else {
+    let Ok(created) = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .create_role("Analyst")
+        .await
+    else {
         panic!("a role is created");
     };
 
@@ -2850,13 +2881,229 @@ async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
         .await;
 
     assert_refused(&refused, "formula_id");
-    let roles = surfaces.view().scoring().list_roles().await.ok();
+    let roles = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .list_roles()
+        .await
+        .ok();
     let link = roles
         .unwrap_or_default()
         .iter()
         .find(|role| role.id == created.id)
         .map(|role| role.formula_id);
     assert_eq!(link, Some(None));
+}
+
+fn audited() -> (CustomSurfaces, mpsc::Receiver<Record>) {
+    let (emitter, records) = insight_audit::Emitter::recording("insight-v3-core");
+    let state = state_with(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding("http://offline.invalid", &[("commits", commits())]),
+        "http://clickhouse.invalid",
+        None,
+    )
+    .with_audit(emitter);
+
+    let surfaces = CustomSurfaces::new(Arc::new(state));
+    (surfaces, records)
+}
+
+fn drained(records: &mut mpsc::Receiver<Record>) -> Vec<Envelope> {
+    let mut seen = Vec::new();
+    while let Ok(record) = records.try_recv() {
+        seen.push(
+            record
+                .envelope()
+                .unwrap_or_else(|error| panic!("a record holds an envelope: {error}")),
+        );
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_made_folder_is_audited_once_as_its_person_in_the_tenant() {
+    let (surfaces, mut records) = audited();
+
+    let id = made_folder(&surfaces, "Platform").await;
+
+    let seen = drained(&mut records);
+    assert_eq!(seen.len(), 1, "one write is one event: {seen:?}");
+    let event = &seen[0];
+    assert_eq!(event.action, Action::FolderCreated);
+    assert_eq!(
+        uuid::Uuid::from(event.tenant_id),
+        crate::domain::access::TenantId::TEST.uuid()
+    );
+    assert_eq!(event.actor.id, ADMIN);
+    assert_eq!(event.target.target_type, "folder");
+    assert_eq!(event.target.id, id);
+    assert_eq!(event.details, json!({ "name": "Platform" }));
+}
+
+#[tokio::test]
+async fn a_put_is_audited_as_created_and_a_replacement_as_updated() {
+    let (surfaces, mut records) = audited();
+
+    let id = created(
+        &surfaces
+            .put_metric(administrator(), put("commits", metric_body()))
+            .await,
+    );
+    assert_accepted(
+        &surfaces
+            .put_metric(administrator(), replacing(&id, "renamed", metric_body()))
+            .await,
+    );
+
+    let seen: Vec<(Action, String, String, Value)> = drained(&mut records)
+        .into_iter()
+        .map(|event| {
+            (
+                event.action,
+                event.target.target_type,
+                event.target.id,
+                event.details,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                Action::DefinitionCreated,
+                "metric".to_owned(),
+                id.clone(),
+                json!({ "name": "commits" }),
+            ),
+            (
+                Action::DefinitionUpdated,
+                "metric".to_owned(),
+                id,
+                json!({ "name": "renamed" }),
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_role_update_is_audited_with_the_formula_it_leaves_the_role() {
+    let (surfaces, mut records) = audited();
+    let Ok(role) = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .create_role("Analyst")
+        .await
+    else {
+        panic!("a role is created");
+    };
+
+    assert_accepted(
+        &surfaces
+            .update_role(
+                administrator(),
+                Parameters(RoleRename {
+                    role_id: role.id,
+                    name: Some("Lead analyst".to_owned()),
+                    replace_formula: true,
+                    formula_id: None,
+                }),
+            )
+            .await,
+    );
+
+    let seen = drained(&mut records);
+    assert_eq!(seen.len(), 1, "one write is one event: {seen:?}");
+    assert_eq!(seen[0].action, Action::ScoringRoleUpdated);
+    assert_eq!(seen[0].target.id, role.id.to_string());
+    assert_eq!(
+        seen[0].details,
+        json!({ "name": "Lead analyst", "formula_id": null })
+    );
+}
+
+#[tokio::test]
+async fn a_saved_main_role_rule_is_audited_with_the_rule() {
+    let (surfaces, mut records) = audited();
+    let Ok(role) = surfaces
+        .view(TenantId::TEST)
+        .scoring()
+        .create_role("Analyst")
+        .await
+    else {
+        panic!("a role is created");
+    };
+
+    let saved = surfaces
+        .set_main_role_rule(
+            administrator(),
+            Parameters(super::RuleBody {
+                source: None,
+                field: Some("title".to_owned()),
+                cases: vec![super::RuleCaseBody {
+                    regex: "analyst".to_owned(),
+                    role_id: role.id,
+                }],
+                default_role_id: None,
+            }),
+        )
+        .await;
+
+    assert_accepted(&saved);
+    let seen = drained(&mut records);
+    assert_eq!(seen.len(), 1, "one write is one event: {seen:?}");
+    assert_eq!(seen[0].action, Action::ScoringRuleSaved);
+    assert_eq!(seen[0].details["field"], "title");
+    assert_eq!(
+        seen[0].details["cases"],
+        json!([{ "regex": "analyst", "role_id": role.id }])
+    );
+    assert_eq!(seen[0].details["default_role_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_refused_write_is_not_audited() {
+    let (surfaces, mut records) = audited();
+
+    let folder = surfaces
+        .create_folder(administrator(), folder_named("  "))
+        .await;
+    let metric = surfaces
+        .put_metric(administrator(), put("  ", metric_body()))
+        .await;
+    let stranger = surfaces
+        .create_folder(parts(None), folder_named("Platform"))
+        .await;
+
+    assert_refused(&folder, "1 to 64 characters");
+    assert_eq!(metric.is_error, Some(true), "{metric:?}");
+    assert_eq!(stranger.is_error, Some(true), "{stranger:?}");
+    assert!(drained(&mut records).is_empty());
+}
+
+#[tokio::test]
+async fn a_read_is_not_audited() {
+    let (surfaces, mut records) = audited();
+    let id = created(
+        &surfaces
+            .put_metric(administrator(), put("commits", metric_body()))
+            .await,
+    );
+    drained(&mut records);
+
+    assert_accepted(&surfaces.list_folders(administrator()).await);
+    assert_accepted(
+        &surfaces
+            .list_definitions(administrator(), listing(DefinitionKind::Metric))
+            .await,
+    );
+    assert_accepted(
+        &surfaces
+            .get_definition(administrator(), named(DefinitionKind::Metric, &id))
+            .await,
+    );
+
+    assert!(drained(&mut records).is_empty());
 }
 
 mod person_role_rows {
@@ -2882,7 +3129,12 @@ mod person_role_rows {
     }
 
     async fn role(surfaces: &CustomSurfaces, name: &str) -> uuid::Uuid {
-        let Ok(created) = surfaces.view().scoring().create_role(name).await else {
+        let Ok(created) = surfaces
+            .view(TenantId::TEST)
+            .scoring()
+            .create_role(name)
+            .await
+        else {
             panic!("a role is created");
         };
         created.id
@@ -2913,7 +3165,7 @@ mod person_role_rows {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
         let reviewer = role(&surfaces, "Reviewer").await;
-        let view = surfaces.view();
+        let view = surfaces.view(TenantId::TEST);
         let scoring = view.scoring();
         let _ = scoring
             .set_main(PERSON, Some(analyst), day(2026, 3, 2))
@@ -3006,7 +3258,12 @@ mod person_role_rows {
             }
         }
 
-        let rows = surfaces.view().scoring().assignments().await.ok();
+        let rows = surfaces
+            .view(TenantId::TEST)
+            .scoring()
+            .assignments()
+            .await
+            .ok();
         assert_eq!(rows, Some(Vec::new()));
     }
 
@@ -3028,7 +3285,7 @@ mod person_role_rows {
                 .await,
         );
 
-        let Ok(rows) = surfaces.view().scoring().assignments().await else {
+        let Ok(rows) = surfaces.view(TenantId::TEST).scoring().assignments().await else {
             panic!("assignments read");
         };
         let stored: Vec<&str> = rows.iter().map(|row| row.person_id.as_str()).collect();
@@ -3056,7 +3313,7 @@ mod person_role_rows {
     async fn clearing_sends_the_person_back_to_the_rule_on_the_next_resolution() {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
-        let view = surfaces.view();
+        let view = surfaces.view(TenantId::TEST);
         let scoring = view.scoring();
         let Ok(mut rule) = scoring.rule().await else {
             panic!("the rule reads");
@@ -3115,7 +3372,7 @@ mod person_role_rows {
     async fn clearing_a_main_role_the_rule_gave_changes_nothing_and_says_so() {
         let surfaces = surfaces();
         let analyst = role(&surfaces, "Analyst").await;
-        let view = surfaces.view();
+        let view = surfaces.view(TenantId::TEST);
         let scoring = view.scoring();
         let Ok(mut rule) = scoring.rule().await else {
             panic!("the rule reads");
@@ -3239,10 +3496,7 @@ mod person_role_rows {
 #[test]
 fn a_client_learns_that_dataset_records_arrive_over_http_not_mcp() {
     const RAW_DATA_ROUTE: &str = "POST /api/v3/v1/raw-data";
-    let info = rmcp::ServerHandler::get_info(&surfaces());
-    let Some(instructions) = info.instructions else {
-        panic!("the server carries instructions");
-    };
+    let instructions = insight_mcp::ToolSet::instructions(&surfaces());
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_dataset) = tools.iter().find(|tool| tool.name == "put_dataset") else {
         panic!("put_dataset is a tool");

@@ -7,9 +7,11 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::auth::{McpAdministrator, McpDataWrite};
-use super::tools::{CustomSurfaces, refuse};
+use insight_audit::{Action, Target};
+
+use super::tools::{CustomSurfaces, refuse, subject, writes_data};
 use crate::api::TenantState;
+use crate::api::audit::{Audit, DATASET};
 use crate::domain::access::TenantId;
 use crate::domain::dataset_ingest::{Batch, IngestError, Submitted};
 use crate::domain::definition::DefinitionId;
@@ -45,22 +47,30 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<PutRecordsRequest>,
     ) -> CallToolResult {
-        let Some(McpAdministrator(caller)) = parts.extensions.get::<McpAdministrator>() else {
-            return refuse("only an administrator stores records");
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
         };
-        if parts.extensions.get::<McpDataWrite>().is_none() {
+        if !writes_data(&parts) {
             return refuse("a personal API token stores records only with the v3:data-write scope");
         }
 
-        tracing::info!(%caller, dataset = request.dataset, "storing records over MCP");
+        tracing::info!(person = %caller.person, dataset = request.dataset, "storing records over MCP");
 
-        put_records(&self.view(), self.tenant(), request).await
+        put_records(
+            &self.view(caller.tenant),
+            caller.tenant,
+            self.audit(&parts, caller),
+            request,
+        )
+        .await
     }
 }
 
 pub(crate) async fn put_records(
     view: &TenantState<'_>,
     tenant: TenantId,
+    audit: Audit<'_>,
     request: PutRecordsRequest,
 ) -> CallToolResult {
     let Ok(dataset) = DefinitionId::parse(&request.dataset) else {
@@ -84,12 +94,19 @@ pub(crate) async fn put_records(
         .receive_batch(Tenant::from(tenant), &dataset, batch)
         .await
     {
-        Ok(landed) => CallToolResult::structured(json!({
-            "dataset": dataset.as_str(),
-            "received": landed.received,
-            "stored": landed.stored,
-            "duplicates": landed.received - landed.stored,
-        })),
+        Ok(landed) => {
+            audit.emit(
+                Action::DatasetRecordsIngested,
+                Target::new(DATASET, dataset.as_str()),
+                json!({ "received": landed.received, "stored": landed.stored }),
+            );
+            CallToolResult::structured(json!({
+                "dataset": dataset.as_str(),
+                "received": landed.received,
+                "stored": landed.stored,
+                "duplicates": landed.received - landed.stored,
+            }))
+        }
         Err(error) => ingest_refusal(&dataset, error),
     }
 }

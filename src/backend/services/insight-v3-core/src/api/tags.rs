@@ -5,6 +5,7 @@ use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::{Action, Target};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
@@ -12,6 +13,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::{Audit, DASHBOARD};
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::tags::{self, TagError, TagName, TagSet, TagSummary};
@@ -186,6 +188,11 @@ async fn set_tags(
     tags::retag(state.of(caller.tenant).store(), caller, &dashboard, &wanted)
         .await
         .map_err(tag_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::DashboardTagsSaved,
+        Target::new(DASHBOARD, dashboard.as_str()),
+        serde_json::json!({ "tags": wanted.names().iter().map(TagName::as_str).collect::<Vec<_>>() }),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }

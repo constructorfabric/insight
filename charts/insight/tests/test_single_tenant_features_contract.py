@@ -1,9 +1,9 @@
 """Features that read the rows of every tenant need an install with one tenant (#4589).
 
 insight-v3-core does not filter by tenant yet (#4379). The SQL explorer, the
-SQL API and MCP `query_sql` run raw SQL, so they stay single-tenant (#4590,
-#4593). The render refuses each of them when the install has more than one
-tenant.
+SQL API and the MCP tool `query_sql` run raw SQL, so they stay single-tenant
+(#4590). The render refuses each of them when the install has more than one
+tenant. An MCP server with no tool set is refused in every install (#4593).
 
 Run: pytest charts/insight/tests
 """
@@ -23,7 +23,7 @@ TENANT_A = "authenticator.oidc.defaultTenantId=aaaaaaaa-0000-4000-8000-000000000
 FEATURES = [
     pytest.param("global.insightV3Core.deploy", "insight-v3-core", "#4379", id="insight-v3-core"),
     pytest.param("global.sqlApi.enabled", "SQL explorer and SQL API", "#4590", id="sql-api"),
-    pytest.param("global.mcp.enabled", "analytics MCP server", "#4593", id="mcp"),
+    pytest.param("global.mcp.enabled", "MCP tool query_sql", "#4590", id="mcp-query-sql"),
 ]
 
 
@@ -72,3 +72,39 @@ def test_two_tenants_render_with_every_such_feature_off(chart_dependencies: None
     result = _helm("--values", str(TWO_TENANTS), "--set", TENANT_A)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_two_tenants_refuse_the_mcp_server_because_it_has_no_tool_set(chart_dependencies: None) -> None:
+    result = _helm(
+        "--values", str(TWO_TENANTS), "--set", TENANT_A,
+        "--set", "global.mcp.enabled=true", "--set", "global.mcp.querySql=false",
+    )  # fmt: skip
+
+    assert result.returncode != 0, "should refuse an MCP server with no tool set"
+    assert "global.mcp.enabled needs a tool set" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("query_sql", "v3", "renders"), [("true", "false", True), ("false", "true", True), ("false", "false", False)]
+)
+def test_the_mcp_server_renders_only_with_a_tool_set(
+    chart_dependencies: None, query_sql: str, v3: str, renders: bool
+) -> None:
+    result = _helm(
+        "--set", "global.mcp.enabled=true",
+        "--set", f"global.mcp.querySql={query_sql}",
+        "--set", f"global.insightV3Core.deploy={v3}",
+    )  # fmt: skip
+
+    assert (result.returncode == 0) is renders, f"querySql={query_sql} v3={v3}: {result.stderr}"
+
+
+def test_two_tenants_refuse_the_mcp_server_with_query_sql_on(chart_dependencies: None) -> None:
+    result = _helm(
+        "--values", str(TWO_TENANTS), "--set", TENANT_A,
+        "--set", "global.mcp.enabled=true", "--set", "global.mcp.querySql=true",
+    )  # fmt: skip
+
+    assert result.returncode != 0, "should refuse query_sql with two tenants"
+    assert "global.mcp.querySql" in result.stderr, result.stderr
+    assert "constructorfabric/insight#4590" in result.stderr, result.stderr

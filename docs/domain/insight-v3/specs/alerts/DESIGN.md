@@ -235,7 +235,7 @@ Checks run when nobody is asking.
 
 ##### Responsibility scope
 
-One BullMQ job scheduler per enabled rule, keyed by the rule id, repeating every rule interval, carrying the rule id and revision. Upsert replaces; remove withdraws. At startup, and every five minutes after, every enabled rule is upserted at its revision and every scheduler with no enabled rule is removed, so a rule write that reached the store but not the schedule is put right without a restart.
+One BullMQ job scheduler per enabled rule, keyed `rule:{tenant}:{rule id}` with both ids as UUIDs without hyphens, repeating every rule interval, carrying the tenant, the rule id and the revision. Rule ids can repeat across tenants, so the key holds the tenant. Upsert replaces; remove withdraws. At startup, and every five minutes after, the schedule is reconciled. It reads the tenants that have an enabled rule or a pending notification. For each tenant, every enabled rule is upserted at its revision. Then every scheduler with no enabled rule is removed. Thus a rule write that reached the store but not the schedule is put right without a restart. When the read of the rules of one tenant fails, the schedulers of that tenant stay as they are, and the other tenants are reconciled. A scheduler keyed `rule:{rule id}` is from a release without tenants, and reconciling removes it.
 
 ##### Responsibility boundaries
 
@@ -255,7 +255,7 @@ Metric execution must not occupy administration requests.
 
 ##### Responsibility scope
 
-Takes a check off the queue; loads the rule; stops if it is gone, disabled or at another revision; runs the metric; evaluates the condition at the check's time; records the outcome and witness through the store.
+Takes a check off the queue; loads the rule from the stores of the tenant the job carries, never another tenant's; stops if it is gone, disabled or at another revision; runs the metric; evaluates the condition at the check's time; records the outcome and witness through the store.
 
 ##### Responsibility boundaries
 
@@ -275,7 +275,7 @@ Provider failures must not touch the check or the rule.
 
 ##### Responsibility scope
 
-One BullMQ queue, one job per notification keyed by its id, with the configured attempts and a doubling backoff. The delivery worker loads the notification, stops if it is not pending, builds the message from the condition, context columns and witness it carries - the rule, the metric and the condition in words with its quantifier and every threshold exactly as written, for many rows how many matched of how many, the witness rows with each column the condition reads or the rule names as its name and value, and the check time, one line each, each line bounded so the check time always remains - sends it through the destination's adapter, and records the outcome: sent with the receipt, pending with the error when a retry follows, failed when the provider rejected it or the attempts are spent. The attempts are counted on the notification, not on the job, so a job recreated after a failed write cannot start the count over. A send the provider confirmed but the row could not record is sent again by the next job; that duplicate is the one the PRD accepts. At startup, and every five minutes after, every pending notification is queued again; the job id makes that idempotent.
+One BullMQ queue, one job per notification keyed `{tenant}-{notification id}` with both ids as UUIDs without hyphens (BullMQ refuses `:` in a job id), carrying the tenant and the notification id, with the configured attempts and a doubling backoff. The delivery worker loads the notification from the stores of the tenant the job carries, stops if it is not pending, builds the message from the condition, context columns and witness it carries - the rule, the metric and the condition in words with its quantifier and every threshold exactly as written, for many rows how many matched of how many, the witness rows with each column the condition reads or the rule names as its name and value, and the check time, one line each, each line bounded so the check time always remains - sends it through the destination's adapter, and records the outcome: sent with the receipt, pending with the error when a retry follows, failed when the provider rejected it or the attempts are spent. The attempts are counted on the notification, not on the job, so a job recreated after a failed write cannot start the count over. A send the provider confirmed but the row could not record is sent again by the next job; that duplicate is the one the PRD accepts. At startup, and every five minutes after, every pending notification of every tenant is queued again as its tenant; the job id makes that idempotent. A check or delivery job from a release without tenants carries no tenant: the worker skips it, and reconciling schedules its rule and queues its notification again.
 
 ##### Responsibility boundaries
 
@@ -338,7 +338,7 @@ The rule form's destination picker lists shared destinations and the caller's ow
 | [Metric runs](../../../../../src/backend/services/insight-v3-core/src/domain/metric_run.rs) | The stored-metric run over a window request | The same execution an on-demand run has |
 | [Metric query](../../../../../src/backend/services/insight-v3-core/src/domain/query/metric_query.rs) | Compiler and runner | Existing fetch timeout and result bound |
 | [API authorization](../../../../../src/backend/services/insight-v3-core/src/api/mod.rs) | Administrator identity check | REST authority |
-| [MCP authorization](../../../../../src/backend/services/insight-v3-core/src/mcp/auth.rs) | Validated token, administrator role and the person its subject names | MCP authority; the owner of a personal destination written over MCP |
+| [MCP authorization](../../../../../src/backend/libs/insight-mcp/src/verifier.rs) | Validated token, administrator role and the person its subject names | MCP authority; the owner of a personal destination written over MCP |
 | [Definition storage](../../../../../src/backend/services/insight-v3-core/src/store/definitions/sql/001_definitions.sql) | Stored metric body by name | A rule names a metric that exists; a check runs the metric as stored at check time |
 
 A metric edit takes effect at the next check without resetting the rule; only a rule edit resets what its checks found. Definitions carry no revision, and versioning them is a feature of its own.
@@ -375,18 +375,18 @@ sequenceDiagram
     participant M as Metric runner
     A->>R: Put rule
     R->>DB: Insert or replace at expected revision
-    R->>Q: Upsert scheduler rule:{id} every interval, data {id, revision}
-    Q->>W: Check {id, revision}
-    W->>DB: Load rule
+    R->>Q: Upsert scheduler rule:{tenant}:{id} every interval, data {tenant, id, revision}
+    Q->>W: Check {tenant, id, revision}
+    W->>DB: Load rule of that tenant
     W->>M: Run metric, unbucketed
     M-->>W: Rows or failure
     W->>DB: Record outcome at revision; insert notification if owed
-    W->>Q: Queue delivery keyed by notification id
+    W->>Q: Queue delivery keyed {tenant}-{notification id}
     Q->>Q: Schedule the next iteration
     participant S as Delivery worker
     participant P as Provider
-    Q->>S: Send {notification id}
-    S->>DB: Load notification, skip unless pending
+    Q->>S: Send {tenant, notification id}
+    S->>DB: Load notification of that tenant, skip unless pending
     S->>DB: Resolve destination by name; open its seal
     S->>P: One message, pinned to the addresses resolved now
     P-->>S: Receipt, rejection or nothing usable
@@ -398,7 +398,7 @@ Recovery rules:
 - A worker that dies mid-check leaves a job BullMQ marks stalled; another worker takes it after the lock lapses. The check and the notification it owes commit in one transaction: if the first attempt committed, the retry finds the breach recorded and owes nothing more; if it did not, the retry is the first check.
 - A check for a replaced or disabled revision is discarded.
 - After downtime, the scheduler runs the next iteration once; the iterations missed are skipped.
-- At startup and every five minutes, the schedule is reconciled from the rules: enabled rules are upserted at their revision, schedulers without a rule are removed. A reconcile that fails is logged; the service starts and the next one tries again.
+- At startup and every five minutes, the schedule is reconciled from the rules of every tenant: enabled rules are upserted at their revision, schedulers without a rule are removed. When the read of one tenant fails, the checks of that tenant stay and the other tenants are reconciled. A reconcile that fails is logged; the service starts and the next one tries again.
 
 #### Add and Test a Destination
 
