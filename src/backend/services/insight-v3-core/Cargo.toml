@@ -22,12 +22,12 @@ insight-clickhouse = { workspace = true }
 insight-http-retry-after = { workspace = true }
 insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
+insight-audit = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 
 authenticator-sdk = { workspace = true }
 anyhow = { workspace = true }
-jsonwebtoken = { workspace = true }
 rmcp = { workspace = true }
 schemars = { workspace = true }
 tokio-util = { workspace = true }
@@ -42,6 +42,7 @@ futures = { workspace = true }
 reqwest = { workspace = true }
 insight-http-client = { workspace = true }
 insight-identity = { workspace = true }
+insight-mcp = { workspace = true }
 sea-orm = { workspace = true }
 sea-orm-migration = { workspace = true }
 secrecy = { workspace = true }
@@ -57,10 +58,12 @@ utoipa = { workspace = true, features = ["uuid"] }
 uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
+insight-audit = { workspace = true, features = ["test-support"] }
+insight-mcp = { workspace = true, features = ["test-support"] }
+p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }
 authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }
-p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }
 clickhouse = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3.27"

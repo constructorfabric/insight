@@ -1,102 +1,80 @@
-use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::ChatError;
 use super::conversation::ModelTransport;
 use super::tools::{ANSWER_TOOL, CREATE_TOOL, LOOK_UP_TOOL, proposal_tools};
+use crate::domain::access::TenantId;
+use crate::host::{AiCallError, AiModel};
 
-const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
 const CHAT_MAX_TOKENS: u32 = 2048;
 
-#[derive(Debug)]
-pub(super) struct Anthropic<'a> {
-    http: &'a reqwest::Client,
-    token: &'a SecretString,
-    model: &'a str,
+pub(super) struct HostModel<'a> {
+    model: &'a dyn AiModel,
+    tenant: TenantId,
 }
 
-impl<'a> Anthropic<'a> {
-    pub(super) fn new(http: &'a reqwest::Client, token: &'a SecretString, model: &'a str) -> Self {
-        Self { http, token, model }
+impl<'a> HostModel<'a> {
+    pub(super) fn new(model: &'a dyn AiModel, tenant: TenantId) -> Self {
+        Self { model, tenant }
+    }
+}
+
+impl std::fmt::Debug for HostModel<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HostModel")
+            .field("tenant", &self.tenant)
+            .finish_non_exhaustive()
     }
 }
 
 #[async_trait::async_trait]
-impl ModelTransport for Anthropic<'_> {
+impl ModelTransport for HostModel<'_> {
     async fn send(
         &self,
         system: &str,
         messages: &[Message],
     ) -> Result<MessagesResponse, ChatError> {
-        call_model(self.http, self.token, self.model, system, messages).await
-    }
-}
+        let request = MessagesRequest {
+            max_tokens: CHAT_MAX_TOKENS,
+            system,
+            messages,
+            tools: proposal_tools(),
+            tool_choice: json!({ "type": "any" }),
+        };
+        let body = serde_json::to_value(&request).map_err(|error| {
+            tracing::error!(%error, "The model request did not serialize.");
+            ChatError::Failed
+        })?;
 
-async fn call_model(
-    http: &reqwest::Client,
-    token: &SecretString,
-    model: &str,
-    system: &str,
-    messages: &[Message],
-) -> Result<MessagesResponse, ChatError> {
-    let body = MessagesRequest {
-        model,
-        max_tokens: CHAT_MAX_TOKENS,
-        system,
-        messages,
-        tools: proposal_tools(),
-        tool_choice: json!({ "type": "any" }),
-    };
-
-    let response = http
-        .post(format!("{ANTHROPIC_API_BASE}/v1/messages"))
-        .header("x-api-key", token.expose_secret())
-        .header("anthropic-version", ANTHROPIC_VERSION)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| transport_error(&error))?;
-
-    let status = response.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(ChatError::TokenRejected);
-    }
-    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-        tracing::warn!(status = %status, "the model call was refused upstream");
-        return Err(ChatError::Unavailable);
-    }
-    if !status.is_success() {
-        let said = response
-            .text()
+        let answer = self
+            .model
+            .messages(self.tenant.uuid(), body)
             .await
-            .unwrap_or_else(|_| "<the body could not be read>".to_owned());
-        tracing::error!(
-            status = %status,
-            said = %said.chars().take(400).collect::<String>(),
-            "the model call failed upstream"
-        );
-        return Err(ChatError::Failed);
-    }
+            .map_err(|error| call_error(&error))?;
 
-    response.json().await.map_err(|error| {
-        tracing::error!(error = %error, "the model answer could not be read");
-        ChatError::Failed
-    })
+        serde_json::from_value(answer).map_err(|error| {
+            tracing::error!(%error, "The model answer did not parse.");
+            ChatError::Failed
+        })
+    }
 }
 
-fn transport_error(error: &reqwest::Error) -> ChatError {
-    if error.is_timeout() {
-        return ChatError::Timeout;
+fn call_error(error: &AiCallError) -> ChatError {
+    match error {
+        AiCallError::Disabled => ChatError::Disabled,
+        AiCallError::NoKey => ChatError::NoKey,
+        AiCallError::Busy => ChatError::Busy,
+        AiCallError::TokenRejected => ChatError::TokenRejected,
+        AiCallError::Unavailable => ChatError::Unavailable,
+        AiCallError::Timeout => ChatError::Timeout,
+        AiCallError::Failed => ChatError::Failed,
     }
-    tracing::error!(error = %error, "the model could not be reached");
-    ChatError::Failed
 }
 
 #[derive(Debug, Serialize)]
 struct MessagesRequest<'a> {
-    model: &'a str,
     max_tokens: u32,
     system: &'a str,
     messages: &'a [Message],

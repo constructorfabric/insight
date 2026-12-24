@@ -6,18 +6,16 @@ use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderValue, Request, StatusCode};
 use chrono::{DateTime, Utc};
 use clickhouse::test::{Mock, handlers};
+use insight_mcp::test_support::Issuer;
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
-use crate::config::McpConfig;
+use crate::domain::access::{Caller, PersonId};
 use crate::domain::query::metric_query::{People, Warehouse};
-use crate::mcp::auth::MCP_PATH;
-use crate::mcp::test_support::Issuer;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
@@ -42,10 +40,49 @@ struct Landed {
 }
 
 fn surfaces(mock: &Mock) -> CustomSurfaces {
+    CustomSurfaces::new(Arc::new(state(mock)))
+}
+
+fn audited(
+    mock: &Mock,
+) -> (
+    CustomSurfaces,
+    tokio::sync::mpsc::Receiver<insight_audit::Record>,
+) {
+    let (emitter, records) = insight_audit::Emitter::recording("insight-v3-core");
+    let state = state(mock).with_audit(emitter);
+
+    (CustomSurfaces::new(Arc::new(state)), records)
+}
+
+fn caller() -> Caller {
+    Caller::administrator(PersonId::new(Uuid::from_u128(0xa)), TenantId::TEST)
+}
+
+fn correlated() -> Parts {
+    let (parts, ()) = Request::builder()
+        .header("x-correlation-id", "request-1")
+        .body(())
+        .unwrap_or_else(|error| panic!("the request builds: {error}"))
+        .into_parts();
+    parts
+}
+
+async fn put(surfaces: &CustomSurfaces, request: PutRecordsRequest) -> CallToolResult {
+    put_records(
+        &surfaces.view(TenantId::TEST),
+        TenantId::TEST,
+        surfaces.audit(&correlated(), caller()),
+        request,
+    )
+    .await
+}
+
+fn state(mock: &Mock) -> AppState {
     let Ok(identity) = IdentityClient::new("http://identity.invalid") else {
         panic!("a plain http base URL builds an identity client");
     };
-    let state = Arc::new(AppState::new(
+    AppState::new(
         Warehouse::for_tests(
             insight_clickhouse::Client::new(insight_clickhouse::Config::new(mock.url(), "insight")),
             People::new("identity"),
@@ -58,9 +95,7 @@ fn surfaces(mock: &Mock) -> CustomSurfaces {
             &[("commits", json!({ "title": "Commits", "fields": [] }))],
         ),
         crate::store::catalog::Catalog::fixed(Vec::new()),
-    ));
-
-    CustomSurfaces::new(state, TenantId::TEST)
+    )
 }
 
 fn request(keys: &[&str]) -> PutRecordsRequest {
@@ -86,7 +121,7 @@ fn mcp_call(token: &str, arguments: &Value) -> Result<Request<Body>, Box<dyn Err
 
     Ok(Request::builder()
         .method("POST")
-        .uri(MCP_PATH)
+        .uri(insight_mcp::V3.path)
         .header("host", "localhost")
         .header(CONTENT_TYPE, "application/json")
         .header(ACCEPT, "application/json, text/event-stream")
@@ -102,15 +137,9 @@ async fn call_over_http(
     claims: impl FnOnce(&mut Value),
 ) -> Result<Value, Box<dyn Error>> {
     let issuer = Issuer::start().await;
-    let config = McpConfig {
-        enabled: true,
-        bind_addr: "127.0.0.1:0".to_owned(),
-        public_url: issuer.origin.clone(),
-        jwks_url: String::new(),
-        allow_insecure_private_network: true,
-    };
-    let router = super::super::router(&config, surfaces(mock), CancellationToken::new())?;
-    let mut signed = issuer.claims();
+    let router = super::super::router(&issuer, surfaces(mock));
+    let mut signed = issuer.claims(insight_mcp::V3);
+    signed["tenant_id"] = json!(TenantId::TEST.to_string());
     claims(&mut signed);
     let token = issuer.sign(&signed);
 
@@ -146,6 +175,24 @@ async fn an_administrator_stores_records_over_http() -> R {
 }
 
 #[tokio::test]
+async fn a_token_of_another_tenant_stores_nothing_in_the_dataset_of_this_one() -> R {
+    let mock = Mock::new();
+    let tenant_b = Uuid::from_u128(0x7e57_0000_0000_4000_8000_0000_0000_00b2);
+
+    let answered = call_over_http(&mock, |claims| {
+        claims["tenant_id"] = json!(tenant_b.to_string());
+    })
+    .await?;
+
+    assert_eq!(answered["result"]["isError"], true, "{answered}");
+    let said = answered["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(said.contains("no dataset named `commits`"), "{answered}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_personal_token_without_the_data_write_scope_stores_nothing() -> R {
     let mock = Mock::new();
 
@@ -169,7 +216,7 @@ async fn records_land_in_the_tenant_of_the_server_as_one_insert() -> R {
     let recording = mock.add(handlers::record::<Landed>());
     let surfaces = surfaces(&mock);
 
-    let answered = put_records(&surfaces.view(), surfaces.tenant(), request(&["a", "b"])).await;
+    let answered = put(&surfaces, request(&["a", "b"])).await;
     let rows: Vec<Landed> = recording.collect().await;
 
     assert_ne!(answered.is_error, Some(true), "{answered:?}");
@@ -185,6 +232,55 @@ async fn records_land_in_the_tenant_of_the_server_as_one_insert() -> R {
 }
 
 #[tokio::test]
+async fn stored_records_are_audited_once_as_the_caller_in_the_tenant() {
+    let mock = Mock::new();
+    mock.add(handlers::provide(Vec::<StoredId>::new()));
+    let _recording = mock.add(handlers::record::<Landed>());
+    let (surfaces, mut records) = audited(&mock);
+
+    let answered = put(&surfaces, request(&["a", "b"])).await;
+
+    assert_ne!(answered.is_error, Some(true), "{answered:?}");
+    let seen = drained(&mut records);
+    assert_eq!(seen.len(), 1, "one call is one event: {seen:?}");
+    let event = &seen[0];
+    assert_eq!(event.action, insight_audit::Action::DatasetRecordsIngested);
+    assert_eq!(Uuid::from(event.tenant_id), TenantId::TEST.uuid());
+    assert_eq!(event.actor.id, caller().person.to_string());
+    assert_eq!(event.request_id, "request-1");
+    assert_eq!(event.target.target_type, "dataset");
+    assert_eq!(event.target.id, "commits");
+    assert_eq!(event.details, json!({ "received": 2, "stored": 2 }));
+}
+
+#[tokio::test]
+async fn refused_records_are_not_audited() {
+    let mock = Mock::new();
+    let (surfaces, mut records) = audited(&mock);
+    let mut asked = request(&["a"]);
+    asked.dataset = "refunds".to_owned();
+
+    let answered = put(&surfaces, asked).await;
+
+    assert_eq!(answered.is_error, Some(true), "{answered:?}");
+    assert!(drained(&mut records).is_empty());
+}
+
+fn drained(
+    records: &mut tokio::sync::mpsc::Receiver<insight_audit::Record>,
+) -> Vec<insight_audit::Envelope> {
+    let mut seen = Vec::new();
+    while let Ok(record) = records.try_recv() {
+        seen.push(
+            record
+                .envelope()
+                .unwrap_or_else(|error| panic!("a record holds an envelope: {error}")),
+        );
+    }
+    seen
+}
+
+#[tokio::test]
 async fn a_call_over_the_tool_limit_is_refused_before_clickhouse() {
     let mock = Mock::new();
     let surfaces = surfaces(&mock);
@@ -193,7 +289,7 @@ async fn a_call_over_the_tool_limit_is_refused_before_clickhouse() {
         .collect();
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
 
-    let answered = put_records(&surfaces.view(), surfaces.tenant(), request(&keys)).await;
+    let answered = put(&surfaces, request(&keys)).await;
 
     assert_eq!(answered.is_error, Some(true), "{answered:?}");
 }
@@ -205,7 +301,7 @@ async fn a_dataset_nobody_declared_takes_no_records() {
     let mut asked = request(&["a"]);
     asked.dataset = "refunds".to_owned();
 
-    let answered = put_records(&surfaces.view(), surfaces.tenant(), asked).await;
+    let answered = put(&surfaces, asked).await;
 
     assert_eq!(answered.is_error, Some(true), "{answered:?}");
 }

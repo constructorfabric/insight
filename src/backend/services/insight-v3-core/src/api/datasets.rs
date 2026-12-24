@@ -6,11 +6,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use chrono::SecondsFormat;
+use insight_audit::{Action, Target};
 use serde::{Deserialize, Serialize};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
+use super::audit::{Audit, DATASET};
 use super::errors::ApiErrors;
 use super::tags::tags_in;
 use super::{AppState, data_write};
@@ -268,6 +270,11 @@ async fn put_dataset(
         .declare(&name, &body)
         .await
         .map_err(change_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::DatasetSaved,
+        Target::new(DATASET, name.as_str()),
+        serde_json::json!({}),
+    );
 
     Ok(Json(DatasetResponse {
         name: name.as_str().to_owned(),
@@ -319,7 +326,15 @@ async fn delete_dataset(
         .await
         .map_err(change_error)?
     {
-        Removal::Removed | Removal::AlreadyUnderWay => Ok(StatusCode::NO_CONTENT.into_response()),
+        Removal::Removed => {
+            Audit::of_request(&state, &auth, caller).emit(
+                Action::DatasetDeleted,
+                Target::new(DATASET, name.as_str()),
+                serde_json::json!({}),
+            );
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        Removal::AlreadyUnderWay => Ok(StatusCode::NO_CONTENT.into_response()),
     }
 }
 

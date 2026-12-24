@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::anthropic::{Message, MessagesResponse};
 use super::conversation::{ModelTransport, converse, thread};
@@ -742,12 +745,45 @@ fn a_create_that_stores_nothing_is_refused() {
     ));
 }
 
-#[tokio::test]
-async fn a_blank_key_says_so_instead_of_answering() {
-    let client = ChatClient::new(&SecretString::from("   ".to_owned()), "model".to_owned());
+#[derive(Debug)]
+struct HostStandIn {
+    answer: fn(Uuid) -> Result<Value, crate::host::AiCallError>,
+    seen: std::sync::Mutex<Vec<(Uuid, Value)>>,
+}
 
-    let refusal = client
+#[async_trait::async_trait]
+impl crate::host::AiModel for HostStandIn {
+    async fn messages(
+        &self,
+        tenant: Uuid,
+        request: Value,
+    ) -> Result<Value, crate::host::AiCallError> {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((tenant, request));
+        (self.answer)(tenant)
+    }
+}
+
+const TENANT_A: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_00a1);
+const TENANT_B: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_00b2);
+
+fn hosted(model: Option<Arc<HostStandIn>>) -> ChatClient {
+    let hub = Arc::new(toolkit::ClientHub::new());
+    if let Some(model) = model {
+        hub.register::<dyn crate::host::AiModel>(model);
+    }
+    ChatClient::hosted(crate::host::Host::new(hub))
+}
+
+async fn ask_as(client: &ChatClient, tenant: Uuid) -> Result<Proposal, ChatError> {
+    let Some(tenant) = TenantId::new(tenant) else {
+        panic!("the test tenant is not nil");
+    };
+    client
         .propose(&Ask {
+            tenant,
             message: "commits per day",
             turns: &[],
             datasets: "",
@@ -756,9 +792,77 @@ async fn a_blank_key_says_so_instead_of_answering() {
             schemas: &FixedSchemas("unused"),
             people: &people(),
         })
-        .await;
+        .await
+}
 
-    assert!(matches!(refusal, Err(ChatError::NoKey)));
+#[tokio::test]
+async fn a_host_without_a_model_says_so_instead_of_answering() {
+    let refusal = ask_as(&hosted(None), TENANT_A).await;
+
+    assert!(matches!(refusal, Err(ChatError::NoKey)), "{refusal:?}");
+}
+
+#[tokio::test]
+async fn a_tenant_with_ai_off_is_refused_and_another_tenant_is_answered() {
+    let model = Arc::new(HostStandIn {
+        answer: |tenant| {
+            if tenant == TENANT_A {
+                Err(crate::host::AiCallError::Disabled)
+            } else {
+                Ok(answer_turn("There are 12 commits."))
+            }
+        },
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let client = hosted(Some(Arc::clone(&model)));
+
+    let refused = ask_as(&client, TENANT_A).await;
+    let answered = ask_as(&client, TENANT_B).await;
+
+    assert!(matches!(refused, Err(ChatError::Disabled)), "{refused:?}");
+    assert!(
+        matches!(answered, Ok(Proposal::Answer { ref reply, .. }) if reply == "There are 12 commits."),
+        "{answered:?}"
+    );
+    let seen = model
+        .seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let tenants: Vec<Uuid> = seen.iter().map(|(tenant, _)| *tenant).collect();
+    assert_eq!(
+        tenants,
+        [TENANT_A, TENANT_B],
+        "each call names its own tenant"
+    );
+}
+
+#[tokio::test]
+async fn the_host_gets_the_tools_and_sets_the_model_itself() {
+    let model = Arc::new(HostStandIn {
+        answer: |_| Ok(answer_turn("done")),
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+
+    let _ = ask_as(&hosted(Some(Arc::clone(&model))), TENANT_A).await;
+
+    let seen = model
+        .seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((_, request)) = seen.first() else {
+        panic!("the host got no call");
+    };
+    assert!(request.get("model").is_none(), "{request}");
+    assert_eq!(
+        request["tool_choice"],
+        json!({ "type": "any" }),
+        "{request}"
+    );
+    assert_eq!(request["tools"], json!(proposal_tools()), "{request}");
+    assert_eq!(
+        request["messages"][0]["content"], "commits per day",
+        "{request}"
+    );
 }
 
 #[test]

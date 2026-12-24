@@ -8,6 +8,7 @@ use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DeleteParams, ListParams, PostParams, Preconditions};
 use kube::{Api, Client};
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::domain::connector_instances::store::{ConnectorStore, StoreError, Stored, Write};
 use crate::domain::connector_instances::{ManagedBy, Revision, StoredData};
@@ -37,12 +38,14 @@ const DEFAULT_SOURCE_ID: &str = "main";
 #[derive(Debug)]
 pub(crate) struct KubernetesStore {
     api: Api<Secret>,
+    names: Mutex<()>,
 }
 
 impl KubernetesStore {
     pub(crate) fn new(client: Client, namespace: &str) -> Self {
         Self {
             api: Api::namespaced(client, namespace),
+            names: Mutex::new(()),
         }
     }
 
@@ -254,6 +257,14 @@ impl KubernetesStore {
 
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
+    // INVARIANT: a lock of this process is enough, because the chart runs exactly one replica and
+    // stops it before it starts the next one.
+    async fn hold_names(&self) -> Result<MutexGuard<'_, ()>, StoreError> {
+        tokio::time::timeout(CALL_TIMEOUT, self.names.lock())
+            .await
+            .map_err(|elapsed| StoreError::Unavailable(elapsed.into()))
+    }
+
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
         tokio::time::timeout(LIST_DEADLINE, self.list_pages(tenant))
             .await

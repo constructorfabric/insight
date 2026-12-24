@@ -17,5 +17,5 @@ SELECT
     start_date,
     end_date
 FROM (
-    {{ union_by_tag('silver:class_person_absences', dedup_version_col=none) }}
+    {{ union_by_tag('silver:class_person_absences', dedup_version_col=none, source_id_column='account_source_id') }}
 )

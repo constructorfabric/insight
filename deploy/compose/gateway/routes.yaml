@@ -43,11 +43,10 @@ routes:
     body_limits:
       - path: /v1/raw-data/batch
         max_bytes: 9437184
-  # The custom-surface MCP server, on its own listener in the analytics
-  # container with its own scope. Not strip_prefix: the streamable-http
-  # endpoint answers on this exact path.
+  # The v3 tools on the one MCP listener of analytics, with their own scope.
+  # Not strip_prefix: the streamable-http endpoint answers on this exact path.
   - prefix: /mcp/v3
-    upstream: http://analytics:8087
+    upstream: http://analytics:8086
     auth: bearer
     mcp_scope: "mcp:author"
     timeout_ms: 40000

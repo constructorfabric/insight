@@ -25,7 +25,7 @@ There is no credstore in version 1. Connector settings and credentials stay in K
 | Connector | A data source type that Insight ships, for example `jira`. Defined by `descriptor.yaml` and its config spec |
 | Catalog | The list of all connectors with their fields, built from the descriptors and specs |
 | Instance | One configured source of one connector in one tenant, for example `jira / jira-main`. Key: (tenant, connector, `source_id`) |
-| `source_id` | The instance name inside the tenant. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
+| `source_id` | The id of the instance inside the tenant. The API generates it on create. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
 | Field | One config value of an instance. A **secret field** has `airbyte_secret: true` in the spec; all others are **plain fields** |
 | Connector Secret | The Kubernetes Secret that holds all fields of one instance |
 | Bundled connector | A connector with no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
@@ -99,7 +99,7 @@ A connector that uses the Secret of another connector (`secret.from_connector`) 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
-- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too.
+- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2).
 
 For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
 
@@ -217,7 +217,7 @@ All routes are under `/api/connectors/v1`. Admin only. The tenant always comes f
 | `GET /connector-catalog` | The catalog |
 | `GET /connectors` | Instances of the caller's tenant, with their status (section 7.4) |
 | `GET /connectors/{connector}/{source_id}` | One instance |
-| `POST /connectors` | Create: `{connector, source_id?, display_name, fields}` |
+| `POST /connectors` | Create: `{connector, display_name, fields}` |
 | `PATCH /connectors/{connector}/{source_id}` | Change fields. Needs `If-Match` |
 | `DELETE /connectors/{connector}/{source_id}` | Delete. Needs `If-Match` |
 
@@ -228,8 +228,13 @@ Rules:
 - `PATCH` is a merge patch. For a secret field: absent means keep, a string means replace, `null` means clear (optional fields only).
 - When a `PATCH` changes the value of a `network` field or a `credential_route` field, it must also send each secret field of the connector. Otherwise it answers 400, with one violation for each secret field that it did not send. So an admin cannot send a secret value that another person saved to an address that the admin chooses. A `PATCH` that sends such a field with its stored value needs no secret field.
 - `PATCH` starts from all the data of the stored Secret. It keeps each key that the patch does not name, also a key that is not a catalog field, for example a setting that an operator added. It keeps the stored bytes of such a key, also when they are not UTF-8 text. A secret field that the patch does not name counts as present when its stored value is not empty, also when the value is not UTF-8 text. A patch cannot set or clear a key that is not a catalog field.
-- `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the connector Secrets of all connectors, also the Secrets of an operator (else 409). The API reads each connector Secret in the `connector-secrets` namespace whose tenant label is the tenant in its lowercase hyphenated form. The API does not see a Secret with another spelling of the label, so this check does not include it. For a Secret with the name that the API gives, the `source_id` check is atomic. For a Secret with another name, the API lists the Secrets and then creates the new one. The check also includes each row of the instance list, so an operator instance that only the ledger shows also blocks its `source_id`. The list does not show an instance that the API deleted while Argo shows that the API made it (connectors DESIGN, section 3.11). So its `source_id` is free again before its reconcile run removes it from the ledger. A bundled instance uses the `source_id` of its main instance (section 4).
-- The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
+- The API generates the `source_id` on create: `<connector>-<12 random hex characters>`, for example `github-3f9a1c07be52`. A body with a `source_id` answers 400. The id is a valid label value of at most 39 characters, because a connector name has at most 26 (section 5.5). A bundled instance uses the `source_id` of its main instance (section 4). An operator Secret keeps the `source_id` of its annotation.
+- A new instance never gets the `source_id` of another instance, of an operator instance or of a deleted instance. The caller cannot choose the id, and 48 random bits do not repeat in practice. So the API does not compare the new id with the ledger or with the other Secrets. Kubernetes still refuses a second Secret with the same name in one atomic create, and the API then answers 409 (section 5.2).
+- Two instances of one connector in one tenant cannot have the same display name. A `POST` or a `PATCH` with a name that another instance uses answers 409 with the code `DISPLAY_NAME_IN_USE`.
+  - The API compares the names without the spaces at their ends and without regard to letter case. An instance can change the letter case of its own name.
+  - The name of an instance of another connector or of another tenant does not count. The name of an operator instance does not count either. The API shows the display name annotation of its Secret, or its `source_id` when the Secret has no such annotation.
+  - So a `POST` that a client sends again after a lost answer makes no second instance while the first one keeps its name. The name is not an idempotency key.
+  - The service holds one lock from the read of the names to the write. The chart runs exactly one replica, and stops it before it starts the next one, so two requests at the same moment cannot take one name. One case stays: a write that the caller or the timeout ended can still reach Kubernetes after the service freed the lock.
 - A tenant has at most 20 instances in version 1. The limit counts only the connector Secrets of the tenant, not the rows of the ledger. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile converts the stored text to the type of the connector spec.
 - An optional field can be absent. In a `PATCH`, `null` removes an optional field and is a violation for a required field.
@@ -244,7 +249,7 @@ Rules:
 - An instance that an operator manages, or whose connector has `ui_supported: false` or no catalog entry, is read-only. A `PATCH` or `DELETE` of it answers 409, and its row has no revision.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 - A `PATCH` that changes no stored value and not the display name writes nothing. It answers 200 with the current revision, starts no run and records no audit event. A stale `If-Match` still answers 412.
-- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
+- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again, and that `POST` answers 409, although the instance exists.
 
 ## 7. Flows
 
@@ -323,13 +328,34 @@ The run for one instance:
 ### 7.2 Change and delete
 
 - **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Syncs stop. The data already loaded stays." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
-- **The data stays.** A delete keeps the bronze rows and everything built from them (section 7.3). A new instance with the same connector and `source_id` continues that data.
+- **Delete:** the portal asks for confirmation: "Syncs stop. The data of this connector no longer counts in analytics. Insight keeps the data." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
+- **Hidden data.** The data of a removed instance does not count in silver and gold. Its rows stay in bronze and staging. The rule covers each instance that reconcile removes, also a bundled instance and an instance of an operator. There is no restore in the product. An operator can restore the data by hand, because the rows stay.
+- **No double count.** A connector that an admin adds again gets a new `source_id`. So its data never meets the data of the removed instance.
+- **Removal record.** `ingestion_history.connector_removals` holds one row for each (tenant, connector, `source_id`) that reconcile removed. It has no TTL. Reconcile writes the row under the instance lock, before its first delete:
+  - A second write for the same instance inserts no row.
+  - When the write fails, reconcile deletes nothing and logs an ERROR. The next tick tries again. So a removal never leaves data that still counts without a record.
+  - When a run stops after the write, the next tick finds the instance again and completes the removal.
+- **Filter.** Every silver model reads its staging models through `union_by_tag` or `without_removed_instances`. These macros leave out the rows of each recorded instance, by tenant, connector and `source_id`. The connector comes from the tag of the staging model. An identity model stores a hash of the `source_id`, so the filter compares that hash too. `github__unowned_commit_emails` gives one `source_id` to an address of several GitHub instances. So this staging model leaves out the removed instances before it selects the `source_id`.
+- **Rebuild.** An incremental model keeps the rows that it built before the removal. So reconcile starts one Workflow of the template `connector-removal-rebuild` after the removals of all tenants. The Workflow rebuilds the models downstream of the removed connectors with a dbt `--full-refresh`, under the dbt mutexes of the syncs. It does not run a sync, and it does not rebuild the staging models of the connectors.
+  - At most one rebuild runs at a time. It takes every removal that waits. A later removal waits for the next rebuild.
+  - The removal row gets `rebuilt_at` when the rebuild succeeds. After a failed rebuild, reconcile logs an ERROR at each tick and starts a new one after 1 hour. Each further failure doubles the wait, up to 24 hours. A removal that no failed rebuild took does not wait. A run for one instance logs a WARN and does not fail.
+  - When Insight no longer ships the connector of a removal, no staging model of it selects a rebuild. Reconcile leaves the connector out of the rebuild, sets `rebuilt_at` and logs a WARN. Silver can count its data until another rebuild covers the same models.
+  - Until the rebuild ends, analytics still counts the data. The Grafana alert `insight-connector-removal-not-rebuilt` fires when a removal waits for more than 6 hours.
+  - A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does.
+- **History classes.** `class_git_ci_runs`, `class_git_deployments` and `class_git_deployment_events` have `full_refresh=false`, because they hold history that their source no longer has. So the rebuild leaves the rows of a removed instance in them. Gold reads these classes through `without_removed_data_sources`, which leaves the rows out at each build.
+- **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back after the Airbyte source exists and before the first sync. Without this rule, the new data of a running connector stays hidden. When the create of the source fails, the record stays. The next sync brings the old data of the instance back too. SonarQube is slower: each run copies the files and the lines of at most 40 analyses, so a long history needs several syncs.
+- **Limits.**
+  - A custom metric still counts the rows when it reads a bronze or staging table directly.
+  - A v3 custom metric on `class_git_ci_runs`, `class_git_deployments` or `class_git_deployment_events` still counts the rows. The rebuild leaves the rows in these classes, and the metric does not read them through `without_removed_data_sources`.
+  - An address in `github__unowned_commit_emails` can have the `source_id` of a removed instance and also be in the commits of another GitHub instance. After the rebuild, such an address is absent from `identity.identity_inputs` until the next sync of a GitHub instance that still runs.
+  - Each SonarQube silver model tries an incremental copy of one analysis version at most three times. The removal rebuild does not reset this count. When an operator adds the same `source_id` again after the third try, the model does not copy that version. The data test `assert_sonarqube_silver_copies` reports the missing copy. To bring the analysis back, run a full refresh of all five models: `class_quality_analyses`, `class_quality_files`, `class_quality_line_coverage`, `mtr_quality_project_coverage` and `mtr_quality_file_coverage`.
+  - `seed_identity_inputs_from_cursor` writes one constant source id for the members of every Cursor instance. So the filter cannot leave out the identity rows of a removed Cursor instance that this seed wrote.
+  - When Insight no longer ships a connector, reconcile removes its sources without a record.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
 
 ### 7.3 Delete the data of an instance (after version 1)
 
-Version 1 keeps the data of a removed instance. A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
+Version 1 hides the data of a removed instance and keeps it (section 7.2). A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
 
 `source_id` alone does not identify an instance in a tenant. Legacy instances of different connectors share the `source_id` `main` (`extract_secret_loop.py:33`). A bundled instance has the `source_id` of its main instance (section 4). So the purge always filters on the connector too.
 
@@ -339,7 +365,7 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 - **Rebuild.** A relation in scope without `insight_source_id`, or a shared relation without a declared connector column, is not filtered. It aggregates rows of several sources, for example `gold/git_commit_file_line_totals`. After the deletes, the purge rebuilds these relations with a dbt `--full-refresh`. A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does (#4385).
 - **Identity.** The purge deletes the identity evidence of the instance, by tenant, connector and `source_id`.
 - **Shared source ids.** The API makes `source_id` unique among the instances that admins add. A bundled instance still shares the `source_id` of its main instance. So the connector filter is needed for bundled instances and for legacy instances.
-- Gold shows the rows until the purge ends. After the purge and the rebuild, no metric uses them.
+- Silver and gold already leave the rows out, with the limits of section 7.2. The purge keeps the removal record until no row of the instance is left.
 - The purge runs after reconcile removes the connection, under the same dbt mutexes as the transforms. It writes a report: each relation, filtered or rebuilt, with the deleted row count.
 - The rows of other tenants, other connectors and other instances do not change. A two-tenant test with two connectors that both have `source_id` `main` proves it.
 - Tenant delete (#4390) uses the same purge with no `insight_source_id` filter.

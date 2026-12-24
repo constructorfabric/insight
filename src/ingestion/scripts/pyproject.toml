@@ -7,7 +7,7 @@ name = "insight-ingestion-scripts"
 version = "0.1.0"
 description = "Deploy-time ClickHouse schema tooling shipped in the ingestion toolbox image"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2,<3", "pymysql>=1.1", "pyyaml>=6.0"]
+dependencies = ["bullmq==3.7.1", "pydantic>=2,<3", "pymysql>=1.1", "pyyaml>=6.0"]
 
 [project.optional-dependencies]
 dev = [
@@ -36,6 +36,7 @@ py-modules = [
     "load_field_value_map",
     "pod_capacity",
     "tenant_delete",
+    "tenant_delete_jobs",
     "tenant_delete_plan",
     "tenant_stores",
 ]

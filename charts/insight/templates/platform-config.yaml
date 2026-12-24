@@ -33,7 +33,15 @@ data:
   MARIADB_V3_DATABASE: {{ .Values.analytics.v3.databaseName | quote }}
   {{- if (((.Values.global).insightV3Core).deploy) }}
   # Not a secret: the analytics pod loads this map, so a chart upgrade sets it.
-  APP__gears__insight_v3_core__config__scoring_nightly__tenants: {{ include "insight.knownTenants" . | fromJsonArray | join "," | quote }}
+  # A suspended tenant gets no nightly run: v3 removes its scheduler, and a tenant delete leaves nothing to re-create.
+  {{- $scored := include "insight.v3.scoringTenants" . | fromJsonArray }}
+  APP__gears__insight_v3_core__config__scoring_nightly__tenants: {{ $scored | join "," | quote }}
+  {{- if not $scored }}
+  APP__gears__insight_v3_core__config__scoring_nightly__enabled: "false"
+  {{- end }}
+  APP__gears__insight_v3_core__config__audit__brokers: {{ .Values.redpanda.brokers | default "" | quote }}
+  APP__gears__insight_v3_core__config__audit__retention_ms: {{ .Values.audit.topicRetentionMs | int64 | quote }}
+  APP__gears__insight_v3_core__config__audit__replication_factor: {{ .Values.audit.topicReplicationFactor | int | quote }}
   {{- end }}
   MARIADB_USERNAME: {{ required "mariadb.username is required" .Values.mariadb.username | quote }}
 

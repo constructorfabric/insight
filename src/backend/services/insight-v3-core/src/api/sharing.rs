@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use chrono::SecondsFormat;
+use insight_audit::{Action, Target};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
@@ -15,6 +16,7 @@ use toolkit_canonical_errors::{CanonicalError, Http};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::{Audit, DASHBOARD, FOLDER, METRIC};
 use super::definitions::DefinitionApiError;
 use super::errors::ApiErrors;
 use crate::domain::access::{
@@ -280,6 +282,14 @@ impl Named {
         }
     }
 
+    fn audited(&self) -> Target {
+        match self {
+            Self::Dashboard(id) => Target::new(DASHBOARD, id.as_str()),
+            Self::Folder(id) => Target::new(FOLDER, id.to_string()),
+            Self::Metric(id) => Target::new(METRIC, id.as_str()),
+        }
+    }
+
     fn shared(&self) -> Shared<'_> {
         match self {
             Self::Dashboard(id) => Shared::Dashboard(id),
@@ -481,6 +491,11 @@ async fn put_grant(
         .grant(named.shared(), grantee, level)
         .await
         .map_err(sharing_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::GrantSaved,
+        named.audited(),
+        serde_json::json!({ "grantee": grantee.to_string(), "level": level.as_str() }),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -500,6 +515,11 @@ async fn withdraw_grant(
         .withdraw(named.shared(), grantee)
         .await
         .map_err(sharing_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::GrantDeleted,
+        named.audited(),
+        serde_json::json!({ "grantee": grantee.to_string() }),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -542,12 +562,17 @@ async fn transfer(
     let to = person_id(&request.to, "to")?;
     let view = state.of(caller.tenant);
     let sharing = Sharing::new(view.store(), &directory, caller);
-    match &named {
+    let from = match &named {
         Named::Dashboard(dashboard) => sharing.transfer(dashboard, to).await,
         Named::Folder(folder) => sharing.transfer_folder(*folder, to).await,
         Named::Metric(metric) => Err(SharingError::MetricNotFound(metric.as_str().to_owned())),
     }
     .map_err(sharing_error)?;
+    Audit::of_request(&state, &auth, caller).emit(
+        Action::OwnerTransferred,
+        named.audited(),
+        serde_json::json!({ "from": from.to_string(), "to": to.to_string() }),
+    );
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }

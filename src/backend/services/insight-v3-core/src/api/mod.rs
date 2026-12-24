@@ -13,6 +13,7 @@ use toolkit_security::SecurityContext;
 pub(crate) mod admission;
 pub(crate) mod alert_jobs;
 pub(crate) mod alerts;
+pub(crate) mod audit;
 pub(crate) mod chat;
 pub(crate) mod dashboard_widgets;
 pub(crate) mod data_write;
@@ -58,6 +59,7 @@ pub(crate) const UNIDENTIFIED: &str = "the caller could not be identified";
 pub(crate) struct Authenticated {
     ctx: SecurityContext,
     authorization: HeaderMap,
+    request_id: String,
 }
 
 impl Authenticated {
@@ -75,11 +77,16 @@ impl Authenticated {
         Ok(Self {
             ctx,
             authorization: authorization_of(headers),
+            request_id: insight_log_context::correlation_id(headers).to_owned(),
         })
     }
 
     pub(crate) fn context(&self) -> &SecurityContext {
         &self.ctx
+    }
+
+    pub(crate) fn request_id(&self) -> &str {
+        &self.request_id
     }
 
     pub(crate) fn bearer(&self) -> Result<Bearer, CanonicalError> {
@@ -108,6 +115,7 @@ impl Authenticated {
         Ok(Self {
             ctx: verified_as(subject, "user", &[]),
             authorization: authorization_of(headers),
+            request_id: insight_log_context::correlation_id(headers).to_owned(),
         })
     }
 }
@@ -232,7 +240,8 @@ pub(crate) struct AppState {
     alerts: Option<Alerts>,
     record_links: RecordLinks,
     scoring: Arc<dyn Tenants<dyn crate::store::scoring::ScoringStore>>,
-    analytics_url: String,
+    host: crate::host::Host,
+    audit: insight_audit::Emitter,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
     scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
@@ -279,12 +288,25 @@ impl Datasets {
 
     #[cfg(test)]
     pub(crate) fn holding(url: &str, declared: &[(&str, serde_json::Value)]) -> Self {
+        Self::holding_in(url, &[crate::domain::access::TenantId::TEST], declared)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holding_in(
+        url: &str,
+        tenants: &[crate::domain::access::TenantId],
+        declared: &[(&str, serde_json::Value)],
+    ) -> Self {
         use crate::domain::datasets::{Datasets as _, Finish};
 
-        let rows = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+        let all = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
 
         futures::executor::block_on(async {
-            for (named, declaration) in declared {
+            for (tenant, (named, declaration)) in tenants
+                .iter()
+                .flat_map(|tenant| declared.iter().map(move |entry| (*tenant, entry)))
+            {
+                let rows = all.scoped(tenant);
                 let name = crate::domain::definition::DefinitionId::parse(named)
                     .unwrap_or_else(|error| panic!("`{named}` should be a dataset name: {error}"));
                 let attempt = rows
@@ -301,7 +323,7 @@ impl Datasets {
         });
 
         Self::new(
-            Arc::new(rows),
+            Arc::new(all),
             DatasetTables::new(insight_clickhouse::Client::new(
                 insight_clickhouse::Config::new(url, "insight_datasets"),
             )),
@@ -355,7 +377,8 @@ impl AppState {
             alerts: None,
             record_links: RecordLinks::default(),
             scoring: Arc::new(crate::store::scoring::MemoryScoringTenants::default()),
-            analytics_url: String::new(),
+            host: crate::host::Host::default(),
+            audit: insight_audit::Emitter::disabled(audit::SERVICE),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
             scoring_today: std::sync::Mutex::new(None),
@@ -455,8 +478,17 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {
-        self.analytics_url = analytics_url;
+    pub(crate) fn with_audit(mut self, audit: insight_audit::Emitter) -> Self {
+        self.audit = audit;
+        self
+    }
+
+    pub(crate) fn audit(&self) -> &insight_audit::Emitter {
+        &self.audit
+    }
+
+    pub(crate) fn with_host(mut self, host: Arc<toolkit::ClientHub>) -> Self {
+        self.host = crate::host::Host::new(host);
         self
     }
 
@@ -477,8 +509,8 @@ impl AppState {
         self
     }
 
-    pub(crate) fn analytics_url(&self) -> &str {
-        &self.analytics_url
+    pub(crate) fn metric_results(&self) -> Option<Arc<dyn crate::host::MetricResults>> {
+        self.host.metric_results()
     }
 
     pub(crate) fn scoring_service(&self) -> Option<&scoring::ScoringService> {

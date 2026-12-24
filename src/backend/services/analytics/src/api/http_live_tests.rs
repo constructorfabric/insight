@@ -1684,3 +1684,5 @@ async fn another_tenants_identity_writes_leave_this_tenants_drilldown_snapshot_a
 mod audit;
 #[cfg(test)]
 mod neighbours;
+#[cfg(test)]
+mod v3_host;

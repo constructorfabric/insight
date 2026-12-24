@@ -123,8 +123,15 @@ reconcile_lock_instance() { :; }
 reconcile_unlock_instance() { :; }
 _reconcile_end_instance() { cat >/dev/null; }
 argo_lift_unapplied_settings() { :; }
+removals_forget() { :; }
+removals_rebuild() { :; }
+"""
+
+NO_SYNC_SCHEDULES = """
+kubectl() { [[ "$*" == *' get cronworkflows.argoproj.io '* ]] || command kubectl "$@"; }
 """
 
 SECRETS_STILL_GONE = """
 disc_load_instances() { :; }
+removals_record() { :; }
 """

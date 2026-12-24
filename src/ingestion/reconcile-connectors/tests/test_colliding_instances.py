@@ -18,7 +18,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from reconcile_inputs import plan_row, sync_user
+from reconcile_inputs import NO_SYNC_SCHEDULES, plan_row, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,6 +58,7 @@ def run_tick(rows: list[str], tmp_path: Path, stubs: str = "") -> tuple[int, lis
     export CALLS="{calls}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
+    {NO_SYNC_SCHEDULES}
     {stubs}
     {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ printf '%b\\n' '{plan}'; }}

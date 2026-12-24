@@ -8,6 +8,8 @@ global:
     deploy: false
   mcp:
     enabled: false
+    # The query_sql tool. It reads the rows of every tenant.
+    querySql: true
     publicUrl: ""
     jwksUrl: ""
 
@@ -150,9 +152,6 @@ v3:
   serviceKey:
     secret: ""
     key: key.pem
-  # The v3 MCP server's own listener. Enabled by global.mcp.
-  mcp:
-    allowInsecurePrivateNetwork: false
   # Metric alerts. The Redis must persist (AOF or RDB on a volume).
   alerts:
     enabled: false

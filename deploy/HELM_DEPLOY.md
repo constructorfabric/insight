@@ -523,6 +523,15 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
 - `--wait=legacy --timeout 15m` waits for Kubernetes resources that the legacy readiness checks cover.
 - The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.232 first, then this release.
 - Before an upgrade that changes the Keycloak minor version, back up the Keycloak database: see [Keycloak upgrade](../docs/operations/KEYCLOAK-UPGRADE.md).
+- With `clickhouse.provisionAccess: false`, run these grants before the upgrade that adds the table `ingestion_history.connector_removals`. ClickHouse accepts them before the table exists. Without the first grant, every silver build fails. Without the second grant, reconcile removes no connector, so a deleted connector continues to sync. Replace `insight_sync` with your `clickhouse.syncUser.username` value. On a cluster without a replicated user directory, run them on every replica.
+
+  ```sql
+  GRANT SELECT ON ingestion_history.connector_removals TO insight_sync;
+  GRANT SELECT, INSERT ON ingestion_history.connector_removals TO insight_reconcile_rw;
+  ```
+
+- With `clickhouse.createDatabases: false`, no job creates that table before the upgrade. Silver builds fail from the upgrade until the `insight-clickhouse-migrate` hook creates it.
+- If you keep your own copy of the Grafana values, add the alert rule `insight-connector-removal-not-rebuilt` from [`deploy/gitops/system/grafana/values.yaml`](gitops/system/grafana/values.yaml) to it. The upgrade of this chart does not change your copy. This rule is the only alert for a removed connector that analytics still counts because its rebuild fails.
 - Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
@@ -646,13 +655,15 @@ Other notable (non-placeholder) settings in this file:
 
 ### Where insight-v3-core runs
 
-`global.insightV3Core.deploy: true` turns insight-v3-core on. It runs as a second gear in the analytics pod, with its settings under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8087.
+`global.insightV3Core.deploy: true` turns insight-v3-core on. It runs as a second gear in the analytics pod, with its settings under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8086.
 
 The ClickHouse users, the MariaDB database and the `insight-v3-core-config` Secret are the same as for the standalone service of earlier releases. The gear uses the gateway settings of analytics.
 
+In the analytics pod, one MCP server on port 8086 serves `/mcp` and `/mcp/v3`. A token sees only the tools its scopes allow: `query_sql` needs `mcp:query`, and the v3 tools need `mcp:author` and the admin role. The v3 tools are on when both `global.insightV3Core.deploy` and `global.mcp.enabled` are on. `global.mcp.querySql: false` turns off `query_sql` only. The server mounts a path only when a tool set serves it, and the chart refuses `global.mcp.enabled` with no tool set.
+
 The standalone pod `<release>-v3-core` is removed. The chart refuses the top-level `insightV3Core` block and `global.insightV3Core.inAnalytics: false`. To move an install that still runs the standalone pod:
 
-1. On a release that has `global.insightV3Core.inAnalytics`, copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey`, `mcp.allowInsecurePrivateNetwork` and `alerts`.
+1. On a release that has `global.insightV3Core.inAnalytics`, copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey` and `alerts`. The gear uses `global.mcp.allowInsecurePrivateNetwork`.
 2. Set `global.insightV3Core.inAnalytics: true`. Make sure that analytics serves `/api/v3`. To roll back, set it to `false`.
 3. In the change that upgrades to this release, move `databaseName` and `clickhouseReaderUsername` from `insightV3Core` to `analytics.v3`, then delete the `insightV3Core` block.
 4. This release accepts `inAnalytics: true` and ignores it. Delete the key after the upgrade.

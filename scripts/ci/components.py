@@ -114,6 +114,14 @@ COMPONENTS = [
         "paths": ["src/backend/libs/insight-identity"],
     },
     {
+        "name": "insight-mcp",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-mcp",
+        "cover_ignore_regex": "src/backend/libs/insight-http-client/",
+        "paths": ["src/backend/libs/insight-mcp"],
+    },
+    {
         "name": "insight-openapi",
         "lang": "rust",
         "root": "src/backend",

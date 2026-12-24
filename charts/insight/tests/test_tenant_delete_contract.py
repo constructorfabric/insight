@@ -112,3 +112,54 @@ def test_a_tenant_that_is_not_a_lowercase_uuid_fails_the_render(tenant: str) -> 
     result = _helm("--set", f"tenantDelete.tenantId={tenant}")
 
     assert result.returncode != 0, f"should refuse {tenant!r}"
+
+
+def _secret_ref(container: dict, name: str) -> dict | None:
+    (item,) = [item for item in container["env"] if item["name"] == name]
+    return item.get("valueFrom", {}).get("secretKeyRef")
+
+
+@pytest.mark.usefixtures("chart_dependencies")
+def test_the_job_reaches_the_redis_of_every_v3_queue(tmp_path: Path) -> None:
+    v3 = "analytics.v3"
+    # The chart refuses v3 in an install with two tenants (#4379).
+    values = _values(tmp_path, _tenants(suspended=TENANT_A, only=TENANT_A), TENANT_A)
+
+    container = _container(
+        _helm(
+            "--values", values,
+            "--set", f"tenantDelete.tenantId={TENANT_A}",
+            "--set", "global.insightV3Core.deploy=true",
+            "--set", f"{v3}.alerts.enabled=true",
+            "--set", f"{v3}.alerts.redis.host=alerts-redis.example.test",
+        )
+    )  # fmt: skip
+
+    env = _env(container)
+    assert env["V3_SCORING_REDIS_URL"] == "redis://redis.example.test:6379"
+    assert env["V3_ALERTS_REDIS_URL"] == "redis://alerts-redis.example.test:6379"
+    assert _secret_ref(container, "V3_SCORING_REDIS_PASSWORD") == {
+        "name": "insight-db-creds", "key": "redis-password", "optional": True,
+    }  # fmt: skip
+    assert _secret_ref(container, "V3_ALERTS_REDIS_PASSWORD") == {"name": "insight-db-creds", "key": "redis-password"}
+
+
+@pytest.mark.usefixtures("chart_dependencies")
+@pytest.mark.parametrize(
+    ("flags", "absent"),
+    [
+        (["--set", "global.insightV3Core.deploy=false"], {"V3_SCORING_REDIS_URL", "V3_ALERTS_REDIS_URL"}),
+        (
+            ["--set", "global.insightV3Core.deploy=true", "--set", "analytics.v3.alerts.enabled=false"],
+            {"V3_ALERTS_REDIS_URL"},
+        ),
+    ],
+)
+def test_the_job_gets_no_redis_of_a_queue_the_install_does_not_run(
+    tmp_path: Path, flags: list[str], absent: set[str]
+) -> None:
+    values = _values(tmp_path, _tenants(suspended=TENANT_A, only=TENANT_A), TENANT_A)
+
+    env = _env(_container(_helm("--values", values, "--set", f"tenantDelete.tenantId={TENANT_A}", *flags)))
+
+    assert not absent & env.keys(), f"should not render: {absent & env.keys()}"

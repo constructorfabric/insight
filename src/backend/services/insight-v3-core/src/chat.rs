@@ -4,22 +4,18 @@ mod prompt;
 mod proposal;
 mod tools;
 
-use std::time::Duration;
-
-use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use thiserror::Error;
 use utoipa::ToSchema;
 
-use anthropic::Anthropic;
+use anthropic::HostModel;
 use conversation::{converse, thread};
 use prompt::system_prompt;
 pub(crate) use proposal::{Proposal, Proposed};
 
+use crate::domain::access::TenantId;
 use crate::domain::definition::{DefinitionKind, Listed};
 use crate::domain::query::metric_query::{MetricQueryError, QueryScope};
-
-const CHAT_TIMEOUT_SECS: u64 = 30;
 
 /// One turn of the conversation so far. The reader's panel keeps the thread
 /// and sends it back, because the service stores no session.
@@ -51,6 +47,7 @@ impl Catalogue {
 
 #[derive(Debug)]
 pub(crate) struct Ask<'a> {
+    pub(crate) tenant: TenantId,
     pub(crate) message: &'a str,
     pub(crate) turns: &'a [Turn],
     pub(crate) datasets: &'a str,
@@ -91,6 +88,10 @@ pub(crate) enum ChatError {
     Failed,
     #[error("this instance has no Anthropic key, so the assistant cannot answer")]
     NoKey,
+    #[error("AI assistance is off for this tenant")]
+    Disabled,
+    #[error("every model call slot is in use")]
+    Busy,
 }
 
 impl ChatError {
@@ -107,7 +108,9 @@ impl ChatError {
             | Self::Unavailable
             | Self::Timeout
             | Self::Failed
-            | Self::NoKey => self.to_string(),
+            | Self::NoKey
+            | Self::Disabled
+            | Self::Busy => self.to_string(),
         }
     }
 }
@@ -119,36 +122,16 @@ pub(crate) struct ChatClient {
 
 #[derive(Debug, Clone)]
 enum ChatBackend {
-    Live {
-        http: reqwest::Client,
-        token: SecretString,
-        model: String,
-    },
+    Host(crate::host::Host),
     Keyless,
     #[cfg(test)]
     Scripted(fn() -> Proposal),
 }
 
 impl ChatClient {
-    pub(crate) fn new(token: &SecretString, model: String) -> Self {
-        if token.expose_secret().trim().is_empty() {
-            return Self::keyless();
-        }
-
-        let http = insight_http_client::client_builder()
-            .and_then(|builder| {
-                Ok(builder
-                    .timeout(Duration::from_secs(CHAT_TIMEOUT_SECS))
-                    .build()?)
-            })
-            .unwrap_or_else(|error| panic!("the HTTP client must build: {error}"));
-
+    pub(crate) fn hosted(host: crate::host::Host) -> Self {
         Self {
-            backend: ChatBackend::Live {
-                http,
-                token: token.clone(),
-                model,
-            },
+            backend: ChatBackend::Host(host),
         }
     }
 
@@ -170,8 +153,11 @@ impl ChatClient {
             ChatBackend::Keyless => Err(ChatError::NoKey),
             #[cfg(test)]
             ChatBackend::Scripted(build) => Ok(build()),
-            ChatBackend::Live { http, token, model } => {
-                let transport = Anthropic::new(http, token, model);
+            ChatBackend::Host(host) => {
+                let Some(model) = host.ai_model() else {
+                    return Err(ChatError::NoKey);
+                };
+                let transport = HostModel::new(model.as_ref(), ask.tenant);
                 converse(
                     &transport,
                     ask.schemas,

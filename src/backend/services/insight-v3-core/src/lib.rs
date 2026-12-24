@@ -6,6 +6,7 @@ mod chat;
 mod config;
 mod domain;
 mod gear;
+pub mod host;
 mod mcp;
 mod migration;
 mod store;
@@ -87,6 +88,17 @@ pub mod test_support {
             crate::api::offline_state()?,
             crate::api::admission::IngestAdmission::new(),
         ))
+    }
+
+    /// The v3 MCP tools, with state that reaches no store.
+    ///
+    /// # Errors
+    /// Returns an error when the offline state cannot be built.
+    pub fn offline_mcp_tools() -> anyhow::Result<std::sync::Arc<dyn insight_mcp::ToolSet>> {
+        let state = crate::api::offline_state()?;
+        Ok(std::sync::Arc::new(crate::mcp::tools::CustomSurfaces::new(
+            state,
+        )))
     }
 }
 

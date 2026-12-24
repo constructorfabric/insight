@@ -30,6 +30,7 @@ sys.path.insert(0, str(INGESTION / "scripts"))
 
 from bronze import create_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
+from removals import create_removals  # noqa: E402
 
 # INVARIANT: canonical UUIDs (bronze_tenant() refuses others); OTHER_TENANT sorts first.
 TENANT = "22222222-2222-4222-8222-222222222222"
@@ -60,6 +61,7 @@ class Warehouse:
         for database in BUILT_DATABASES:
             self.client.command(f"DROP DATABASE IF EXISTS {database} SYNC")
             self.client.command(f"CREATE DATABASE {database}")
+        self.client.command("TRUNCATE TABLE ingestion_history.connector_removals")
 
     def build(self, selector: str, full_refresh: bool = False) -> None:
         success, log = self.build_status(selector, full_refresh=full_refresh)
@@ -101,6 +103,21 @@ class Warehouse:
         """Write one row per tenant: `rows` maps each tenant to its row."""
         for tenant, row in rows.items():
             self.insert(table, tenant, row, extracted)
+
+    def set_removed(self, connector: str, removed: bool, version: int, source: str = SOURCE) -> None:
+        """Record that reconcile removed the connector instance of `TENANT`, or that it took the record back."""
+        self.client.command(
+            "INSERT INTO ingestion_history.connector_removals"
+            " VALUES ({tenant:String}, {connector:String}, {source:String}, {removed:Bool}, now64(3), NULL,"
+            " {version:UInt64})",
+            parameters={
+                "tenant": TENANT,
+                "connector": connector,
+                "source": source,
+                "removed": removed,
+                "version": version,
+            },
+        )
 
     def track_earlier(self, snapshot: str, tenant: str) -> None:
         """Date a tenant's snapshot rows an hour back: a concurrent run tracked them, then committed late."""
@@ -158,5 +175,6 @@ def open_warehouse(connectors: Iterable[str], profile_dir: Path) -> Warehouse:
     client = clickhouse_connect.get_client(
         host=connection.host, port=connection.port, username=connection.user, password=connection.password
     )
+    create_removals(client.command)
     bronze = tuple(f"bronze_{connector.replace('-', '_')}" for connector in connectors)
     return Warehouse(client, profile_dir, bronze)

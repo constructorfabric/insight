@@ -5,12 +5,14 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::{Action, Target};
 use serde::{Deserialize, Serialize};
 use toolkit::api::{OpenApiRegistry, OperationBuilder};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::audit::Audit;
 use super::errors::ApiErrors;
 use crate::chat::{Ask, ChatError, Proposal, Turn};
 use crate::domain::assistant::DatasetSchemas;
@@ -102,6 +104,7 @@ pub(crate) fn register_routes(
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
+        .error_404(openapi)
         .error_429(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -131,6 +134,7 @@ async fn handle_chat(
     let proposal = state
         .chat()
         .propose(&Ask {
+            tenant: caller.tenant,
             message: &request.message,
             turns: &request.history,
             datasets: &briefing.datasets,
@@ -167,6 +171,7 @@ async fn handle_chat(
                 .store_proposal(metric, widgets, dashboard)
                 .await
                 .map_err(proposal_error)?;
+            audit_stored(&Audit::of_request(&state, &auth, caller), &stored);
             let (created, updated) = reported(&stored);
 
             Ok(Json(ChatCreatedResponse {
@@ -176,6 +181,20 @@ async fn handle_chat(
             })
             .into_response())
         }
+    }
+}
+
+fn audit_stored(audit: &Audit<'_>, stored: &[StoredItem]) {
+    for item in stored {
+        let action = match item.arrival {
+            Arrival::Created => Action::DefinitionCreated,
+            Arrival::Replaced => Action::DefinitionUpdated,
+        };
+        audit.emit(
+            action,
+            Target::new(item.kind.singular(), item.id.as_str()),
+            serde_json::json!({ "name": item.name.as_str() }),
+        );
     }
 }
 
@@ -271,9 +290,21 @@ fn chat_error(error: ChatError) -> CanonicalError {
             CanonicalError::internal("chat failed").create()
         }
         ChatError::NoKey => {
-            tracing::error!("the assistant was asked to answer with no anthropic token set");
+            tracing::error!(
+                "The assistant got a question, but the deployment has no Anthropic key."
+            );
             CanonicalError::internal("the assistant is not configured on this instance").create()
         }
+        ChatError::Disabled => {
+            ChatApiError::not_found("AI assistance is not enabled for this tenant")
+                .with_resource("ai_assist")
+                .create()
+        }
+        ChatError::Busy => ChatApiError::resource_exhausted(
+            "too many model calls in flight; try again in a moment",
+        )
+        .with_quota_violation("ai_calls", "this instance caps concurrent model calls")
+        .create(),
     }
 }
 

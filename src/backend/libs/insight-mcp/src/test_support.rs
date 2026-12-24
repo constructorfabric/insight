@@ -1,3 +1,5 @@
+//! A local token issuer: a JWKS endpoint on loopback and a key that signs MCP access tokens.
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -9,17 +11,26 @@ use p256::elliptic_curve::sec1::ToSec1Point as _;
 use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
+use uuid::Uuid;
 
-use super::auth::{MCP_PATH, MCP_SCOPE, TokenVerifier};
+use crate::resource::Resource;
+use crate::verifier::TokenVerifier;
 
-pub(crate) struct Issuer {
-    pub(crate) origin: String,
+/// The tenant `Issuer::claims` names.
+pub const TENANT: Uuid = Uuid::from_u128(0x0192_a1b2_0000_7000_8000_0000_0000_00a1);
+
+#[derive(Debug)]
+pub struct Issuer {
+    pub origin: String,
     key: EncodingKey,
     server: JoinHandle<()>,
 }
 
 impl Issuer {
-    pub(crate) async fn start() -> Self {
+    /// # Panics
+    ///
+    /// The loopback JWKS server does not start.
+    pub async fn start() -> Self {
         let secret = SecretKey::generate();
 
         let Ok(pem) = secret.to_pkcs8_pem(LineEnding::LF) else {
@@ -71,7 +82,11 @@ impl Issuer {
         }
     }
 
-    pub(crate) fn verifier(&self) -> TokenVerifier {
+    /// # Panics
+    ///
+    /// Never: the loopback origin is an allowed public URL.
+    #[must_use]
+    pub fn verifier(&self) -> TokenVerifier {
         let Ok(verifier) = TokenVerifier::new(&self.origin, "", true) else {
             panic!("a loopback origin is an allowed public URL");
         };
@@ -79,28 +94,38 @@ impl Issuer {
         verifier
     }
 
-    pub(crate) fn claims(&self) -> Value {
+    /// The claims of an administrator's token for `resource`, in `TENANT`.
+    ///
+    /// # Panics
+    ///
+    /// The clock is before the epoch.
+    #[must_use]
+    pub fn claims(&self, resource: Resource) -> Value {
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
             panic!("the clock is after the epoch");
         };
         let now = now.as_secs();
 
         json!({
-            "sub": "test-user",
-            "tenant_id": crate::domain::access::TenantId::TEST.to_string(),
+            "sub": "0192a1b2-0000-7000-8000-000000000001",
+            "tenant_id": TENANT.to_string(),
             "roles": "user admin",
             "sub_type": "user",
             "sid": "test-session",
             "iss": self.origin,
-            "aud": format!("{}{MCP_PATH}", self.origin),
-            "scope": format!("openid {MCP_SCOPE}"),
+            "aud": format!("{}{}", self.origin, resource.path),
+            "scope": format!("openid {}", resource.scope),
             "iat": now,
             "exp": now + 600,
             "jti": "test-token",
         })
     }
 
-    pub(crate) fn sign(&self, claims: &Value) -> String {
+    /// # Panics
+    ///
+    /// The claims do not encode.
+    #[must_use]
+    pub fn sign(&self, claims: &Value) -> String {
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some("test-key".to_owned());
 
@@ -111,7 +136,7 @@ impl Issuer {
         token
     }
 
-    pub(crate) fn stop(self) {
+    pub fn stop(self) {
         self.server.abort();
     }
 }

@@ -23,6 +23,8 @@ from test_schedule_account import LOCK_WAIT_ENV, LOCK_WAIT_SECS, NEIGHBOUR, crea
 
 ROOT = Path(__file__).resolve().parents[1]
 
+RECORDED_THEN_DELETED = ["record example/gone", "source source-gone", "job example/gone"]
+
 
 def prune(tmp_path: Path, env: Mapping[str, str], *, mode: str = "full") -> subprocess.CompletedProcess[str]:
     calls = tmp_path / "calls"
@@ -52,6 +54,7 @@ def prune(tmp_path: Path, env: Mapping[str, str], *, mode: str = "full") -> subp
     ab_workspace_id() {{ printf workspace; }}
     ab_list_sources() {{ printf '%s' {shlex.quote(sources)}; }}
     ab_list_definitions() {{ printf '%s' {shlex.quote(definitions)}; }}
+    removals_record() {{ printf 'record %s/%s\\n' "$1" "$2" >> {shlex.quote(str(calls))}; }}
     ab_delete_source() {{ printf 'source %s\\n' "$1" >> {shlex.quote(str(calls))}; }}
     argo_delete_instance_cronworkflow() {{ printf 'job %s/%s\\n' "$1" "$3" >> {shlex.quote(str(calls))}; }}
     reconcile_prune_removed_instances {shlex.quote(plan)} {"example" if mode in {"connector", "source-id"} else "''"} {"main" if mode == "source-id" else "''"}
@@ -288,7 +291,7 @@ def test_live_sweep_deletes_orphans_and_no_resource_goes_without_the_instance_lo
         failures = {"locked": 1, "unreachable": 2}.get(mode, 0)
         assert f"counts {int(active)} {failures}" in result.stdout, result.stdout + result.stderr
         if active:
-            assert (tmp_path / "calls").read_text().splitlines() == ["source source-gone", "job example/gone"]
+            assert (tmp_path / "calls").read_text().splitlines() == RECORDED_THEN_DELETED
         else:
             assert not (tmp_path / "calls").exists()
         if mode == "locked":
@@ -324,6 +327,7 @@ def test_live_sweep_deletes_orphans_and_no_resource_goes_without_the_instance_lo
             assert "schedule orphan" in result.stdout
             retry = prune(tmp_path, live_schedules)
             assert "counts 1 0" in retry.stdout, retry.stdout + retry.stderr
+            assert (tmp_path / "calls").read_text().splitlines() == RECORDED_THEN_DELETED
             cursor.execute(
                 "SELECT COUNT(*) FROM connector_schedules WHERE insight_tenant_id=%s AND connector='example' "
                 "AND source_id='gone'",

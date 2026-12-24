@@ -2,5 +2,5 @@ apiVersion: v2
 name: insight-analytics
 description: Insight Analytics — query service over ClickHouse views
 version: 0.3.0
-appVersion: "2026.12.23.15.42-5582fbf"
+appVersion: "2026.12.23.23.59-79ec840"
 type: application

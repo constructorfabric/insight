@@ -19,6 +19,7 @@ struct TestHarness {
     mock: Mock,
     router: Router,
     definitions: Arc<MemoryDefinitions>,
+    records: tokio::sync::mpsc::Receiver<insight_audit::Record>,
 }
 
 fn proposed(name: &str, body: serde_json::Value) -> Proposed {
@@ -91,20 +92,24 @@ impl TestHarness {
         let openapi = OpenApiRegistryImpl::new();
         let url = mock.url();
         let definitions = Arc::new(MemoryDefinitions::new());
-        let state = Arc::new(AppState::new(
-            crate::domain::query::metric_query::Warehouse::for_tests(
-                insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                    metrics.unwrap_or(url),
-                    "insight",
-                )),
-                crate::domain::query::metric_query::People::new("identity"),
-            ),
-            definitions.clone(),
-            chat,
-            crate::store::identity::IdentityClient::fixed(true),
-            a_ready_dataset(url),
-            crate::store::catalog::Catalog::fixed(Vec::new()),
-        ));
+        let (emitter, records) = insight_audit::Emitter::recording(crate::api::audit::SERVICE);
+        let state = Arc::new(
+            AppState::new(
+                crate::domain::query::metric_query::Warehouse::for_tests(
+                    insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                        metrics.unwrap_or(url),
+                        "insight",
+                    )),
+                    crate::domain::query::metric_query::People::new("identity"),
+                ),
+                definitions.clone(),
+                chat,
+                crate::store::identity::IdentityClient::fixed(true),
+                a_ready_dataset(url),
+                crate::store::catalog::Catalog::fixed(Vec::new()),
+            )
+            .with_audit(emitter),
+        );
         let router = crate::api::definitions::register_routes(Router::new(), &openapi, &state);
         let router = register_routes(router, &openapi, state);
 
@@ -112,7 +117,23 @@ impl TestHarness {
             mock,
             router,
             definitions,
+            records,
         }
+    }
+
+    fn audited(&mut self) -> Vec<(&'static str, String, String)> {
+        let mut seen = Vec::new();
+        while let Ok(record) = self.records.try_recv() {
+            let event = record
+                .envelope()
+                .unwrap_or_else(|error| panic!("a record holds an envelope: {error}"));
+            seen.push((
+                event.action.as_str(),
+                event.target.target_type,
+                event.target.id,
+            ));
+        }
+        seen
     }
 
     fn queue_chat_context(&self) {
@@ -245,7 +266,7 @@ fn single_existing_widget_proposal() -> Proposal {
 
 #[tokio::test]
 async fn an_item_carrying_a_stored_id_replaces_it_and_is_reported_as_updated() {
-    let harness = TestHarness::new(ChatClient::scripted(single_existing_widget_proposal)).await;
+    let mut harness = TestHarness::new(ChatClient::scripted(single_existing_widget_proposal)).await;
     let first = json!({
         "dataset": "commits",
         "fields": [{ "field": "day", "type": "string", "as_name": "day" }]
@@ -281,6 +302,22 @@ async fn an_item_carrying_a_stored_id_replaces_it_and_is_reported_as_updated() {
         json!(metric),
         "the widget must draw the metric the same proposal created"
     );
+    let mut audited = harness.audited();
+    audited.sort();
+    let mut expected = vec![
+        (
+            insight_audit::Action::DefinitionCreated.as_str(),
+            "metric".to_owned(),
+            metric,
+        ),
+        (
+            insight_audit::Action::DefinitionUpdated.as_str(),
+            "widget".to_owned(),
+            "commits_table".to_owned(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(audited, expected, "a replaced item is audited as updated");
 }
 
 fn a_widget_replacing_an_id_nobody_holds() -> Proposal {
@@ -352,7 +389,7 @@ fn whole_board_proposal() -> Proposal {
 
 #[tokio::test]
 async fn a_proposal_lands_with_ids_and_its_items_point_at_each_other_by_them() {
-    let harness = TestHarness::new(ChatClient::scripted(whole_board_proposal)).await;
+    let mut harness = TestHarness::new(ChatClient::scripted(whole_board_proposal)).await;
 
     harness.queue_chat_context();
 
@@ -386,6 +423,27 @@ async fn a_proposal_lands_with_ids_and_its_items_point_at_each_other_by_them() {
         board["items"],
         json!([{ "widget": widgets[0] }, { "heading": "Trend" }, { "widget": widgets[1] }])
     );
+    let mut expected = vec![(
+        insight_audit::Action::DefinitionCreated.as_str(),
+        "metric".to_owned(),
+        metric,
+    )];
+    expected.extend(widgets.iter().map(|widget| {
+        (
+            insight_audit::Action::DefinitionCreated.as_str(),
+            "widget".to_owned(),
+            widget.clone(),
+        )
+    }));
+    expected.push((
+        insight_audit::Action::DefinitionCreated.as_str(),
+        "dashboard".to_owned(),
+        dashboard,
+    ));
+    let mut audited = harness.audited();
+    audited.sort();
+    expected.sort();
+    assert_eq!(audited, expected, "each stored item is audited once");
 }
 
 #[tokio::test]
@@ -497,7 +555,7 @@ fn a_metric_that_cannot_be_read_as_a_query() -> Proposal {
 
 #[tokio::test]
 async fn a_proposal_with_one_refused_body_stores_none_of_it() {
-    let harness = TestHarness::new(ChatClient::scripted(
+    let mut harness = TestHarness::new(ChatClient::scripted(
         a_widget_naming_a_column_the_metric_lacks,
     ))
     .await;
@@ -511,6 +569,10 @@ async fn a_proposal_with_one_refused_body_stores_none_of_it() {
         "the metric of a refused batch must not be stored"
     );
     assert!(!harness.holds_any(DefinitionKind::Widget).await);
+    assert!(
+        harness.audited().is_empty(),
+        "a refused batch emits nothing"
+    );
 }
 
 #[tokio::test]

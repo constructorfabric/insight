@@ -633,9 +633,29 @@ comes from the session. An instance of another tenant answers 404. The full cont
   is, a number or a boolean as its text, and a list as JSON. Reconcile converts the stored text to
   the type of the connector spec. The vectors in
   `src/ingestion/reconcile-connectors/testdata/connector-secrets.json` prove the round trip.
-- **Validation.** Before a write, the service checks the fields against the catalog and the source id
-  against the tenant. A field problem answers 400 and names the catalog key. A source id in use, a
-  21st instance and a change to an operator instance answer 409.
+- **Validation.** Before a write, the service checks the fields against the catalog. A field problem
+  answers 400 and names the catalog key. A 21st instance and a change to an operator instance
+  answer 409.
+- **Source id.** The service generates the source id of a new instance:
+  `<connector>-<12 random hex characters>`. A caller cannot choose it, so a create cannot take over
+  another instance, an operator instance or the data of a deleted instance.
+- **Display name.** A create or a rename to the name of another instance of the same connector in the
+  tenant answers 409 with `DISPLAY_NAME_IN_USE`. Only the instances that the API manages count: an
+  operator instance reserves no name. The comparison ignores letter case and the spaces at the ends.
+  So a create that a client sends again after a lost answer makes no second instance while the first
+  one keeps its name. The name is not an idempotency key: after a rename of the first instance, the
+  same create makes a second one. The service holds a lock of its process from the read of the names
+  to the write. This lock is enough while the chart runs one replica with the `Recreate` strategy.
+- **Removed data.** After a delete, reconcile records the removal in
+  `ingestion_history.connector_removals` before it deletes an Airbyte or Argo object. The silver
+  models leave the rows of a recorded instance out, and one dbt rebuild takes them out of silver and
+  gold. The rows stay in bronze and staging. When Insight no longer ships a connector, reconcile only
+  marks its removal rebuilt, so its data can count until another rebuild covers the same models. The
+  rebuild keeps the rows in `class_git_ci_runs`, `class_git_deployments` and
+  `class_git_deployment_events` (`full_refresh=false`), so a custom metric on them still counts the
+  rows, but gold does not. A SonarQube instance that an operator adds again with the same `source_id`
+  can miss analyses in silver after three copies, until a full refresh. The service neither reads nor
+  writes `connector_removals`. Section 7.2 of the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
   more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that

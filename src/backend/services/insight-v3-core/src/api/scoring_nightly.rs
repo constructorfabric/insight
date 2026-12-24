@@ -34,7 +34,9 @@ pub(crate) async fn run_nightly(
     today: NaiveDate,
 ) -> Result<Value, CanonicalError> {
     let system = Caller::administrator(PersonId::new(Uuid::nil()), tenant);
-    run_calculation_on(state, system, SYSTEM, today).await
+    let published = run_calculation_on(state, system, SYSTEM, today).await?;
+    super::scoring::audit_run(&super::audit::Audit::of_service(state, tenant), &published);
+    Ok(published)
 }
 
 fn day(date: NaiveDate) -> String {

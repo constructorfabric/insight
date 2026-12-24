@@ -42,6 +42,8 @@ source "${_RECONCILE_LIB_DIR}/log.sh"
 source "${_RECONCILE_LIB_DIR}/validate.sh"
 # shellcheck source=./state-backup.sh
 source "${_RECONCILE_LIB_DIR}/state-backup.sh"
+# shellcheck source=./removals.sh
+source "${_RECONCILE_LIB_DIR}/removals.sh"
 
 _RECONCILE_CHANGED=0
 _RECONCILE_NOOP=0
@@ -250,8 +252,13 @@ reconcile_cascade_delete() {
   # the instance into it — deleting an id that is really an instance label.
   while IFS=$'\037' read -r airbyte_source_id instance; do
     [[ -n "${airbyte_source_id}" ]] || continue
-    if [[ -n "${instance}" ]] && ! _reconcile_lock_if_removed "${connector}" "${instance}"; then
-      continue
+    if [[ -n "${instance}" ]]; then
+      _reconcile_lock_if_removed "${connector}" "${instance}" || continue
+      if ! removals_record "${connector}" "${instance}"; then
+        reconcile_unlock_instance
+        _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+        continue
+      fi
     fi
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
     removed_sources=$((removed_sources + 1))
@@ -259,7 +266,7 @@ reconcile_cascade_delete() {
     # either. The shapes that name none are cleared below; picking one here
     # would be guessing, and the guess would delete a sibling's.
     if [[ -z "${instance}" ]]; then
-      log_line WARN "${connector}: source ${airbyte_source_id} names no instance — removed the source, left every instance CronWorkflow alone"
+      log_line WARN "${connector}: source ${airbyte_source_id} names no instance — removed the source, left every instance CronWorkflow alone. Analytics still counts its data, because no removal record can name it."
       continue
     fi
     # kubectl --ignore-not-found prints "… deleted" only when the object
@@ -1809,6 +1816,12 @@ _reconcile_provision_instance() {
   fi
   [[ "${src_action}" != "noop" ]] && data_changed=1
 
+  # INVARIANT: after the source exists and before the first sync. Without a source, no full tick
+  # finds the instance, so nothing writes the record again.
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    removals_forget "${name}" "${source_id_label}" || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  fi
+
   # Two outcomes are data-affecting and trigger a sync afterwards:
   #   1. `created` — first-time bootstrap of the connection.
   #   2. `patch_tags` — cfg-hash drift detected: the K8s Secret or an
@@ -2197,6 +2210,11 @@ reconcile_prune_removed_instances() {
       continue
     fi
     _reconcile_lock_if_removed "${connector}" "${instance}" || continue
+    if ! removals_record "${connector}" "${instance}"; then
+      reconcile_unlock_instance
+      _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      continue
+    fi
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
     argo_delete_instance_cronworkflow "${connector}" "${tenant}" "${instance}" >/dev/null 2>&1 || true
     reconcile_unlock_instance
@@ -2268,6 +2286,14 @@ _reconcile_delete_instance() {
     return 0
   fi
 
+  local sources present=0
+  sources="$(printf '%s\n' "${selected}" | awk -F'\t' -v source_id="${source_id}" '$1 != "" && ($2 "") == source_id { print $1 }')"
+  argo_applied_revision "${connector}" "${tenant}" "${source_id}" >/dev/null || present=$?
+  if [[ -n "${sources}" || "${present}" -ne 1 ]] && ! removals_record "${connector}" "${source_id}"; then
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
+
   # INVARIANT: the schedule goes first, so no sync starts on a source that is
   # about to go. A source that stays is deleted by the next run for the instance.
   local cron_out
@@ -2277,15 +2303,15 @@ _reconcile_delete_instance() {
     return 0
   fi
 
-  local airbyte_source_id instance removed=0 kept=()
-  while IFS=$'\037' read -r airbyte_source_id instance; do
-    [[ -n "${airbyte_source_id}" && "${instance}" == "${source_id}" ]] || continue
+  local airbyte_source_id removed=0 kept=()
+  while IFS= read -r airbyte_source_id; do
+    [[ -n "${airbyte_source_id}" ]] || continue
     if ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1; then
       removed=$((removed + 1))
     else
       kept+=("${airbyte_source_id}")
     fi
-  done < <(printf '%s\n' "${selected}" | tr '\t' '\037')
+  done <<<"${sources}"
 
   if (( ${#kept[@]} > 0 )); then
     reconcile__log ERROR "${subject}" "The sync CronWorkflow is deleted, and source ${kept[*]} stays because its delete failed. The next run for this instance deletes it."
@@ -2505,6 +2531,15 @@ reconcile_run() {
     _reconcile_remove_api_instances_without_secrets "${plan_tsv}" "${opt_dry_run}" "${opt_no_sync_trigger}" "${tenants[@]}"
   fi
   argo_warn_foreign_tenant_cronworkflows "${tenants[@]}"
+
+  local -a shipped
+  mapfile -t shipped < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$1 != "" && !seen[$1]++ { print $1 }')
+  # INVARIANT: a rebuild covers the removals of every tenant, so its failure is not one of a run for one instance.
+  if [[ -n "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
+    removals_rebuild "${opt_no_sync_trigger}" WARN "${shipped[@]}" || true
+  else
+    removals_rebuild "${opt_no_sync_trigger}" ERROR "${shipped[@]}" || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  fi
 
   # Layer 5 — record what the mover says about every sync. Deliberately last
   # and deliberately unable to fail the tick: `sweep_run` always returns 0, so

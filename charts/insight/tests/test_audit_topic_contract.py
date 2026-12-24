@@ -15,6 +15,8 @@ SECRET_EMITTERS = {
     "insight-analytics-config": "analytics",
 }
 CONNECTORS_CONFIG = "contract-test-connectors-gears-config"
+PLATFORM_CONFIG = "contract-test-platform"
+V3_AUDIT = "APP__gears__insight_v3_core__config__audit__"
 TWO_TENANTS = CHART.parents[1] / "deploy/compose/keycloak/tests/two-tenants.values.yaml"
 
 
@@ -56,6 +58,13 @@ def audit_settings(*overrides: str) -> dict[str, tuple[str, str, str]]:
         if doc["kind"] == "ConfigMap" and name == CONNECTORS_CONFIG:
             audit = yaml.safe_load(doc["data"]["insight.yaml"])["gears"]["connectors"]["config"]["audit"]
             settings[name] = (audit["brokers"], str(audit["retention_ms"]), str(audit["replication_factor"]))
+        if doc["kind"] == "ConfigMap" and name == PLATFORM_CONFIG and f"{V3_AUDIT}brokers" in doc["data"]:
+            data = doc["data"]
+            settings[name] = (
+                data[f"{V3_AUDIT}brokers"],
+                data[f"{V3_AUDIT}retention_ms"],
+                data[f"{V3_AUDIT}replication_factor"],
+            )
     return settings
 
 
@@ -70,9 +79,10 @@ def audit_settings(*overrides: str) -> dict[str, tuple[str, str, str]]:
 def test_every_emitter_gets_the_brokers_and_topic_settings_from_values(
     overrides: tuple[str, ...], retention: str, replication: str
 ) -> None:
-    settings = audit_settings("redpanda.brokers=redpanda.example:9092", *overrides)
+    settings = audit_settings("redpanda.brokers=redpanda.example:9092", "global.insightV3Core.deploy=true", *overrides)
     expected = {
-        name: ("redpanda.example:9092", retention, replication) for name in [*SECRET_EMITTERS, CONNECTORS_CONFIG]
+        name: ("redpanda.example:9092", retention, replication)
+        for name in [*SECRET_EMITTERS, CONNECTORS_CONFIG, PLATFORM_CONFIG]
     }
     assert settings == expected, f"overrides: {overrides!r}"
 
