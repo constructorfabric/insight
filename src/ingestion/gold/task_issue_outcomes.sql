@@ -24,27 +24,58 @@
 WITH
 moves AS (
     SELECT
-        *,
+        insight_tenant_id,
+        entity_id,
+        account_source_type,
+        account_source_id,
+        account_id,
+        insight_source_id,
+        data_source,
+        issue_id,
+        id_readable,
+        project_key,
+        title,
+        status_id,
+        entered_at,
+        event_kind,
+        author_account_id,
+        event_order,
+        ifNull(toString(status_category), '') = 'done' AS is_done,
         multiIf(
             status_kind = 'cancelled', 'cancelled',
             is_done AND resolution_kind IN ('duplicate', 'wontfix'), 'cancelled',
             status_kind = 'verification', 'verification',
             is_done, 'closed',
             'work') AS phase,
-        uniqExact(issue_id) OVER {{ moves_nearby }} >= 5 AS is_crowded,
-        leadInFrame(toNullable(entered_at)) OVER (
+        uniqExactIf(issue_id, event_kind != 'synthetic_initial') OVER {{ moves_nearby }} >= 5 AS is_crowded
+    FROM {{ ref('task_status_entries') }}
+),
+
+phase_moves AS (
+    SELECT *
+    FROM (
+        SELECT
+            *,
+            max(is_crowded) OVER {{ moves_nearby }} AS is_bulk,
+            lagInFrame(phase, 1, '') OVER (
+                PARTITION BY {{ issue_key }} ORDER BY event_order
+                ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+            ) AS previous_phase
+        FROM moves
+    )
+    WHERE phase != previous_phase
+),
+
+stays AS (
+    SELECT
+        * EXCEPT (previous_phase),
+        -- INVARIANT: a `snapshot_diff` can carry the time of the event before it
+        -- plus 1 ms. That is a sort position, not the length of the stay.
+        leadInFrame(if(event_kind = 'snapshot_diff', NULL, toNullable(entered_at))) OVER (
             PARTITION BY {{ issue_key }} ORDER BY event_order
             ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
         ) AS left_at
-    FROM (
-        SELECT *, ifNull(toString(status_category), '') = 'done' AS is_done
-        FROM {{ ref('task_status_entries') }}
-    )
-),
-
-bulk_moves AS (
-    SELECT *, max(is_crowded) OVER {{ moves_nearby }} AS is_bulk
-    FROM moves
+    FROM phase_moves
 ),
 
 excluded_accounts AS (
@@ -53,7 +84,7 @@ excluded_accounts AS (
     WHERE person_id = {{ excluded_person_id() }}
 ),
 
-steps AS (
+kept_stays AS (
     SELECT
         m.insight_tenant_id AS insight_tenant_id,
         m.entity_id AS entity_id,
@@ -69,7 +100,7 @@ steps AS (
         m.entered_at AS entered_at,
         m.phase AS phase,
         coalesce(x.account_id, '') = '' AND NOT m.is_bulk AS entered_by_choice
-    FROM bulk_moves AS m
+    FROM stays AS m
     LEFT JOIN excluded_accounts AS x
         ON x.insight_tenant_id = m.insight_tenant_id
         AND x.source_type = m.account_source_type
@@ -79,7 +110,7 @@ steps AS (
        OR m.left_at >= m.entered_at + INTERVAL 5 MINUTE
 ),
 
-judged_steps AS (
+judged_stays AS (
     SELECT
         * EXCEPT (phase, next_phase, next_phase_at),
         if(phase = 'closed' AND next_phase = 'verification' AND next_phase_at <= entered_at + INTERVAL 14 DAY,
@@ -87,10 +118,10 @@ judged_steps AS (
     FROM (
         SELECT
             *,
-            any(if(phase != 'closed', toNullable(phase), NULL)) OVER later_steps AS next_phase,
-            any(if(phase != 'closed', toNullable(entered_at), NULL)) OVER later_steps AS next_phase_at
-        FROM steps
-        WINDOW later_steps AS (
+            any(if(phase != 'closed', toNullable(phase), NULL)) OVER later_stays AS next_phase,
+            any(if(phase != 'closed', toNullable(entered_at), NULL)) OVER later_stays AS next_phase_at
+        FROM kept_stays
+        WINDOW later_stays AS (
             PARTITION BY {{ issue_key }} ORDER BY event_order
             ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING
         )
@@ -106,7 +137,7 @@ visits AS (
                 PARTITION BY {{ issue_key }} ORDER BY event_order
                 ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
             ) AS previous_phase
-        FROM judged_steps
+        FROM judged_stays
     )
     WHERE phase != previous_phase
 ),

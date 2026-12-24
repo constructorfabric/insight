@@ -52,9 +52,9 @@ SELECT
     target_value AS value
 FROM latest_value_maps
 WHERE is_deleted = 0
-  AND NOT (field = 'issue_type' AND target_value IN ('bug', 'task', 'unknown'))
-  AND NOT (field = 'resolution' AND target_value IN ('fixed', 'duplicate', 'wontfix', 'unknown'))
-  AND NOT (field = 'status_kind' AND target_value IN ('cancelled', 'verification', 'unknown'))
+  AND NOT (field = 'issue_type' AND target_value IN ({{ field_value_domain('issue_type') }}))
+  AND NOT (field = 'resolution' AND target_value IN ({{ field_value_domain('resolution') }}))
+  AND NOT (field = 'status_kind' AND target_value IN ({{ field_value_domain('status_kind') }}))
 
 UNION ALL
 
@@ -67,6 +67,6 @@ SELECT
     default_value
 FROM latest_defaults
 WHERE is_deleted = 0
-  AND NOT (field = 'issue_type' AND default_value IN ('bug', 'task', 'unknown'))
-  AND NOT (field = 'resolution' AND default_value IN ('fixed', 'duplicate', 'wontfix', 'unknown'))
-  AND NOT (field = 'status_kind' AND default_value IN ('cancelled', 'verification', 'unknown'))
+  AND NOT (field = 'issue_type' AND default_value IN ({{ field_value_domain('issue_type') }}))
+  AND NOT (field = 'resolution' AND default_value IN ({{ field_value_domain('resolution') }}))
+  AND NOT (field = 'status_kind' AND default_value IN ({{ field_value_domain('status_kind') }}))

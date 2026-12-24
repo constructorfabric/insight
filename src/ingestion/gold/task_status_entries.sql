@@ -47,7 +47,12 @@ instants AS (
         -- INVARIANT: the initial markers of an issue are one instant, before
         -- every change. Within an instant the rank follows field ids or the
         -- source's list order, not time.
-        if(event_kind = 'synthetic_initial', toInt64(-1), toUnixTimestamp64Milli(toDateTime64(event_at, 3))) AS instant
+        if(event_kind = 'synthetic_initial', toInt64(-1), toUnixTimestamp64Milli(toDateTime64(event_at, 3))) AS instant,
+        countIf(role = 'status') OVER (
+            PARTITION BY insight_tenant_id, insight_source_id, issue_id
+            ORDER BY instant
+            RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS status_stay
     FROM role_history
 ),
 
@@ -66,7 +71,7 @@ fields_in_force AS (
         ) AS assignee_after,
         argMaxIf(value_id, (instant, event_order), role = 'resolution') OVER (
             PARTITION BY insight_tenant_id, insight_source_id, issue_id
-            ORDER BY instant
+            ORDER BY status_stay
             RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
         ) AS resolution_id
     FROM instants
@@ -74,7 +79,7 @@ fields_in_force AS (
 
 timeline AS (
     SELECT
-        * EXCEPT (instant, assignee_before, assignee_after),
+        * EXCEPT (instant, status_stay, assignee_before, assignee_after),
         if(assignee_before = '' OR (assignee_after != '' AND assignee_after = author_account_id),
            assignee_after, assignee_before) AS assignee_account_id
     FROM fields_in_force
@@ -92,13 +97,17 @@ status_events AS (
         value_id AS status_id,
         assignee_account_id,
         resolution_id,
-        lagInFrame(value_id, 1, '') OVER (
-            PARTITION BY insight_tenant_id, insight_source_id, issue_id
-            ORDER BY event_order
-            ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-        ) AS previous_status_id
+        lagInFrame(value_id, 1, '') OVER neighbours AS previous_status_id,
+        lagInFrame(event_kind, 1, '') OVER neighbours AS previous_event_kind,
+        leadInFrame(value_id, 1, '') OVER neighbours AS next_status_id,
+        leadInFrame(event_kind, 1, '') OVER neighbours AS next_event_kind
     FROM timeline
     WHERE role = 'status'
+    WINDOW neighbours AS (
+        PARTITION BY insight_tenant_id, insight_source_id, issue_id
+        ORDER BY event_order
+        ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+    )
 ),
 
 status_entries AS (
@@ -114,8 +123,13 @@ status_entries AS (
         assignee_account_id,
         resolution_id
     FROM status_events
+    -- INVARIANT: a done status that no event recorded comes twice: at creation,
+    -- and as a `snapshot_diff` at the date the source gives, which is the entry.
     WHERE status_id != ''
-      AND status_id != previous_status_id
+      AND if(status_id = previous_status_id,
+             event_kind = 'snapshot_diff' AND previous_event_kind = 'synthetic_initial',
+             NOT (event_kind = 'synthetic_initial' AND next_event_kind = 'snapshot_diff'
+                  AND next_status_id = status_id))
 ),
 
 status_kind_map AS (

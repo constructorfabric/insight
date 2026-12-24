@@ -6,15 +6,14 @@ from conftest import SOURCE, TENANT, Warehouse
 from test_status_entries import bind_roles, state_field, status_values
 
 MINUTE_MS = 60_000
-DAY_MS = 86_400_000
-CREATED_MS = 1767225600000
-START_MS = CREATED_MS + DAY_MS
+START_MS = 1767312000000
 FIFTEEN_DAYS = 15 * 24 * 60
 OBSERVED = "2026-03-01T00:00:00"
 
 OPEN = {"id": "state-open", "name": "Alpha", "isResolved": False, "$type": "StateBundleElement"}
 PROGRESS = {"id": "state-progress", "name": "Beta", "isResolved": False, "$type": "StateBundleElement"}
 VERIFY = {"id": "state-verify", "name": "Gamma", "isResolved": False, "$type": "StateBundleElement"}
+REVIEW = {"id": "state-review", "name": "Theta", "isResolved": False, "$type": "StateBundleElement"}
 DONE = {"id": "state-done", "name": "Delta", "isResolved": True, "$type": "StateBundleElement"}
 DUPLICATE = {"id": "resolution-duplicate", "name": "Zeta", "$type": "EnumBundleElement"}
 FIXED = {"id": "resolution-fixed", "name": "Eta", "$type": "EnumBundleElement"}
@@ -33,7 +32,7 @@ Step = tuple[float, State, str]
 def tracker(case: Warehouse) -> Warehouse:
     case.client.command("TRUNCATE TABLE IF EXISTS identity.identity_persons")
     bind_roles(case, "field-state")
-    status_values(case, "field-state", values=(OPEN, PROGRESS, VERIFY))
+    status_values(case, "field-state", values=(OPEN, PROGRESS, VERIFY, REVIEW))
     status_values(case, "field-state", values=(DONE, REJECTED), is_resolved=True)
     # INVARIANT: the staging models derive the first value of a field only for
     # an issue created after the activity feed starts.
@@ -104,6 +103,8 @@ def issue(
     *steps: Step,
     issue_id: str = "issue-1",
     assignee: str | None = DEV,
+    created: int = -24 * 60,
+    now_in: State | None = None,
     extra_fields: tuple[dict[str, object], ...] = (),
 ) -> None:
     """An issue created in OPEN that takes each step (minute, state, author) in turn."""
@@ -116,7 +117,7 @@ def issue(
         {
             "id": issue_id,
             "idReadable": readable(issue_id),
-            "created": CREATED_MS,
+            "created": START_MS + created * MINUTE_MS,
             "unique_key": f"{TENANT}-{SOURCE}-{issue_id}",
             "reporter_id": TESTER,
             "project_id": "project-1",
@@ -129,7 +130,7 @@ def issue(
                         "projectCustomField": {"id": "project-assignee", "field": {"id": "field-1"}},
                         "value": account(assignee) if assignee else None,
                     },
-                    state_field("field-state", before),
+                    state_field("field-state", now_in or before),
                     *extra_fields,
                 ]
             ),
@@ -201,7 +202,7 @@ def test_a_close_with_a_duplicate_resolution_is_not_a_close(tracker: Warehouse) 
     decide(tracker, "resolution", DUPLICATE, "duplicate")
     decide(tracker, "resolution", FIXED, "fixed")
     for number, (before, after, minute) in enumerate(
-        ((None, DUPLICATE, 60), (DUPLICATE, None, 120), (None, FIXED, 180))
+        ((None, DUPLICATE, 61), (DUPLICATE, None, 120), (None, FIXED, 180))
     ):
         activity(tracker, "issue-1", f"zz-resolution-{number}", "field-resolution", before, after, minute, DEV)
     issue(
@@ -224,11 +225,40 @@ def test_a_close_with_a_duplicate_resolution_is_not_a_close(tracker: Warehouse) 
     assert outcomes(tracker) == [("close", 180, DEV, False)]
 
 
-def test_a_move_between_two_done_statuses_stays_with_the_first(tracker: Warehouse) -> None:
-    activity(tracker, "issue-1", "reassign", "field-1", account(DEV), account(TESTER), 90, TESTER)
-    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, REJECTED, TESTER), assignee=TESTER)
+def test_a_move_between_two_statuses_of_one_phase_stays_with_the_first(tracker: Warehouse) -> None:
+    decide(tracker, "status_kind", VERIFY, "verification")
+    decide(tracker, "status_kind", REVIEW, "verification")
+    for number, reassigned in enumerate((61, 90)):
+        activity(
+            tracker,
+            f"issue-{number}",
+            f"reassign-{number}",
+            "field-1",
+            account(DEV),
+            account(TESTER),
+            reassigned,
+            TESTER,
+        )
+        issue(
+            tracker,
+            (0, PROGRESS, DEV),
+            (60 + number, DONE, DEV),
+            (reassigned + 1, REJECTED, TESTER),
+            issue_id=f"issue-{number}",
+            assignee=TESTER,
+        )
+    activity(tracker, "issue-2", "reassign-2", "field-1", account(DEV), account(TESTER), 61, TESTER)
+    issue(
+        tracker,
+        (0, PROGRESS, DEV),
+        (60, VERIFY, DEV),
+        (62, REVIEW, TESTER),
+        (120, PROGRESS, TESTER),
+        issue_id="issue-2",
+        assignee=TESTER,
+    )
 
-    assert outcomes(tracker) == [("close", 60, DEV, False)]
+    assert outcomes(tracker) == [("close", 60, DEV, False), ("close", 61, DEV, False), ("verification", 120, DEV, True)]
 
 
 def test_a_close_sent_on_to_verification_waits_for_its_result(tracker: Warehouse) -> None:
@@ -275,12 +305,34 @@ def test_an_account_excluded_on_the_same_source_returns_no_work(tracker: Warehou
     assert outcomes(tracker) == [("close", 60, DEV, False), ("close", 80, DEV, True)]
 
 
-def test_a_return_belongs_to_the_person_who_moved_the_issue_to_work(tracker: Warehouse) -> None:
+def test_a_return_belongs_to_the_person_who_ended_the_stay(tracker: Warehouse) -> None:
+    name_status_kinds(tracker)
     exclude_account(tracker, ROBOT)
-    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, OPEN, TESTER), (122, PROGRESS, ROBOT))
-    issue(tracker, (0, PROGRESS, DEV), (70, DONE, DEV), (120, OPEN, ROBOT), (122, PROGRESS, TESTER), issue_id="issue-2")
+    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, OPEN, TESTER), (121, PROGRESS, ROBOT))
+    issue(tracker, (0, PROGRESS, DEV), (70, DONE, DEV), (120, OPEN, ROBOT), (121, PROGRESS, TESTER), issue_id="issue-2")
+    issue(tracker, (0, PROGRESS, DEV), (80, DONE, DEV), (120, VERIFY, ROBOT), (123, PROGRESS, DEV), issue_id="issue-3")
+    issue(tracker, (0, PROGRESS, DEV), (90, DONE, DEV), (120, VERIFY, DEV), (123, PROGRESS, ROBOT), issue_id="issue-4")
 
-    assert outcomes(tracker) == [("close", 60, DEV, False), ("close", 70, DEV, True)]
+    assert outcomes(tracker) == [
+        ("close", 60, DEV, True),
+        ("close", 70, DEV, False),
+        ("close", 80, DEV, True),
+        ("close", 90, DEV, False),
+    ]
+
+
+def test_a_return_that_no_event_recorded_counts(tracker: Warehouse) -> None:
+    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), now_in=PROGRESS)
+
+    assert outcomes(tracker) == [("close", 60, DEV, True)]
+
+
+def test_new_issues_do_not_make_a_return_a_bulk_move(tracker: Warehouse) -> None:
+    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, OPEN, ""))
+    for number in range(2, 6):
+        issue(tracker, (200, PROGRESS, DEV), issue_id=f"issue-{number}", created=120)
+
+    assert outcomes(tracker) == [("close", 60, DEV, True)]
 
 
 def test_a_bulk_move_returns_no_work(tracker: Warehouse) -> None:

@@ -379,7 +379,7 @@ models:
     description: >
       Materialized MergeTree evidence serving table for task source measures.
       Every row is one issue's share of one measure, carrying the issue's ref
-      and title: closes and reopens per issue-day, in-progress and worklog
+      and title: closes, reopens and verification results per issue-day, in-progress and worklog
       seconds per person-day and issue, and a person-day's estimate deviation
       split equally among the issues estimated that day.
     columns: *metric_evidence_columns
@@ -943,8 +943,8 @@ models:
   - name: task_metric_observations
     description: >
       Source measure observations for the unified metrics runtime, task-delivery
-      family. Reconstructs per-issue lifecycle (status pivot, spans, close/reopen
-      transitions) from the task class contracts. Day-grain sum measures emit one
+      family. Reconstructs per-issue lifecycle (status pivot, spans, close and
+      verification outcomes) from the task class contracts. Day-grain sum measures emit one
       row per (tenant, entity, day, measure); event measures (resolution_days,
       pickup_days) emit one row per closed issue for query-time median. No distinct-count measure, so subject_key is NULL on every row. The
       column set is the same published contract the analytics service schema
@@ -1252,7 +1252,7 @@ models:
               arguments:
                 values: ['cancelled', 'verification', 'unknown']
       - name: resolution_kind
-        description: "Kind of the resolution in force at the entry, from the same decisions as task_issue_state.resolution_kind; 'unknown' when the issue had no resolution"
+        description: "Kind of the resolution in force when the issue left the status, or now if it is still there, from the same decisions as task_issue_state.resolution_kind; 'unknown' when the issue had no resolution"
         tests:
           - not_null
           - accepted_values:
@@ -1278,7 +1278,8 @@ models:
   - name: task_issue_outcomes
     description: >
       One row per close of finished work and one row per verification result.
-      A status kept for less than 5 minutes is not a step. A close gives no row
+      Consecutive statuses that all mean work, verification or a close are one
+      stay, and a stay shorter than 5 minutes does not count. A close gives no row
       when the status kind is `cancelled` or the resolution in force is
       `duplicate` or `wontfix`. A close that goes on to a verification status
       within 14 days belongs to that verification and gives no close row. A
