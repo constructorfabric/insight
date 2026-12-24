@@ -536,7 +536,14 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
 - Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.
 - The release that adds the `owner` role lets only an owner add, change or remove a connector. In the values of the same upgrade, set `owner: true` on one entry or more of `tenants[].admins` in each tenant. Until the values name an owner, nobody can add, change or remove a connector. Existing connectors continue to sync. The person must have the `admin` role: the hook Job grants `admin` to a person who never held it.
 
-  After this upgrade, list the active owners of each tenant with an admin token: `GET /api/identity/v1/person-roles?role=a4d11000-0000-4000-8000-000000000003&active=true`. Compare them with the values. Revoke `owner` from each person that the values do not name. The hook Job logs one line for each owner that it grants, with the `person_id`. Examine each line with the event `tenant_owner_seeded_on_operator_binding`: an admin bound that account to that person.
+  After this upgrade, list the active owners of each tenant with an admin token: `GET /api/identity/v1/person-roles?role=a4d11000-0000-4000-8000-000000000003&active=true`. Each of them must be a person that the values name. The hook Job logs one line for each owner that it grants, with the `person_id`. If a line has the event `tenant_owner_seeded_on_operator_binding`, check that owner first.
+
+  Only an owner can revoke `owner`, and nobody can revoke the last owner of a tenant. If the only owner is the wrong person:
+
+  1. In the values, set `owner: true` on the entry of a second person, with the account of that person.
+  2. Run the upgrade.
+  3. Let the second owner revoke `owner` from the wrong person: `DELETE /api/identity/v1/person-roles/<person_role_id>`.
+  4. Remove `owner: true` from the entry of the wrong account.
 
   A tenant role with the name `owner` gets the name `owner-<role id>`. Its assignments stay.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
