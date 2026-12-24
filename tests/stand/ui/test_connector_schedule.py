@@ -51,11 +51,7 @@ def test_a_refused_schedule_shows_the_server_reason_and_preserves_the_saved_valu
     portal.open_zone("Manage")
     portal.open_pane_entry("Connectors")
     portal.verify_page_loaded("page-manage-connector-health")
-    row = page.get_by_role("row", expanded=False).filter(
-        has=page.get_by_role("cell", name=instance.connector, exact=True)
-    )
-    row = row.filter(has=page.get_by_text(instance.source_id, exact=True))
-    row.click()
+    page.locator(f'[id="connector-row-{instance.connector}/{instance.source_id}"]').click()
     page.get_by_role("combobox", name="Runs", exact=True).click()
     page.get_by_role("option", name="Custom", exact=True).click()
     while page.get_by_role("button", name="Remove expression 2", exact=True).count():
