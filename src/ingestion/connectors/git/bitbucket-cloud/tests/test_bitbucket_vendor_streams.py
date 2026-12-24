@@ -654,12 +654,7 @@ def test_a_429_is_retried_rather_than_failing_the_stream(http_mocker: HttpMocker
     http_mocker.get(
         HttpRequest(f"{BB_URL}/repositories/acme/app/pullrequests", query_params=ANY_QUERY_PARAMS),
         [
-            # A real 429 still reports the hourly budget left. Without
-            # x-ratelimit-remaining the api_budget layer reads a ratelimit-hit
-            # status as budget 0 and, with no reset header, sleeps out the rest
-            # of the one-hour window — which hangs this test for an hour
-            # instead of retrying instantly.
-            HttpResponse(body="", status_code=429, headers={"Retry-After": "0", "x-ratelimit-remaining": "999"}),
+            HttpResponse(body="", status_code=429, headers={"Retry-After": "0"}),
             HttpResponse(
                 body=json.dumps({"values": [_pr(1, author={"uuid": "{u-1}", "display_name": "Alice"})]}),
                 status_code=200,

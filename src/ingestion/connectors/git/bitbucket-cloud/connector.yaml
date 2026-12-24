@@ -2828,7 +2828,9 @@ api_budget:
   type: HTTPAPIBudget
   ratelimit_reset_header: x-ratelimit-reset-unreadable-see-comment
   ratelimit_remaining_header: x-ratelimit-remaining
-  status_codes_for_ratelimit_hit: [429]
+  # INVARIANT: not 429. The budget would hold every Bitbucket call for up to one
+  # hour. The CDK reads an empty list as [429].
+  status_codes_for_ratelimit_hit: [599]
   policies:
     - type: MovingWindowCallRatePolicy
       rates:
