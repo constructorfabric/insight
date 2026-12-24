@@ -653,8 +653,9 @@ comes from the session. An instance of another tenant answers 404. The full cont
   marks its removal rebuilt, so its data can count until another rebuild covers the same models. The
   rebuild keeps the rows in `class_git_ci_runs`, `class_git_deployments` and
   `class_git_deployment_events` (`full_refresh=false`), so a custom metric on them still counts the
-  rows, but gold does not. The service neither reads nor writes `connector_removals`. Section 7.2 of
-  the management spec gives the rules.
+  rows, but gold does not. A SonarQube instance that an operator adds again with the same `source_id`
+  can miss analyses in silver after three copies, until a full refresh. The service neither reads nor
+  writes `connector_removals`. Section 7.2 of the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
   more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that
