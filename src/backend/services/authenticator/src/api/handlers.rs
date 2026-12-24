@@ -26,6 +26,7 @@ use crate::session::{Impersonator, LoginState, NewSession, SessionRecord};
 // INVARIANT: below REQUEST_TIMEOUT_MS in src/frontend/src/auth/refresh.ts, as the cookie rotates before this wait.
 const ROLES_CONVERGE_BUDGET_SECS: u64 = 3;
 const VIEW_AS_ROLE: &str = "admin";
+const OWNER_ROLE: &str = "owner";
 const JWT_TRAVEL_MARGIN_SECONDS: u64 = 60;
 const MAX_LOGGED_IDP_ERROR_CHARS: usize = 200;
 pub(super) const MAX_HOST_CHARS: usize = 255;
@@ -600,6 +601,29 @@ async fn resolve_override(
     };
     match state.resolver.resolve(&target).await {
         Ok(Some(t)) => {
+            let target_roles = state
+                .resolver
+                .active_roles(&t.person_id, &t.tenant_id)
+                .await
+                .map_err(|e| Box::new(internal_problem("view_as_target_roles", &e)))?;
+            if !may_view_as_target(&caller_roles, &target_roles) {
+                tracing::warn!(
+                    target: "audit",
+                    event = "login_override_not_owner",
+                    impersonator_person_id = %resolution.person_id,
+                    person_id = %t.person_id,
+                    "view-as override denied: the target is an owner and the caller has no owner role"
+                );
+                return Err(Box::new(deny_override(
+                    state,
+                    idp,
+                    resolution,
+                    client,
+                    headers,
+                    "override_not_owner",
+                    target_email,
+                )));
+            }
             tracing::warn!(
                 target: "audit",
                 event = "login_override",
@@ -639,7 +663,15 @@ async fn resolve_override(
 }
 
 fn may_view_as(caller_roles: &[String]) -> bool {
-    caller_roles.iter().any(|role| role == VIEW_AS_ROLE)
+    holds(caller_roles, VIEW_AS_ROLE)
+}
+
+fn may_view_as_target(caller_roles: &[String], target_roles: &[String]) -> bool {
+    !holds(target_roles, OWNER_ROLE) || holds(caller_roles, OWNER_ROLE)
+}
+
+fn holds(roles: &[String], wanted: &str) -> bool {
+    roles.iter().any(|role| role == wanted)
 }
 
 fn deny_override(
@@ -1896,6 +1928,39 @@ mod tests {
         ] {
             let roles: Vec<String> = roles.into_iter().map(str::to_owned).collect();
             assert_eq!(may_view_as(&roles), expected, "wrong answer for: {case}");
+        }
+    }
+
+    #[test]
+    fn only_an_owner_may_view_as_an_owner() {
+        let roles =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|&name| name.to_owned()).collect() };
+        for (case, caller, target, expected) in [
+            ("an admin as a member", roles(&["admin"]), roles(&[]), true),
+            (
+                "an admin as an admin",
+                roles(&["admin"]),
+                roles(&["admin"]),
+                true,
+            ),
+            (
+                "an admin as an owner",
+                roles(&["admin"]),
+                roles(&["admin", "owner"]),
+                false,
+            ),
+            (
+                "an owner as an owner",
+                roles(&["admin", "owner"]),
+                roles(&["admin", "owner"]),
+                true,
+            ),
+        ] {
+            assert_eq!(
+                may_view_as_target(&caller, &target),
+                expected,
+                "wrong answer for: {case}"
+            );
         }
     }
 

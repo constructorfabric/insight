@@ -382,6 +382,58 @@ async fn override_by_a_caller_without_the_admin_role_is_denied_and_audited() {
     );
 }
 
+async fn set_roles(http: &common::Client, person_id: &str, roles: &str) {
+    let identity_base = env("IDENTITY_BASE", "http://localhost:8092");
+    let set = http
+        .post(format!(
+            "{identity_base}/__test/roles?person_id={person_id}&roles={roles}"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(set.status(), 204, "the identity stub must set the roles");
+}
+
+#[tokio::test]
+#[ignore = "needs the e2e stack (run-e2e.sh)"]
+async fn only_an_owner_gets_a_view_as_session_of_an_owner() {
+    let auth_base = env("AUTH_BASE", "http://localhost:8083");
+    let user = "viewer-of-owner@example.com";
+    let owner_email = "target-owner@example.com";
+    let http = client();
+
+    let cb = login_flow(&http, &auth_base, user, None).await;
+    let token = cookie_from(&cb).expect("normal login must set the cookie");
+    let caller = me(&http, &auth_base, &token).await["user"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cb = login_flow(&http, &auth_base, user, Some(owner_email)).await;
+    let token = cookie_from(&cb).expect("an admin may view as a person who is not an owner");
+    let target = me(&http, &auth_base, &token).await["user"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    set_roles(&http, &target, "admin,owner").await;
+
+    let refused = login_flow(&http, &auth_base, user, Some(owner_email)).await;
+    assert_eq!(
+        refused.headers()[reqwest::header::LOCATION]
+            .to_str()
+            .unwrap(),
+        "/?auth_error=access_denied",
+        "an admin must not get the session of an owner"
+    );
+    assert!(cookie_from(&refused).is_none(), "no session may be minted");
+
+    set_roles(&http, &caller, "admin,owner").await;
+    let allowed = login_flow(&http, &auth_base, user, Some(owner_email)).await;
+    assert!(
+        cookie_from(&allowed).is_some(),
+        "an owner may view as an owner"
+    );
+}
+
 #[tokio::test]
 #[ignore = "needs the e2e stack (run-e2e.sh)"]
 async fn override_is_inert_when_disabled() {
