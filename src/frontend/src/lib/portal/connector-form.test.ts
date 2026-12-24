@@ -582,6 +582,15 @@ describe("saveRefusal", () => {
       },
     },
     {
+      error: conflict(409, "SOURCE_ID_IN_USE"),
+      refusal: {
+        kind: "fields",
+        problems: {
+          display_name: "Another Example connector uses this name.",
+        },
+      },
+    },
+    {
       error: conflict(409, "INSTANCE_LIMIT"),
       refusal: message(
         "You can have 20 connectors at most. Remove one to add another."

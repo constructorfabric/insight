@@ -387,6 +387,10 @@ interface Refusal {
   };
 }
 
+const NAME_CONFLICTS: ReadonlySet<string> = new Set([
+  "DISPLAY_NAME_IN_USE",
+  "SOURCE_ID_IN_USE",
+]);
 const CONFLICT_TEXT: Record<string, string> = {
   INSTANCE_LIMIT: "connectors.manage.errors.limit",
   READ_ONLY: "connectors.manage.errors.read_only",
@@ -426,7 +430,7 @@ export function saveRefusal(
       };
     case 409: {
       const code = body?.context?.violations?.[0]?.type ?? "";
-      if (entry && code === "DISPLAY_NAME_IN_USE")
+      if (entry && NAME_CONFLICTS.has(code))
         return {
           kind: "fields",
           problems: {

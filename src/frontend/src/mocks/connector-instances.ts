@@ -547,6 +547,8 @@ export function createConnectorInstanceMocks(
       if (violations.length > 0) return fieldProblem(violations);
       if (
         body.display_name !== undefined &&
+        comparableName(body.display_name) !==
+          comparableName(stored.instance.display_name) &&
         isNameInUse(entry.name, stored.instance.source_id, body.display_name)
       )
         return nameInUse();
