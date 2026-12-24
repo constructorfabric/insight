@@ -37,10 +37,11 @@ WHERE nullIf(u.user_id, '') IS NOT NULL
   )
 {%- endif %}
   AND (
+      toString(u.insight_tenant_id),
       toUUID(UUIDNumToString(sipHash128(coalesce(u.insight_source_id, '')))),
       lower(trimBoth(u.user_id))
   ) NOT IN (
-      SELECT insight_source_id, account_id
+      SELECT insight_tenant_id, insight_source_id, account_id
       FROM ({{ resolve_person_id_by_account() }})
       WHERE source_type = 'slack'
   )
@@ -73,14 +74,18 @@ WHERE u.is_guest IS NULL
   )
 {%- endif %}
   AND (
+      toString(u.insight_tenant_id),
       toUUID(UUIDNumToString(sipHash128(coalesce(u.insight_source_id, '')))),
       lower(trimBoth(u.user_id))
   ) NOT IN (
-      SELECT insight_source_id, account_id
+      SELECT insight_tenant_id, insight_source_id, account_id
       FROM ({{ resolve_person_id_by_account() }})
       WHERE source_type = 'slack'
   )
-  AND lower(trimBoth(coalesce(u.email_address, ''))) NOT IN (
-      SELECT email
+  AND (
+      toString(u.insight_tenant_id),
+      lower(trimBoth(coalesce(u.email_address, '')))
+  ) NOT IN (
+      SELECT insight_tenant_id, email
       FROM ({{ resolve_person_id() }})
   )

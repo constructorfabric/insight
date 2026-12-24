@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import pytest
 from insight_datapath import clickhouse
+from insight_datapath.clickhouse import literal
 from insight_datapath.dbt_runner import DbtRunner
 from insight_datapath.instance import InstanceConfig
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "collab_chat_slack_null_guest_flag"
 
@@ -54,7 +55,8 @@ def test_the_check_reports_only_the_unresolved_member(
 
     rows = clickhouse.query(
         instance_cfg,
-        f"SELECT unique_key FROM dbt_test__audit.{CHECK} WHERE problem = 'unresolved_null_guest'",
+        f"SELECT unique_key FROM dbt_test__audit.{CHECK} "
+        f"WHERE problem = 'unresolved_null_guest' AND insight_tenant_id = {literal(spec.tenant)}",
     )
 
-    assert sorted(row[0] for row in rows) == ["sln-carol-20261220"]
+    assert sorted(row[0] for row in rows) == [f"{spec.tenant}-sln-carol-20261220"]

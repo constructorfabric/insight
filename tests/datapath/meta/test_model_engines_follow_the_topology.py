@@ -15,8 +15,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from insight_datapath.dbt_parse import DBT_PROJECT, REPO_ROOT, parse_project
-from insight_datapath.topology import CLUSTER_MODE_VARIABLE
+from insight_datapath.dbt_parse import DBT_PROJECT, REPO_ROOT, Manifest
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -53,15 +52,8 @@ def _model_sql() -> Iterator[Path]:
                 yield path
 
 
-def _engines(root: Path, *, clustered: bool) -> Engines:
+def _engines(manifest: Manifest) -> Engines:
     """What each model that configures an engine would be created with."""
-    workspace = root / ("clustered" if clustered else "standalone")
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv(CLUSTER_MODE_VARIABLE, "true" if clustered else "false")
-        # The flag reaches dbt through `env_var`, so a cache warmed under the other
-        # topology would answer with the other topology's engines.
-        manifest = parse_project(workspace)
-
     return {
         node["name"]: node["config"]["engine"]
         for node in manifest["nodes"].values()
@@ -70,10 +62,9 @@ def _engines(root: Path, *, clustered: bool) -> Engines:
 
 
 @pytest.fixture(scope="module")
-def engines(tmp_path_factory: pytest.TempPathFactory) -> tuple[Engines, Engines]:
-    """The project parsed once per topology: (single node, clustered)."""
-    root = tmp_path_factory.mktemp("engines")
-    return _engines(root, clustered=False), _engines(root, clustered=True)
+def engines(standalone_manifest: Manifest, clustered_manifest: Manifest) -> tuple[Engines, Engines]:
+    """(single node, clustered)."""
+    return _engines(standalone_manifest), _engines(clustered_manifest)
 
 
 def test_a_model_states_its_engine_through_the_macro_rather_than_as_a_literal() -> None:
