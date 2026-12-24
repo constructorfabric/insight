@@ -91,10 +91,9 @@ definitions:
   # Residual risk: the client-side record filter
   # compares strictly against the stored cursor. If the insight aggregate ever
   # lags behind the source of truth, that project's data is delayed until its
-  # next issue update pushes the aggregate past the cursor. A lookback_window
-  # would scan each project again for that long. Accepted: the aggregate was
-  # observed second-fresh on live Jira Cloud, and a periodic full refresh
-  # (major version bump / connection reset) re-covers everything.
+  # next issue update pushes the aggregate past the cursor. Accepted: the
+  # aggregate was observed second-fresh on live Jira Cloud, and a periodic full
+  # refresh (major version bump / connection reset) re-covers everything.
   jira_project_discovery:
     type: DeclarativeStream
     name: jira_project_discovery

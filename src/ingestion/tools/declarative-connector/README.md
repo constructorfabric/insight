@@ -251,7 +251,7 @@ docker run --rm \
   -v "$PWD/src/ingestion/connectors/<class>/<connector>:/input:ro" \
   -v "$PWD/src/ingestion/tools/declarative-connector/validate_strict.py:/scripts/validate_strict.py:ro" \
   --entrypoint=/bin/sh \
-  "$(docker images -q 'airbyte/source-declarative-manifest:local-*' | head -1)" \
+  "$(sed -n 's/^ARG BASE_IMAGE=//p' src/ingestion/tools/declarative-connector/Dockerfile)" \
   -c "python3 /scripts/validate_strict.py /input/connector.yaml"
 ```
 

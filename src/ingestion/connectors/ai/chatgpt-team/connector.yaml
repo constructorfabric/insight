@@ -289,7 +289,6 @@ streams:
           type: CursorPagination
           page_size: 100
           cursor_value: "{{ {'cursor': response.get('next_cursor'), 'query_id': response.get('query_id')} }}"
-          # INVARIANT: the literal equals page_size.
           stop_condition: "{{ not response.get('next_cursor') or last_page_size < 100 }}"
         page_size_option:
           type: RequestOption

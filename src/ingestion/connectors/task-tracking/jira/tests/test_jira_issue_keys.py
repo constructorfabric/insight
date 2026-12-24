@@ -189,16 +189,20 @@ def test_incremental_state_emitted_and_resume_filters(http_mocker: HttpMocker) -
 @freezegun.freeze_time(_NOW)
 def test_a_resumed_sync_scans_no_project_idle_since_the_previous_sync(http_mocker: HttpMocker) -> None:
     config = JiraConfigBuilder().build()
-    projects = [
-        load_fixture(__file__, "discovery_project.json", id=iid, key=key, insight={"lastIssueUpdateTime": updated})
-        for iid, key, updated in (
-            ("10000", "BUSY", "2026-06-15T10:00:00.000+0000"),
-            ("10001", "IDLE", "2026-06-14T10:00:00.000+0000"),
-        )
-    ]
+
+    def projects(busy_updated: str) -> HttpResponse:
+        values = [
+            load_fixture(__file__, "discovery_project.json", id=iid, key=key, insight={"lastIssueUpdateTime": updated})
+            for iid, key, updated in (
+                ("10000", "BUSY", busy_updated),
+                ("10001", "IDLE", "2026-06-14T10:00:00.000+0000"),
+            )
+        ]
+        return HttpResponse(body=json.dumps({"values": values, "isLast": True}), status_code=200)
+
     http_mocker.get(
         HttpRequest(_PROJECT_SEARCH_URL, query_params=ANY_QUERY_PARAMS),
-        HttpResponse(body=json.dumps({"values": projects, "isLast": True}), status_code=200),
+        [projects("2026-06-15T10:00:00.000+0000"), projects("2026-06-16T10:00:00.000+0000")],
     )
     http_mocker.get(HttpRequest(_JQL_URL, query_params=ANY_QUERY_PARAMS), _issues_response([]))
 
