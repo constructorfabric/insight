@@ -12060,6 +12060,7 @@ alerting:
                   -- compares the arms with the descriptors.
                   SELECT multiIf(
                           (_database, _table) = ('bronze_zoom', 'joined_meetings'), 'bronze_zoom_joined',
+                          (_database, _table) = ('bronze_m365', 'calendar_events'), 'bronze_outlook_calendar',
                           _database) AS db,
                       lower(ifNull(insight_tenant_id, '')) AS tenant,
                       ifNull(insight_source_id, '') AS source_id,
