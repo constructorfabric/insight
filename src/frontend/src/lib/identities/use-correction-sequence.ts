@@ -18,6 +18,7 @@ export interface SequenceReport {
 type CorrectionThunk = () => Promise<CorrectionResponse>;
 
 const FOLLOW_UP_TOAST_MS = 10_000;
+const OWNER_REQUIRED = "owner_role_required";
 
 export interface ToastAction {
   label: string;
@@ -55,7 +56,8 @@ export function useCorrectionSequence() {
       try {
         landed.push(await call());
       } catch (error) {
-        stopped = apiErrorReason(error, t("identities.dialogs.failed"));
+        const reason = apiErrorReason(error, t("identities.dialogs.failed"));
+        stopped = reason === OWNER_REQUIRED ? t("identities.dialogs.owner_required") : reason;
         break;
       }
     }

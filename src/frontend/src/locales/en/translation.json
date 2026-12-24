@@ -555,7 +555,8 @@
       "assign_later_other": "You can assign them to people later."
     },
     "dialogs": {
-      "failed": "The correction was not applied. Try again."
+      "failed": "The correction was not applied. Try again.",
+      "owner_required": "Only an owner can change the accounts of an owner."
     },
     "outcomes": {
       "applied_one": "{{count}} applied",

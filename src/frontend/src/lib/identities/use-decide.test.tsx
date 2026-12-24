@@ -122,6 +122,19 @@ describe("useDecide", () => {
     expect(toastsOf(verbs.toast.add, "success")).toEqual([]);
   });
 
+  it("says in a sentence that only an owner changes the accounts of an owner", async () => {
+    verbs.bind.mutateAsync.mockRejectedValueOnce(
+      new IdentityApiError(403, { context: { reason: "owner_role_required" } }),
+    );
+    const { result } = renderHook(() => useDecide());
+
+    const report = await act(() => result.current.decide(ACCOUNTS, { kind: "assign", person: CAROL }));
+
+    const sentence = "Only an owner can change the accounts of an owner.";
+    expect(report?.failure).toBe(sentence);
+    expect(toastsOf(verbs.toast.add, "error").map((t) => t.title)).toEqual([sentence]);
+  });
+
   it("reports refused accounts as a failure, not a success", async () => {
     verbs.bind.mutateAsync.mockResolvedValue({
       ...answer(["a1"]),
