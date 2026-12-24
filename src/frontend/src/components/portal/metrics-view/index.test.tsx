@@ -156,7 +156,6 @@ function definition(
     direction: "higher_is_better",
     dimensions: [],
     is_enabled: true,
-    origin: "builtin",
     schema_status: "ok",
     schema_error_code: null,
     first_observed_date: "2026-01-01",
@@ -506,9 +505,9 @@ describe("MetricsView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps a custom metric no person section shows", () => {
+  it("keeps a personal metric no person section shows", () => {
     mocks.definitions.push(
-      definition("custom.velocity", "Velocity", { origin: "custom", last_observed_date: null }),
+      definition("personal.velocity", "Velocity", { last_observed_date: null }),
     );
 
     render(<MetricsView />);
@@ -1077,20 +1076,20 @@ describe("MetricsView", () => {
     expect(mocks.requestedKeys).toEqual(["collab.messages_sent"]);
   });
 
-  it("leaves a custom metric unpicked until the reader picks it", async () => {
+  it("leaves a personal metric unpicked until the reader picks it", async () => {
     const user = userEvent.setup();
     mocks.definitions.push(
-      definition("custom.velocity", "Velocity", { origin: "custom", last_observed_date: null }),
+      definition("personal.velocity", "Velocity", { last_observed_date: null }),
     );
     act(() => portalRouter.set({ metrics: undefined }));
     render(<MetricsView />);
 
-    expect(mocks.requestedKeys).not.toContain("custom.velocity");
+    expect(mocks.requestedKeys).not.toContain("personal.velocity");
 
     await user.click(screen.getByRole("button", { name: "Metrics: 1 of 4" }));
     await user.click(screen.getByRole("checkbox", { name: "Velocity" }));
 
-    expect(mocks.requestedKeys).toContain("custom.velocity");
+    expect(mocks.requestedKeys).toContain("personal.velocity");
   });
 
   it("picks every metric, not only the defaults, on Select all", async () => {

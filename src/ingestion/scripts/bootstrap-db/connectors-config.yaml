@@ -69,6 +69,19 @@ connectors:
         value: fake
       insight_tenant_id:
         value: fake
+  outlook-calendar:
+    path: collaboration/outlook-calendar
+    config:
+      azure_client_id:
+        value: fake
+      azure_client_secret:
+        value: fake
+      azure_tenant_id:
+        value: fake
+      insight_source_id:
+        value: fake
+      insight_tenant_id:
+        value: fake
   slack:
     path: collaboration/slack
     config:

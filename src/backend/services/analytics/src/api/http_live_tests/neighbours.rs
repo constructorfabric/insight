@@ -99,7 +99,7 @@ async fn a_person_product_metric_key(db: &DatabaseConnection) -> R<String> {
     Ok(row.try_get::<String>("", "metric_key")?)
 }
 
-async fn insert_override(
+async fn insert_tenant_row(
     db: &DatabaseConnection,
     tenant: Uuid,
     metric_key: &str,
@@ -134,25 +134,22 @@ async fn listed_label(db: &DatabaseConnection, tenant: Uuid, metric_key: &str) -
 
 #[tokio::test]
 #[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
-async fn another_tenant_does_not_read_this_tenants_definition_override() -> R {
+async fn no_tenant_reads_a_tenant_definition_row() -> R {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
     let (tenant_a, tenant_b) = (Uuid::now_v7(), Uuid::now_v7());
     let metric_key = a_person_product_metric_key(&db).await?;
     let label = format!("override-{}", tenant_a.simple());
-    insert_override(&db, tenant_a, &metric_key, &label).await?;
+    insert_tenant_row(&db, tenant_a, &metric_key, &label).await?;
 
-    assert_ne!(
-        listed_label(&db, tenant_b, &metric_key).await?,
-        json!(label),
-        "tenant B reads the product definition, not tenant A's override"
-    );
-    assert_eq!(
-        listed_label(&db, tenant_a, &metric_key).await?,
-        json!(label),
-        "tenant A keeps its override"
-    );
+    for tenant in [tenant_a, tenant_b] {
+        assert_ne!(
+            listed_label(&db, tenant, &metric_key).await?,
+            json!(label),
+            "tenant {tenant} reads the built-in definition, not a tenant row"
+        );
+    }
     Ok(())
 }
 

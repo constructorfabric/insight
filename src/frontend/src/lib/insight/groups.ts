@@ -9,6 +9,7 @@ import type {
   MetricTimeseriesTableConfig,
 } from "@/lib/metrics/timeseries-table";
 import type { MetricTimeseriesChartConfig } from "@/lib/metrics/timeseries-chart";
+import { isPersonalKey } from "@/lib/portal/personal-metrics";
 import {
   gatesAnyMetric,
   metricVisible,
@@ -317,6 +318,10 @@ const COLLABORATION_COLLECTION: MetricCollectionConfig = {
         { view: "peer" },
         { view: "breakdown", dimensions: ["tool"] },
       ],
+    },
+    {
+      key: "collab.calendar_meeting_hours",
+      views: [{ view: "period" }, { view: "peer" }],
     },
     {
       key: "collab.meetings_count",
@@ -642,7 +647,7 @@ export function visibleGroups(
 export function offeredMetricFilter(
   showPlanned: boolean,
   policy: InstanceNavPolicy = navPolicy()
-): (metric: Pick<MetricDefinition, "metric_key" | "entity_type" | "origin">) => boolean {
+): (metric: Pick<MetricDefinition, "metric_key" | "entity_type">) => boolean {
   const shown = new Set(
     visibleGroups(showPlanned, policy).flatMap((group) =>
       group.collection.metrics.map((m) => m.key)
@@ -651,7 +656,7 @@ export function offeredMetricFilter(
 
   return (metric) => {
     if (!metricVisible(metric.metric_key, showPlanned, policy)) return false;
-    if (metric.origin === "custom" || metric.entity_type !== "person") return true;
+    if (isPersonalKey(metric.metric_key) || metric.entity_type !== "person") return true;
     return shown.has(metric.metric_key);
   };
 }

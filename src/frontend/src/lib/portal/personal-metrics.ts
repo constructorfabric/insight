@@ -76,7 +76,6 @@ export function personalDefinition(
     direction: metric.direction,
     dimensions: [],
     is_enabled: true,
-    origin: "custom",
     schema_status: "ok",
     schema_error_code: null,
     first_observed_date: null,

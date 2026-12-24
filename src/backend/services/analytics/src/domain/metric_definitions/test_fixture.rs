@@ -4,6 +4,8 @@ use uuid::Uuid;
 pub(crate) struct DrilldownFixture {
     pub(crate) tenant_id: Uuid,
     pub(crate) source_id: Uuid,
+    key_prefix: String,
+    definition_ids: Vec<Uuid>,
 }
 
 impl DrilldownFixture {
@@ -19,16 +21,16 @@ impl DrilldownFixture {
         let source_key = format!("test_{suffix}");
         let source_ref = format!("test_{suffix}_metric_observations");
         let evidence_ref = format!("test_{suffix}_metric_evidence");
+        let key_prefix = format!("t{suffix}");
 
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
             "INSERT INTO metric_sources \
-                (id, insight_tenant_id, source_key, source_kind, source_ref, evidence_ref, origin, \
+                (id, source_key, source_kind, source_ref, evidence_ref, origin, \
                  schema_status, evidence_schema_status) \
-             VALUES (?, ?, ?, 'managed_observation', ?, ?, 'custom', 'ok', 'ok')",
+             VALUES (?, ?, 'managed_observation', ?, ?, 'builtin', 'ok', 'ok')",
             [
                 uuid_value(source_id),
-                uuid_value(tenant_id),
                 Value::from(source_key),
                 Value::from(source_ref),
                 Value::from(evidence_ref),
@@ -45,7 +47,11 @@ impl DrilldownFixture {
         .await?;
 
         let source_dimensions = insert_dimensions(db, source_id, dimensions).await?;
-        insert_definitions(db, tenant_id, measure_id, metric_keys, &source_dimensions).await?;
+        let keys = metric_keys
+            .iter()
+            .map(|name| fixture_key(&key_prefix, name))
+            .collect::<Vec<_>>();
+        let definition_ids = insert_definitions(db, measure_id, &keys, &source_dimensions).await?;
 
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
@@ -61,16 +67,24 @@ impl DrilldownFixture {
         Ok(Self {
             tenant_id,
             source_id,
+            key_prefix,
+            definition_ids,
         })
     }
 
+    pub(crate) fn key(&self, name: &str) -> String {
+        fixture_key(&self.key_prefix, name)
+    }
+
     pub(crate) async fn delete(self, db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
-        db.execute_raw(Statement::from_sql_and_values(
-            db.get_database_backend(),
-            "DELETE FROM metric_definitions WHERE insight_tenant_id = ?",
-            [uuid_value(self.tenant_id)],
-        ))
-        .await?;
+        for definition_id in self.definition_ids {
+            db.execute_raw(Statement::from_sql_and_values(
+                db.get_database_backend(),
+                "DELETE FROM metric_definitions WHERE id = ?",
+                [uuid_value(definition_id)],
+            ))
+            .await?;
+        }
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
             "DELETE FROM metric_sources WHERE id = ?",
@@ -146,24 +160,24 @@ async fn insert_dimensions(
 
 async fn insert_definitions(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
     measure_id: Uuid,
-    metric_keys: &[&str],
+    metric_keys: &[String],
     source_dimensions: &[Uuid],
-) -> Result<(), sea_orm::DbErr> {
+) -> Result<Vec<Uuid>, sea_orm::DbErr> {
+    let mut definition_ids = Vec::with_capacity(metric_keys.len());
     for metric_key in metric_keys {
         let definition_id = Uuid::now_v7();
+        definition_ids.push(definition_id);
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
             "INSERT INTO metric_definitions \
-                (id, insight_tenant_id, metric_key, label, format, direction, entity_type, \
+                (id, metric_key, label, format, direction, entity_type, \
                  computation_type, origin, schema_status, peer_cohort_key) \
-             VALUES (?, ?, ?, ?, 'integer', 'higher_is_better', 'person', \
-                     'sum', 'custom', 'ok', 'org_unit')",
+             VALUES (?, ?, ?, 'integer', 'higher_is_better', 'person', \
+                     'sum', 'builtin', 'ok', 'org_unit')",
             [
                 uuid_value(definition_id),
-                uuid_value(tenant_id),
-                Value::from(*metric_key),
+                Value::from(metric_key.as_str()),
                 Value::from(format!("Test {metric_key}")),
             ],
         ))
@@ -182,7 +196,11 @@ async fn insert_definitions(
         .await?;
         insert_definition_dimensions(db, definition_id, source_dimensions).await?;
     }
-    Ok(())
+    Ok(definition_ids)
+}
+
+fn fixture_key(prefix: &str, name: &str) -> String {
+    format!("{prefix}.{}", name.replace('.', "_"))
 }
 
 async fn insert_definition_dimensions(

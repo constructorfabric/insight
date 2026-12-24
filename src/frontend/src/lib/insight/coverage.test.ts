@@ -20,7 +20,6 @@ function def(
   return {
     metric_key,
     is_enabled: true,
-    origin: "builtin",
     schema_status: "ok",
     schema_error_code: null,
     last_observed_date: "2026-08-01",
@@ -83,20 +82,19 @@ describe("everObservedMetricKeys", () => {
     ).toEqual(new Set());
   });
 
-  it("keeps a custom metric that has never stamped a freshness date", () => {
+  it("keeps a personal metric that has never stamped a freshness date", () => {
     expect(
       everObservedMetricKeys([
-        def("custom.thing", { origin: "custom", last_observed_date: null }),
+        def("personal.thing", { last_observed_date: null }),
       ]),
-    ).toEqual(new Set(["custom.thing"]));
+    ).toEqual(new Set(["personal.thing"]));
   });
 
-  it("still drops a custom metric that is disabled or schema-broken", () => {
+  it("still drops a personal metric that is disabled or schema-broken", () => {
     expect(
       everObservedMetricKeys([
-        def("custom.off", { origin: "custom", is_enabled: false }),
-        def("custom.broken", {
-          origin: "custom",
+        def("personal.off", { is_enabled: false }),
+        def("personal.broken", {
           schema_status: "error",
           schema_error_code: "table_not_found",
         }),

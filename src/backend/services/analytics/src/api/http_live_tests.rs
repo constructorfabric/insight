@@ -178,18 +178,18 @@ fn metric_results_body(person_ids: &[Uuid]) -> Value {
     })
 }
 
-fn drilldown_body(person_id: Uuid) -> Value {
+fn drilldown_body(metric_key: &str, person_id: Uuid) -> Value {
     json!({
-        "metric_key": "git.commits",
+        "metric_key": metric_key,
         "entity": {"type": "person", "id": person_id.to_string()},
         "period": {"from": "2026-07-01", "to": "2026-07-28"},
         "limit": 100
     })
 }
 
-fn drilldown_export_body(person_id: Uuid) -> Value {
+fn drilldown_export_body(metric_key: &str, person_id: Uuid) -> Value {
     json!({
-        "metric_key": "git.commits",
+        "metric_key": metric_key,
         "entity": {"type": "person", "id": person_id.to_string()},
         "period": {"from": "2026-07-01", "to": "2026-07-28"},
         "filters": [],
@@ -304,7 +304,7 @@ async fn metric_drilldown_forbids_a_person_outside_the_callers_visible_set() -> 
     let req = json_req(
         "POST",
         "/v1/metric-drilldown",
-        &drilldown_body(HIDDEN_PERSON),
+        &drilldown_body("git.commits", HIDDEN_PERSON),
     )?;
     let resp = app.oneshot(req).await?;
 
@@ -328,7 +328,7 @@ async fn metric_drilldown_export_forbids_a_person_outside_the_callers_visible_se
     let req = json_req(
         "POST",
         "/v1/metric-drilldown/export",
-        &drilldown_export_body(HIDDEN_PERSON),
+        &drilldown_export_body("git.commits", HIDDEN_PERSON),
     )?;
     let resp = app.oneshot(req).await?;
 
@@ -349,6 +349,7 @@ async fn metric_results_answers_200_with_generic_error_views_when_clickhouse_is_
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &["repository"]).await?;
+    let metric_key = fixture.key("git.commits");
     let identity = spawn_identity(&[VISIBLE_PERSON]).await?;
     let result: anyhow::Result<()> = async {
         let app = app_with_identity(db.clone(), fixture.tenant_id, identity);
@@ -368,7 +369,7 @@ async fn metric_results_answers_200_with_generic_error_views_when_clickhouse_is_
                     "entity": {"type": "person", "ids": [VISIBLE_PERSON.to_string()]},
                     "period": {"from": "2026-07-01", "to": "2026-07-28"},
                     "metrics": [{
-                        "metric_key": "git.commits",
+                        "metric_key": metric_key,
                         "views": views
                     }]
                 }),
@@ -382,7 +383,7 @@ async fn metric_results_answers_200_with_generic_error_views_when_clickhouse_is_
 
         let body = body_json(resp).await.map_err(|e| anyhow::anyhow!("{e}"))?;
         let metric = &body["metrics"][0];
-        anyhow::ensure!(metric["metric_key"] == "git.commits");
+        anyhow::ensure!(metric["metric_key"] == metric_key.as_str());
         anyhow::ensure!(
             metric["drilldown"].is_object(),
             "drilldown capabilities still load alongside the failed views"
@@ -504,6 +505,7 @@ async fn metric_results_mixes_data_and_not_ready_views_in_one_response() -> Test
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let metric_key = fixture.key("git.commits");
     let suffix = fixture.tenant_id.simple().to_string();
     let relation = format!("insight.test_{suffix}_metric_observations");
     create_observation_relation(&ch, &relation).await?;
@@ -531,7 +533,7 @@ async fn metric_results_mixes_data_and_not_ready_views_in_one_response() -> Test
                     "entity": {"type": "person", "ids": [VISIBLE_PERSON.to_string()]},
                     "period": {"from": "2026-07-01", "to": "2026-07-28"},
                     "metrics": [{
-                        "metric_key": "git.commits",
+                        "metric_key": metric_key,
                         "views": [
                             {"view": "period"},
                             {"view": "timeseries", "bucket": "day"},
@@ -597,6 +599,7 @@ async fn another_tenants_identity_never_claims_this_tenants_observations() -> Te
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let metric_key = fixture.key("git.commits");
     let suffix = fixture.tenant_id.simple().to_string();
     let relation = format!("insight.test_{suffix}_metric_observations");
     create_observation_relation(&ch, &relation).await?;
@@ -651,7 +654,7 @@ async fn another_tenants_identity_never_claims_this_tenants_observations() -> Te
                     },
                     "period": {"from": "2026-07-01", "to": "2026-07-28"},
                     "metrics": [{
-                        "metric_key": "git.commits",
+                        "metric_key": metric_key,
                         "views": [{"view": "period"}, {"view": "timeseries", "bucket": "day"}]
                     }]
                 }),
@@ -773,9 +776,13 @@ async fn name_person(
 
 /// One drilldown page over July, as `(status, body)` — a failed read has no
 /// rows to report, so the body is only decoded on success.
-async fn drilldown_page(app: &Router, entity: &Value) -> anyhow::Result<(StatusCode, Value)> {
+async fn drilldown_page(
+    app: &Router,
+    metric_key: &str,
+    entity: &Value,
+) -> anyhow::Result<(StatusCode, Value)> {
     let body = json!({
-        "metric_key": "git.commits",
+        "metric_key": metric_key,
         "entity": entity,
         "period": {"from": "2026-07-01", "to": "2026-07-28"},
         "limit": 100
@@ -799,9 +806,13 @@ fn sorted_dates(page: &Value) -> Vec<Value> {
 }
 
 /// The CSV export of the same July selection, as `(status, body)`.
-async fn drilldown_csv(app: &Router, entity: &Value) -> anyhow::Result<(StatusCode, String)> {
+async fn drilldown_csv(
+    app: &Router,
+    metric_key: &str,
+    entity: &Value,
+) -> anyhow::Result<(StatusCode, String)> {
     let body = json!({
-        "metric_key": "git.commits",
+        "metric_key": metric_key,
         "entity": entity,
         "period": {"from": "2026-07-01", "to": "2026-07-28"},
         "filters": [],
@@ -868,6 +879,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let metric_key = fixture.key("git.commits");
     let suffix = fixture.tenant_id.simple().to_string();
     let relation = format!("insight.test_{suffix}_metric_evidence");
     create_evidence_relation(&ch, &relation).await?;
@@ -903,6 +915,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
 
         let (status, page) = drilldown_page(
             &app,
+            &metric_key,
             &json!({"type": "person", "id": VISIBLE_PERSON.to_string()}),
         )
         .await?;
@@ -914,6 +927,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
 
         let (status, page) = drilldown_page(
             &app,
+            &metric_key,
             &json!({"type": "person", "id": other_tenants_person.to_string()}),
         )
         .await?;
@@ -927,7 +941,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
             "type": "persons",
             "ids": [VISIBLE_PERSON.to_string(), other_tenants_person.to_string()]
         });
-        let (status, page) = drilldown_page(&app, &roster).await?;
+        let (status, page) = drilldown_page(&app, &metric_key, &roster).await?;
         anyhow::ensure!(status == StatusCode::OK, "roster: got {status}");
         anyhow::ensure!(
             sorted_dates(&page) == own_dates,
@@ -940,7 +954,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
             "every record belongs to the reading tenant's person, got {page}"
         );
 
-        let (status, csv) = drilldown_csv(&app, &roster).await?;
+        let (status, csv) = drilldown_csv(&app, &metric_key, &roster).await?;
         anyhow::ensure!(status == StatusCode::OK, "export: got {status}");
         anyhow::ensure!(
             csv.contains("2026-07-05") && csv.contains("2026-07-06"),
@@ -1043,6 +1057,7 @@ async fn a_drilldown_over_an_unbuilt_relation_answers_an_empty_page_and_a_file()
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let metric_key = fixture.key("git.commits");
     let identity = spawn_identity(&[VISIBLE_PERSON]).await?;
     let result: anyhow::Result<()> = async {
         let app = app_with_identity_and_ch(db.clone(), fixture.tenant_id, identity, ch.clone());
@@ -1052,7 +1067,7 @@ async fn a_drilldown_over_an_unbuilt_relation_answers_an_empty_page_and_a_file()
             .oneshot(json_req(
                 "POST",
                 "/v1/metric-drilldown",
-                &drilldown_body(VISIBLE_PERSON),
+                &drilldown_body(&metric_key, VISIBLE_PERSON),
             )?)
             .await?;
         anyhow::ensure!(resp.status() == StatusCode::OK, "got {}", resp.status());
@@ -1084,7 +1099,7 @@ async fn a_drilldown_over_an_unbuilt_relation_answers_an_empty_page_and_a_file()
             .oneshot(json_req(
                 "POST",
                 "/v1/metric-drilldown/export",
-                &drilldown_export_body(VISIBLE_PERSON),
+                &drilldown_export_body(&metric_key, VISIBLE_PERSON),
             )?)
             .await?;
         anyhow::ensure!(
@@ -1125,6 +1140,7 @@ async fn a_drilldown_over_a_built_relation_pages_the_records_behind_the_measure(
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let metric_key = fixture.key("git.commits");
     let suffix = fixture.tenant_id.simple().to_string();
     let evidence = format!("insight.test_{suffix}_metric_evidence");
     let person_email = format!("person-{suffix}@example.test");
@@ -1162,7 +1178,7 @@ async fn a_drilldown_over_a_built_relation_pages_the_records_behind_the_measure(
             .oneshot(json_req(
                 "POST",
                 "/v1/metric-drilldown",
-                &drilldown_body(VISIBLE_PERSON),
+                &drilldown_body(&metric_key, VISIBLE_PERSON),
             )?)
             .await?;
         anyhow::ensure!(resp.status() == StatusCode::OK, "got {}", resp.status());
@@ -1196,6 +1212,7 @@ async fn admins_see_the_underlying_error_when_clickhouse_is_down() -> TestResult
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let metric_key = fixture.key("git.commits");
     let identity = spawn_identity_with_roles(&[VISIBLE_PERSON], true).await?;
     let result: anyhow::Result<()> = async {
         let app = app_with_identity(db.clone(), fixture.tenant_id, identity);
@@ -1207,7 +1224,7 @@ async fn admins_see_the_underlying_error_when_clickhouse_is_down() -> TestResult
                     "entity": {"type": "person", "ids": [VISIBLE_PERSON.to_string()]},
                     "period": {"from": "2026-07-01", "to": "2026-07-28"},
                     "metrics": [{
-                        "metric_key": "git.commits",
+                        "metric_key": metric_key,
                         "views": [{"view": "period"}]
                     }]
                 }),
@@ -1237,11 +1254,12 @@ async fn metric_drilldown_validates_selection_before_clickhouse_error() -> TestR
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &["repository"]).await?;
+    let metric_key = fixture.key("git.commits");
     let identity = spawn_identity(&[VISIBLE_PERSON]).await?;
     let result: anyhow::Result<()> = async {
         let app = app_with_identity(db.clone(), fixture.tenant_id, identity);
         let body = json!({
-            "metric_key": "git.commits",
+            "metric_key": metric_key,
             "entity": {"type": "person", "id": VISIBLE_PERSON.to_string()},
             "period": {"from": "2026-07-01", "to": "2026-07-28"},
             "filters": [{"dimension": "repository", "values": ["org/repo"]}],
@@ -1258,12 +1276,12 @@ async fn metric_drilldown_validates_selection_before_clickhouse_error() -> TestR
             .oneshot(json_req(
                 "POST",
                 "/v1/metric-drilldown/export",
-                &drilldown_export_body(VISIBLE_PERSON),
+                &drilldown_export_body(&metric_key, VISIBLE_PERSON),
             )?)
             .await?;
         anyhow::ensure!(resp.status() == StatusCode::BAD_REQUEST);
         let export = json!({
-            "metric_key": "git.commits",
+            "metric_key": metric_key,
             "entity": {"type": "person", "id": "person@example.com"},
             "period": {"from": "2026-07-01", "to": "2026-07-28"},
             "filters": [],

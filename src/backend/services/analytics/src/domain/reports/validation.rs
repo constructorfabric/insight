@@ -68,7 +68,7 @@ pub async fn validate_export(
     request: ReportExportRequest,
 ) -> Result<ValidatedReportRecipe, CanonicalError> {
     let shape = validate_export_shape(request, tenant_id)?;
-    validate_recipe_definitions(db, tenant_id, shape).await
+    validate_recipe_definitions(db, shape).await
 }
 
 async fn validate_recipe(
@@ -77,15 +77,14 @@ async fn validate_recipe(
     request: ReportRecipe,
 ) -> Result<ValidatedReportRecipe, CanonicalError> {
     let shape = validate_recipe_shape(request, tenant_id)?;
-    validate_recipe_definitions(db, tenant_id, shape).await
+    validate_recipe_definitions(db, shape).await
 }
 
 async fn validate_recipe_definitions(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
     shape: RecipeShape,
 ) -> Result<ValidatedReportRecipe, CanonicalError> {
-    let definitions = load_definitions(db, tenant_id, &shape.metric_keys).await?;
+    let definitions = load_definitions(db, &shape.metric_keys).await?;
     let metrics = validate_loaded_definitions(&shape, &definitions)?;
 
     Ok(ValidatedReportRecipe {
