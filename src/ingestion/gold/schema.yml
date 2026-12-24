@@ -1344,7 +1344,9 @@ models:
           project into one status, all within 60 seconds of one of these moves.
           Only `changelog` moves count, and those with no known author group as
           one account. An issue that such a move sends back for 5 minutes or
-          longer, and that closes again, has two close rows.
+          longer, and that closes again, has two close rows. A return that no
+          event recorded takes the earliest date it can have, and the status
+          before it counts as kept for 5 minutes or longer.
         tests:
           - not_null
 

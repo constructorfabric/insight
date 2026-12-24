@@ -48,12 +48,12 @@ moves AS (
             is_done, 'closed',
             'work') AS phase,
         event_kind = 'changelog' AS is_recorded,
-        -- INVARIANT: a `snapshot_diff` 1 ms after the entry before it has no
-        -- known time: the trackers date it so only to sort it.
-        event_kind = 'snapshot_diff' AND entered_at <= lagInFrame(entered_at) OVER (
+        -- INVARIANT: the source dates a `snapshot_diff` only when it closes the
+        -- issue. Any other date is the earliest possible one, not the real one.
+        event_kind = 'snapshot_diff' AND (NOT is_done OR entered_at <= lagInFrame(entered_at) OVER (
             PARTITION BY {{ issue_key }} ORDER BY event_order
             ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-        ) + INTERVAL 1 MILLISECOND AS is_undated,
+        ) + INTERVAL 1 MILLISECOND) AS is_undated,
         is_recorded AND uniqExactIf(issue_id, event_kind = 'changelog') OVER {{ moves_nearby }} >= 5 AS is_crowded
     FROM {{ ref('task_status_entries') }}
 ),

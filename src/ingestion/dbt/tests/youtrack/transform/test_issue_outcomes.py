@@ -7,6 +7,7 @@ from test_status_entries import bind_roles, state_field, status_values, user
 
 MINUTE_MS = 60_000
 START_MS = 1767312000000
+FOURTEEN_DAYS = 14 * 24 * 60
 FIFTEEN_DAYS = 15 * 24 * 60
 OBSERVED = "2026-03-01T00:00:00"
 
@@ -106,6 +107,7 @@ def issue(
     created: int = -24 * 60,
     now_in: State | None = None,
     resolved: int | None = None,
+    observed: str = OBSERVED,
     extra_fields: tuple[dict[str, object], ...] = (),
 ) -> None:
     """An issue created in OPEN that takes each step (minute, state, author) in turn."""
@@ -144,7 +146,7 @@ def issue(
                 }
             ),
         },
-        OBSERVED,
+        observed,
     )
 
 
@@ -177,8 +179,13 @@ def test_only_a_close_stands_after_fourteen_days(tracker: Warehouse) -> None:
     name_status_kinds(tracker)
     issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (60 + FIFTEEN_DAYS, PROGRESS, TESTER))
     issue(tracker, (0, PROGRESS, DEV), (60, VERIFY, DEV), (60 + FIFTEEN_DAYS, PROGRESS, TESTER), issue_id="issue-2")
+    issue(tracker, (0, PROGRESS, DEV), (70, DONE, DEV), (70 + FOURTEEN_DAYS, PROGRESS, TESTER), issue_id="issue-3")
 
-    assert outcomes(tracker) == [("close", 60, DEV, False), ("verification", 60 + FIFTEEN_DAYS, DEV, True)]
+    assert outcomes(tracker) == [
+        ("close", 60, DEV, False),
+        ("close", 70, DEV, True),
+        ("verification", 60 + FIFTEEN_DAYS, DEV, True),
+    ]
 
 
 def test_a_status_kept_for_under_five_minutes_is_not_a_step(tracker: Warehouse) -> None:
@@ -191,8 +198,9 @@ def test_a_status_kept_for_under_five_minutes_is_not_a_step(tracker: Warehouse) 
         (300, PROGRESS, DEV),
         (303, DONE, DEV),
     )
+    issue(tracker, (0, PROGRESS, DEV), (400, DONE, DEV), (405, PROGRESS, DEV), issue_id="issue-2")
 
-    assert outcomes(tracker) == [("close", 120, DEV, False)]
+    assert outcomes(tracker) == [("close", 120, DEV, False), ("close", 400, DEV, True)]
 
 
 def test_an_issue_closed_as_cancelled_is_not_a_close(tracker: Warehouse) -> None:
@@ -281,9 +289,19 @@ def test_a_close_that_verification_opens_after_fourteen_days_stands(tracker: War
     issue(
         tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (60 + FIFTEEN_DAYS, VERIFY, DEV), (120 + FIFTEEN_DAYS, DONE, DEV)
     )
+    issue(
+        tracker,
+        (0, PROGRESS, DEV),
+        (70, DONE, DEV),
+        (70 + FOURTEEN_DAYS, VERIFY, DEV),
+        (130 + FOURTEEN_DAYS, DONE, DEV),
+        issue_id="issue-2",
+    )
 
     assert outcomes(tracker) == [
         ("close", 60, DEV, False),
+        ("close", 130 + FOURTEEN_DAYS, DEV, False),
+        ("verification", 130 + FOURTEEN_DAYS, DEV, False),
         ("close", 120 + FIFTEEN_DAYS, DEV, False),
         ("verification", 120 + FIFTEEN_DAYS, DEV, False),
     ]
@@ -340,6 +358,14 @@ def test_a_return_that_no_event_recorded_counts(tracker: Warehouse) -> None:
         *[("close", 80, DEV, False)] * 5,
         ("close", 120, DEV, True),
     ]
+
+
+def test_a_return_that_no_event_recorded_counts_after_a_sync_that_saw_the_close(tracker: Warehouse) -> None:
+    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), observed="2026-01-02T01:03:00")
+    build(tracker)
+    issue(tracker, now_in=PROGRESS)
+
+    assert outcomes(tracker) == [("close", 60, DEV, True)]
 
 
 def test_a_close_that_the_source_dates_ends_the_stay_at_that_date(tracker: Warehouse) -> None:
