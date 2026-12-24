@@ -29,6 +29,7 @@ bronze:
     - $ref: ../templates/jira_task.yaml#/templates/alice_user
     - $ref: ../templates/jira_task.yaml#/templates/bob_user
     - $ref: ../templates/jira_task.yaml#/templates/carol_user
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_user, unique_key: jira-test-robot-account, account_id: robot-jira-acct, display_name: Robot }
 
   bronze_jira.jira_statuses:
     - $ref: ../templates/jira_task.yaml#/templates/status_open

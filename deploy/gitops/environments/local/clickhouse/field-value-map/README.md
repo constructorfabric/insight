@@ -46,12 +46,15 @@ insight_tenant_id  insight_source_id  data_source  field  source_key  display_na
 
 `status_kind` names the statuses the reopen and verification metrics treat
 apart: `cancelled` closes an issue with no finished work (a duplicate, a won't
-fix), `verification` holds work that waits for a check. With no row a status
-reads as `unknown`, and only its lifecycle category counts.
+fix), `verification` holds work that is handed over and waits for a check, an
+approval or a release. Name each such status: a move from a `verification`
+status to a status with no row counts as a return to work. With no row a status
+reads as `unknown`, and only its lifecycle category counts. No test reports a
+status that has no `status_kind` row.
 
 A `field` outside the supported set is rejected — the loader names the set in
-the error. Extending the dictionary to a new field means adding its domain to
-the loader, nothing else: no new file, no new format.
+the error. A new field needs its domain in the loader and in
+`assert_field_values_are_canonical`: no new file, no new format.
 
 `valid_from`, `recorded_at` and `recorded_by` are not authored here — the loader
 stamps them (`valid_from` epoch, i.e. the decision is the baseline for all
@@ -64,8 +67,8 @@ source key falls to. It is required for `issue_type` and `resolution`: with no
 row an unmapped key silently reaches gold's hardcoded `unknown` terminal, which
 reads exactly like a decision nobody made. The default covers a key only until
 an operator maps it.
-`assert_bound_values_are_mapped` reports each key with no `field_value_map`
-row, also when a default exists. To keep one key unclassified, map that key to
+`assert_bound_values_are_mapped` reports each issue type and resolution key
+with no `field_value_map` row, also when a default exists. To keep one key unclassified, map that key to
 `unknown`. `assert_task_field_value_defaults_exist`
 blocks the gold build in CI when a row is absent, and the Grafana rule
 `insight-field-value-defaults-missing` reports it in a deployed install. All

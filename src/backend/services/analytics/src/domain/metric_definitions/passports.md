@@ -806,7 +806,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: reopened_within_14d, close_events
 - Formula: 100 * (reopened_within_14d / close_events), missing numerator = 0
 - Shape: percent, lower_is_better
-- Notes: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, a status kept for less than 5 minutes, a move by an excluded account and a bulk move do not count.
+- Notes: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, a status kept for less than 5 minutes, a move by an excluded account and a bulk move do not count. The field value map names the cancelled and the verification statuses.
 
 ## tasks.verification_return_rate — Verification return rate
 
@@ -814,7 +814,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: verification_returns, verification_results
 - Formula: 100 * (verification_returns / verification_results), missing numerator = 0
 - Shape: percent, lower_is_better
-- Notes: Share of verification results where a person sent the issue back to work instead of closing it. It needs the verification statuses of the tracker in the field value map.
+- Notes: Share of verification results where a person sent the issue back to work instead of closing it. Verification is each status where the work waits for a check, an approval or a release. The field value map names these statuses. With no such status the metric has no value.
 
 ## tasks.due_date_compliance — Due date compliance
 

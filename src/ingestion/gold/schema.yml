@@ -1204,7 +1204,12 @@ models:
       - name: account_source_id
         description: "Raw connector source id of the assignee account"
       - name: account_id
-        description: "Tracker account id of the assignee at the entry; '' when the issue had no assignee"
+        description: >
+          Tracker account id of the assignee at the entry; '' when the issue had
+          no assignee. When one instant changes the status and the assignee, the
+          assignee before that instant holds the entry. The new assignee holds
+          it when nobody held the issue before or when that person made the
+          change.
       - name: insight_source_id
         description: "Connector source instance"
         tests:
@@ -1236,8 +1241,8 @@ models:
       - name: status_kind
         description: >
           What the status says beside its category: `cancelled` for work that
-          stops with no result, `verification` for work that waits for a
-          check. Resolved at this build from the operator's
+          stops with no result, `verification` for work that is handed over
+          and waits for a check, an approval or a release. Resolved at this build from the operator's
           config.field_value_map row for (tenant, source, field='status_kind',
           status id); an unmapped id falls to the tenant's
           config.field_value_defaults row, then to 'unknown'.
@@ -1317,9 +1322,11 @@ models:
         description: >
           1 when the issue went back to work: within 14 days after a close, or
           straight out of verification. A move by an account bound to the
-          excluded person does not count, and neither does a move of at least
-          5 issues of one project out of one status by one account in one
-          minute.
+          excluded person does not count, and neither does a bulk move: one
+          account moves at least 5 issues of one project out of one status, all
+          within 60 seconds of this move. Moves with no known author group as
+          one account. An issue that such a move sends back and that closes
+          again has two close rows.
         tests:
           - not_null
 

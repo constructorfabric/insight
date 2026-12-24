@@ -41,31 +41,38 @@ role_history AS (
       AND fh.delta_action = 'set'
 ),
 
--- The assignee in force at each history row: the latest assignee value at or
--- before it. INVARIANT: the initial markers of an issue are one instant, and
--- within an instant the assignee sorts before the status. The rank between
--- rows of one instant follows field ids or the source's list order, not time.
+instants AS (
+    SELECT
+        *,
+        -- INVARIANT: the initial markers of an issue are one instant, before
+        -- every change. Within an instant the rank follows field ids or the
+        -- source's list order, not time.
+        if(event_kind = 'synthetic_initial', toInt64(-1), toUnixTimestamp64Milli(toDateTime64(event_at, 3))) AS instant
+    FROM role_history
+),
+
+assignees AS (
+    SELECT
+        *,
+        argMaxIf(value_id, (instant, event_order), role = 'assignee') OVER (
+            PARTITION BY insight_tenant_id, insight_source_id, issue_id
+            ORDER BY instant
+            RANGE BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+        ) AS assignee_before,
+        argMaxIf(value_id, (instant, event_order), role = 'assignee') OVER (
+            PARTITION BY insight_tenant_id, insight_source_id, issue_id
+            ORDER BY instant
+            RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS assignee_after
+    FROM instants
+),
+
 timeline AS (
     SELECT
-        insight_tenant_id,
-        insight_source_id,
-        issue_id,
-        event_order,
-        event_at,
-        event_kind,
-        author_account_id,
-        role,
-        value_id,
-        ifNull(anyLast(if(role = 'assignee', toNullable(value_id), NULL)) OVER (
-            PARTITION BY insight_tenant_id, insight_source_id, issue_id
-            ORDER BY
-                event_kind != 'synthetic_initial',
-                if(event_kind = 'synthetic_initial', toInt64(0), toUnixTimestamp64Milli(toDateTime64(event_at, 3))),
-                role = 'status',
-                event_order
-            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-        ), '') AS assignee_account_id
-    FROM role_history
+        * EXCEPT (instant, assignee_before, assignee_after),
+        if(assignee_before = '' OR (assignee_after != '' AND assignee_after = author_account_id),
+           assignee_after, assignee_before) AS assignee_account_id
+    FROM assignees
 ),
 
 status_events AS (

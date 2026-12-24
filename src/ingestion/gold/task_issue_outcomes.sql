@@ -14,9 +14,6 @@
     })
 ) }}
 
--- One row per close of finished work and one per verification result. The
--- rules that decide which moves count are in schema.yml.
-
 {% set issue_key = 'insight_tenant_id, insight_source_id, issue_id' %}
 
 WITH
@@ -50,6 +47,17 @@ moves AS (
     )
 ),
 
+bulk_moves AS (
+    SELECT
+        *,
+        uniqExact(issue_id) OVER (
+            PARTITION BY insight_tenant_id, insight_source_id, project_key, status_id, left_by
+            ORDER BY toUnixTimestamp(ifNull(left_at, toDateTime64(0, 3)))
+            RANGE BETWEEN 60 PRECEDING AND 60 FOLLOWING
+        ) >= 5 AS left_in_bulk
+    FROM moves
+),
+
 excluded_accounts AS (
     SELECT insight_tenant_id, source_type, insight_source_id, account_id
     FROM {{ ref('account_assignment') }}
@@ -72,12 +80,8 @@ steps AS (
         m.entered_at AS entered_at,
         m.phase AS phase,
         m.left_at AS left_at,
-        coalesce(x.account_id, '') = ''
-            AND (m.left_by = '' OR count() OVER (
-                PARTITION BY m.insight_tenant_id, m.insight_source_id, m.project_key, m.status_id, m.left_by,
-                             toStartOfMinute(m.left_at)
-            ) < 5) AS left_by_choice
-    FROM moves AS m
+        coalesce(x.account_id, '') = '' AND NOT m.left_in_bulk AS left_by_choice
+    FROM bulk_moves AS m
     LEFT JOIN excluded_accounts AS x
         ON x.insight_tenant_id = m.insight_tenant_id
         AND x.source_type = m.account_source_type
@@ -105,6 +109,21 @@ judged_steps AS (
     )
 ),
 
+numbered_steps AS (
+    SELECT
+        *,
+        sum(starts_visit) OVER (PARTITION BY {{ issue_key }} ORDER BY event_order) AS visit
+    FROM (
+        SELECT
+            *,
+            phase != lagInFrame(phase, 1, '') OVER (
+                PARTITION BY {{ issue_key }} ORDER BY event_order
+                ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+            ) AS starts_visit
+        FROM judged_steps
+    )
+),
+
 visits AS (
     SELECT
         insight_tenant_id,
@@ -120,22 +139,9 @@ visits AS (
         argMin(account_source_id, event_order) AS account_source_id,
         argMin(account_id, event_order) AS account_id,
         min(entered_at) AS entered_at,
-        max(left_at) AS left_at,
+        ifNull(max(left_at), toDateTime64(0, 3)) AS left_at,
         argMax(left_by_choice, event_order) AS left_by_choice
-    FROM (
-        SELECT
-            *,
-            sum(starts_visit) OVER (PARTITION BY {{ issue_key }} ORDER BY event_order) AS visit
-        FROM (
-            SELECT
-                *,
-                phase != lagInFrame(phase, 1, '') OVER (
-                    PARTITION BY {{ issue_key }} ORDER BY event_order
-                    ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-                ) AS starts_visit
-            FROM judged_steps
-        )
-    )
+    FROM numbered_steps
     GROUP BY insight_tenant_id, insight_source_id, issue_id, visit
 ),
 
@@ -145,11 +151,8 @@ followed_visits AS (
         leadInFrame(phase, 1, '') OVER (
             PARTITION BY {{ issue_key }} ORDER BY visit
             ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
-        ) = 'work' AS back_to_work,
-        leadInFrame(phase, 1, '') OVER (
-            PARTITION BY {{ issue_key }} ORDER BY visit
-            ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
-        ) = 'closed' AS passed
+        ) AS next_phase,
+        next_phase = 'work' AND left_by_choice AS sent_back
     FROM visits
 )
 
@@ -165,9 +168,8 @@ SELECT
     id_readable,
     title,
     if(phase = 'closed', 'close', 'verification')                            AS stage,
-    if(phase = 'closed', entered_at, assumeNotNull(left_at))                 AS outcome_at,
-    toUInt8(back_to_work AND left_by_choice
-        AND (phase = 'verification' OR left_at <= entered_at + INTERVAL 14 DAY)) AS is_returned
+    if(phase = 'closed', entered_at, left_at)                                AS outcome_at,
+    toUInt8(sent_back AND (phase = 'verification' OR left_at <= entered_at + INTERVAL 14 DAY)) AS is_returned
 FROM followed_visits
 WHERE phase = 'closed'
-   OR (phase = 'verification' AND (passed OR (back_to_work AND left_by_choice)))
+   OR (phase = 'verification' AND (next_phase = 'closed' OR sent_back))
