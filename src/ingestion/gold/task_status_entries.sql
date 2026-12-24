@@ -37,7 +37,7 @@ role_history AS (
         AND r.insight_source_id = fh.insight_source_id
         AND r.data_source = fh.data_source
         AND r.field_id = fh.field_id
-    WHERE r.role IN ('status', 'assignee')
+    WHERE r.role IN ('status', 'assignee', 'resolution')
       AND fh.delta_action = 'set'
 ),
 
@@ -51,7 +51,7 @@ instants AS (
     FROM role_history
 ),
 
-assignees AS (
+fields_in_force AS (
     SELECT
         *,
         argMaxIf(value_id, (instant, event_order), role = 'assignee') OVER (
@@ -63,7 +63,12 @@ assignees AS (
             PARTITION BY insight_tenant_id, insight_source_id, issue_id
             ORDER BY instant
             RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-        ) AS assignee_after
+        ) AS assignee_after,
+        argMaxIf(value_id, (instant, event_order), role = 'resolution') OVER (
+            PARTITION BY insight_tenant_id, insight_source_id, issue_id
+            ORDER BY instant
+            RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS resolution_id
     FROM instants
 ),
 
@@ -72,7 +77,7 @@ timeline AS (
         * EXCEPT (instant, assignee_before, assignee_after),
         if(assignee_before = '' OR (assignee_after != '' AND assignee_after = author_account_id),
            assignee_after, assignee_before) AS assignee_account_id
-    FROM assignees
+    FROM fields_in_force
 ),
 
 status_events AS (
@@ -86,6 +91,7 @@ status_events AS (
         author_account_id,
         value_id AS status_id,
         assignee_account_id,
+        resolution_id,
         lagInFrame(value_id, 1, '') OVER (
             PARTITION BY insight_tenant_id, insight_source_id, issue_id
             ORDER BY event_order
@@ -105,57 +111,27 @@ status_entries AS (
         event_kind,
         author_account_id,
         status_id,
-        assignee_account_id
+        assignee_account_id,
+        resolution_id
     FROM status_events
     WHERE status_id != ''
       AND status_id != previous_status_id
 ),
 
--- INVARIANT: the latest row per key first, the tombstone and domain filter
--- after, as in `task_issue_state`: a retraction is a newer row, and a filter
--- before LIMIT 1 BY would bring the older decision back.
 status_kind_map AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        source_key,
-        target_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            source_key,
-            target_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_map') }} FINAL
-        WHERE field = 'status_kind'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id, source_key
-    )
-    WHERE is_deleted = 0
-      AND target_value IN ('cancelled', 'verification', 'unknown')
+    {{ field_value_map_decisions('status_kind') }}
 ),
 
 status_kind_default AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        default_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            default_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_defaults') }} FINAL
-        WHERE field = 'status_kind'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id
-    )
-    WHERE is_deleted = 0
-      AND default_value IN ('cancelled', 'verification', 'unknown')
+    {{ field_value_default_decisions('status_kind') }}
+),
+
+resolution_map AS (
+    {{ field_value_map_decisions('resolution') }}
+),
+
+resolution_default AS (
+    {{ field_value_default_decisions('resolution') }}
 ),
 
 -- INVARIANT: no email filter, and the entry joins this LEFT. An account with
@@ -194,6 +170,10 @@ SELECT
         nullIf(toString(km.target_value), ''),
         nullIf(toString(kd.default_value), ''),
         'unknown')                                                           AS status_kind,
+    if(e.resolution_id = '', 'unknown', coalesce(
+        nullIf(toString(rm.target_value), ''),
+        nullIf(toString(rd.default_value), ''),
+        'unknown'))                                                          AS resolution_kind,
     e.event_at                                                               AS entered_at,
     e.event_kind                                                             AS event_kind,
     e.author_account_id                                                      AS author_account_id,
@@ -218,3 +198,10 @@ LEFT JOIN status_kind_map AS km
 LEFT JOIN status_kind_default AS kd
     ON kd.insight_tenant_id = e.insight_tenant_id
     AND kd.insight_source_id = e.insight_source_id
+LEFT JOIN resolution_map AS rm
+    ON rm.insight_tenant_id = e.insight_tenant_id
+    AND rm.insight_source_id = e.insight_source_id
+    AND rm.source_key = e.resolution_id
+LEFT JOIN resolution_default AS rd
+    ON rd.insight_tenant_id = e.insight_tenant_id
+    AND rd.insight_source_id = e.insight_source_id

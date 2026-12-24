@@ -1251,6 +1251,13 @@ models:
           - accepted_values:
               arguments:
                 values: ['cancelled', 'verification', 'unknown']
+      - name: resolution_kind
+        description: "Kind of the resolution in force at the entry, from the same decisions as task_issue_state.resolution_kind; 'unknown' when the issue had no resolution"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['fixed', 'duplicate', 'wontfix', 'unknown']
       - name: entered_at
         description: "Time of the entry"
         tests:
@@ -1271,8 +1278,9 @@ models:
   - name: task_issue_outcomes
     description: >
       One row per close of finished work and one row per verification result.
-      A status kept for less than 5 minutes is not a step. A close as
-      `cancelled` gives no row. A close that goes on to a verification status
+      A status kept for less than 5 minutes is not a step. A close gives no row
+      when the status kind is `cancelled` or the resolution in force is
+      `duplicate` or `wontfix`. A close that goes on to a verification status
       within 14 days belongs to that verification and gives no close row. A
       verification gives a row when the issue closes or when a person sends it
       back to work. The account is the assignee at the entry into the close or
@@ -1321,12 +1329,12 @@ models:
       - name: is_returned
         description: >
           1 when the issue went back to work: within 14 days after a close, or
-          straight out of verification. A move by an account bound to the
-          excluded person does not count, and neither does a bulk move: one
-          account moves at least 5 issues of one project out of one status, all
-          within 60 seconds of this move. Moves with no known author group as
-          one account. An issue that such a move sends back and that closes
-          again has two close rows.
+          straight out of verification. A return by an account bound to the
+          excluded person at this build does not count, and neither does a
+          return in a bulk move: one account moves at least 5 issues of one
+          project into one status, all within 60 seconds of one of these moves.
+          Moves with no known author group as one account. An issue that such a
+          move sends back and that closes again has two close rows.
         tests:
           - not_null
 

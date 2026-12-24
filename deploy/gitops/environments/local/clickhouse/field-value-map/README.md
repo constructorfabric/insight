@@ -48,13 +48,16 @@ insight_tenant_id  insight_source_id  data_source  field  source_key  display_na
 apart: `cancelled` closes an issue with no finished work (a duplicate, a won't
 fix), `verification` holds work that is handed over and waits for a check, an
 approval or a release. Name each such status: a move from a `verification`
-status to a status with no row counts as a return to work. With no row a status
-reads as `unknown`, and only its lifecycle category counts. No test reports a
-status that has no `status_kind` row.
+status to a status with no row and no `done` category counts as a return to
+work. With no row a status reads as `unknown`, and only its lifecycle category
+counts. No test reports a status that has no `status_kind` row. On GitHub the
+cancelled statuses are `closed:not_planned` and `closed:duplicate`. A close with
+a `duplicate` or `wontfix` resolution needs no `status_kind` row.
 
 A `field` outside the supported set is rejected — the loader names the set in
-the error. A new field needs its domain in the loader and in
-`assert_field_values_are_canonical`: no new file, no new format.
+the error. A new field needs its domain in the loader, in the
+`field_value_domain` macro and in `assert_field_values_are_canonical`: no new
+file, no new format.
 
 `valid_from`, `recorded_at` and `recorded_by` are not authored here — the loader
 stamps them (`valid_from` epoch, i.e. the decision is the baseline for all
@@ -67,9 +70,11 @@ source key falls to. It is required for `issue_type` and `resolution`: with no
 row an unmapped key silently reaches gold's hardcoded `unknown` terminal, which
 reads exactly like a decision nobody made. The default covers a key only until
 an operator maps it.
+A `status_kind` default names the kind of every unmapped status, the open ones
+too, so `status_kind` needs no row here.
 `assert_bound_values_are_mapped` reports each issue type and resolution key
-with no `field_value_map` row, also when a default exists. To keep one key unclassified, map that key to
-`unknown`. `assert_task_field_value_defaults_exist`
+with no `field_value_map` row, also when a default exists. To keep one key
+unclassified, map that key to `unknown`. `assert_task_field_value_defaults_exist`
 blocks the gold build in CI when a row is absent, and the Grafana rule
 `insight-field-value-defaults-missing` reports it in a deployed install. All
 four columns are required; `default_value` obeys the same per-field domain as

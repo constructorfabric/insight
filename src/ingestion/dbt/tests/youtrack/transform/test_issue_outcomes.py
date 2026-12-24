@@ -16,11 +16,13 @@ OPEN = {"id": "state-open", "name": "Alpha", "isResolved": False, "$type": "Stat
 PROGRESS = {"id": "state-progress", "name": "Beta", "isResolved": False, "$type": "StateBundleElement"}
 VERIFY = {"id": "state-verify", "name": "Gamma", "isResolved": False, "$type": "StateBundleElement"}
 DONE = {"id": "state-done", "name": "Delta", "isResolved": True, "$type": "StateBundleElement"}
+DUPLICATE = {"id": "resolution-duplicate", "name": "Zeta", "$type": "EnumBundleElement"}
+FIXED = {"id": "resolution-fixed", "name": "Eta", "$type": "EnumBundleElement"}
 REJECTED = {"id": "state-rejected", "name": "Epsilon", "isResolved": True, "$type": "StateBundleElement"}
 
 DEV = "user-dev"
 TESTER = "user-tester"
-ROBOT = "user-robot"
+ROBOT = "User-Robot"
 EXCLUDED_PERSON = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
 State = dict[str, str | bool]
@@ -39,12 +41,12 @@ def tracker(case: Warehouse) -> Warehouse:
     return case
 
 
-def name_status_kind(case: Warehouse, state: State, kind: str, *, second: int = 0, is_deleted: int = 0) -> None:
+def decide(case: Warehouse, field: str, value: State, target: str, *, second: int = 0, is_deleted: int = 0) -> None:
     case.client.command(f"""INSERT INTO config.field_value_map
         (insight_tenant_id, insight_source_id, data_source, field, source_key, valid_from, recorded_at,
          target_value, display_name, is_deleted)
-        VALUES ('{TENANT}', '{SOURCE}', 'youtrack', 'status_kind', '{state["id"]}', toDateTime64(0, 3),
-                toDateTime64({second}, 3), '{kind}', '{state["name"]}', {is_deleted})""")
+        VALUES ('{TENANT}', '{SOURCE}', 'youtrack', '{field}', '{value["id"]}', toDateTime64(0, 3),
+                toDateTime64({second}, 3), '{target}', '{value["name"]}', {is_deleted})""")
 
 
 def name_default_status_kind(case: Warehouse, kind: str, *, second: int = 0) -> None:
@@ -55,8 +57,8 @@ def name_default_status_kind(case: Warehouse, kind: str, *, second: int = 0) -> 
 
 
 def name_status_kinds(case: Warehouse) -> None:
-    name_status_kind(case, REJECTED, "cancelled")
-    name_status_kind(case, VERIFY, "verification")
+    decide(case, "status_kind", REJECTED, "cancelled")
+    decide(case, "status_kind", VERIFY, "verification")
 
 
 def exclude_account(case: Warehouse, account_id: str, *, source: str = SOURCE) -> None:
@@ -64,7 +66,7 @@ def exclude_account(case: Warehouse, account_id: str, *, source: str = SOURCE) -
         (id, value_type, insight_source_type, insight_source_id, insight_tenant_id, value_id, value_effective,
          person_id, author_person_id, created_at, _synced_at)
         SELECT 1, 'id', 'youtrack', toUUID(UUIDNumToString(sipHash128('{source}'))), toUUID('{TENANT}'),
-               '{account_id}', '{account_id}', toUUID('{EXCLUDED_PERSON}'), toUUID('{UUID(int=0)}'),
+               '{account_id.lower()}', '{account_id.lower()}', toUUID('{EXCLUDED_PERSON}'), toUUID('{UUID(int=0)}'),
                now64(6), now64(3)""")
 
 
@@ -97,7 +99,13 @@ def account(user_id: str) -> dict[str, str]:
     return {"id": user_id, "fullName": user_id, "$type": "User"}
 
 
-def issue(case: Warehouse, *steps: Step, issue_id: str = "issue-1", assignee: str | None = DEV) -> None:
+def issue(
+    case: Warehouse,
+    *steps: Step,
+    issue_id: str = "issue-1",
+    assignee: str | None = DEV,
+    extra_fields: tuple[dict[str, object], ...] = (),
+) -> None:
     """An issue created in OPEN that takes each step (minute, state, author) in turn."""
     before = OPEN
     for number, (minute, state, author) in enumerate(steps):
@@ -122,6 +130,7 @@ def issue(case: Warehouse, *steps: Step, issue_id: str = "issue-1", assignee: st
                         "value": account(assignee) if assignee else None,
                     },
                     state_field("field-state", before),
+                    *extra_fields,
                 ]
             ),
             "issue_json": json.dumps({"summary": "Synthetic issue", "description": "", "links": []}),
@@ -155,10 +164,12 @@ def test_finished_work_that_goes_back_to_work_is_a_returned_close(tracker: Wareh
     assert outcomes(tracker) == [("close", 60, DEV, True), ("close", 180, DEV, False)]
 
 
-def test_a_return_after_fourteen_days_leaves_the_close_in_place(tracker: Warehouse) -> None:
+def test_only_a_close_stands_after_fourteen_days(tracker: Warehouse) -> None:
+    name_status_kinds(tracker)
     issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (60 + FIFTEEN_DAYS, PROGRESS, TESTER))
+    issue(tracker, (0, PROGRESS, DEV), (60, VERIFY, DEV), (60 + FIFTEEN_DAYS, PROGRESS, TESTER), issue_id="issue-2")
 
-    assert outcomes(tracker) == [("close", 60, DEV, False)]
+    assert outcomes(tracker) == [("close", 60, DEV, False), ("verification", 60 + FIFTEEN_DAYS, DEV, True)]
 
 
 def test_a_status_kept_for_under_five_minutes_is_not_a_step(tracker: Warehouse) -> None:
@@ -178,8 +189,46 @@ def test_a_status_kept_for_under_five_minutes_is_not_a_step(tracker: Warehouse) 
 def test_an_issue_closed_as_cancelled_is_not_a_close(tracker: Warehouse) -> None:
     name_status_kinds(tracker)
     issue(tracker, (0, PROGRESS, DEV), (60, REJECTED, DEV), (120, PROGRESS, TESTER), (180, DONE, DEV))
+    issue(tracker, (0, PROGRESS, DEV), (60, VERIFY, DEV), (120, REJECTED, TESTER), issue_id="issue-2")
 
     assert outcomes(tracker) == [("close", 180, DEV, False)]
+
+
+def test_a_close_with_a_duplicate_resolution_is_not_a_close(tracker: Warehouse) -> None:
+    tracker.client.command(f"""INSERT INTO config.task_field_roles
+        (insight_tenant_id, insight_source_id, data_source, field_id, valid_from, recorded_at, role)
+        VALUES ('{TENANT}', '{SOURCE}', 'youtrack', 'field-resolution', toDateTime64(0, 3), now64(3), 'resolution')""")
+    decide(tracker, "resolution", DUPLICATE, "duplicate")
+    decide(tracker, "resolution", FIXED, "fixed")
+    for number, (before, after, minute) in enumerate(
+        ((None, DUPLICATE, 60), (DUPLICATE, None, 120), (None, FIXED, 180))
+    ):
+        activity(tracker, "issue-1", f"zz-resolution-{number}", "field-resolution", before, after, minute, DEV)
+    issue(
+        tracker,
+        (0, PROGRESS, DEV),
+        (60, DONE, DEV),
+        (120, PROGRESS, TESTER),
+        (180, DONE, DEV),
+        extra_fields=(
+            {
+                "id": "issue-resolution",
+                "name": "Synthetic resolution",
+                "$type": "SingleEnumIssueCustomField",
+                "projectCustomField": {"field": {"id": "field-resolution"}},
+                "value": FIXED,
+            },
+        ),
+    )
+
+    assert outcomes(tracker) == [("close", 180, DEV, False)]
+
+
+def test_a_move_between_two_done_statuses_stays_with_the_first(tracker: Warehouse) -> None:
+    activity(tracker, "issue-1", "reassign", "field-1", account(DEV), account(TESTER), 90, TESTER)
+    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, REJECTED, TESTER), assignee=TESTER)
+
+    assert outcomes(tracker) == [("close", 60, DEV, False)]
 
 
 def test_a_close_sent_on_to_verification_waits_for_its_result(tracker: Warehouse) -> None:
@@ -226,25 +275,32 @@ def test_an_account_excluded_on_the_same_source_returns_no_work(tracker: Warehou
     assert outcomes(tracker) == [("close", 60, DEV, False), ("close", 80, DEV, True)]
 
 
+def test_a_return_belongs_to_the_person_who_moved_the_issue_to_work(tracker: Warehouse) -> None:
+    exclude_account(tracker, ROBOT)
+    issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, OPEN, TESTER), (122, PROGRESS, ROBOT))
+    issue(tracker, (0, PROGRESS, DEV), (70, DONE, DEV), (120, OPEN, ROBOT), (122, PROGRESS, TESTER), issue_id="issue-2")
+
+    assert outcomes(tracker) == [("close", 60, DEV, False), ("close", 70, DEV, True)]
+
+
 def test_a_bulk_move_returns_no_work(tracker: Warehouse) -> None:
-    """Five issues that one account moves out of one status of one project within a minute are a bulk move."""
-    bulk = [("issue", DONE, TESTER, quarter / 4) for quarter in range(5)]
+    bulk = [("issue", PROGRESS, TESTER, 25 * number) for number in range(5)]
     groups = {
         1000: (bulk, False),
-        2000: ([(project, state, "", at) for project, state, _, at in bulk], False),
+        2000: ([(project, state, "", second) for project, state, _, second in bulk], False),
         3000: (bulk[:4], True),
-        4000: ([(project, state, author, 2 * number) for number, (project, state, author, _) in enumerate(bulk)], True),
-        5000: ([*bulk[:4], ("issue", DONE, DEV, 1)], True),
-        6000: ([*bulk[:4], ("issue", REJECTED, TESTER, 1)], True),
-        7000: ([*bulk[:4], ("OTHER", DONE, TESTER, 1)], True),
+        4000: ([("issue", PROGRESS, TESTER, 40 * number) for number in range(5)], True),
+        5000: ([*bulk[:4], ("issue", PROGRESS, DEV, 100)], True),
+        6000: ([*bulk[:4], ("issue", OPEN, TESTER, 100)], True),
+        7000: ([*bulk[:4], ("OTHER", PROGRESS, TESTER, 100)], True),
     }
     for closed, (moves, _) in groups.items():
-        for number, (project, state, author, at) in enumerate(moves):
+        for number, (project, state, author, second) in enumerate(moves):
             issue(
                 tracker,
                 (0, PROGRESS, DEV),
-                (closed, state, DEV),
-                (closed + 60 + at, PROGRESS, author),
+                (closed, DONE, DEV),
+                (closed + 60 + second / 60, state, author),
                 issue_id=f"{project}-{closed + number}",
             )
 
@@ -268,7 +324,8 @@ def test_an_assignee_set_together_with_the_close_holds_it(tracker: Warehouse) ->
 
 
 def test_a_hand_over_in_the_same_instant_leaves_the_close_with_its_worker(tracker: Warehouse) -> None:
-    for number, (before, after) in enumerate(((DEV, TESTER), (DEV, None), (TESTER, DEV))):
+    hand_overs = ((DEV, TESTER, DEV), (DEV, None, DEV), (DEV, None, ""), (TESTER, DEV, DEV))
+    for number, (before, after, author) in enumerate(hand_overs):
         activity(
             tracker,
             f"issue-{number}",
@@ -277,11 +334,11 @@ def test_a_hand_over_in_the_same_instant_leaves_the_close_with_its_worker(tracke
             account(before),
             account(after) if after else None,
             60 + number,
-            DEV,
+            author,
         )
-        issue(tracker, (0, PROGRESS, DEV), (60 + number, DONE, DEV), issue_id=f"issue-{number}", assignee=after)
+        issue(tracker, (0, PROGRESS, DEV), (60 + number, DONE, author), issue_id=f"issue-{number}", assignee=after)
 
-    assert outcomes(tracker) == [("close", 60, DEV, False), ("close", 61, DEV, False), ("close", 62, DEV, False)]
+    assert outcomes(tracker) == [("close", 60 + number, DEV, False) for number in range(len(hand_overs))]
 
 
 def test_an_unassigned_close_names_no_account(tracker: Warehouse) -> None:
@@ -298,10 +355,10 @@ def test_with_no_status_kinds_only_the_category_decides(tracker: Warehouse) -> N
 
 
 def test_the_latest_valid_decision_names_the_kind_of_a_status(tracker: Warehouse) -> None:
-    name_status_kind(tracker, DONE, "cancelled")
-    name_status_kind(tracker, REJECTED, "cancelled", second=1)
-    name_status_kind(tracker, REJECTED, "cancelled", second=2, is_deleted=1)
-    name_status_kind(tracker, VERIFY, "verify")
+    decide(tracker, "status_kind", DONE, "cancelled")
+    decide(tracker, "status_kind", REJECTED, "cancelled", second=1)
+    decide(tracker, "status_kind", REJECTED, "cancelled", second=2, is_deleted=1)
+    decide(tracker, "status_kind", VERIFY, "verify")
     name_default_status_kind(tracker, "cancelled", second=1)
     name_default_status_kind(tracker, "verification", second=2)
     issue(tracker, (0, PROGRESS, DEV), (60, VERIFY, DEV), (120, REJECTED, DEV), (180, DONE, DEV))

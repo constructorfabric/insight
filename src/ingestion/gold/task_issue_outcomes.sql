@@ -15,46 +15,35 @@
 ) }}
 
 {% set issue_key = 'insight_tenant_id, insight_source_id, issue_id' %}
+{% set moves_nearby %}(
+            PARTITION BY insight_tenant_id, insight_source_id, project_key, status_id, author_account_id
+            ORDER BY toUnixTimestamp(entered_at)
+            RANGE BETWEEN 60 PRECEDING AND 60 FOLLOWING
+        ){% endset %}
 
 WITH
 moves AS (
     SELECT
-        insight_tenant_id,
-        entity_id,
-        account_source_type,
-        account_source_id,
-        account_id,
-        insight_source_id,
-        data_source,
-        issue_id,
-        id_readable,
-        project_key,
-        title,
-        status_id,
-        event_order,
-        entered_at,
+        *,
         multiIf(
             status_kind = 'cancelled', 'cancelled',
+            is_done AND resolution_kind IN ('duplicate', 'wontfix'), 'cancelled',
             status_kind = 'verification', 'verification',
-            ifNull(toString(status_category), '') = 'done', 'closed',
+            is_done, 'closed',
             'work') AS phase,
-        leadInFrame(toNullable(entered_at)) OVER issue_history AS left_at,
-        leadInFrame(author_account_id) OVER issue_history AS left_by
-    FROM {{ ref('task_status_entries') }}
-    WINDOW issue_history AS (
-        PARTITION BY {{ issue_key }} ORDER BY event_order
-        ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+        uniqExact(issue_id) OVER {{ moves_nearby }} >= 5 AS is_crowded,
+        leadInFrame(toNullable(entered_at)) OVER (
+            PARTITION BY {{ issue_key }} ORDER BY event_order
+            ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
+        ) AS left_at
+    FROM (
+        SELECT *, ifNull(toString(status_category), '') = 'done' AS is_done
+        FROM {{ ref('task_status_entries') }}
     )
 ),
 
 bulk_moves AS (
-    SELECT
-        *,
-        uniqExact(issue_id) OVER (
-            PARTITION BY insight_tenant_id, insight_source_id, project_key, status_id, left_by
-            ORDER BY toUnixTimestamp(ifNull(left_at, toDateTime64(0, 3)))
-            RANGE BETWEEN 60 PRECEDING AND 60 FOLLOWING
-        ) >= 5 AS left_in_bulk
+    SELECT *, max(is_crowded) OVER {{ moves_nearby }} AS is_bulk
     FROM moves
 ),
 
@@ -79,14 +68,13 @@ steps AS (
         m.event_order AS event_order,
         m.entered_at AS entered_at,
         m.phase AS phase,
-        m.left_at AS left_at,
-        coalesce(x.account_id, '') = '' AND NOT m.left_in_bulk AS left_by_choice
+        coalesce(x.account_id, '') = '' AND NOT m.is_bulk AS entered_by_choice
     FROM bulk_moves AS m
     LEFT JOIN excluded_accounts AS x
         ON x.insight_tenant_id = m.insight_tenant_id
         AND x.source_type = m.account_source_type
         AND x.insight_source_id = toUUID(UUIDNumToString(sipHash128(m.insight_source_id)))
-        AND x.account_id = lower(trimBoth(m.left_by))
+        AND x.account_id = lower(trimBoth(m.author_account_id))
     WHERE m.left_at IS NULL
        OR m.left_at >= m.entered_at + INTERVAL 5 MINUTE
 ),
@@ -109,51 +97,31 @@ judged_steps AS (
     )
 ),
 
-numbered_steps AS (
-    SELECT
-        *,
-        sum(starts_visit) OVER (PARTITION BY {{ issue_key }} ORDER BY event_order) AS visit
+visits AS (
+    SELECT *
     FROM (
         SELECT
             *,
-            phase != lagInFrame(phase, 1, '') OVER (
+            lagInFrame(phase, 1, '') OVER (
                 PARTITION BY {{ issue_key }} ORDER BY event_order
                 ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-            ) AS starts_visit
+            ) AS previous_phase
         FROM judged_steps
     )
-),
-
-visits AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        issue_id,
-        visit,
-        any(phase) AS phase,
-        any(data_source) AS data_source,
-        any(id_readable) AS id_readable,
-        any(title) AS title,
-        argMin(entity_id, event_order) AS entity_id,
-        argMin(account_source_type, event_order) AS account_source_type,
-        argMin(account_source_id, event_order) AS account_source_id,
-        argMin(account_id, event_order) AS account_id,
-        min(entered_at) AS entered_at,
-        ifNull(max(left_at), toDateTime64(0, 3)) AS left_at,
-        argMax(left_by_choice, event_order) AS left_by_choice
-    FROM numbered_steps
-    GROUP BY insight_tenant_id, insight_source_id, issue_id, visit
+    WHERE phase != previous_phase
 ),
 
 followed_visits AS (
     SELECT
         *,
-        leadInFrame(phase, 1, '') OVER (
-            PARTITION BY {{ issue_key }} ORDER BY visit
-            ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
-        ) AS next_phase,
-        next_phase = 'work' AND left_by_choice AS sent_back
+        leadInFrame(phase, 1, '') OVER next_visit AS next_phase,
+        leadInFrame(entered_at) OVER next_visit AS left_at,
+        next_phase = 'work' AND leadInFrame(entered_by_choice) OVER next_visit AS is_sent_back
     FROM visits
+    WINDOW next_visit AS (
+        PARTITION BY {{ issue_key }} ORDER BY event_order
+        ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
+    )
 )
 
 SELECT
@@ -169,7 +137,7 @@ SELECT
     title,
     if(phase = 'closed', 'close', 'verification')                            AS stage,
     if(phase = 'closed', entered_at, left_at)                                AS outcome_at,
-    toUInt8(sent_back AND (phase = 'verification' OR left_at <= entered_at + INTERVAL 14 DAY)) AS is_returned
+    toUInt8(is_sent_back AND (phase = 'verification' OR left_at <= entered_at + INTERVAL 14 DAY)) AS is_returned
 FROM followed_visits
 WHERE phase = 'closed'
-   OR (phase = 'verification' AND (next_phase = 'closed' OR sent_back))
+   OR (phase = 'verification' AND (next_phase = 'closed' OR is_sent_back))
