@@ -206,11 +206,15 @@ describe("the connector list", () => {
     const user = userEvent.setup();
     renderPage();
 
-    for (const [title, note] of [
-      ["Zoom", "Managed by your operator"],
-      ["Zoom Joined Meetings", "Included with Zoom"],
-    ]) {
-      const row = await rowOf(new RegExp(`^${title}\\s*${note}`));
+    for (const [title, note, name] of [
+      ["Zoom", "Managed by your operator", /^Zoom\s*Managed by your operator/],
+      [
+        "Zoom Joined Meetings",
+        "Included with Zoom",
+        /^Zoom Joined Meetings\s*Included with Zoom/,
+      ],
+    ] as const) {
+      const row = await rowOf(name);
       expect(within(row).getAllByRole("cell")[1].textContent).toBe(note);
       expect(
         within(row).getByRole("button", { name: `More actions for ${title}` })
@@ -1454,13 +1458,13 @@ describe("adding and changing a connector", () => {
 
     await user.clear(search);
     await user.type(search, "gitlab{Tab}");
-    const gitlab = within(picker).getByRole("button", { name: /GitLab/ });
-    expect(gitlab).toHaveFocus();
-    expect(gitlab).toHaveAttribute("aria-disabled", "true");
-    expect(gitlab).toHaveAccessibleName(/Ask your operator to add it/);
+    const operatorOnly = within(picker).getByRole("button", { name: /GitLab/ });
+    expect(operatorOnly).toHaveFocus();
+    expect(operatorOnly).toHaveAttribute("aria-disabled", "true");
+    expect(operatorOnly).toHaveAccessibleName(/Ask your operator to add it/);
 
     await user.keyboard("{Enter}");
-    await user.click(gitlab);
+    await user.click(operatorOnly);
     expect(picker).toBeVisible();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });

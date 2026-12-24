@@ -2127,7 +2127,7 @@ describe("connector workflow runs", () => {
         Array.from(tooltip.querySelectorAll("span"), (line) => line.textContent)
       ).toEqual([outcome, "15 Jan 2026 · 11:59:00 UTC"]);
       expect(trigger).toHaveAccessibleDescription(
-        expect.stringMatching(new RegExp(`^${outcome}`))
+        `${outcome}15 Jan 2026 · 11:59:00 UTC`
       );
     }
   );
