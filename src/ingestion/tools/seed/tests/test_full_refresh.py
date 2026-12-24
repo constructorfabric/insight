@@ -269,6 +269,15 @@ def test_gold_step_does_not_full_refresh(refresh_requests: list[dict[str, Any]])
     assert not request.get("full_refresh", False)
 
 
+def test_gold_step_builds_the_classes_gold_reads(refresh_requests: list[dict[str, Any]]) -> None:
+    """A stand seeded before a class existed gets it from the gold step."""
+    silver.run_gold()
+
+    selected = _only(refresh_requests, "migration request")["dbt_select"].split()
+    assert selected[0] == "tag:gold"
+    assert "m365__collab_calendar_activity+" in selected
+
+
 def test_unknown_argument_is_refused() -> None:
     for script in (_MIGRATIONS, _BUILD_GOLD):
         done = _run_script(script, "--nope")

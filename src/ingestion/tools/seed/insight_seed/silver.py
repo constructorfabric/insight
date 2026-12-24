@@ -264,6 +264,10 @@ GIT_CHAIN_SELECT = (
     "github__pull_requests_reviewers+",
 )
 
+# Classes gold reads that a stand seeded before they existed lacks: a gold-only
+# rebuild over that retained dataset builds them first, empty where no bronze is.
+GOLD_PREREQUISITE_SELECT = ("m365__collab_calendar_activity+",)
+
 CI_CHAIN_SELECT = (
     "github__ci_runs+",
     "github__deployments+",
@@ -472,7 +476,7 @@ def run_gold() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     apply_ch_migrations()
-    build_gold()
+    build_gold(dbt_select=" ".join(("tag:gold", *GOLD_PREREQUISITE_SELECT)))
     LOG.info("DONE: gold models rebuilt over the current identity map.")
 
 
