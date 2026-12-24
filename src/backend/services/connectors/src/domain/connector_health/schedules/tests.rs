@@ -63,6 +63,55 @@ async fn unconfigured_rows_have_no_schedule_or_request_even_with_a_leftover_sync
     Ok(())
 }
 
+#[test]
+fn invalid_resource_settings_are_logged_once_with_the_connector() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut result: R = Ok(());
+    let output = insight_log_context::test_support::capture_output(|| {
+        result = runtime.block_on(async {
+            let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
+            let mut object = stub.object().await;
+            object["metadata"]["annotations"]["insight.cyberfabric.com/deployment-resources"] =
+                json!("not json");
+            stub.set_object(object).await;
+            let db = MockDatabase::new(DatabaseBackend::MySql)
+                .append_query_results([
+                    Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new(),
+                ])
+                .into_connection();
+            let mut response = response();
+
+            enrich(&db, &stub.cluster, TENANT, &mut response).await?;
+
+            assert!(response.connectors[0].schedule.is_some());
+            Ok(())
+        });
+    });
+    result?;
+
+    let problems = output
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|line| line["level"] == "ERROR" || line["level"] == "WARN")
+        .map(|mut line| line["fields"].take())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        problems,
+        [json!({
+            "message": "Resource settings read of the sync job failed. The settings in use are not known.",
+            "error": "stored resource settings are invalid",
+            "connector": "example-tracker",
+            "source_id": "main",
+        })],
+        "{output}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_live_job_is_looked_up_under_the_callers_tenant() -> R {
     let neighbour = Tenant::parse(uuid::Uuid::from_u128(3)).ok_or("nil tenant")?;
@@ -203,7 +252,7 @@ async fn summary_status_compares_current_jobs_and_stored_requests() -> R {
         }
         let row = stored(crons.clone());
         let object = serde_json::from_value(object)?;
-        let (result, live) = request(Some(&row), Some(&object))?;
+        let (result, live) = request(Some(&row), apply::observation(Some(&object))?)?;
         assert_eq!(
             result.last_observation.ok_or("status")?.status,
             expected,
@@ -211,7 +260,10 @@ async fn summary_status_compares_current_jobs_and_stored_requests() -> R {
         );
         assert_eq!(live.ok_or("live")?.crons, [live_cron]);
     }
-    let (missing, _) = request(Some(&stored(json!(["0 6 * * *"]))), None)?;
+    let (missing, _) = request(
+        Some(&stored(json!(["0 6 * * *"]))),
+        apply::Observation::default(),
+    )?;
     assert_eq!(
         missing.last_observation.ok_or("status")?.status,
         ScheduleStatus::Pending

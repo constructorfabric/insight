@@ -8,7 +8,6 @@ use crate::infra::cluster::Cluster;
 
 const UNREADABLE: &str = "the CronWorkflow could not be read back";
 pub(crate) const LIVE_UNREADABLE: &str = "The schedule in use cannot be read now.";
-const RESOURCES_UNREADABLE: &str = "The resource settings in use cannot be read now.";
 const MISMATCH: &str = "the sync job runs a different schedule";
 
 #[derive(Debug, Default)]
@@ -21,7 +20,7 @@ pub(crate) struct Observation {
     pub(crate) resources: Option<Resources>,
     pub(super) pod_patches: [Option<String>; 2],
     pub(crate) resource_defaults: Option<Resources>,
-    pub(crate) resource_read_error: Option<String>,
+    pub(super) resource_error: Option<Error>,
 }
 
 impl Observation {
@@ -34,14 +33,11 @@ impl Observation {
 pub(crate) fn observation(object: Option<&DynamicObject>) -> Result<Observation, Error> {
     let resources = object.map(workflow::live_resources).transpose();
     let resource_defaults = object.map(workflow::resource_defaults).transpose();
-    let resource_read_error = resources
-        .as_ref()
-        .err()
-        .or_else(|| resource_defaults.as_ref().err())
-        .map(|error| {
-            tracing::warn!(%error, "Resource settings read of the sync job failed.");
-            RESOURCES_UNREADABLE.to_owned()
-        });
+    let (resources, live_error) =
+        resources.map_or_else(|error| (None, Some(error)), |value| (value, None));
+    let (resource_defaults, defaults_error) =
+        resource_defaults.map_or_else(|error| (None, Some(error)), |value| (value, None));
+
     Ok(Observation {
         live: object.map(workflow::live).transpose()?,
         inherited: object.and_then(workflow::inherited),
@@ -50,11 +46,22 @@ pub(crate) fn observation(object: Option<&DynamicObject>) -> Result<Observation,
         suspension_choice: object
             .and_then(workflow::suspension_choice)
             .map(str::to_owned),
-        resources: resources.ok().flatten(),
+        resources,
         pod_patches: object.map_or_else(Default::default, workflow::live_pod_patches),
-        resource_defaults: resource_defaults.ok().flatten(),
-        resource_read_error,
+        resource_defaults,
+        resource_error: live_error.or(defaults_error),
     })
+}
+
+pub(crate) fn log_resource_error(instance: &Instance, observed: &Observation) {
+    if let Some(error) = &observed.resource_error {
+        tracing::warn!(
+            %error,
+            connector = instance.connector.as_str(),
+            source_id = instance.source_id.as_str(),
+            "Resource settings read of the sync job failed. The settings in use are not known."
+        );
+    }
 }
 
 async fn read(
@@ -210,6 +217,7 @@ pub(super) async fn stored(
             Error::NotChanged(reason)
         });
     }
+    log_resource_error(instance, &observed);
     suspension.take_legacy(&observed);
     let pending = suspension.pending(&observed);
     let mut response = super::response(instance, row, observed)?;
@@ -241,6 +249,19 @@ impl Intent<'_> {
                 .resource_defaults
                 .as_ref()
                 .map(|defaults| Target::Resources(requested.resolve(defaults))),
+        }
+    }
+
+    fn missing_target(self, observed: &Observation) -> (&'static str, Option<&Error>) {
+        match self {
+            Self::Schedule(_) => (
+                "Reset requires the deployment schedule annotation; run reconcile before resetting",
+                None,
+            ),
+            Self::Resources(_) => (
+                "the deployment resource settings are invalid",
+                observed.resource_error.as_ref(),
+            ),
         }
     }
 
@@ -458,14 +479,10 @@ async fn attempt_once(
             }
         };
         let Some(target) = intent.target(&observed) else {
-            let message = match intent {
-                Intent::Schedule(_) => {
-                    "Reset requires the deployment schedule annotation; run reconcile before resetting"
-                }
-                Intent::Resources(_) => "the deployment resource settings are invalid",
-            };
+            let (message, cause) = intent.missing_target(&observed);
             tracing::error!(
                 reason = message,
+                error = cause.map(tracing::field::display),
                 connector = instance.connector.as_str(),
                 source_id = instance.source_id.as_str(),
                 "The sync job has no target for the change."

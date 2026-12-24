@@ -44,7 +44,7 @@ pub(crate) enum Error {
 
 fn request(
     row: Option<&StoredRequest>,
-    object: Option<&DynamicObject>,
+    observed: apply::Observation,
 ) -> Result<(HealthScheduleRequest, Option<AppliedSchedule>), Error> {
     let revision = row.as_ref().map_or(0, |row| row.revision);
     let crons = row
@@ -52,7 +52,6 @@ fn request(
         .map(|row| serde_json::from_value::<Vec<String>>(row.crons.clone()))
         .transpose()?
         .unwrap_or_default();
-    let observed = apply::observation(object)?;
     let status = status(&crons, observed.live.as_ref(), observed.inherited.as_ref()).0;
     let schedule = observed.live.map(|live| AppliedSchedule {
         crons: live.crons,
@@ -144,7 +143,9 @@ fn evaluate(
     {
         return Err(crate::domain::connector_schedules::Error::ClusterIdentity.into());
     }
-    request(stored, object)
+    let observed = apply::observation(object)?;
+    apply::log_resource_error(&instance, &observed);
+    request(stored, observed)
 }
 
 async fn read(

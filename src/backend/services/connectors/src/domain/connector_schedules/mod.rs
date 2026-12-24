@@ -107,6 +107,8 @@ impl Error {
     }
 }
 
+const RESOURCES_UNREADABLE: &str = "The resource settings in use cannot be read now.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Revision(u64);
 
@@ -168,6 +170,7 @@ pub(crate) async fn get(
     let row = repository::read(db, timeout, tenant, instance).await?;
     let mut suspension = suspension::read(db, cluster, tenant, instance).await?;
     let observed = apply::observe(cluster, tenant, instance).await?;
+    apply::log_resource_error(instance, &observed);
     suspension.take_legacy(&observed);
     let pending = suspension.pending(&observed);
     let mut response = response(instance, row, observed)?;
@@ -269,6 +272,7 @@ async fn set_suspension_locked(
                 (apply::observe(&cluster, tenant, instance).await?, true)
             }
         };
+        apply::log_resource_error(instance, &observed);
         let pending = pending || suspension.pending(&observed);
         let mut response = response(instance, row, observed)?;
         suspension.attach(&mut response, pending);
@@ -399,7 +403,7 @@ async fn save_locked(
                     Error::NotChanged(reason) | Error::ResourcesNotChanged(reason) => reason,
                     error => error.to_string(),
                 };
-                tracing::error!(error = reason, restore = %restore, "schedule rollback failed");
+                tracing::error!(error = reason, restore = %restore, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "schedule rollback failed");
                 Err(if resources_only {
                     Error::ResourceRestoreFailed(reason)
                 } else {
@@ -494,11 +498,12 @@ fn resource_state(
     } else {
         Applied
     };
-    let read_error = observed
-        .read_error
-        .as_ref()
-        .or(observed.resource_read_error.as_ref())
-        .cloned();
+    let read_error = observed.read_error.clone().or_else(|| {
+        observed
+            .resource_error
+            .as_ref()
+            .map(|_| RESOURCES_UNREADABLE.to_owned())
+    });
     Ok(ResourceState {
         requested,
         live: live.cloned(),
