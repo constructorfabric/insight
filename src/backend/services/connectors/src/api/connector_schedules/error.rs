@@ -4,7 +4,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, Problem};
 
 use crate::api::ADMIN_ONLY;
 use crate::api::error::ConnectorScheduleError;
-use crate::domain::connector_schedules::{Error, Instance, validation::Violation};
+use crate::domain::connector_schedules::{Error, Instance, resources_capacity::Refusal};
 
 pub(super) fn admin_only() -> CanonicalError {
     ConnectorScheduleError::permission_denied()
@@ -51,9 +51,13 @@ pub(super) fn invalid(field: &str, problem: impl Into<String>) -> CanonicalError
         .create()
 }
 
-fn unschedulable(problem: Violation) -> CanonicalError {
+fn unschedulable(refusal: &Refusal) -> CanonicalError {
+    let (stage, reason) = match refusal {
+        Refusal::TooLarge(stage) => (stage, "UNSCHEDULABLE"),
+        Refusal::NoMachine(stage) => (stage, "NO_MACHINE"),
+    };
     ConnectorScheduleError::invalid_argument()
-        .with_field_violation(&problem.field, problem.problem, "UNSCHEDULABLE")
+        .with_field_violation(*stage, refusal.to_string(), reason)
         .with_override(Http::status_code(422))
         .create()
 }
@@ -112,7 +116,7 @@ pub(super) fn domain_error(instance: &Instance, error: Error) -> ScheduleError {
                 .create()
         }
         Error::Invalid(problem) => invalid(&problem.field, problem.problem),
-        Error::UnschedulableResources(problem) => unschedulable(problem),
+        Error::UnschedulableResources(refusal) => unschedulable(&refusal),
         Error::SuspensionUnconfirmed
         | Error::NotChanged(_)
         | Error::ResourcesNotChanged(_)
@@ -171,6 +175,36 @@ mod tests {
         let line: serde_json::Value = serde_json::from_str(output.trim())?;
         assert_eq!(line["fields"]["connector"], "example-tracker", "{line}");
         assert_eq!(line["fields"]["source_id"], "main", "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_resource_refusal_names_the_stage_and_what_the_admin_can_do() -> R {
+        let instance = Instance::parse("example-tracker", "main")?;
+        for (refusal, reason, advice) in [
+            (
+                Refusal::TooLarge("airbyte"),
+                "UNSCHEDULABLE",
+                "Enter smaller values.",
+            ),
+            (
+                Refusal::NoMachine("airbyte"),
+                "NO_MACHINE",
+                "Ask your operator.",
+            ),
+        ] {
+            let response = domain_error(&instance, Error::UnschedulableResources(refusal));
+            let violation = &response.problem.context["field_violations"][0];
+            assert_eq!(violation["field"], "airbyte", "{violation}");
+            assert_eq!(violation["reason"], reason, "{violation}");
+            assert!(
+                violation["description"]
+                    .as_str()
+                    .is_some_and(|text| text.ends_with(advice)),
+                "{violation}"
+            );
+            assert_eq!(response.into_response().status().as_u16(), 422);
+        }
         Ok(())
     }
 

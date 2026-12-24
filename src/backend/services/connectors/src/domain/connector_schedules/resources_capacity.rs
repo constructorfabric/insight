@@ -1,8 +1,18 @@
-use super::{Error, Instance, Resources, resources::ResourcePatch, validation::Violation};
+use super::{Error, Instance, Resources, resources::ResourcePatch};
 use crate::infra::cluster::{
     Cluster,
     capacity::{AirbytePlacement, NodeCapacity, Request},
 };
+
+const SMALLEST: Option<u64> = Some(1);
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Refusal {
+    #[error("No available machine can fit this. Enter smaller values.")]
+    TooLarge(&'static str),
+    #[error("No available machine can run this with any values. Ask your operator.")]
+    NoMachine(&'static str),
+}
 
 pub(super) async fn validate(
     cluster: &Cluster,
@@ -26,15 +36,25 @@ pub(super) async fn validate(
             return Ok(());
         }
     };
-    validate_sizes(&patch.merge(stored), &nodes, &cluster.airbyte_placement)
-        .map_err(Error::UnschedulableResources)
+
+    let checked = validate_sizes(&patch.merge(stored), &nodes, &cluster.airbyte_placement);
+    if let Err(Refusal::NoMachine(stage)) = &checked {
+        tracing::warn!(
+            stage,
+            node_selector = ?cluster.airbyte_placement.node_selector,
+            connector = instance.connector.as_str(),
+            source_id = instance.source_id.as_str(),
+            "No node can run the sync pods. The service refused the resource settings."
+        );
+    }
+    checked.map_err(Error::UnschedulableResources)
 }
 
 fn validate_sizes(
     sizes: &Resources,
     nodes: &[NodeCapacity],
     airbyte: &AirbytePlacement,
-) -> Result<(), Violation> {
+) -> Result<(), Refusal> {
     let airbyte_nodes: Vec<_> = nodes
         .iter()
         .filter(|node| {
@@ -47,51 +67,59 @@ fn validate_sizes(
         .collect();
     let general_nodes: Vec<_> = nodes.iter().map(|node| node.allocatable).collect();
 
-    let airbyte_cpu = sizes.airbyte_cpu_millis.map(u64::from);
-    let airbyte_memory = sizes.airbyte_memory_bytes;
-    validate_pair("airbyte", airbyte_cpu, airbyte_memory, &airbyte_nodes)?;
-    validate_pair(
+    validate_stage(
+        "airbyte",
+        sizes.airbyte_cpu_millis,
+        sizes.airbyte_memory_bytes,
+        &airbyte_nodes,
+        |cpu, memory| {
+            airbyte
+                .request(cpu, memory)
+                .unwrap_or_else(|| container(cpu, memory))
+        },
+    )?;
+    validate_stage(
         "dbt",
-        sizes.dbt_cpu_millis.map(u64::from),
+        sizes.dbt_cpu_millis,
         sizes.dbt_memory_bytes,
         &general_nodes,
+        container,
     )?;
-    validate_pair(
+    validate_stage(
         "identity",
-        sizes.identity_cpu_millis.map(u64::from),
+        sizes.identity_cpu_millis,
         sizes.identity_memory_bytes,
         &general_nodes,
-    )?;
+        container,
+    )
+}
 
-    if (airbyte_cpu.is_some() || airbyte_memory.is_some())
-        && let Some(request) = airbyte.request(airbyte_cpu, airbyte_memory)
-        && cannot_fit(request, &airbyte_nodes)
-    {
-        return Err(Violation::new(
-            "airbyte",
-            "No available machine can fit this. Enter smaller values.",
-        ));
+fn validate_stage(
+    stage: &'static str,
+    cpu: Option<u32>,
+    memory: Option<u64>,
+    nodes: &[Request],
+    pod: impl Fn(Option<u64>, Option<u64>) -> Request,
+) -> Result<(), Refusal> {
+    if cpu.is_none() && memory.is_none() {
+        return Ok(());
+    }
+    if cannot_fit(pod(SMALLEST, SMALLEST), nodes) {
+        return Err(Refusal::NoMachine(stage));
+    }
+    if cannot_fit(pod(cpu.map(u64::from), memory), nodes) {
+        return Err(Refusal::TooLarge(stage));
     }
     Ok(())
 }
 
-fn validate_pair(
-    stage: &'static str,
-    cpu: Option<u64>,
-    memory: Option<u64>,
-    nodes: &[Request],
-) -> Result<(), Violation> {
-    if (cpu.is_some() || memory.is_some())
-        && cannot_fit(Request::new(cpu.unwrap_or(0), memory.unwrap_or(0)), nodes)
-    {
-        return Err(Violation::new(
-            stage,
-            "No available machine can fit this. Enter smaller values.",
-        ));
-    }
-    Ok(())
+fn container(cpu: Option<u64>, memory: Option<u64>) -> Request {
+    Request::new(cpu.unwrap_or(0), memory.unwrap_or(0))
 }
 
 fn cannot_fit(request: Request, nodes: &[Request]) -> bool {
     !nodes.iter().any(|node| request.fits(*node))
 }
+
+#[cfg(test)]
+mod tests;

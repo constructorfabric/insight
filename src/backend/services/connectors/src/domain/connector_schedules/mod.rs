@@ -5,7 +5,7 @@ pub(crate) mod lock;
 mod membership;
 mod repository;
 pub(crate) mod resources;
-mod resources_capacity;
+pub(crate) mod resources_capacity;
 mod suspension;
 mod timing;
 pub(crate) mod validation;
@@ -51,7 +51,7 @@ pub(crate) enum Error {
     #[error("{0}")]
     Invalid(#[from] validation::Violation),
     #[error("{0}")]
-    UnschedulableResources(validation::Violation),
+    UnschedulableResources(resources_capacity::Refusal),
     #[error("schedule database read or write failed")]
     Database(#[from] sea_orm::DbErr),
     #[error("schedule lock failed")]
