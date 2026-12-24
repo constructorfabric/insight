@@ -53,6 +53,7 @@ TEST_USERS = {
     "viewer-switch@example.com": "e2e_override::override_switch_without_logout_revokes_the_presented_session",
     "viewer-unknown@example.com": "e2e_override::override_with_unknown_target_is_denied",
     "viewer-not-admin@example.com": "e2e_override::override_by_a_caller_without_the_admin_role_is_denied_and_audited",
+    "viewer-of-owner@example.com": "e2e_override::only_an_owner_gets_a_view_as_session_of_an_owner",
     "viewer-disabled@example.com": "e2e_override::override_is_inert_when_disabled",
     "roles-stall@example.com": "e2e_refresh::refresh_answers_within_the_client_budget_when_identity_hangs",
 }
