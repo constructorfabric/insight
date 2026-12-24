@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from insight_datapath.bindings import Bindings
 from insight_datapath.caller import StandCaller
 from insight_datapath.fixture_loader import IdentityAccount, TestYaml, load
 from insight_datapath.spec_runner import OwnTenant, SpecRun, keyed_under, run_own_tenants
@@ -27,12 +28,23 @@ def spec(tenant: str) -> TestYaml:
     )
 
 
-def member(loaded: TestYaml, tenant: str) -> OwnTenant:
+def member(loaded: TestYaml, tenant: str, operator_tenant: str | None = None) -> OwnTenant:
+    bindings = None
+    if operator_tenant is not None:
+        bindings = Bindings(cast(Any, None), client=cast(Any, None), tenant=operator_tenant)
     return OwnTenant(
         spec=loaded,
         subjects=cast(Subjects, SimpleNamespace(tenant_id=tenant)),
         caller=cast(StandCaller, None),
         caller_email="lead@example.com",
+        bindings=bindings,
+    )
+
+
+def bound(tenant: str) -> TestYaml:
+    return replace(
+        spec(tenant),
+        identity_accounts=[IdentityAccount("github", "source", "account", "lead@example.com")],
     )
 
 
@@ -47,13 +59,14 @@ def test_two_specs_never_share_a_tenant() -> None:
         run([member(spec(FIRST), FIRST), member(spec(FIRST), FIRST)])
 
 
-def test_a_spec_with_bindings_is_refused() -> None:
-    bound = replace(
-        spec(FIRST),
-        identity_accounts=[IdentityAccount("github", "source", "account", "lead@example.com")],
-    )
-    with pytest.raises(ValueError, match="cannot carry bindings"):
-        run([member(bound, FIRST)])
+def test_a_spec_with_bindings_and_no_operator_of_its_tenant_is_refused() -> None:
+    with pytest.raises(ValueError, match="needs the operator of tenant"):
+        run([member(bound(FIRST), FIRST)])
+
+
+def test_a_spec_never_binds_through_the_operator_of_another_tenant() -> None:
+    with pytest.raises(ValueError, match="its operator acts in tenant"):
+        run([member(bound(FIRST), FIRST, operator_tenant=SECOND)])
 
 
 def test_the_same_run_under_two_tenants_keeps_two_keys() -> None:

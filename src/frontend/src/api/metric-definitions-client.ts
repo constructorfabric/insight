@@ -12,8 +12,6 @@ const BASE =
 
 export type MetricDefinitionSchemaStatus = "ok" | "error" | "unchecked";
 
-export type MetricDefinitionOrigin = "builtin" | "custom";
-
 export interface MetricDefinition {
   metric_key: string;
   entity_type: MetricEntityType;
@@ -26,7 +24,6 @@ export interface MetricDefinition {
   direction: MetricDirection;
   dimensions: string[];
   is_enabled: boolean;
-  origin: MetricDefinitionOrigin;
   schema_status: MetricDefinitionSchemaStatus;
   schema_error_code: MetricSchemaErrorCode | null;
   first_observed_date: string | null;

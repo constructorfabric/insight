@@ -13,11 +13,11 @@ use crate::api::v3_host::V3MetricResults;
 use crate::domain::metric_definitions::test_fixture::DrilldownFixture;
 use crate::live_clickhouse::client_or_skip;
 
-fn commits_of(person: Uuid) -> Value {
+fn commits_of(metric_key: &str, person: Uuid) -> Value {
     json!({
         "entity": { "type": "person", "ids": [person.to_string()] },
         "period": { "from": "2026-07-01", "to": "2026-07-28" },
-        "metrics": [{ "metric_key": "git.commits", "views": [{ "view": "period" }] }]
+        "metrics": [{ "metric_key": metric_key, "views": [{ "view": "period" }] }]
     })
 }
 
@@ -35,6 +35,7 @@ async fn the_v3_gear_reads_the_built_in_values_of_its_own_tenant_only() -> TestR
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let metric_key = fixture.key("git.commits");
     let suffix = fixture.tenant_id.simple().to_string();
     let relation = format!("insight.test_{suffix}_metric_observations");
     create_observation_relation(&ch, &relation).await?;
@@ -70,7 +71,7 @@ async fn the_v3_gear_reads_the_built_in_values_of_its_own_tenant_only() -> TestR
         let analytics = V3MetricResults::new(state);
 
         let own = analytics
-            .metric_results(fixture.tenant_id, commits_of(VISIBLE_PERSON))
+            .metric_results(fixture.tenant_id, commits_of(&metric_key, VISIBLE_PERSON))
             .await
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         anyhow::ensure!(
@@ -79,7 +80,7 @@ async fn the_v3_gear_reads_the_built_in_values_of_its_own_tenant_only() -> TestR
         );
 
         let other = analytics
-            .metric_results(other_tenant, commits_of(VISIBLE_PERSON))
+            .metric_results(other_tenant, commits_of(&metric_key, VISIBLE_PERSON))
             .await;
         let other_value = other
             .as_ref()
@@ -129,7 +130,7 @@ async fn the_v3_gear_cannot_read_without_a_tenant() -> TestResult {
     let analytics = offline_analytics()?;
 
     let Err(error) = analytics
-        .metric_results(Uuid::nil(), commits_of(VISIBLE_PERSON))
+        .metric_results(Uuid::nil(), commits_of("git.commits", VISIBLE_PERSON))
         .await
     else {
         panic!("a read with the nil tenant is refused");

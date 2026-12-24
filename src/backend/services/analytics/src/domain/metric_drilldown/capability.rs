@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap};
 
 use sea_orm::{DatabaseConnection, FromQueryResult, Statement, Value};
 use toolkit_canonical_errors::CanonicalError;
-use uuid::Uuid;
 
 use crate::domain::metric_definitions::definition::MetricInputRole;
 use crate::domain::metric_definitions::{EvidenceGranularity, EvidenceRelation};
@@ -34,7 +33,6 @@ pub(super) struct EvidenceInputRow {
 
 pub async fn load_capabilities(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
     metric_keys: &[String],
 ) -> Result<HashMap<String, MetricDrilldownCapability>, CanonicalError> {
     if metric_keys.is_empty() {
@@ -49,16 +47,12 @@ pub async fn load_capabilities(
          INNER JOIN metric_source_measures m ON m.id = i.source_measure_id \
          INNER JOIN metric_sources s ON s.id = m.source_id \
          WHERE d.metric_key IN ({placeholders}) \
-           AND d.id = COALESCE( \
-               (SELECT td.id FROM metric_definitions td WHERE td.metric_key = d.metric_key AND td.insight_tenant_id = ? LIMIT 1), \
-               (SELECT pd.id FROM metric_definitions pd WHERE pd.metric_key = d.metric_key AND pd.insight_tenant_id IS NULL LIMIT 1) \
-           ) \
+           AND d.insight_tenant_id IS NULL \
            AND d.is_enabled = TRUE AND d.schema_status = 'ok' \
            AND m.is_enabled = TRUE AND s.is_enabled = TRUE \
          ORDER BY d.metric_key, i.input_role, m.measure_key"
     );
-    let mut values = metric_keys.iter().map(Value::from).collect::<Vec<_>>();
-    values.push(Value::Bytes(Some(tenant_id.as_bytes().to_vec())));
+    let values = metric_keys.iter().map(Value::from).collect::<Vec<_>>();
     let rows = CapabilityRow::find_by_statement(Statement::from_sql_and_values(
         db.get_database_backend(),
         sql,

@@ -15,7 +15,7 @@ const TENANT_B: Uuid = Uuid::from_u128(0xb000_0000_0000_4000_8000_0000_0000_0002
 
 #[tokio::test]
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL with CREATE DATABASE rights"]
-async fn an_upgrade_keeps_every_row_and_each_tenant_reads_only_its_own() -> R {
+async fn an_upgrade_keeps_every_row_and_the_listing_reads_only_built_in_rows() -> R {
     let url = std::env::var("INTEGRATION_TESTS_MARIADB_URL")?;
     let (server, _) = url.rsplit_once('/').ok_or("database URL has no path")?;
     let scratch = format!(
@@ -63,30 +63,18 @@ async fn upgrade(db: &DatabaseConnection) -> R {
         "the unique key still refuses a second built-in row with the same key"
     );
 
-    for (reader, own, other) in [
-        (TENANT_A, "custom.only_a", "custom.only_b"),
-        (TENANT_B, "custom.only_b", "custom.only_a"),
-    ] {
-        let listed: Vec<String> = list_definition_views(db, reader, true)
-            .await
-            .map_err(|error| format!("{error:?}"))?
-            .metrics
-            .into_iter()
-            .map(|view| view.metric_key)
-            .collect();
-        assert!(
-            listed.contains(&"custom.shared".to_owned()),
-            "{reader}: reads the built-in row"
-        );
-        assert!(
-            listed.contains(&own.to_owned()),
-            "{reader}: reads its own row"
-        );
-        assert!(
-            !listed.contains(&other.to_owned()),
-            "{reader}: must not read the row of the other tenant"
-        );
-    }
+    let listed: Vec<String> = list_definition_views(db, true)
+        .await
+        .map_err(|error| format!("{error:?}"))?
+        .metrics
+        .into_iter()
+        .map(|view| view.metric_key)
+        .collect();
+    assert_eq!(
+        listed,
+        ["custom.shared"],
+        "the listing reads the built-in row and no tenant row"
+    );
     Ok(())
 }
 

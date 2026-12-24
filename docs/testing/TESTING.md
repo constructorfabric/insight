@@ -112,12 +112,12 @@ Components against a real store, and the API contract:
 Read-only metric scenarios marked `shared_dataset` are always prepared in batches, using
 rows from their existing YAML fixtures. Each scenario keeps its own people, department and
 connector source IDs. Task configuration follows the source, including source-derived census
-keys. Git scenarios with overlapping commit or content identities run in separate batches;
-original hashes and within-scenario deduplication remain unchanged. Each batch runs the real
-bronze-to-gold preparation once, then all of its scenarios run their existing API assertions.
+keys. All marked scenarios form one batch, and the batch refuses two scenarios with overlapping
+commit or content identities. The batch runs the real bronze-to-gold preparation once, then all
+of its scenarios run their existing API assertions.
 
 Preparation is automatic in local runs and CI; there is no mode flag. Unmarked and
-state-changing tests require isolated preparation. All API assertions, dbt data tests and the
+state-changing tests require isolated preparation or a lead tenant of their own. All API assertions, dbt data tests and the
 metric-coverage gate still run. Use one pytest process per stand. Add the `shared_dataset`
 marker only to read-only person-metric scenarios; new fixture fields or configuration tables
 require an isolation review.
@@ -125,9 +125,14 @@ require an isolation review.
 A seed-and-read module marked `own_tenant` seeds and reads under a lead tenant of its own.
 The minimal stand seeds 16 lead tenants, each with one lead who signs in. Up to 16 marked
 modules share one bronze-to-gold preparation, and each module reads through its own lead.
-Each module asserts exact totals, so a row of another module in its tenant fails the module.
-Do not mark a module that carries bindings, a `NEIGHBOUR`, a full refresh, or dbt test
-assertions across tenants.
+Each lead tenant also has an admin operator. The run applies the bindings of a module through
+the operator of its tenant. A marked module can also bind or detach an account during a test,
+through the operator of its own tenant. Before each preparation, the run deletes the identity
+rows that earlier modules left in the lead tenants, and keeps the seeded lead and operator.
+Do not mark a module that carries a `NEIGHBOUR` or dbt test assertions across tenants.
+A marked module can run a full refresh only of models that no other marked module reads.
+The full refresh rebuilds these models for every tenant of the batch, so another reader gets
+the rebuilt rows and not the batch build.
 
 **Bronze DDL cache.** The destination creates bronze from every connector's `discover`. This takes minutes and
 gives the same tables for the same tree. The first run dumps the DDL of every `bronze_*` database. Later runs

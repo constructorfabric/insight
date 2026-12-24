@@ -25,6 +25,7 @@ UNSEEDED = frozenset(
         "insight.git_review_events",
         "insight.git_superseded_file_changes",
         "silver.class_ai_credit_usage",
+        "silver.class_collab_calendar_activity",
         "silver.class_collab_document_activity",
         "silver.class_crm_field_history",
         "silver.class_crm_pipeline_stages",

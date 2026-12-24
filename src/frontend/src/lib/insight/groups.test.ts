@@ -184,7 +184,6 @@ describe("offeredMetricFilter", () => {
   const builtinPerson = (metric_key: string) => ({
     metric_key,
     entity_type: "person" as const,
-    origin: "builtin" as const,
   });
 
   it("offers a built-in person metric a shown section reads", () => {
@@ -210,26 +209,26 @@ describe("offeredMetricFilter", () => {
     );
   });
 
-  it("offers a custom person metric no section reads", () => {
+  it("offers a personal metric no section reads", () => {
     const offered = offeredMetricFilter(false, gate([]));
 
     expect(
-      offered({ metric_key: "custom.velocity", entity_type: "person", origin: "custom" })
+      offered({ metric_key: "personal.velocity", entity_type: "person" })
     ).toBe(true);
   });
 
-  it("withholds a custom metric the install hides", () => {
-    const offered = offeredMetricFilter(false, gate([], ["metric:custom.velocity"]));
+  it("withholds a personal metric the install hides", () => {
+    const offered = offeredMetricFilter(false, gate([], ["metric:personal.velocity"]));
 
     expect(
-      offered({ metric_key: "custom.velocity", entity_type: "person", origin: "custom" })
+      offered({ metric_key: "personal.velocity", entity_type: "person" })
     ).toBe(false);
   });
 
   it("offers a tenant metric the install does not gate", () => {
     const offered = offeredMetricFilter(false, gate([]));
 
-    expect(offered({ metric_key: "ci.runs", entity_type: "tenant", origin: "builtin" })).toBe(
+    expect(offered({ metric_key: "ci.runs", entity_type: "tenant" })).toBe(
       true
     );
   });

@@ -5,9 +5,15 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'allow_nullable_key': 1},
-    query_settings={'join_use_nulls': 1},
+    query_settings={
+        'join_use_nulls': 1,
+        'join_algorithm': 'hash',
+    },
     tags=['jira', 'staging']
 ) }}
+
+-- WORKAROUND: inlined CTEs make this statement about sixty joins; `parallel_hash`
+-- preallocates a table per thread for each, GiBs on empty input, so `hash` it is.
 
 -- Every Jira link occurrence an issue has had, with the changelog operations
 -- that opened and closed it and whether it was held before them. Read by

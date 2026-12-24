@@ -85,7 +85,6 @@ function wired(key: string) {
     metric_key: key,
     is_enabled: true,
     schema_status: "ok",
-    origin: "builtin",
     last_observed_date: "2026-03-20",
   };
 }

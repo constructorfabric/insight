@@ -90,7 +90,6 @@ function define(
     direction: meta.direction,
     dimensions: dimensionsFor(metricKey),
     is_enabled: true,
-    origin: "builtin",
     schema_status: "ok",
     schema_error_code: null,
     first_observed_date: collectedFrom,

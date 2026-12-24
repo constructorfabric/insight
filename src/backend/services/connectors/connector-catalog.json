@@ -1026,7 +1026,12 @@
     },
     {
       "area": "collaboration",
-      "bundled_connectors": [],
+      "bundled_connectors": [
+        {
+          "name": "outlook-calendar",
+          "title": "Outlook Calendar"
+        }
+      ],
       "fields": [
         {
           "credential_route": true,

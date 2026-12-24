@@ -13,7 +13,7 @@ import {
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { byFamily, familyName, familyOf } from "@/lib/reports/families";
 import { combinedColumn, LINES_KEY } from "@/lib/portal/metrics-view-combined";
-import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
+import { isPersonalKey, type PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { runtimeConfig } from "@/lib/runtime-config";
 import type { IdentityPerson } from "@/types/insight";
 
@@ -81,7 +81,7 @@ export function orderMetricKeys(
 
 function servesData(metric: MetricDefinition): boolean {
   if (metric.schema_status === "error") return false;
-  return metric.origin === "custom" || metric.last_observed_date != null;
+  return isPersonalKey(metric.metric_key) || metric.last_observed_date != null;
 }
 
 export function metricsViewCatalog(

@@ -171,6 +171,7 @@ MATRIX: Sequence[Expectation] = (
     Expectation("ci.runs", "ci", Tier.EXACT_COUNT, entity=_TENANT),
     Expectation("ci.runs_matched_commit", "ci", Tier.EXACT_COUNT, entity=_TENANT),
     Expectation("collab.active_days", "collab", Tier.EXACT_DISTINCT_DATES),
+    Expectation("collab.calendar_meeting_hours", "collab", Tier.EXACT_SUM),
     Expectation("collab.chat_active_days", "collab", Tier.EXACT_DISTINCT_DATES),
     Expectation("collab.channel_posts", "collab", Tier.EXACT_SUM),
     Expectation("collab.dm_ratio", "collab", Tier.EXACT_RATIO, scale=100.0),

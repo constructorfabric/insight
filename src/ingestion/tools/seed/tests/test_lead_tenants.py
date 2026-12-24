@@ -41,6 +41,43 @@ def test_every_lead_tenant_is_its_own_with_its_own_lead() -> None:
         assert (person.role, person.team, person.parent_uuid) == ("lead", None, None), person
 
 
+def test_every_lead_tenant_has_one_operator_who_moves_no_metric() -> None:
+    operators = profiles.build_lead_tenant_operator_roster()
+    leads = profiles.build_lead_tenant_roster()
+    people = [person for _, person in operators]
+
+    assert [tenant for tenant, _ in operators] == [tenant for tenant, _ in leads]
+    assert len({p.uuid for p in people}) == len({p.email for p in people}) == len(people)
+    others = [person for _, person in leads] + profiles.build_roster(_EMAIL)
+    assert not {p.uuid for p in people} & {p.uuid for p in others}
+    assert not {p.email for p in people} & {p.email for p in others}
+    for person in people:
+        assert (person.role, person.team, person.parent_uuid) == ("admin", None, None), person
+
+
+def test_the_realm_signs_each_operator_in_under_its_own_tenant() -> None:
+    realm = build_realm(_EMAIL, _TENANT, [], "example-secret", 0)
+    users = {user["id"]: user for user in realm["users"]}
+
+    for tenant, operator in profiles.build_lead_tenant_operator_roster():
+        user = users[operator.uuid]
+        assert user["attributes"]["tenant_id"] == [tenant], operator.email
+        assert user["realmRoles"] == ["insight-admin"], operator.email
+
+
+def test_the_manifest_names_each_operator_by_fixture_only_with_the_fixture() -> None:
+    doc = manifest.build_manifest(_env("1"))
+    operators = doc["tenants"]["operators"]
+
+    assert operators == {
+        profiles.lead_tenant_operator_fixture(index): tenant
+        for index, (tenant, _) in enumerate(profiles.build_lead_tenant_operator_roster(), start=1)
+    }
+    for name in operators:
+        assert doc["fixtures"][name]["role"] == "admin", name
+    assert manifest.build_manifest(_env("0"))["tenants"]["operators"] == {}
+
+
 def test_the_realm_signs_each_lead_in_under_its_own_tenant() -> None:
     realm = build_realm(_EMAIL, _TENANT, [], "example-secret", 0)
     users = {user["id"]: user for user in realm["users"]}

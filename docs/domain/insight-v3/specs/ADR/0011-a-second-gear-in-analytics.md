@@ -34,7 +34,7 @@ Two services, analytics and `insight-v3-core`, read metrics from the same wareho
 * One service owns metric reads, so one tenant model protects all of them.
 * Each step of the merge is small and can be rolled back.
 * Analytics behaves the same until an operator turns v3 on.
-* The two route tables collide: v3 `/v1/metrics/{id}` and analytics `/v1/metrics/{metric_key}`.
+* The two route tables collide: v3 `/v1/metrics/{id}` and analytics `/v1/metrics/{metric_key}`. #4610 deleted the analytics `/v1/metrics` routes, so the collision is gone. The `/v3` route prefix stays for the gateway rewrite.
 
 ## Considered Options
 
@@ -66,7 +66,7 @@ Later steps of EPIC #4588 move the traffic, change the authentication, delete th
 
 * With the shipped analytics config, the v3 gear is off and analytics serves only its own routes.
 * With the gear on, every v3 operation is served under `/v3`, and none at the root.
-* Without the prefix, the two route tables do not fit in one router.
+* Without the prefix, the two route tables do not fit in one router. #4610 deleted the analytics `/v1/metrics` routes, so this criterion no longer applies.
 * An enabled second gear with an empty `route_prefix` fails `analytics check`.
 
 ## Pros and Cons of the Options

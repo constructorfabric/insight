@@ -1,0 +1,21 @@
+name: outlook-calendar
+title: "Outlook Calendar"
+version: "1.0.0"
+type: cdk
+schedule: 30 2 * * *
+images:
+  cdk:
+    name: source-outlook-calendar-insight
+    dockerfile: ./Dockerfile
+    context: .
+    image: ""
+dbt_select: tag:outlook-calendar+
+workflow: sync
+connection:
+  namespace: bronze_m365
+secret:
+  from_connector: m365
+  required_fields:
+    - azure_tenant_id
+    - azure_client_id
+    - azure_client_secret
