@@ -838,7 +838,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: estimation_error_pct, estimation_samples
 - Formula: estimation_error_pct / estimation_samples -> -1*x + 100, clamped to [0, 100]
 - Shape: percent, higher_is_better
-- Notes: 100 minus the average deviation between original estimates and time spent, over days whose estimated work stayed within twice the estimate. 100 means estimates matched reality; over- and under-estimation count equally.
+- Notes: 100 minus the average difference between the time spent and the original estimate, as a percentage of the estimate. 100 means that the time spent equals the estimate. Too much and too little time count equally. The issues closed on one day are compared together, and a day with more than twice the estimated time does not count.
 
 ## tasks.logged_hours — Logged time
 
