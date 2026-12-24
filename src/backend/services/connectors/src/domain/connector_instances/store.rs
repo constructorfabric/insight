@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use tokio::sync::MutexGuard;
 
 use super::fields::{SecretData, StoredData};
 use super::model::{DisplayName, ManagedBy, Revision};
@@ -46,6 +47,8 @@ pub(crate) struct Write<'a> {
 
 #[async_trait]
 pub(crate) trait ConnectorStore: Send + Sync + std::fmt::Debug {
+    async fn hold_names(&self) -> Result<MutexGuard<'_, ()>, StoreError>;
+
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError>;
 
     async fn get(&self, tenant: Tenant, instance: &Instance) -> Result<Option<Stored>, StoreError>;

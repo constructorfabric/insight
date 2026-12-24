@@ -42,7 +42,7 @@ runs AS (
         (insight_tenant_id, commit_sha) IN (
             SELECT insight_tenant_id, commit_hash FROM known_commits
         ) AS commit_known
-    FROM {{ ref('class_git_ci_runs') }} FINAL
+    FROM {{ without_removed_data_sources(ref('class_git_ci_runs') ~ ' FINAL') }}
     WHERE outcome != ''
       AND started_at IS NOT NULL
     ORDER BY attempt DESC
@@ -94,7 +94,7 @@ deployment_outcomes AS (
         -- The vendor status id breaks created_at ties: two events in one
         -- second would otherwise pick a nondeterministic outcome.
         argMax(state, (created_at, event_id)) AS state
-    FROM {{ ref('class_git_deployment_events') }} FINAL
+    FROM {{ without_removed_data_sources(ref('class_git_deployment_events') ~ ' FINAL') }}
     GROUP BY insight_tenant_id, insight_source_id, deployment_id
 ),
 
@@ -139,7 +139,7 @@ deployment_rows AS (
             is_production,
             is_transient,
             created_at
-        FROM {{ ref('class_git_deployments') }} FINAL
+        FROM {{ without_removed_data_sources(ref('class_git_deployments') ~ ' FINAL') }}
         WHERE created_at IS NOT NULL
     ) AS d
     LEFT JOIN deployment_outcomes AS o

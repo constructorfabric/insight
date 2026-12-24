@@ -12249,6 +12249,59 @@ alerting:
           severity: warning
         annotations:
           summary: "No sealed sweep tick for over 2h \u2014 connector staleness data itself is stale"
+      - uid: insight-connector-removal-not-rebuilt
+        title: Removed connector still counts in analytics
+        condition: C
+        data:
+        - refId: A
+          relativeTimeRange:
+            from: 600
+            to: 0
+          datasourceUid: clickhouse
+          model:
+            refId: A
+            editorType: sql
+            format: 1
+            rawSql: |-
+              SELECT arrayStringConcat(arraySort(groupUniqArray(connector)), ', ') AS connectors,
+                  toUInt32(count()) AS removals
+              FROM ingestion_history.connector_removals FINAL
+              WHERE removed AND rebuilt_at IS NULL AND removed_at < now() - INTERVAL 6 HOUR
+              HAVING count() > 0
+        - refId: C
+          relativeTimeRange:
+            from: 0
+            to: 0
+          datasourceUid: __expr__
+          model:
+            refId: C
+            type: threshold
+            expression: A
+            conditions:
+            - evaluator:
+                type: gt
+                params:
+                - 0
+        noDataState: OK
+        # INVARIANT: OK, because a release without the table makes the query throw.
+        # insight-sweep-seal-stale keeps Error and reports a datasource outage.
+        execErrState: OK
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ `Analytics still counts the data of removed connectors: {{ $labels.connectors }}.
+            Examine the failed rebuild.` }}
+          description: >-
+            Reconcile removed these connectors more than 6 hours ago. No rebuild took their data out of
+            analytics since then.
+
+            List the rebuilds: kubectl -n ${NS_APP} get workflows
+            -l app.kubernetes.io/component=connector-removal-rebuild
+
+            Read the log of the last failed Workflow and correct the cause. Then delete the failed
+            Workflows. The next reconcile tick starts a rebuild.
       # INVARIANT: the config.* coverage rules below cannot detect their own missing
       # tables: ClickHouse resolves names at analysis time, so the whole query throws.
       # They run execErrState: OK and this rule reports the gap via system.tables.

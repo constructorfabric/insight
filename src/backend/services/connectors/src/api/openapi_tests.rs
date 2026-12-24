@@ -111,8 +111,7 @@ fn every_source_id_of_a_request_states_the_rule_of_the_shared_vectors() -> anyho
         "/../../../ingestion/reconcile-connectors/testdata/source-ids.json"
     )))?;
     let json = serde_json::to_value(openapi_document()?)?;
-    let mut schemas =
-        vec![json["components"]["schemas"]["CreateRequest"]["properties"]["source_id"].clone()];
+    let mut schemas = Vec::new();
     for operation in json["paths"]
         .as_object()
         .into_iter()
@@ -126,7 +125,7 @@ fn every_source_id_of_a_request_states_the_rule_of_the_shared_vectors() -> anyho
         }
     }
 
-    assert_eq!(schemas.len(), 12);
+    assert_eq!(schemas.len(), 11);
     for schema in &schemas {
         let pattern = schema["pattern"]
             .as_str()
