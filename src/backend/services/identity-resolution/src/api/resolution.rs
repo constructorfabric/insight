@@ -17,9 +17,10 @@ use super::audit;
 use super::canonical_json::CanonicalJson;
 use super::comma_list::{self, CommaListError, ListSpec};
 use super::error::CorrectionError;
-use super::gate::Operator;
+use super::gate::{self, Operator};
 use super::listing::{self, CursorKind, PageLimit};
 use super::source_set::SourceSet;
+use crate::domain::built_in_role;
 use crate::domain::person_card::{self, PersonCard};
 use crate::domain::resolution::{self, BindTarget, EXCLUDED_PERSON, Target, Verb};
 use crate::domain::review_queue::{
@@ -29,7 +30,7 @@ use crate::domain::seed::{
     Author, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims,
 };
 use crate::domain::tenant_admin_seed::with_seed_keys;
-use crate::infra::db::{ops_repo, persons_repo, resolution_repo};
+use crate::infra::db::{ops_repo, person_roles_repo, persons_repo, resolution_repo};
 use crate::infra::identity_evidence::{
     AccountEvidence, AfterAccount, CarrierRead, ClickHouseEvidenceReader, EvidenceSnapshot,
     ListedAccount,
@@ -322,6 +323,7 @@ async fn apply_correction(
     targets: Vec<Target>,
     decision: Decision<'_>,
 ) -> Result<CorrectionResponse, CanonicalError> {
+    require_owner_for_an_owner(state, ctx, operator, &targets, &decision).await?;
     let Decision {
         verb,
         target_person_id,
@@ -402,6 +404,35 @@ async fn apply_correction(
         already_decided: count_items(&items, OUTCOME_ALREADY_DECIDED),
         items,
         new_person_id: None,
+    })
+}
+
+async fn require_owner_for_an_owner(
+    state: &AppState,
+    ctx: &SecurityContext,
+    caller: Uuid,
+    targets: &[Target],
+    decision: &Decision<'_>,
+) -> Result<(), CanonicalError> {
+    let accounts: Vec<SourceAccountKey> = targets.iter().map(|t| t.account.clone()).collect();
+    let (holders, in_force) = tokio::try_join!(
+        resolution_repo::persons_behind_accounts(&state.db, ctx, &accounts),
+        person_roles_repo::built_in_assignments(&state.db, ctx),
+    )
+    .map_err(|e| internal(&e, "failed to verify caller permissions"))?;
+
+    let persons: Vec<Uuid> = targets
+        .iter()
+        .map(|t| t.person.person_id())
+        .chain(holders)
+        .chain([decision.target_person_id])
+        .chain(decision.source_person_id)
+        .collect();
+    built_in_role::check_correction(&persons, caller, &in_force).map_err(|_| {
+        gate::log_owner_required(ctx, caller);
+        CorrectionError::permission_denied()
+            .with_reason("owner_role_required")
+            .create()
     })
 }
 

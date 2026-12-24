@@ -17,7 +17,7 @@ use super::AppState;
 use super::audit;
 use super::canonical_json::CanonicalJson;
 use super::error::PersonRoleError;
-use super::gate::Operator;
+use super::gate::{self, Operator};
 use super::listing::PageLimit;
 use crate::domain::built_in_role::Refusal;
 use crate::infra::db::person_roles_repo::{self, Grant, PersonRole, Revoke};
@@ -147,7 +147,7 @@ pub async fn create_person_role(
                 "unknown_role",
             ));
         }
-        Grant::Refused(refusal) => return Err(refused(refusal)),
+        Grant::Refused(refusal) => return Err(refused(&ctx, author, refusal)),
     }
     tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author.person_id(), "person_roles.create");
     audit::record(
@@ -227,7 +227,7 @@ pub async fn delete_person_role(
     match revoke {
         Revoke::Revoked => {}
         Revoke::NotInForce => return Err(not_found(id)),
-        Revoke::Refused(refusal) => return Err(refused(refusal)),
+        Revoke::Refused(refusal) => return Err(refused(&ctx, author, refusal)),
     }
 
     tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author.person_id(), "person_roles.revoke");
@@ -242,14 +242,23 @@ pub async fn delete_person_role(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn refused(refusal: Refusal) -> CanonicalError {
+fn refused(ctx: &SecurityContext, caller: Operator, refusal: Refusal) -> CanonicalError {
     match refusal {
-        Refusal::OwnerRequired => PersonRoleError::permission_denied()
-            .with_reason("owner_role_required")
-            .create(),
+        Refusal::OwnerRequired => {
+            gate::log_owner_required(ctx, caller.person_id());
+            PersonRoleError::permission_denied()
+                .with_reason("owner_role_required")
+                .create()
+        }
         Refusal::OwnerNeedsAdmin => aborted(
             "only an admin can become an owner; grant the admin role first",
             "owner_needs_admin",
+        ),
+        Refusal::AlreadyOwner => aborted("this person is already an owner", "already_owner"),
+        Refusal::OwnerStartsLater => invalid_field(
+            "valid_from",
+            "the owner role starts at once; omit valid_from",
+            "owner_starts_later",
         ),
         Refusal::OwnerKeepsAdmin => aborted(
             "this person is an owner; revoke the owner role first",

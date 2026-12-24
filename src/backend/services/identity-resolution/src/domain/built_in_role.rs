@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTime;
 use uuid::Uuid;
 
 use crate::infra::db::roles_repo::{ADMIN_ROLE_ID, OWNER_ROLE_ID};
@@ -37,6 +38,8 @@ pub struct Assignment {
 pub enum Refusal {
     OwnerRequired,
     OwnerNeedsAdmin,
+    AlreadyOwner,
+    OwnerStartsLater,
     OwnerKeepsAdmin,
     LastAdmin,
     LastOwner,
@@ -47,6 +50,8 @@ pub enum Refusal {
 pub fn check_owner_grant(
     person: Uuid,
     caller: Uuid,
+    valid_from: Option<DateTime>,
+    now: DateTime,
     in_force: &[Assignment],
 ) -> Result<(), Refusal> {
     if !holds(in_force, caller, BuiltInRole::Owner) {
@@ -54,6 +59,27 @@ pub fn check_owner_grant(
     }
     if !holds(in_force, person, BuiltInRole::Admin) {
         return Err(Refusal::OwnerNeedsAdmin);
+    }
+    if holds(in_force, person, BuiltInRole::Owner) {
+        return Err(Refusal::AlreadyOwner);
+    }
+    if valid_from.is_some_and(|from| from > now) {
+        return Err(Refusal::OwnerStartsLater);
+    }
+    Ok(())
+}
+
+/// `persons` are all the persons whose accounts the correction takes or gives.
+pub fn check_correction(
+    persons: &[Uuid],
+    caller: Uuid,
+    in_force: &[Assignment],
+) -> Result<(), Refusal> {
+    let of_an_owner = persons
+        .iter()
+        .any(|person| holds(in_force, *person, BuiltInRole::Owner));
+    if of_an_owner && !holds(in_force, caller, BuiltInRole::Owner) {
+        return Err(Refusal::OwnerRequired);
     }
     Ok(())
 }
@@ -85,7 +111,10 @@ fn holds(in_force: &[Assignment], person: Uuid, role: BuiltInRole) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeDelta;
+
     use super::*;
+    use crate::domain::resolution::EXCLUDED_PERSON;
 
     const ADMIN: Uuid = Uuid::from_u128(1);
     const OWNER: Uuid = Uuid::from_u128(2);
@@ -115,37 +144,111 @@ mod tests {
         assert_eq!(BuiltInRole::parse(Uuid::from_u128(9)), None);
     }
 
-    #[test]
-    fn only_an_owner_grants_owner_and_only_to_an_admin() {
-        let mut in_force = owners(&[OWNER]);
-        in_force.push(assigned(ADMIN, BuiltInRole::Admin));
+    fn now() -> DateTime {
+        chrono::DateTime::UNIX_EPOCH.naive_utc() + TimeDelta::days(20_000)
+    }
 
-        for (case, person, caller, expected) in [
-            ("an owner to an admin", ADMIN, OWNER, Ok(())),
+    #[test]
+    fn only_an_owner_grants_owner_and_only_now_to_an_admin_who_is_not_an_owner() {
+        let mut in_force = owners(&[OWNER, SECOND_OWNER]);
+        in_force.push(assigned(ADMIN, BuiltInRole::Admin));
+        let later = now() + TimeDelta::microseconds(1);
+        let earlier = now() - TimeDelta::days(1);
+
+        for (case, person, caller, valid_from, expected) in [
+            ("an owner to an admin", ADMIN, OWNER, None, Ok(())),
+            ("a start in the past", ADMIN, OWNER, Some(earlier), Ok(())),
+            ("a start now", ADMIN, OWNER, Some(now()), Ok(())),
+            (
+                "a start in the future",
+                ADMIN,
+                OWNER,
+                Some(later),
+                Err(Refusal::OwnerStartsLater),
+            ),
             (
                 "an owner to a member",
                 MEMBER,
                 OWNER,
+                None,
                 Err(Refusal::OwnerNeedsAdmin),
+            ),
+            (
+                "an owner to a second owner",
+                SECOND_OWNER,
+                OWNER,
+                None,
+                Err(Refusal::AlreadyOwner),
             ),
             (
                 "an admin to themselves",
                 ADMIN,
                 ADMIN,
+                None,
                 Err(Refusal::OwnerRequired),
             ),
             (
-                "an admin to a member",
-                MEMBER,
+                "an admin to an owner, in the future",
+                OWNER,
                 ADMIN,
+                Some(later),
                 Err(Refusal::OwnerRequired),
             ),
         ] {
             assert_eq!(
-                check_owner_grant(person, caller, &in_force),
+                check_owner_grant(person, caller, valid_from, now(), &in_force),
                 expected,
                 "{case}"
             );
+        }
+    }
+
+    #[test]
+    fn only_an_owner_corrects_the_accounts_of_an_owner() {
+        let mut in_force = owners(&[OWNER, SECOND_OWNER]);
+        in_force.push(assigned(ADMIN, BuiltInRole::Admin));
+
+        for (case, persons, admin_may) in [
+            ("bind an account to an owner", vec![OWNER], false),
+            (
+                "bind the account of a member to an owner",
+                vec![OWNER, MEMBER],
+                false,
+            ),
+            (
+                "bind the account of an owner to a member",
+                vec![MEMBER, OWNER],
+                false,
+            ),
+            ("merge a member into an owner", vec![MEMBER, OWNER], false),
+            ("merge an owner into the caller", vec![OWNER, ADMIN], false),
+            (
+                "detach or exclude the account of an owner",
+                vec![EXCLUDED_PERSON, OWNER],
+                false,
+            ),
+            (
+                "one owner among many persons",
+                vec![MEMBER, ADMIN, SECOND_OWNER],
+                false,
+            ),
+            (
+                "persons who are not owners",
+                vec![MEMBER, ADMIN, EXCLUDED_PERSON],
+                true,
+            ),
+            ("no person", vec![], true),
+        ] {
+            let of_admin = check_correction(&persons, ADMIN, &in_force);
+            let of_owner = check_correction(&persons, OWNER, &in_force);
+
+            let expected = if admin_may {
+                Ok(())
+            } else {
+                Err(Refusal::OwnerRequired)
+            };
+            assert_eq!(of_admin, expected, "an admin: {case}");
+            assert_eq!(of_owner, Ok(()), "an owner: {case}");
         }
     }
 
@@ -198,7 +301,7 @@ mod tests {
                 Ok(()),
             ),
             (
-                "the last owner steps down",
+                "the last owner revokes their own role",
                 admin_and(&[OWNER]),
                 BuiltInRole::Owner,
                 OWNER,

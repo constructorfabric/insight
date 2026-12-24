@@ -62,6 +62,14 @@ pub(crate) async fn require_admin(
     Ok(next.run(request).await)
 }
 
+pub(crate) fn log_owner_required(ctx: &SecurityContext, caller: Uuid) {
+    tracing::warn!(
+        caller = %caller,
+        tenant_id = %ctx.subject_tenant_id(),
+        "owner check denied: caller has no active owner role"
+    );
+}
+
 pub(crate) fn require_service(ctx: &SecurityContext) -> Result<(), CanonicalError> {
     if ctx.subject_type() != Some("service") {
         return Err(AccessError::permission_denied()

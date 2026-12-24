@@ -117,6 +117,58 @@ pub async fn current_bindings(
     Ok(map)
 }
 
+/// The persons that the accounts name now, in each instance of their source.
+///
+/// INVARIANT: a login names a source and an account, never an instance. So this
+/// read partitions and compares as `resolve_login_person_id` does.
+pub async fn persons_behind_accounts(
+    db: &DatabaseConnection,
+    ctx: &SecurityContext,
+    accounts: &[SourceAccountKey],
+) -> anyhow::Result<HashSet<Uuid>> {
+    let tenant_id = tenant_of(ctx)?;
+    let mut persons = HashSet::new();
+    for chunk in accounts.chunks(LOOKUP_CHUNK) {
+        let sql = format!(
+            r"
+            WITH ranked AS (
+                SELECT
+                    person_id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY insight_source_type, insight_source_id, value_id
+                        ORDER BY created_at DESC, id DESC
+                    ) AS rn
+                FROM persons
+                WHERE insight_tenant_id = ?
+                  AND value_type = 'id'
+                  AND (insight_source_type, value_id) IN ({})
+            )
+            SELECT DISTINCT person_id FROM ranked WHERE rn = 1
+            ",
+            vec!["(?, ?)"; chunk.len()].join(", ")
+        );
+        let mut params: Vec<Value> = Vec::with_capacity(chunk.len() * 2 + 1);
+        params.push(tenant_id.as_bytes().to_vec().into());
+        for account in chunk {
+            params.push(account.source_type.clone().into());
+            params.push(account.account_id.clone().into());
+        }
+
+        let rows = db
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                &sql,
+                params,
+            ))
+            .await?;
+        for row in rows {
+            let person_id: Vec<u8> = row.try_get("", "person_id")?;
+            persons.insert(Uuid::from_slice(&person_id)?);
+        }
+    }
+    Ok(persons)
+}
+
 #[derive(Debug, Default)]
 pub struct BindingSnapshot {
     pub by_account: HashMap<SourceAccountKey, KnownBinding>,

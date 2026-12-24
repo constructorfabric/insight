@@ -19,7 +19,9 @@ use crate::domain::resolution::EXCLUDED_PERSON;
 use crate::infra::db::test_fixture::{
     FIXTURE_REASON, Fixture, ProjectedPerson, SOURCE_TYPE, fixture_or_skip,
 };
-use crate::infra::db::{ops_repo, person_roles_repo, resolution_repo, roles_repo, visibility_repo};
+use crate::infra::db::{
+    ops_repo, person_roles_repo, persons_repo, resolution_repo, roles_repo, visibility_repo,
+};
 
 type TestResult = anyhow::Result<()>;
 
@@ -2273,7 +2275,7 @@ async fn assignment_id(
 }
 
 #[tokio::test]
-async fn only_an_owner_grants_owner_and_only_to_an_admin() -> TestResult {
+async fn only_an_owner_grants_owner_and_only_once_to_an_admin() -> TestResult {
     let Some(f) = fixture_or_skip().await? else {
         return Ok(());
     };
@@ -2305,6 +2307,13 @@ async fn only_an_owner_grants_owner_and_only_to_an_admin() -> TestResult {
             StatusCode::CREATED,
             Value::Null,
         ),
+        (
+            "an owner to an owner",
+            owner,
+            admin,
+            StatusCode::CONFLICT,
+            json!("already_owner"),
+        ),
     ] {
         let grant = json!({"person_id": person, "role_id": roles_repo::OWNER_ROLE_ID});
         let (answered, body) = post(app(&f, caller), "/v1/person-roles", &grant).await?;
@@ -2316,6 +2325,37 @@ async fn only_an_owner_grants_owner_and_only_to_an_admin() -> TestResult {
     assert_eq!(role_names(&me)?, vec!["admin", "owner"]);
     let (_, me) = get(app(&f, member), "/v1/me").await?;
     assert!(role_names(&me)?.is_empty(), "the refused grant was written");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_grant_does_not_start_in_the_future() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let owner = f.person("owner@http-live.test").await?;
+    f.make_owner(owner).await?;
+    let admin = f.person("admin@http-live.test").await?;
+    f.make_admin(admin).await?;
+    let grant = json!({
+        "person_id": admin,
+        "role_id": roles_repo::OWNER_ROLE_ID,
+        "valid_from": "2999-01-01T00:00:00Z",
+    });
+
+    let (status, body) = post(app(&f, owner), "/v1/person-roles", &grant).await?;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["context"]["field_violations"][0]["field"], "valid_from",
+        "{body}"
+    );
+    let (_, me) = get(app(&f, admin), "/v1/me").await?;
+    assert_eq!(
+        role_names(&me)?,
+        vec!["admin"],
+        "the refused grant is in force"
+    );
     Ok(())
 }
 
@@ -2357,7 +2397,7 @@ async fn only_an_owner_revokes_owner_and_an_owner_keeps_admin() -> TestResult {
             Value::Null,
         ),
         (
-            "the last owner steps down",
+            "the last owner revokes their own role",
             owner,
             owner,
             roles_repo::OWNER_ROLE_ID,
@@ -2680,6 +2720,146 @@ async fn every_operator_route_refuses_a_caller_or_tenant_the_gateway_did_not_nam
                 "{method} {uri} let through a caller the gateway did not fully name"
             );
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_owner_corrects_the_accounts_of_an_owner() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let owner = f.person("owner@http-live.test").await?;
+    f.make_owner(owner).await?;
+    let admin = operator(&f).await?;
+    let member = f.person("member@http-live.test").await?;
+    f.bound_at("acct-owner", owner, FIXTURE_REASON, 60).await?;
+    f.bound_at("acct-admin", admin, FIXTURE_REASON, 60).await?;
+    f.bound_at("acct-member", member, FIXTURE_REASON, 60)
+        .await?;
+
+    let no_account = f.person("no-account@http-live.test").await?;
+    let owner_no_account = f.person("owner-no-account@http-live.test").await?;
+    f.make_owner(owner_no_account).await?;
+
+    let unobserved = f.in_another_source_instance();
+    let merge = |source: Uuid, target: Uuid| json!({"source_person_id": source, "target_person_id": target});
+    let account = json!({"account": account_ref(&f, "acct-owner")});
+    let one_of_two = json!({"bindings": [
+        {"account": account_ref(&f, "acct-member"), "person_id": member},
+        {"account": account_ref(&f, "acct-admin"), "person_id": owner},
+    ]});
+    let refused = [
+        ("bind", "to an owner", bind_body(&f, "acct-admin", owner)),
+        (
+            "bind",
+            "to an owner, in an instance that no connector states",
+            bind_body(&unobserved, "acct-admin", owner),
+        ),
+        (
+            "bind",
+            "an account of an owner to a member",
+            bind_body(&f, "acct-owner", member),
+        ),
+        (
+            "bind",
+            "an account id of an owner, in another instance of the source",
+            bind_body(&unobserved, "acct-owner", member),
+        ),
+        ("bind", "one of two items names an owner", one_of_two),
+        ("merge", "a person into an owner", merge(admin, owner)),
+        ("merge", "an owner into a person", merge(owner, admin)),
+        (
+            "merge",
+            "a person with no account into an owner",
+            merge(no_account, owner),
+        ),
+        (
+            "merge",
+            "an owner with no account into a person",
+            merge(owner_no_account, admin),
+        ),
+        ("detach", "an account of an owner", account.clone()),
+        ("exclude", "an account of an owner", account),
+    ];
+    for (verb, case, body) in &refused {
+        let uri = format!("/v1/resolution/{verb}");
+        let (status, answer) = post(app(&f, admin), &uri, body).await?;
+
+        assert_eq!(status, StatusCode::FORBIDDEN, "{verb} {case}: {answer}");
+        assert_eq!(
+            answer["context"]["reason"], "owner_role_required",
+            "{verb} {case}: {answer}"
+        );
+        for (account_id, holder) in [
+            ("acct-owner", owner),
+            ("acct-admin", admin),
+            ("acct-member", member),
+        ] {
+            let login = persons_repo::resolve_login_person_id(
+                &f.db,
+                &f.service_ctx()?,
+                SOURCE_TYPE,
+                account_id,
+            )
+            .await?;
+            assert_eq!(login, Some(holder), "{verb} {case} moved {account_id}");
+        }
+    }
+
+    let (status, answer) = post(
+        app(&f, admin),
+        "/v1/resolution/merge",
+        &merge(member, admin),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "an admin, no owner: {answer}");
+    assert_eq!(bound_to(&f, "acct-member").await?, Some(admin));
+    for (verb, case, body) in &refused {
+        let uri = format!("/v1/resolution/{verb}");
+        let (status, answer) = post(app(&f, owner), &uri, body).await?;
+        assert_eq!(status, StatusCode::OK, "an owner, {verb} {case}: {answer}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_call_refused_to_a_caller_who_is_not_an_owner_logs_one_warning() -> TestResult {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let Some((f, admin, owner)) = runtime.block_on(async {
+        let Some(f) = fixture_or_skip().await? else {
+            return anyhow::Ok(None);
+        };
+        let owner = f.person("owner@http-live.test").await?;
+        f.make_owner(owner).await?;
+        let admin = operator(&f).await?;
+        Ok(Some((f, admin, owner)))
+    })?
+    else {
+        return Ok(());
+    };
+    let grant = json!({"person_id": admin, "role_id": roles_repo::OWNER_ROLE_ID});
+
+    for (uri, body) in [
+        ("/v1/person-roles", grant),
+        ("/v1/resolution/bind", bind_body(&f, "acct", owner)),
+    ] {
+        let mut answer = None;
+        let logs = insight_log_context::test_support::capture_output(|| {
+            answer = Some(runtime.block_on(post(app(&f, admin), uri, &body)));
+        });
+
+        let (status, answer) = answer.ok_or_else(|| anyhow::anyhow!("no answer"))??;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
+        let denials: Vec<&str> = logs
+            .lines()
+            .filter(|line| line.contains("owner check denied"))
+            .collect();
+        assert_eq!(denials.len(), 1, "{uri}: {logs}");
+        assert!(denials[0].contains("\"level\":\"WARN\""), "{uri}: {logs}");
+        assert!(denials[0].contains(&admin.to_string()), "{uri}: {logs}");
     }
     Ok(())
 }

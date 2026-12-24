@@ -112,9 +112,23 @@ pub async fn list(
     rows.iter().map(row_to_person_role).collect()
 }
 
-async fn lock_built_in_assignments(
-    txn: &DatabaseTransaction,
+#[derive(Debug, Clone, Copy)]
+enum Read {
+    Snapshot,
+    ForUpdate,
+}
+
+pub async fn built_in_assignments(
+    db: &DatabaseConnection,
+    ctx: &SecurityContext,
+) -> anyhow::Result<Vec<Assignment>> {
+    read_built_in_assignments(db, tenant_of(ctx)?, Read::Snapshot).await
+}
+
+async fn read_built_in_assignments(
+    db: &impl ConnectionTrait,
     tenant_id: Tenant,
+    read: Read,
 ) -> anyhow::Result<Vec<Assignment>> {
     const SQL: &str = r"
         SELECT person_role_id, person_id, role_id
@@ -122,18 +136,21 @@ async fn lock_built_in_assignments(
         WHERE insight_tenant_id = @tenant_id
           AND role_id IN (@admin_role_id, @owner_role_id)
           AND valid_to IS NULL
-        FOR UPDATE
     ";
 
+    let lock = match read {
+        Read::Snapshot => "",
+        Read::ForUpdate => " FOR UPDATE",
+    };
     let (sql, values) = bind_named(
-        SQL,
+        &format!("{SQL}{lock}"),
         &[
             ("tenant_id", tenant_id.into()),
             ("admin_role_id", bytes(BuiltInRole::Admin.id())),
             ("owner_role_id", bytes(BuiltInRole::Owner.id())),
         ],
     )?;
-    let rows = txn
+    let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
             &sql,
@@ -186,8 +203,11 @@ pub async fn insert(
     let txn = begin(db).await?;
     match BuiltInRole::parse(role_id) {
         Some(BuiltInRole::Owner) => {
-            let in_force = lock_built_in_assignments(&txn, tenant_id).await?;
-            if let Err(refusal) = check_owner_grant(person_id, author_person_id, &in_force) {
+            let now = chrono::Utc::now().naive_utc();
+            let in_force = read_built_in_assignments(&txn, tenant_id, Read::ForUpdate).await?;
+            if let Err(refusal) =
+                check_owner_grant(person_id, author_person_id, valid_from, now, &in_force)
+            {
                 return Ok(Grant::Refused(refusal));
             }
         }
@@ -232,7 +252,7 @@ pub async fn revoke(
     reason: Option<&str>,
 ) -> anyhow::Result<Revoke> {
     let txn = begin(db).await?;
-    let in_force = lock_built_in_assignments(&txn, tenant_of(ctx)?).await?;
+    let in_force = read_built_in_assignments(&txn, tenant_of(ctx)?, Read::ForUpdate).await?;
     let built_in = in_force.iter().find(|a| a.person_role_id == person_role_id);
     if let Some(assignment) = built_in
         && let Err(refusal) = check_revoke(assignment, author_person_id, &in_force)
