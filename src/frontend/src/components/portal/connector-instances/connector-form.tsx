@@ -73,6 +73,7 @@ export function ConnectorForm({
   const [base, setBase] = useState(() => ({
     instance,
     initial: initialDrafts(entry, instance),
+    routeChanged: false,
   }));
   const [opened] = useState(base);
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
@@ -88,8 +89,8 @@ export function ConnectorForm({
   );
   const again =
     base.instance !== undefined &&
-    asksSecretsAgain(entry, base.initial, drafts);
-  const shown = again ? shownDrafts(entry, base.initial, drafts) : drafts;
+    (base.routeChanged || asksSecretsAgain(entry, base.initial, drafts));
+  const shown = shownDrafts(drafts, again);
   const reentered = (field: CatalogField) => {
     const opened = base.initial[field.key];
     return again && opened.kind === "secret" && opened.set;
@@ -170,11 +171,19 @@ export function ConnectorForm({
       others.add("display_name");
     setChanged(others);
     if (advanced.some((field) => others.has(field.key))) setAdvancedOpen(true);
-    setDrafts((current) => rebaseDrafts(base.initial, current, latestDrafts));
+    setDrafts((current) =>
+      rebaseDrafts(entry, base.initial, current, latestDrafts)
+    );
     setName((current) =>
       current === base.instance?.display_name ? latest.display_name : current
     );
-    setBase({ instance: latest, initial: latestDrafts });
+    setBase({
+      instance: latest,
+      initial: latestDrafts,
+      routeChanged:
+        base.routeChanged ||
+        asksSecretsAgain(entry, base.initial, latestDrafts),
+    });
     refuse({ kind: "stale" });
   }
 
@@ -186,9 +195,7 @@ export function ConnectorForm({
         : {}),
       ...requiredProblems(t, entry, shown),
       ...limitProblems(t, entry, shown),
-      ...(base.instance
-        ? secretsAgainProblems(t, entry, base.initial, drafts)
-        : {}),
+      ...secretsAgainProblems(t, entry, base.initial, drafts, again),
     };
     if (Object.keys(local).length > 0) {
       refuse({ kind: "fields", problems: local });

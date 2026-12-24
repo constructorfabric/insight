@@ -41,8 +41,11 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
 }));
 
 import {
+  createConnectorInstance,
   listConnectorInstances,
+  patchConnectorInstance,
   type ConnectorInstance,
+  type JsonValue,
 } from "@/api/connector-instances-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { createConnectorMocks } from "@/mocks/connectors";
@@ -1621,8 +1624,126 @@ describe("adding and changing a connector", () => {
       expect.stringContaining("Changed by someone else")
     );
 
+    await user.type(within(form).getByLabelText(/API token/), "example-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     expect(await rowOf(/Jira\s*Example Renamed/)).toBeInTheDocument();
+  });
+
+  const DIRECTORY = {
+    ad_server_host: "dc.example.com",
+    ad_search_base: "dc=example,dc=com",
+    ad_bind_dn: "cn=reader,dc=example,dc=com",
+    ad_bind_password: "example-password",
+  };
+  const TRACKER = {
+    jira_instance_url: "https://tracker.example.com",
+    jira_email: "admin@example.com",
+    jira_api_token: "example-token",
+  };
+
+  it.each<{
+    change: string;
+    connector: string;
+    title: string;
+    fields: Record<string, JsonValue>;
+    theirs: Record<string, JsonValue>;
+    marked: { role: string; name: RegExp };
+    secret: RegExp;
+  }>([
+    {
+      change: "TLS off, where no value meant on",
+      connector: "active-directory",
+      title: "Active Directory",
+      fields: DIRECTORY,
+      theirs: { ad_use_ssl: false, ad_bind_password: "their-password" },
+      marked: { role: "checkbox", name: /Use TLS/ },
+      secret: /password/i,
+    },
+    {
+      change: "a new address",
+      connector: "jira",
+      title: "Jira",
+      fields: TRACKER,
+      theirs: {
+        jira_instance_url: "https://other.example.com",
+        jira_api_token: "their-token",
+      },
+      marked: { role: "textbox", name: /Jira Cloud URL/ },
+      secret: /API token/,
+    },
+  ])(
+    "asks again for a typed secret when someone else saved $change",
+    async ({ connector, title, fields, theirs, marked, secret }) => {
+      const user = userEvent.setup();
+      const created = await createConnectorInstance({
+        connector,
+        display_name: "Example Contested",
+        fields,
+      });
+      const sent: unknown[] = [];
+      server.use(
+        http.patch(
+          `${CONNECTORS_BASE}/connectors/:connector/:sourceId`,
+          async ({ request }) => {
+            sent.push(await request.clone().json());
+          }
+        )
+      );
+      renderPage();
+      const form = await openForm(
+        user,
+        /Example Contested/,
+        `${title} · Example Contested`
+      );
+      await user.type(within(form).getByLabelText(secret), "typed-before");
+      await patchConnectorInstance(created, { fields: theirs });
+      await user.click(within(form).getByRole("button", { name: "Save" }));
+
+      await within(form).findByText(/Someone else changed this connector/);
+      expect(
+        within(form).getByRole(marked.role, { name: marked.name })
+      ).toHaveAccessibleDescription(
+        expect.stringContaining("Changed by someone else")
+      );
+      const input = within(form).getByLabelText(secret);
+      expect(input).toHaveValue("");
+      expect(input).toBeRequired();
+      const before = sent.length;
+      await user.click(within(form).getByRole("button", { name: "Save" }));
+      expect(input).toBeInvalid();
+      expect(sent).toHaveLength(before);
+
+      await user.type(input, "typed-after");
+      await user.click(within(form).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(form).not.toBeInTheDocument());
+      expect(JSON.stringify(sent.at(-1))).toContain("typed-after");
+    }
+  );
+
+  it("keeps a typed secret when someone else changed no address or account", async () => {
+    const user = userEvent.setup();
+    const created = await createConnectorInstance({
+      connector: "jira",
+      display_name: "Example Contested",
+      fields: TRACKER,
+    });
+    renderPage();
+    const form = await openForm(
+      user,
+      /Example Contested/,
+      "Jira · Example Contested"
+    );
+    const token = within(form).getByLabelText(/API token/);
+    await user.type(token, "typed-before");
+    await patchConnectorInstance(created, {
+      fields: { jira_start_date: "2024-01-01" },
+    });
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    await within(form).findByText(/Someone else changed this connector/);
+    expect(token).toHaveValue("typed-before");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(form).not.toBeInTheDocument());
   });
 
   it("keeps the form and its text when a later read of the list fails", async () => {

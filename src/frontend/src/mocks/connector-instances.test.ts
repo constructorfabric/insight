@@ -301,6 +301,26 @@ describe("connector instance mocks", () => {
     ).resolves.toMatchObject({ status: { state: "checking" } });
   });
 
+  it("refuse a changed switch that decides where the password goes, when the password is not sent again", async () => {
+    const created = await createConnectorInstance({
+      connector: "active-directory",
+      display_name: "Example Directory",
+      fields: {
+        ad_server_host: "dc.example.com",
+        ad_search_base: "dc=example,dc=com",
+        ad_bind_dn: "cn=reader,dc=example,dc=com",
+        ad_bind_password: "example-password",
+      },
+    });
+
+    const error = await refusal(
+      patchConnectorInstance(created, { fields: { ad_use_ssl: false } })
+    );
+    expect(error.body).toMatchObject({
+      context: { field_violations: [{ field: "ad_bind_password" }] },
+    });
+  });
+
   it("apply a merge patch: keep an absent secret, clear a null field, and start a new check", async () => {
     const created = await createConnectorInstance({
       connector: "jira",

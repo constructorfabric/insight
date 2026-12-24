@@ -9,6 +9,7 @@ import { ConnectorsApiError } from "@/api/connectors-client";
 import i18n from "@/i18n";
 
 import {
+  asksSecretsAgain,
   createFields,
   fieldSections,
   holdsUnsavedInput,
@@ -129,6 +130,35 @@ describe("initialDrafts", () => {
     });
     expect(drafts.page_size).toEqual({ kind: "number", value: "50" });
     expect(drafts.use_ssl).toEqual({ kind: "checkbox", value: true });
+  });
+
+  it("shows the default of an optional field that is not stored, and a missing required field empty", () => {
+    const entry: CatalogEntry = {
+      ...ENTRY,
+      fields: [
+        field("use_ssl", { type: "boolean", default: true }),
+        field("page_size", { type: "integer", default: 100 }),
+        field("start", { format: "date", default: "2020-01-01" }),
+        field("since", {
+          format: "date",
+          default: "2020-01-01",
+          required: true,
+        }),
+      ],
+    };
+    const stored = (fields: ConnectorInstance["fields"]) =>
+      initialDrafts(entry, { ...INSTANCE, fields });
+
+    expect(stored({})).toEqual({
+      use_ssl: { kind: "checkbox", value: true },
+      page_size: { kind: "number", value: "100" },
+      start: { kind: "date", value: "2020-01-01" },
+      since: { kind: "date", value: "" },
+    });
+    expect(stored({ use_ssl: false }).use_ssl).toEqual({
+      kind: "checkbox",
+      value: false,
+    });
   });
 });
 
@@ -434,8 +464,9 @@ describe("a changed address or account asks for each saved secret again", () => 
     "changing $change to $value asks again: $again",
     ({ change, value, again }) => {
       const drafts = { ...initial, [change]: text(value) };
+      const asked = asksSecretsAgain(ROUTED, initial, drafts);
 
-      expect(shownDrafts(ROUTED, initial, drafts).token).toEqual(
+      expect(shownDrafts(drafts, asked).token).toEqual(
         again
           ? {
               kind: "secret",
@@ -445,7 +476,9 @@ describe("a changed address or account asks for each saved secret again", () => 
           : initial.token
       );
       expect(
-        Object.keys(secretsAgainProblems(i18n.t, ROUTED, initial, drafts))
+        Object.keys(
+          secretsAgainProblems(i18n.t, ROUTED, initial, drafts, asked)
+        )
       ).toEqual(again ? ["token"] : []);
     }
   );
@@ -466,7 +499,9 @@ describe("a changed address or account asks for each saved secret again", () => 
       token: "new",
       spare_token: null,
     });
-    expect(secretsAgainProblems(i18n.t, ROUTED, initial, drafts)).toEqual({});
+    expect(secretsAgainProblems(i18n.t, ROUTED, initial, drafts, true)).toEqual(
+      {}
+    );
   });
 });
 
@@ -479,7 +514,7 @@ describe("rebaseDrafts", () => {
       fields: { ...INSTANCE.fields, note: "theirs", page_size: 75 },
     });
 
-    const rebased = rebaseDrafts(opened, typed, latest);
+    const rebased = rebaseDrafts(ENTRY, opened, typed, latest);
 
     expect(rebased.note).toEqual({ kind: "text", value: "mine" });
     expect(rebased.page_size).toEqual({ kind: "number", value: "75" });

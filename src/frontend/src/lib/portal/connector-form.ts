@@ -76,7 +76,12 @@ export function initialDrafts(
     entry.fields.map((field) => {
       if (instance === undefined)
         return [field.key, draftOf(field, field.default)];
-      const draft = draftOf(field, instance.fields[field.key]);
+      const stored = instance.fields[field.key];
+      // INVARIANT: the service refuses a change while a required value is missing, so the form shows that one empty.
+      const draft = draftOf(
+        field,
+        field.required ? stored : (stored ?? field.default)
+      );
       const set = instance.secret_fields[field.key]?.set === true;
       return [
         field.key,
@@ -172,12 +177,8 @@ export function asksSecretsAgain(
   );
 }
 
-export function shownDrafts(
-  entry: CatalogEntry,
-  initial: Drafts,
-  drafts: Drafts
-): Drafts {
-  if (!asksSecretsAgain(entry, initial, drafts)) return drafts;
+export function shownDrafts(drafts: Drafts, again: boolean): Drafts {
+  if (!again) return drafts;
   return Object.fromEntries(
     Object.entries(drafts).map(([key, draft]) => [
       key,
@@ -253,9 +254,10 @@ export function secretsAgainProblems(
   t: TFunction,
   entry: CatalogEntry,
   initial: Drafts,
-  drafts: Drafts
+  drafts: Drafts,
+  again: boolean
 ): Record<string, string> {
-  if (!asksSecretsAgain(entry, initial, drafts)) return {};
+  if (!again) return {};
   const problems: Record<string, string> = {};
   for (const field of entry.fields) {
     const before = initial[field.key];
@@ -365,17 +367,20 @@ function countProblem(
 }
 
 export function rebaseDrafts(
+  entry: CatalogEntry,
   opened: Drafts,
   typed: Drafts,
   latest: Drafts
 ): Drafts {
+  const again = asksSecretsAgain(entry, opened, latest);
   return Object.fromEntries(
-    Object.entries(latest).map(([key, draft]) => [
-      key,
-      JSON.stringify(typed[key]) === JSON.stringify(opened[key])
-        ? draft
-        : typed[key],
-    ])
+    Object.entries(latest).map(([key, draft]) => {
+      if (again && draft.kind === "secret")
+        return [key, { ...draft, action: { kind: "replace", value: "" } }];
+      const untouched =
+        JSON.stringify(typed[key]) === JSON.stringify(opened[key]);
+      return [key, untouched ? draft : typed[key]];
+    })
   );
 }
 
