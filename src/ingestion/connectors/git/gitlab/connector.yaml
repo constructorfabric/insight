@@ -3185,6 +3185,7 @@ spec:
         items:
           type: string
         title: Excluded project patterns
+        description: Each value is a regular expression.
         order: 7
       gitlab_instance_users:
         type: string

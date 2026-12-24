@@ -379,7 +379,7 @@
         {
           "credential_route": false,
           "default": [],
-          "description": null,
+          "description": "Each value is a regular expression.",
           "format": null,
           "items": "string",
           "key": "bitbucket_exclude_repositories",

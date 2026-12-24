@@ -36,6 +36,7 @@ HELP_SENTENCES = {
     "Use the format YYYY-MM-DD.",
     "Without TLS, the password travels unencrypted.",
     "On gitlab.com, enter false.",
+    "Each value is a regular expression.",
 }
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 
