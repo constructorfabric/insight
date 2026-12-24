@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from conftest import EMAIL, GOLD, gold, key
-from two_tenants import OTHER_TENANT, SOURCE, TENANT, Warehouse
+from two_tenants import OTHER_TENANT, SOURCE, TENANT, TENANTS, Warehouse
 
 # INVARIANT: zoom__meeting_sessions re-reads only meetings extracted within its lookback from now().
 NOW = datetime.now(UTC).replace(microsecond=0, tzinfo=None)
@@ -13,6 +13,12 @@ MEETING_DAY = (NOW - timedelta(days=3)).date()
 DAY = MEETING_DAY.isoformat()
 EXTRACTED = (NOW - timedelta(days=1)).isoformat()
 EARLIER = (NOW - timedelta(days=2)).isoformat()
+# INVARIANT: the incremental watermark lags the newest extract by 3 days; OLD_EXTRACTED is outside it.
+OLD_DAY = (NOW - timedelta(days=21)).date().isoformat()
+OLD_EXTRACTED = (NOW - timedelta(days=20)).isoformat()
+LATEST_DAY = (NOW - timedelta(days=11)).date().isoformat()
+LATEST_EXTRACTED = (NOW - timedelta(days=10)).isoformat()
+ACTIVITY = "zoom__meeting_sessions zoom__collab_meeting_activity"
 JOINED = MEETING_DAY.strftime("%m/%d/%Y")
 PEER = "peer@example.com"
 GUEST = "Example Guest"
@@ -21,7 +27,14 @@ MEETING_ID = 100
 
 
 def _meeting(
-    case: Warehouse, tenant: str | None, uuid: str, start: str, end: str, host: str = EMAIL, extracted: str = EXTRACTED
+    case: Warehouse,
+    tenant: str | None,
+    uuid: str,
+    start: str,
+    end: str,
+    host: str = EMAIL,
+    extracted: str = EXTRACTED,
+    day: str = DAY,
 ) -> None:
     case.insert(
         "bronze_zoom.meetings",
@@ -33,8 +46,8 @@ def _meeting(
             "topic": "Example meeting",
             "host": "Example Host",
             "email": host,
-            "start_time": f"{DAY}T{start}:00Z",
-            "end_time": f"{DAY}T{end}:00Z",
+            "start_time": f"{day}T{start}:00Z",
+            "end_time": f"{day}T{end}:00Z",
         },
         extracted,
     )
@@ -50,8 +63,9 @@ def _participant(
     end: str,
     name: str = "Example Member",
     extracted: str = EXTRACTED,
+    day: str = DAY,
 ) -> None:
-    join_time = f"{DAY}T{start}:00Z"
+    join_time = f"{day}T{start}:00Z"
     case.insert(
         "bronze_zoom.participants",
         tenant,
@@ -62,7 +76,7 @@ def _participant(
             "user_name": name,
             "email": email,
             "join_time": join_time,
-            "leave_time": f"{DAY}T{end}:00Z",
+            "leave_time": f"{day}T{end}:00Z",
             "status": "in_meeting",
             "meeting_uuid": uuid,
         },
@@ -79,11 +93,15 @@ def _user(case: Warehouse, tenant: str, name: str, email: str) -> None:
     )
 
 
-def _pair(case: Warehouse, tenant: str | None, uuid: str, start: str, end: str, extracted: str = EXTRACTED) -> None:
+def _pair(
+    case: Warehouse, tenant: str | None, uuid: str, start: str, end: str, extracted: str = EXTRACTED, day: str = DAY
+) -> None:
     """A meeting EMAIL hosts and attends with PEER for its whole length."""
-    _meeting(case, tenant, uuid, start, end, extracted=extracted)
-    _participant(case, tenant, uuid, "participant-member", EMAIL, start, end, extracted=extracted)
-    _participant(case, tenant, uuid, "participant-peer", PEER, start, end, name="Example Peer", extracted=extracted)
+    _meeting(case, tenant, uuid, start, end, extracted=extracted, day=day)
+    _participant(case, tenant, uuid, "participant-member", EMAIL, start, end, extracted=extracted, day=day)
+    _participant(
+        case, tenant, uuid, "participant-peer", PEER, start, end, name="Example Peer", extracted=extracted, day=day
+    )
 
 
 def _silver(case: Warehouse, person: str = EMAIL) -> dict[str, list[dict[str, object]]]:
@@ -195,3 +213,57 @@ def test_a_tenant_still_reaches_silver_with_a_meeting_older_than_another_tenants
         OTHER_TENANT: [{"person_key": EMAIL, "meetings_attended": 1, "organized": 1, "seconds": 3600}],
         TENANT: [{"person_key": EMAIL, "meetings_attended": 1, "organized": 1, "seconds": 7200}],
     }
+
+
+def _activity(case: Warehouse) -> list[dict[str, object]]:
+    columns = [
+        name
+        for (name,) in case.client.query(
+            "SELECT name FROM system.columns WHERE database = 'staging' AND table = 'zoom__collab_meeting_activity'"
+            " AND name != '_version' ORDER BY position"
+        ).result_rows
+    ]
+    return case.rows(
+        f"SELECT {', '.join(columns)} FROM staging.zoom__collab_meeting_activity FINAL ORDER BY unique_key"
+    )
+
+
+def test_an_incremental_run_builds_what_a_full_rebuild_builds(case: Warehouse) -> None:
+    for tenant in TENANTS:
+        _pair(case, tenant, "meeting-uuid-1", "10:00", "11:00", extracted=OLD_EXTRACTED, day=OLD_DAY)
+        _pair(case, tenant, "meeting-uuid-2", "10:00", "11:00", extracted=OLD_EXTRACTED)
+        _pair(case, tenant, "meeting-uuid-5", "10:00", "11:00", extracted=LATEST_EXTRACTED, day=LATEST_DAY)
+    case.build(ACTIVITY)
+    _participant(
+        case,
+        OTHER_TENANT,
+        "meeting-uuid-1",
+        "participant-guest",
+        GUEST_EMAIL,
+        "10:30",
+        "11:00",
+        name=GUEST,
+        day=OLD_DAY,
+    )
+    _pair(case, TENANT, "meeting-uuid-3", "12:00", "12:30")
+    case.insert(
+        "bronze_zoom.joined_meetings",
+        TENANT,
+        {
+            "unique_key": key(TENANT, "meeting-uuid-4", "user-1", f"{JOINED} 14:00"),
+            "uuid": "meeting-uuid-4",
+            "id": MEETING_ID,
+            "user_id": "user-1",
+            "user_email": EMAIL,
+            "join_time": f"{JOINED} 14:00",
+            "leave_time": f"{JOINED} 14:30",
+        },
+        EXTRACTED,
+    )
+
+    case.build(ACTIVITY)
+    incremental = _activity(case)
+    case.build(ACTIVITY, full_refresh=True)
+
+    assert any(row["person_key"] == GUEST_EMAIL for row in incremental), incremental
+    assert incremental == _activity(case)
