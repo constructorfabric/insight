@@ -107,12 +107,10 @@ impl Gear for AnalyticsApiGear {
             .set(Arc::clone(&state))
             .map_err(|_| anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME))?;
         let hub = ctx.client_hub();
-        hub.register::<dyn insight_v3_core::host::MetricResults>(Arc::new(
+        hub.register::<dyn crate::v3::host::MetricResults>(Arc::new(
             api::v3_host::V3MetricResults::new(Arc::clone(&state)),
         ));
-        hub.register::<dyn insight_v3_core::host::AiModel>(Arc::new(api::v3_host::V3AiModel::new(
-            state,
-        )));
+        hub.register::<dyn crate::v3::host::AiModel>(Arc::new(api::v3_host::V3AiModel::new(state)));
 
         crate::sql_explorer::start(
             &mcp,

@@ -19,7 +19,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import sync_user
+from reconcile_inputs import NO_SYNC_SCHEDULES, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,6 +53,7 @@ def run_tick(loader: str, tmp_path: Path, stubs: str = "", args: str = '"" ""') 
     export CALLS="{calls}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
+    {NO_SYNC_SCHEDULES}
     {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ {loader}; }}
     {stubs}

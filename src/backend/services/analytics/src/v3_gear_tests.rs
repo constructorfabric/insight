@@ -15,7 +15,7 @@ fn shipped_config() -> AppConfig {
 fn both_gears(v3_prefix: &str) -> (Router, OpenApiRegistryImpl) {
     let openapi = OpenApiRegistryImpl::new();
     let router = crate::api::build_operations(Router::new(), &openapi);
-    let router = insight_v3_core::test_support::offline_routes(v3_prefix, router, &openapi)
+    let router = crate::v3::test_support::offline_routes(v3_prefix, router, &openapi)
         .unwrap_or_else(|error| panic!("the v3 routes build: {error}"))
         .fallback(|| async { UNROUTED });
     (router, openapi)
@@ -38,7 +38,7 @@ async fn status(router: &Router, path: &str) -> StatusCode {
 fn the_shipped_config_keeps_the_v3_gear_off() {
     let config = shipped_config();
     // An enabled gear with no store URLs fails the check, so passing means it is off.
-    insight_v3_core::check_config(&config)
+    crate::v3::check_config(&config)
         .unwrap_or_else(|error| panic!("the v3 gear should be off: {error}"));
 }
 
@@ -54,7 +54,7 @@ fn the_shipped_config_mounts_v3_under_v3_once_enabled() {
     assert_eq!(section.get("route_prefix"), Some(&"/v3".into()));
     section.insert("enabled".to_owned(), true.into());
 
-    assert!(insight_v3_core::check_config(&config).is_err());
+    assert!(crate::v3::check_config(&config).is_err());
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn an_enabled_v3_gear_without_a_prefix_fails_the_check() {
     section.insert("enabled".to_owned(), true.into());
     section.insert("route_prefix".to_owned(), "".into());
 
-    let refused = insight_v3_core::check_config(&config)
+    let refused = crate::v3::check_config(&config)
         .err()
         .unwrap_or_else(|| panic!("the check should refuse an empty prefix"));
     assert!(refused.to_string().contains("route_prefix"), "{refused}");
@@ -80,7 +80,7 @@ fn an_absent_v3_section_keeps_the_gear_off_in_analytics() {
     let mut config = shipped_config();
     config.gears.remove("insight-v3-core");
 
-    insight_v3_core::check_config(&config)
+    crate::v3::check_config(&config)
         .unwrap_or_else(|error| panic!("an absent section should mean off: {error}"));
 }
 

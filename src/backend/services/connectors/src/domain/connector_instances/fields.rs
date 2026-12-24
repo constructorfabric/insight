@@ -26,11 +26,10 @@ const INTEGER: &str = "Enter a whole number.";
 const BOOLEAN: &str = "Enter true or false.";
 const TEXTS: &str = "Enter a list of text values.";
 const INTEGERS: &str = "Enter a list of whole numbers.";
-const PATTERN: &str = "Enter a value in the form that the connector accepts.";
+const PATTERN: &str = "This value does not have the expected format.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
 const JSON_TEXT: &str = "Remove the brackets at the start and the end of the text.";
-const SEND_AGAIN: &str =
-    "Enter this value again. A changed destination does not get a saved secret value.";
+const SEND_AGAIN: &str = "The address or account changed. Enter this value again.";
 
 #[derive(Debug)]
 pub(crate) struct Fields(BTreeMap<String, String>);

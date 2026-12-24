@@ -1,3 +1,6 @@
+// The gear macro names `deps` by crate; the in-crate v3 gear must init before analytics.
+pub extern crate self as insight_v3_core;
+
 mod api;
 mod config;
 mod domain;
@@ -8,6 +11,7 @@ mod live_clickhouse;
 mod mcp;
 mod migration;
 mod sql_explorer;
+mod v3;
 #[cfg(test)]
 mod v3_gear_tests;
 
@@ -98,15 +102,8 @@ async fn main() -> Result<()> {
             );
             run_server(config).await
         }
-        Commands::Migrate => {
-            init_subcommand_logging();
-            gear::run_migrate(&config).await?;
-            insight_v3_core::run_migrate(&config).await
-        }
-        Commands::Check => {
-            gear::check_config(&config)?;
-            insight_v3_core::check_config(&config)
-        }
+        Commands::Migrate => migrate(&config).await,
+        Commands::Check => check(&config),
         Commands::Openapi => print_openapi(),
         Commands::OpenapiV3 => print_v3_openapi(),
         Commands::Passports => {
@@ -114,6 +111,17 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+async fn migrate(config: &AppConfig) -> Result<()> {
+    init_subcommand_logging();
+    gear::run_migrate(config).await?;
+    v3::run_migrate(config).await
+}
+
+fn check(config: &AppConfig) -> Result<()> {
+    gear::check_config(config)?;
+    v3::check_config(config)
 }
 
 // WORKAROUND: the bootstrap runtime installs its subscriber only inside
@@ -134,7 +142,7 @@ fn print_openapi() -> Result<()> {
 }
 
 fn print_v3_openapi() -> Result<()> {
-    let doc = insight_v3_core::openapi_document()?;
+    let doc = v3::openapi_document()?;
     print!("{}", insight_openapi::canonical_json(&doc)?);
     Ok(())
 }
@@ -168,5 +176,58 @@ mod tests {
     #[test]
     fn print_passports_writes_the_document() {
         super::print_passports();
+    }
+
+    fn shipped_config() -> toolkit::bootstrap::AppConfig {
+        serde_yaml::from_str(include_str!("../config/insight.yaml"))
+            .unwrap_or_else(|error| panic!("the shipped config parses: {error}"))
+    }
+
+    fn section<'a>(
+        config: &'a mut toolkit::bootstrap::AppConfig,
+        gear: &str,
+    ) -> &'a mut serde_json::Map<String, serde_json::Value> {
+        config
+            .gears
+            .get_mut(gear)
+            .and_then(|gear| gear.get_mut("config"))
+            .and_then(serde_json::Value::as_object_mut)
+            .unwrap_or_else(|| panic!("the shipped config has the {gear} section"))
+    }
+
+    #[test]
+    fn check_validates_both_gears() -> anyhow::Result<()> {
+        let mut config = shipped_config();
+        let analytics = section(&mut config, "analytics");
+        analytics.insert(
+            "database_url".to_owned(),
+            "mysql://db.invalid/analytics".into(),
+        );
+        analytics.insert("clickhouse_url".to_owned(), "http://ch.invalid:8123".into());
+        super::check(&config)?;
+
+        let v3 = section(&mut config, "insight-v3-core");
+        v3.insert("enabled".to_owned(), true.into());
+        v3.insert("route_prefix".to_owned(), "".into());
+
+        let refused = super::check(&config)
+            .err()
+            .unwrap_or_else(|| panic!("the check should refuse the v3 section"));
+        assert!(refused.to_string().contains("route_prefix"), "{refused}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live MariaDB; set INTEGRATION_TESTS_MARIADB_URL to enable"]
+    async fn migrate_applies_the_analytics_migrations_and_skips_a_v3_gear_that_is_off()
+    -> anyhow::Result<()> {
+        let url = std::env::var("INTEGRATION_TESTS_MARIADB_URL").unwrap_or_default();
+        if url.is_empty() {
+            return Ok(());
+        }
+        let mut config = shipped_config();
+        section(&mut config, "analytics").insert("database_url".to_owned(), url.into());
+
+        super::migrate(&config).await
     }
 }

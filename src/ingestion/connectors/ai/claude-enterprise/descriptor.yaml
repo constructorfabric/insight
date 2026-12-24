@@ -1,6 +1,6 @@
 name: claude-enterprise
 title: "Claude Enterprise"
-version: "3.5.0"
+version: "3.5.1"
 schedule: "0 11 * * *"   # daily at 11:00 UTC — accommodates Anthropic's 10:00 UTC aggregation
 workflow: sync
 

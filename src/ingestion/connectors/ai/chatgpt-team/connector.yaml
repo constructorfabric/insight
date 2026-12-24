@@ -805,39 +805,22 @@ spec:
         order: 0
       chatgpt_account_id:
         type: string
-        title: ChatGPT Account ID
-        description: |
-          ChatGPT workspace account UUID — used by `/accounts/{account_id}/*`
-          endpoints. Find it via the logged-in browser at
-          `https://chatgpt.com/api/auth/session` or in DevTools.
+        title: Account ID
         order: 1
       chatgpt_org_id:
         type: string
-        title: ChatGPT Organization ID
-        description: |
-          ChatGPT organization UUID (e.g. `org-...`) — used ONLY by the
-          subscription streams (`/subscriptions/{org_id}/*`). Optional:
-          leave blank if the operator account lacks billing visibility
-          (e.g. an `analytics-viewer` role) — the subscription streams are
-          then skipped and the seat/chat/Codex streams still run.
+        title: Organization ID
+        description: If empty, Insight skips subscription costs.
         default: ""
         order: 2
       proxy_url:
         type: string
         title: Proxy URL
-        description: >-
-          Base URL of the chatgpt-team-proxy. The customer deploys and hosts
-          this proxy, and Insight reaches it over the network. There is no
-          default.
         order: 3
       proxy_auth_token:
         type: string
-        title: Proxy Auth Token
+        title: Proxy token
         airbyte_secret: true
-        description: |
-          Shared bearer token used by Insight to authenticate to the
-          customer-hosted proxy. Sent as `Authorization: Bearer <token>`
-          on every request. Matches the proxy's PROXY_AUTH_TOKEN env var.
         order: 4
       insight_source_id:
         type: string
@@ -847,21 +830,8 @@ spec:
         order: 5
       start_date:
         type: string
-        title: Start Date (daily analytics streams only)
-        description: |
-          Earliest date (YYYY-MM-DD) the per-day ANALYTICS streams backfill
-          from: chat_activity, codex_user_daily and codex_user_daily_org.
-          Default: 7 days ago. There is no floor — how far back it reaches is
-          whatever history the workspace still holds.
-
-          It does NOT reach the subscription streams. Those ask for a fixed
-          rolling 30-day window ending today, whatever this is set to, so
-          moving it back does not load historical billing periods. Historical
-          subscription backfill is not supported and has not been confirmed
-          against a live workspace.
-
-          The seat roster and account settings are full snapshots and have no
-          window at all.
+        title: Start date
+        description: If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.
         default: ""
         order: 6
     additionalProperties: true

@@ -15,8 +15,8 @@
 # they are built from the tree (debug, like ci.yml's live lanes).
 
 BACKEND="$(cd -- "${RIG_DIR}/../../../backend" && pwd)"
-# shellcheck source=SCRIPTDIR/../../../backend/services/insight-v3-core/tests/oidc-issuer.sh
-source "${BACKEND}/services/insight-v3-core/tests/oidc-issuer.sh"
+# shellcheck source=SCRIPTDIR/../../../backend/services/analytics/tests/v3/oidc-issuer.sh
+source "${BACKEND}/services/analytics/tests/v3/oidc-issuer.sh"
 SERVICES_BIN="${RIG_SERVICES_BIN:-${CARGO_TARGET_DIR:-${BACKEND}/target}/debug}"
 MARIADB_URL="mysql://insight:insight@127.0.0.1:18306"
 V3_CORE_PORT=18086
@@ -149,7 +149,7 @@ start_v3_core() {
   oidc_issuer_config "${issuer}" "${ISSUER_PORT}" \
     "${BACKEND}/services/analytics/config/insight.yaml" "${issuer}/insight.yaml"
   V3_CORE_BEARER="Bearer $(oidc_issuer_mint "${issuer}" "${ISSUER_PORT}" "${RIG_PERSON}" "${RIG_TENANT}" user)"
-  python3 "${BACKEND}/services/insight-v3-core/tests/identity-stub.py" "${IDENTITY_STUB_PORT}" &
+  python3 "${BACKEND}/services/analytics/tests/v3/identity-stub.py" "${IDENTITY_STUB_PORT}" &
   IDENTITY_STUB_PID=$!
   v3_core_env
   "${V3_CORE_ENV[@]}" migrate > "${log}" 2>&1 || { tail -n 30 "${log}" >&2; return 1; }

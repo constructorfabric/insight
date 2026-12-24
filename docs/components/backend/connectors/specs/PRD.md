@@ -41,8 +41,8 @@ request gets 401.
 
 ### 4.2 Viewing a schedule
 
-1. Each instance shows its schedule in words and as cron, with times in UTC.
-2. It shows the next three runs, in UTC.
+1. The schedule card shows the saved schedule in the controls that change it, with times in UTC.
+2. It shows the next three runs below the controls, in UTC.
 3. A saved schedule shows who set it, by the admin's name ("you" for the viewer), and when.
 4. One status badge shows the state:
 
@@ -71,11 +71,13 @@ request gets 401.
    - every day, or every weekday, at a chosen time;
    - custom: 1 to 10 cron expressions, five fields, UTC.
 2. Any frequency is allowed.
-3. Before saving, the editor shows the cron that will be stored and the next three runs.
-4. An invalid value shows an error next to the field, and Save stays disabled.
+3. The card has no separate edit mode. While a value differs from the saved one, the card shows the
+   next three runs of the new schedule, Save and Cancel. It shows cron only in the custom choice.
+   While a pause holds, one line says who paused the schedule. The admin can still change it.
+4. An invalid value shows an error next to the field, and Save is disabled.
 5. Save stores the schedule and applies it to the sync job at once, or changes nothing. If the sync job
-   cannot take it, the saved schedule and the sync job keep their previous values, and the editor says
-   the schedule was not changed and why. An instance that has no sync job yet keeps the saved schedule,
+   cannot take it, the saved schedule and the sync job keep their previous values. The editor says
+   that the schedule did not change, and the service logs the cause. An instance that has no sync job yet keeps the saved schedule,
    and the next reconcile pass creates the sync job with it.
 6. The badge says Applied only after the service has read the sync job back and found the saved schedule on it.
 7. If another admin changed the schedule in the meantime, the save is refused, and the editor
@@ -85,7 +87,7 @@ request gets 401.
 
 1. "Reset to default" removes the saved schedule.
 2. The sync job returns to the default schedule at once, and the badge says Default. If it cannot,
-   nothing changes, and the editor says why.
+   nothing changes, and the editor says so.
 3. Reset needs the default schedule recorded on the sync job by a reconcile pass; until then it is
    refused with that reason, and nothing changes.
 
@@ -113,31 +115,32 @@ request gets 401.
    - a table of the latest 10 syncs with column headers (status, start in UTC, duration,
      records), which expands to show the rest.
    The row shows **Ready** after a successful load when run history is absent.
-3. For workflows that connectors observes, the row shows the current run and the last successful run.
-   Each shows the wait time, load time and transformation time.
+3. For workflows that connectors observes, the table lists each run once.
+   The strip appears when there are two or more syncs.
    The **Recent syncs** strip shows the table order from right to left, so the first table row is the rightmost bar.
    In the table, active syncs without a connection wait come first, with running syncs first in that group.
    Syncs that wait for the connection come next. Finished syncs follow, newest first.
-   The page selects the first sync by default. Select a row or a bar to open its timeline.
+   The page selects the first sync by default. Select a row or a bar to show its steps below its row.
    The page keeps the selection during a refresh if the sync stays in the list.
    Only a sync in progress has the progress indicator in its row and bar.
    The indicator stays still when the user requests less motion.
 
-   Before the first stage starts, the table shows **Queued** with the wait time.
-   **Selected run** shows the wait time once in **Run steps**.
-   The run duration starts when the first stage starts.
+   Before the first stage starts, the table shows **Queued** and no duration.
+   The duration of a run starts when the run starts and includes the wait time.
+   The steps show the wait time once as **Queued**. Each step shows its duration and no date.
+   A failed step shows why it failed when the service gives a known reason.
    For a connection lock, the page shows the earlier sync's UTC start time when available.
    The tooltip includes the date and time in UTC.
    Reports become available when the final transformation succeeds. The row shows **Ready**.
 4. The strip includes older loads and multiple runs on the same day, up to 50 in total.
-   A load associated with a managed run by Airbyte Job ID appears once. Selecting an older
-   load shows the measurements that Airbyte recorded.
+   A load associated with a managed run by Airbyte Job ID appears once. An older load has no
+   recorded steps.
 5. For instances with only legacy loads, the heading states how many loads the table shows,
    for example "Latest 10 of 50 recorded".
-6. The timeline shows Bronze, Silver, Identity, and Gold.
+6. A run shows four steps: Load data, Prepare data, Match people, and Compute metrics.
    It distinguishes a connection lock, a writer lock and a wait for cluster capacity.
-   The timeline counts capacity waits before and between Airbyte submissions as queued time.
-   The page shows the scheduler reason when available. It uses a generic label when another sync holds capacity.
+   The **Queued** time counts capacity waits before and between Airbyte submissions.
+   The page does not show the scheduler reason. It says when another sync holds the capacity.
    The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
    For a writer lock, the warning starts after three hours of waiting.
    A connection lock has no warning or timeout.
@@ -155,9 +158,8 @@ request gets 401.
    It names the shared sync memory limit when ClickHouse reports that limit.
 10. If matching nodes exist, Bronze fails before submission when the estimated Airbyte pod cannot fit on any eligible node.
     If the scheduler cannot place the first replication attempt for the configured interval, Bronze cancels the job and waits for capacity to send again.
-    The Bronze step shows one summary for all withdrawn jobs, with their count. It shows whether the sync waits to send again or has a new job.
-    Open the summary to read the scheduler reasons.
-    If the last wait closes without a new job, the summary shows only the cancellation for lack of capacity.
+    The **Load data** step shows one summary for all withdrawn jobs, with their count. It shows whether the sync waits to try again or has a new job.
+    If the last wait closes without a new job, the summary shows only that there were not enough free resources.
     In run history, a withdrawn job is part of its run and does not count as a failure.
     The size check accounts for scheduled workloads that stay on each node and excludes pods marked for deletion.
     The page shows this failure as a separate reason.
@@ -189,7 +191,8 @@ request gets 401.
 3. A response shows a secret field only as set or not set. It never shows the value.
 4. After a save, the instance shows Checking until reconcile checks the saved settings.
    Then it shows Working, Failing with a reason, or Paused.
-5. A delete removes the Airbyte source, the connection and the sync job. The loaded data stays.
+5. A delete removes the Airbyte source, the connection and the sync job. The data of the
+   instance no longer counts in analytics.
 6. The instances that an operator configured show as read-only.
 
 ## 5. Constraints
@@ -211,8 +214,8 @@ request gets 401.
    the same way.
 4. Reset to default shows Default at once; the sync job runs the default schedule, and the next pass
    keeps it.
-5. With the service's permission to change sync jobs removed, a save says the schedule was not changed,
-   with the cluster's reason; the saved schedule, the sync job and the badge keep their previous values.
+5. With the service's permission to change sync jobs removed, a save says the schedule did not change,
+   and the service logs the cluster's reason; the saved schedule, the sync job and the badge keep their previous values.
 6. The saved schedule fires, the sync succeeds, and the row shows the sync as succeeded.
 7. A failed sync shows as failed in the row, sorts first, and is listed in the sync history.
 8. With the read-only account unable to read saved schedules, a reconcile pass changes no sync job's

@@ -1,46 +1,35 @@
-use super::{DisplayName, Revision, SourceId};
+use std::collections::HashSet;
+
+use super::{DisplayName, Revision, generate_source_id};
+use crate::domain::connector_catalog::load;
+use crate::domain::connector_schedules::{Instance, Tenant};
 
 #[test]
-fn a_source_id_is_a_label_of_63_characters_or_fewer() {
-    let longest = "a".repeat(63);
-    for (raw, accepted) in [
-        ("github-main", true),
-        ("main", true),
-        (longest.as_str(), true),
-        (&"a".repeat(64), false),
-        ("GitHub-main", false),
-        ("github_main", false),
-        ("-main", false),
-        ("main-", false),
-        ("github.main", false),
-        ("", false),
-    ] {
-        assert_eq!(SourceId::parse(raw).is_some(), accepted, "{raw:?}");
+fn a_generated_source_id_is_valid_for_every_connector_and_never_repeats()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tenant = Tenant::parse(uuid::Uuid::from_u128(1)).ok_or("tenant")?;
+    let catalog = load(true)?;
+    let mut seen = HashSet::new();
+    for entry in &catalog.connectors {
+        for connector in std::iter::once(&entry.name)
+            .chain(entry.bundled_connectors.iter().map(|bundled| &bundled.name))
+        {
+            let source_id = generate_source_id(connector);
+            let random = source_id
+                .strip_prefix(&format!("{connector}-"))
+                .ok_or("prefix")?;
+            assert!(
+                random.len() == 12 && random.bytes().all(|c| c.is_ascii_hexdigit()),
+                "{source_id}"
+            );
+            Instance::parse(connector, &source_id)
+                .map_err(|violation| format!("{source_id}: {violation}"))?
+                .workflow_name(tenant)?;
+            assert!(seen.insert(source_id), "{connector}");
+            assert!(seen.insert(generate_source_id(connector)), "{connector}");
+        }
     }
-}
-
-#[test]
-fn a_default_source_id_joins_the_connector_and_the_slug_of_the_display_name() {
-    for (connector, display, expected) in [
-        ("github", "Example Org", "github-example-org"),
-        ("jira", "  Jira -- Main!  ", "jira-jira-main"),
-        ("jira", "Жира", "jira"),
-        (
-            "claude-team",
-            &"Very long name ".repeat(6),
-            "claude-team-very-long-name-very-long-name-very-long-name-very-l",
-        ),
-    ] {
-        let display = DisplayName::parse(display).map(|name| SourceId::derive(connector, &name));
-        assert_eq!(
-            display
-                .flatten()
-                .map(|id| id.as_str().to_owned())
-                .as_deref(),
-            Some(expected),
-            "{connector}"
-        );
-    }
+    Ok(())
 }
 
 #[test]
@@ -53,6 +42,22 @@ fn a_display_name_is_trimmed_text_of_100_characters_or_fewer() {
     );
     for raw in ["", "   ", "line\nbreak", &"x".repeat(101)] {
         assert!(DisplayName::parse(raw).is_none(), "{raw:?}");
+    }
+}
+
+#[test]
+fn names_that_differ_only_in_letter_case_or_outer_spaces_are_the_same() {
+    for (name, other, same) in [
+        ("Example", " eXAMPLE ", true),
+        ("Σ", "ς", true),
+        ("ΟΔΟΣ", "οδοσ", true),
+        ("Example", "Example 2", false),
+        ("σ", "ο", false),
+    ] {
+        for (left, right) in [(name, other), (other, name)] {
+            let parsed = DisplayName::parse(left).map(|n| n.is_same_name(right));
+            assert_eq!(parsed, Some(same), "{left:?} and {right:?}");
+        }
     }
 }
 

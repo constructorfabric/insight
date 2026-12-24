@@ -16,11 +16,20 @@ const mocks = vi.hoisted(() => ({
 const NOW = "2026-01-15T12:00:00Z";
 const instance = { connector: "example-tracker", source_id: "main" };
 
+vi.mock("@/lib/portal/use-shell-layout", () => ({
+  useShellLayout: () => "wide",
+}));
+vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
+vi.mock("@/components/portal/connector-instances", () => ({
+  ConnectorDialogs: () => null,
+}));
+vi.mock("@/components/portal/connector-instances/row-menu", () => ({
+  ConnectorRowMenu: () => null,
+}));
 vi.mock("@/queries/connector-health", () => ({
   useConnectorHealth: () => ({ data: mocks.health }),
   useConnectorSchedule: () => ({ data: mocks.schedule }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
-  useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
   useConnectorSyncs: () => ({
     data: {
       ...instance,
@@ -99,17 +108,16 @@ it("bounds expanded schedules, the editor and older history pages without wideni
       "max-w-full",
       "min-w-0",
       "grid-cols-1",
-      "@min-[58rem]:grid-cols-[clamp(24rem,24%,26rem)_minmax(0,1fr)]",
       "[overflow-wrap:anywhere]",
       "whitespace-normal"
     );
     expect(panel).not.toHaveClass("w-max", "min-w-max");
-    for (const card of panel.children) expect(card).toHaveClass("min-w-0");
+    for (const section of [panel.firstElementChild, panel.lastElementChild])
+      expect(section).toHaveClass("min-w-0");
   }
   expectBounds();
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await pickPreset("custom");
-  const input = screen.getByRole("textbox", { name: "Cron expression 1" });
+  const input = screen.getByRole("textbox", { name: "Expression 1" });
   expect(input).toHaveClass("max-w-full", "min-w-0");
   expect(input.closest("form")).toHaveClass(
     "min-w-0",
@@ -117,7 +125,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     "[overflow-wrap:anywhere]"
   );
   expectBounds();
-  await userEvent.click(screen.getByRole("button", { name: "Older runs" }));
+  await userEvent.click(screen.getByRole("button", { name: "Older syncs" }));
   const history = screen.getByRole("table", { name: "Recent syncs" });
   expect(within(history).getAllByRole("row")).toHaveLength(6);
   expect(history).toHaveClass("w-full", "max-w-full", "table-fixed");
@@ -128,7 +136,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     "[overflow-wrap:anywhere]"
   );
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses, first table row on the right",
+    name: "Recent sync statuses, first table row on the right",
   });
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({

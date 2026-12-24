@@ -2,7 +2,7 @@
 
 The jobs go to a Redis database that no insight-v3-core worker reads, so no worker
 runs or removes them during a test. The ids are the ids insight-v3-core gives them
-(`src/backend/services/insight-v3-core/src/store/{alert_schedule,scoring_schedule}.rs`).
+(`src/backend/services/analytics/src/v3/store/{alert_schedule,scoring_schedule}.rs`).
 """
 
 from __future__ import annotations

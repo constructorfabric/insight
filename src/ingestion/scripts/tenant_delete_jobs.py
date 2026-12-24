@@ -2,7 +2,7 @@
 
 insight-v3-core keeps alert checks, alert notifications and the nightly scoring run in
 BullMQ queues, and every scheduler and job id names the tenant. The ids come from
-`src/backend/services/insight-v3-core/src/store/{alert_schedule,scoring_schedule}.rs`.
+`src/backend/services/analytics/src/v3/store/{alert_schedule,scoring_schedule}.rs`.
 The BullMQ scripts remove each one, so no list or set of the queue keeps an id of the tenant.
 """
 

@@ -179,7 +179,7 @@ fn domain_error(error: Error) -> CanonicalError {
             ConnectorSyncError::failed_precondition()
                 .with_precondition_violation(
                     "sync",
-                    "The sync changed. Reload the connection and try again.",
+                    "The sync changed. Reload the page and try again.",
                     "SYNC_CHANGED",
                 )
                 .with_override(Http::status_code(409))
@@ -191,7 +191,7 @@ fn domain_error(error: Error) -> CanonicalError {
             }
             tracing::warn!(error = %other, "The connector sync operation did not complete.");
             CanonicalError::service_unavailable()
-                .with_detail("The sync operation is unavailable.")
+                .with_detail("Syncs cannot be started or stopped now. Try again later.")
                 .create()
         }
     }

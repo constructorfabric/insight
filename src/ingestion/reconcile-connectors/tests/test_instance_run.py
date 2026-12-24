@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TENANT = "11111111-1111-4111-8111-111111111111"
 EMPTY_DATA_CFG_HASH = hashlib.sha256(b"{}").hexdigest()
 SOURCE = f"example-connector-main-{TENANT}"
+FORGET = "FORGET example-connector main"
 
 HARNESS = r"""
 set -uo pipefail
@@ -48,6 +49,8 @@ argo_suspend_unapplied_settings() { calls "SUSPEND"; return "$(cat "$STATE/suspe
 argo_lift_unapplied_settings() { calls "LIFT"; return "$(cat "$STATE/lift_rc" 2>/dev/null || printf 0)"; }
 reconcile_lock_instance() { calls "LOCK"; return "$(cat "$STATE/lock_rc" 2>/dev/null || printf 0)"; }
 reconcile_unlock_instance() { calls "UNLOCK"; }
+removals_forget() { calls "FORGET $1 $2"; return "$(cat "$STATE/forget_rc" 2>/dev/null || printf 0)"; }
+removals_rebuild() { :; }
 sweep_record_result() { local reason; reason="$(cat)"; calls "RESULT $3 $4${reason:+ $reason}"; }
 kubectl() {
   case "$*" in
@@ -171,12 +174,44 @@ def test_a_new_instance_is_checked_then_provisioned_and_recorded_for_its_revisio
         "LOCK",
         "LIFT",
         "SOURCE",
+        FORGET,
         "CONNECTION",
         "APPLY",
         "RESULT 4711 configured",
         "LABEL insight.cyberfabric.com/secret-revision=4711",
         "UNLOCK",
     ]
+
+
+@pytest.mark.parametrize("source_step", ["return 1", "printf 'create\\t\\n'"], ids=["create-failed", "no-source-id"])
+def test_an_instance_without_a_source_keeps_its_removal_record(run: Run, source_step: str) -> None:
+    _, calls = run(stubs=f'reconcile_sources() {{ calls "SOURCE"; {source_step}; }}')
+
+    assert "SOURCE" in calls
+    assert FORGET not in calls
+
+
+def test_a_dry_run_keeps_the_removal_record(run: Run) -> None:
+    code, calls = run(dry_run=True)
+
+    assert code == 0
+    assert "SOURCE" in calls
+    assert FORGET not in calls
+
+
+def test_a_removal_record_that_stays_is_a_failure_of_the_tick_and_does_not_stop_the_instance(run: Run) -> None:
+    run.fail("forget_rc", 1)
+
+    _, calls = run.script(
+        f"""
+        _reconcile_one_connector example-connector {shlex.quote(str(run.root))} 1 nocode '' '' \\
+          bronze_example main example-secret 0 1 '' '' example-workspace
+        calls "FAILED $_RECONCILE_FAILED"
+        """
+    )
+
+    assert "RESULT 4711 configured" in calls
+    assert calls[-1] == "FAILED 1"
 
 
 @pytest.mark.parametrize(
@@ -202,7 +237,7 @@ def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run, v
         ('reconcile_sources() { calls "SOURCE"; return 3; }', ["CHECK", "LOCK", "LIFT", "SOURCE", "UNLOCK"]),
         (
             'reconcile_connections() { calls "CONNECTION"; return 3; }',
-            ["CHECK", "LOCK", "LIFT", "SOURCE", "CONNECTION", "UNLOCK"],
+            ["CHECK", "LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", "UNLOCK"],
         ),
     ],
     ids=["source-step", "connection-step"],
@@ -295,6 +330,7 @@ def test_a_later_passed_check_lifts_the_settings_unapplied_mark_and_provisions_i
         "LOCK",
         "LIFT",
         "SOURCE",
+        FORGET,
         "CONNECTION",
         "REFRESH",
         "APPLY",
@@ -659,7 +695,7 @@ def test_a_check_that_fails_after_another_run_configured_the_revision_keeps_it_c
     code, calls = run(source_id=source_id, stubs=other_run_configures)
 
     assert code == 0
-    assert calls == ["CHECK", "LOCK", "LIFT", "SOURCE", "CONNECTION", *tail]
+    assert calls == ["CHECK", "LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", *tail]
 
 
 def test_an_unreadable_airbyte_after_a_failed_check_records_nothing(run: Run) -> None:
@@ -841,7 +877,7 @@ def test_a_tick_owes_no_result_for_the_revision_its_cronworkflow_carries(run: Ru
     code, calls = run(source_id="")
 
     assert code == 0
-    assert calls == ["LOCK", "LIFT", "SOURCE", "CONNECTION", "APPLY", "UNLOCK"]
+    assert calls == ["LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", "APPLY", "UNLOCK"]
 
 
 @pytest.mark.parametrize("applied", ["4700", None], ids=["older-revision", "no-cronworkflow"])

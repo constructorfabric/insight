@@ -52,6 +52,7 @@ FIXTURE = [
     " ENGINE=MergeTree PARTITION BY insight_tenant_id ORDER BY p",
     "CREATE TABLE IF NOT EXISTS identity.account_assignment (x String) ENGINE=MergeTree ORDER BY x",
     "CREATE TABLE IF NOT EXISTS ingestion_history.sync_events (event String, job String) ENGINE=MergeTree ORDER BY job",
+    "CREATE TABLE IF NOT EXISTS ingestion_history.connector_removals (source_id String) ENGINE=MergeTree ORDER BY source_id",
     "CREATE TABLE IF NOT EXISTS ingestion_history.other (x String) ENGINE=MergeTree ORDER BY x",
     f"CREATE TABLE IF NOT EXISTS {BRONZE_DB}.events (insight_tenant_id String, insight_source_id String)"
     " ENGINE=MergeTree ORDER BY insight_source_id",
@@ -91,6 +92,8 @@ ALLOWED = [
         "insight_reconcile",
         "ALTER TABLE ingestion_history.sync_events UPDATE event = 'closed' WHERE job = '1' SETTINGS mutations_sync = 2",
     ),
+    ("insight_reconcile", "INSERT INTO ingestion_history.connector_removals VALUES ('example-main')"),
+    ("insight_reconcile", "SELECT source_id FROM ingestion_history.connector_removals"),
     ("insight_reconcile", f"SELECT DISTINCT insight_tenant_id FROM {BRONZE_DB}.events LIMIT 2"),
 ]
 
@@ -113,6 +116,8 @@ DENIED = [
     ("insight_reconcile", "DROP TABLE ingestion_history.sync_events"),
     ("insight_reconcile", "ALTER TABLE ingestion_history.sync_events DELETE WHERE 1"),
     ("insight_reconcile", "SELECT count() FROM ingestion_history.other"),
+    ("insight_reconcile", "ALTER TABLE ingestion_history.connector_removals DELETE WHERE 1"),
+    ("insight_connectors", "SELECT count() FROM ingestion_history.connector_removals"),
     ("insight_reconcile", f"INSERT INTO {BRONZE_DB}.events VALUES ('t', 's')"),
     ("insight_reconcile", "CREATE DATABASE IF NOT EXISTS ingestion_history"),
 ]

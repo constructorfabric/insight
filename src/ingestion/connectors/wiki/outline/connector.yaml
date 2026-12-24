@@ -762,35 +762,22 @@ spec:
         order: 1
       outline_instance_url:
         type: string
-        description: >-
-          Outline instance URL (e.g. https://app.getoutline.com for cloud or
-          https://wiki.example.com for self-hosted). Do not include a trailing
-          slash or the /api suffix.
-        title: Outline Instance URL
+        title: Outline URL
         order: 2
       outline_api_token:
         type: string
-        description: >-
-          Outline API key generated in Settings -> API Keys. Sent as a Bearer
-          token.
-        title: Outline API Token
+        title: API key
         airbyte_secret: true
         order: 3
       outline_start_date:
         type: string
-        description: >-
-          Earliest date for incremental sync (YYYY-MM-DD). Defaults to
-          2020-01-01.
-        title: Start Date
+        title: Start date
         format: date
         default: "2020-01-01"
         order: 4
       outline_page_size:
         type: integer
-        description: >-
-          Number of results per API page (default 100, the Outline server-side
-          maximum).
-        title: Page Size
+        title: Page size
         default: 100
         minimum: 1
         maximum: 100

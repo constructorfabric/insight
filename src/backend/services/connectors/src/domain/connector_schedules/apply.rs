@@ -7,6 +7,7 @@ use super::{Error, Instance, Resources, Tenant, repository, workflow};
 use crate::infra::cluster::Cluster;
 
 const UNREADABLE: &str = "the CronWorkflow could not be read back";
+pub(crate) const LIVE_UNREADABLE: &str = "The schedule in use cannot be read now.";
 const MISMATCH: &str = "the sync job runs a different schedule";
 
 #[derive(Debug, Default)]
@@ -19,7 +20,7 @@ pub(crate) struct Observation {
     pub(crate) resources: Option<Resources>,
     pub(super) pod_patches: [Option<String>; 2],
     pub(crate) resource_defaults: Option<Resources>,
-    pub(crate) resource_read_error: Option<String>,
+    pub(super) resource_error: Option<Error>,
 }
 
 impl Observation {
@@ -32,11 +33,11 @@ impl Observation {
 pub(crate) fn observation(object: Option<&DynamicObject>) -> Result<Observation, Error> {
     let resources = object.map(workflow::live_resources).transpose();
     let resource_defaults = object.map(workflow::resource_defaults).transpose();
-    let resource_read_error = resources
-        .as_ref()
-        .err()
-        .or_else(|| resource_defaults.as_ref().err())
-        .map(ToString::to_string);
+    let (resources, live_error) =
+        resources.map_or_else(|error| (None, Some(error)), |value| (value, None));
+    let (resource_defaults, defaults_error) =
+        resource_defaults.map_or_else(|error| (None, Some(error)), |value| (value, None));
+
     Ok(Observation {
         live: object.map(workflow::live).transpose()?,
         inherited: object.and_then(workflow::inherited),
@@ -45,11 +46,22 @@ pub(crate) fn observation(object: Option<&DynamicObject>) -> Result<Observation,
         suspension_choice: object
             .and_then(workflow::suspension_choice)
             .map(str::to_owned),
-        resources: resources.ok().flatten(),
+        resources,
         pod_patches: object.map_or_else(Default::default, workflow::live_pod_patches),
-        resource_defaults: resource_defaults.ok().flatten(),
-        resource_read_error,
+        resource_defaults,
+        resource_error: live_error.or(defaults_error),
     })
+}
+
+pub(crate) fn log_resource_error(instance: &Instance, observed: &Observation) {
+    if let Some(error) = &observed.resource_error {
+        tracing::warn!(
+            %error,
+            connector = instance.connector.as_str(),
+            source_id = instance.source_id.as_str(),
+            "Resource settings read of the sync job failed. The status of the resource settings is not known."
+        );
+    }
 }
 
 async fn read(
@@ -148,9 +160,12 @@ pub(super) async fn observe(
     instance: &Instance,
 ) -> Result<Observation, Error> {
     let result = async { observation(read(cluster, tenant, instance).await?.as_ref()) }.await;
-    Ok(result.unwrap_or_else(|error: Error| Observation {
-        read_error: Some(format!("the sync job cannot be read: {error}")),
-        ..Observation::default()
+    Ok(result.unwrap_or_else(|error: Error| {
+        tracing::warn!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read failed.");
+        Observation {
+            read_error: Some(LIVE_UNREADABLE.to_owned()),
+            ..Observation::default()
+        }
     }))
 }
 
@@ -159,9 +174,10 @@ pub(super) async fn require_reset_target(
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<(), Error> {
-    let object = read(cluster, tenant, instance)
-        .await
-        .map_err(|error| Error::NotChanged(error.to_string()))?;
+    let object = read(cluster, tenant, instance).await.map_err(|error| {
+        tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read before a schedule reset failed.");
+        Error::NotChanged(error.to_string())
+    })?;
     if object
         .as_ref()
         .is_some_and(|object| workflow::inherited(object).is_none())
@@ -201,6 +217,7 @@ pub(super) async fn stored(
             Error::NotChanged(reason)
         });
     }
+    log_resource_error(instance, &observed);
     suspension.take_legacy(&observed);
     let pending = suspension.pending(&observed);
     let mut response = super::response(instance, row, observed)?;
@@ -232,6 +249,19 @@ impl Intent<'_> {
                 .resource_defaults
                 .as_ref()
                 .map(|defaults| Target::Resources(requested.resolve(defaults))),
+        }
+    }
+
+    fn missing_target(self, observed: &Observation) -> (&'static str, Option<&Error>) {
+        match self {
+            Self::Schedule(_) => (
+                "Reset requires the deployment schedule annotation; run reconcile before resetting",
+                None,
+            ),
+            Self::Resources(_) => (
+                "the deployment resource settings are invalid",
+                observed.resource_error.as_ref(),
+            ),
         }
     }
 
@@ -348,11 +378,15 @@ async fn attempt_change(
     super::save_hooks::checkpoint(instance, "confirm").await;
     let object = read(cluster, tenant, instance).await;
     let confirmed = match &object {
-        Ok(object) => {
-            observation(object.as_ref()).unwrap_or_else(|error| unreadable(&error.to_string()).0)
+        Ok(object) => observation(object.as_ref()).map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+    .unwrap_or_else(|message| {
+        if !matches!(outcome, PatchOutcome::NotSent) {
+            log_unreadable(instance, &message);
         }
-        Err(error) => unreadable(&error.to_string()).0,
-    };
+        unreadable(&message).0
+    });
     if target
         .as_ref()
         .is_some_and(|target| target.matches(&confirmed))
@@ -374,6 +408,14 @@ async fn attempt_change(
         return (confirmed, None);
     };
     if fence(cluster, &object).await.is_ok() {
+        if matches!(outcome, PatchOutcome::Accepted(_)) {
+            tracing::error!(
+                reason = failure,
+                connector = instance.connector.as_str(),
+                source_id = instance.source_id.as_str(),
+                "The sync job did not take the accepted change."
+            );
+        }
         return (confirmed, failure);
     }
     let observed = observe(cluster, tenant, instance).await.unwrap_or_default();
@@ -424,19 +466,27 @@ async fn attempt_once(
         let object = match read(cluster, tenant, instance).await {
             Ok(Some(object)) => object,
             Ok(None) => return (Observation::default(), None),
-            Err(error) => return unreadable(&error.to_string()),
+            Err(error) => {
+                tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read failed.");
+                return unreadable(&error.to_string());
+            }
         };
         let observed = match observation(Some(&object)) {
             Ok(observed) => observed,
-            Err(error) => return unreadable(&error.to_string()),
+            Err(error) => {
+                tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read failed.");
+                return unreadable(&error.to_string());
+            }
         };
         let Some(target) = intent.target(&observed) else {
-            let message = match intent {
-                Intent::Schedule(_) => {
-                    "Reset requires the deployment schedule annotation; run reconcile before resetting"
-                }
-                Intent::Resources(_) => "the deployment resource settings are invalid",
-            };
+            let (message, cause) = intent.missing_target(&observed);
+            tracing::error!(
+                reason = message,
+                error = cause.map(tracing::field::display),
+                connector = instance.connector.as_str(),
+                source_id = instance.source_id.as_str(),
+                "The sync job has no target for the change."
+            );
             return (observed, Some(message.to_owned()));
         };
         let target = attempted_target.insert(target);
@@ -446,6 +496,7 @@ async fn attempt_once(
         let patch = match target.patch(&object) {
             Ok(patch) => patch,
             Err(error) => {
+                tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "The patch of the sync job is not valid.");
                 return (
                     observed,
                     Some(format!("the cluster refused the change: {error}")),
@@ -461,7 +512,7 @@ async fn attempt_once(
                 continue;
             }
             Err(error) => {
-                tracing::error!(error = %error, "schedule patch failed");
+                tracing::error!(error = %error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "schedule patch failed");
                 let message = if error.refused() {
                     *outcome = PatchOutcome::Refused;
                     format!("the cluster refused the change: {error}")
@@ -493,24 +544,37 @@ async fn attempt_once(
                         };
                         (observation, (!matched).then(|| mismatch.to_owned()))
                     }
-                    Err(error) => unreadable(&error.to_string()),
+                    Err(error) => unreadable_readback(instance, &error.to_string()),
                 }
             }
-            Ok(_) => unreadable(UNREADABLE),
-            Err(error) => unreadable(&error.to_string()),
+            Ok(_) => unreadable_readback(instance, UNREADABLE),
+            Err(error) => unreadable_readback(instance, &error.to_string()),
         };
     }
-    unreadable(UNREADABLE)
+    unreadable_readback(instance, UNREADABLE)
+}
+
+fn log_unreadable(instance: &Instance, message: &str) {
+    tracing::warn!(
+        error = message,
+        connector = instance.connector.as_str(),
+        source_id = instance.source_id.as_str(),
+        "Sync job read failed."
+    );
+}
+
+fn unreadable_readback(instance: &Instance, message: &str) -> (Observation, Option<String>) {
+    log_unreadable(instance, message);
+    unreadable(message)
 }
 
 fn unreadable(message: &str) -> (Observation, Option<String>) {
-    let message = format!("the sync job cannot be read: {message}");
     (
         Observation {
-            read_error: Some(message.clone()),
+            read_error: Some(LIVE_UNREADABLE.to_owned()),
             ..Observation::default()
         },
-        Some(message),
+        Some(format!("the sync job cannot be read: {message}")),
     )
 }
 

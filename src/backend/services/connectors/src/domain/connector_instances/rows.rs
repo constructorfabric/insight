@@ -60,7 +60,7 @@ pub(crate) fn statuses(
             .flat_map(|entry| &entry.bundled_connectors);
         for bundled in bundled {
             let part = Part {
-                title: &bundled.title,
+                bundled_title: None,
                 last_finished: last_finished(
                     facts.finished,
                     &tenant_id,
@@ -246,19 +246,15 @@ fn parts<'a>(
     source_id: &str,
     finished: &HashMap<InstanceKey, SyncStatus>,
 ) -> Vec<Part<'a>> {
-    let entry = catalog.entry(connector);
-    let main = (
-        connector,
-        entry.map_or(connector, |entry| entry.title.as_str()),
-    );
-    let bundled = entry
+    let bundled = catalog
+        .entry(connector)
         .into_iter()
         .flat_map(|entry| &entry.bundled_connectors)
-        .map(|bundled| (bundled.name.as_str(), bundled.title.as_str()));
-    std::iter::once(main)
+        .map(|bundled| (bundled.name.as_str(), Some(bundled.title.as_str())));
+    std::iter::once((connector, None))
         .chain(bundled)
-        .map(|(name, title)| Part {
-            title,
+        .map(|(name, bundled_title)| Part {
+            bundled_title,
             last_finished: last_finished(finished, tenant_id, name, source_id),
         })
         .collect()

@@ -310,42 +310,25 @@ spec:
         order: 1
       zulip_proxy_base_url:
         type: string
-        title: Zulip-Proxy Base URL
-        description: >-
-          Root URL of the Zulip-aggregating proxy. Must include scheme + host +
-          API root (e.g. https://zulip.example.com/api). No trailing slash.
+        title: Proxy URL
         examples:
           - https://zulip.example.com/api
         order: 2
       zulip_proxy_api_key:
         type: string
-        title: Zulip-Proxy Bearer Token
-        description: >-
-          Opaque Bearer token minted by the proxy operator. Rotated
-          independently of upstream Zulip credentials; a 401 response from the
-          proxy means this token must be rotated.
+        title: Proxy token
         airbyte_secret: true
         order: 3
       zulip_proxy_start_date:
         type: string
-        title: Backfill Start Date
-        description: >-
-          Earliest `created_at` to request from the proxy on the very first
-          sync. Subsequent syncs resume from the persisted cursor and ignore
-          this anchor.
+        title: Start date
         format: date
         examples:
           - "2024-01-01"
         order: 4
       zulip_proxy_throttle_ms:
         type: string
-        title: Throttle Hint (ms)
-        description: >-
-          Server-side pacing hint forwarded to the proxy as the `throttle`
-          query parameter on /messages requests. Controls the proxy's
-          aggregation cadence, not the connector's client-side timer.
-          Declared as string because K8s Secret stringData is always string;
-          the proxy parses the value as an integer on its side.
+        title: Request pause (ms)
         default: "5000"
         examples:
           - "5000"

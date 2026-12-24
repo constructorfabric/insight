@@ -18,7 +18,7 @@ export const TONE_STYLE: Record<ConnectorTone, string> = {
   idle: "bg-muted text-muted-foreground",
 };
 
-export const TONE_BAR_STYLE: Record<ConnectorTone, string> = {
+const TONE_BAR_STYLE: Record<ConnectorTone, string> = {
   failing: "bg-destructive",
   unknown: "bg-warning",
   active: "bg-primary",

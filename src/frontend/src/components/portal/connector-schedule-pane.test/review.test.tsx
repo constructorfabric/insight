@@ -12,7 +12,7 @@ it.each(["0 25 * * *", "0 6 31 FEB *", "0 6 L * *", "0 6 * *", " 0\t6 * * * "])(
     await userEvent.click(
       screen.getByRole("button", { name: "+ Add expression" })
     );
-    const input = screen.getByRole("textbox", { name: "Cron expression 2" });
+    const input = screen.getByRole("textbox", { name: "Expression 2" });
     fireEvent.change(input, { target: { value: cron } });
     expect(input).toHaveAttribute("aria-invalid", "false");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -22,7 +22,7 @@ it.each(["0 25 * * *", "0 6 31 FEB *", "0 6 L * *", "0 6 * *", " 0\t6 * * * "])(
       document.getElementById(input.getAttribute("aria-describedby")!)
     ).toHaveAttribute("role", "alert");
     expect(
-      screen.getByRole("textbox", { name: "Cron expression 1" })
+      screen.getByRole("textbox", { name: "Expression 1" })
     ).toHaveAttribute("aria-invalid", "false");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -48,7 +48,6 @@ it.each(["pending"] as const)(
       .mockRejectedValueOnce(new ConnectorsApiError(412, null))
       .mockResolvedValueOnce(next);
     render(pane());
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Minute" }), {
       target: { value: "58" },
     });
@@ -59,7 +58,7 @@ it.each(["pending"] as const)(
     expect(minute).toHaveAttribute("aria-valuenow", "45");
     expect(minute).toHaveAttribute("aria-invalid", "false");
     if (status === "pending") {
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
       fireEvent.change(minute, { target: { value: "46" } });
     }
     await userEvent.click(screen.getByRole("button", { name: "Save" }));

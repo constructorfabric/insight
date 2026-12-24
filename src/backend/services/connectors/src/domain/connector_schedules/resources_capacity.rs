@@ -63,7 +63,7 @@ fn validate_sizes(
     {
         return Err(Violation::new(
             "airbyte",
-            "the Airbyte replication pod cannot fit on any node that matches the node selector",
+            "No available machine can fit this. Enter smaller values.",
         ));
     }
     Ok(())
@@ -80,7 +80,7 @@ fn validate_pair(
     {
         return Err(Violation::new(
             stage,
-            "the CPU and memory requests cannot fit on any matching node",
+            "No available machine can fit this. Enter smaller values.",
         ));
     }
     Ok(())

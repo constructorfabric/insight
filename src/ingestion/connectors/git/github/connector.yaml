@@ -4593,20 +4593,16 @@ spec:
         order: 1
       github_token:
         type: string
+        title: Access token
         description: >-
-          GitHub personal access token or App installation token. Needs `repo`,
-          `read:org` and `read:project` (classic) or equivalent fine-grained
-          permissions; `read:project` is what the projects_v2 stream reads and
-          is not implied by the other two. The same token is forwarded to the
-          proxy for the clone and never stored there.
-        title: GitHub Token
+          Needs the permissions repo, read:org and read:project, or their fine-grained
+          equivalents.
         airbyte_secret: true
         order: 2
       github_organizations:
         type: array
         items:
           type: string
-        description: GitHub organization logins to sync.
         title: Organizations
         order: 3
       git_proxy_url:
@@ -4628,10 +4624,7 @@ spec:
         order: 5
       github_start_date:
         type: string
-        description: >-
-          Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds
-          the first-sync cost, so choosing it is a deployment decision.
-        title: Start Date
+        title: Start date
         format: date
         order: 6
     additionalProperties: true

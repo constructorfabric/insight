@@ -130,6 +130,7 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
         }}
         reconcile_gc_orphans() {{ :; }}
         sweep_run() {{ :; }}
+        removals_record() {{ :; }}
         kubectl() {{
           if [[ "$*" == *' get cronworkflow.argoproj.io/'* ]]; then
             printf 'example-tenant'
