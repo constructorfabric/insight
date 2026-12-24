@@ -405,6 +405,7 @@ def test_a_bulk_move_returns_no_work(tracker: Warehouse) -> None:
         6000: ([*bulk[:4], ("issue", OPEN, TESTER, 100)], True),
         7000: ([*bulk[:4], ("OTHER", PROGRESS, TESTER, 100)], True),
         8000: ([*[("issue", PROGRESS, TESTER, 0)] * 4, ("issue", PROGRESS, TESTER, 60.9)], True),
+        9000: ([*[("issue", PROGRESS, TESTER, 0)] * 4, ("issue", PROGRESS, TESTER, 60)], False),
     }
     for closed, (moves, _) in groups.items():
         for number, (project, state, author, second) in enumerate(moves):
