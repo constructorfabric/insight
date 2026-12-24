@@ -301,10 +301,10 @@ services:
       APP__gears__insight_v3_core__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"
       # Metric alerts schedule their checks through the same Redis the
       # authenticator keeps sessions in. A destination is a name rules refer
-      # to plus the provider's credentials, e.g. for a Discord webhook:
-      #   APP__gears__insight_v3_core__config__alerts__destinations__ops__provider: discord
-      #   APP__gears__insight_v3_core__config__alerts__destinations__ops__webhook_url: https://...
-      # Add them to a compose override; none ships here.
+      # to plus the provider's credentials. The `stand` destination posts to a
+      # closed loopback port, so a stand test can write a rule and nothing leaves.
+      APP__gears__insight_v3_core__config__alerts__destinations__stand__provider: discord
+      APP__gears__insight_v3_core__config__alerts__destinations__stand__webhook_url: "http://127.0.0.1:9/stand-alerts"
       APP__gears__insight_v3_core__config__alerts__enabled: "${INSIGHT_V3_ALERTS_ENABLED:-true}"
       APP__gears__insight_v3_core__config__alerts__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
       APP__gears__insight_v3_core__config__scoring_nightly__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"

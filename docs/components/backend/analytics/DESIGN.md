@@ -1,10 +1,10 @@
 ---
 status: proposed
-date: 2026-10-14
+date: 2026-12-23
 prd: pending
 ---
 
-# Technical Design -- Analytics API
+# Technical Design -- Analytics Service
 
 - [ ] `p1` - **ID**: `cpt-insightspec-design-analytics-api`
 
@@ -46,6 +46,10 @@ Authorization and computation fail differently. Before any ClickHouse work the r
 
 Around that core the service carries the surfaces that read the same relations or the same definitions: evidence drilldown and its export, metric report preview and export, an AI explanation of one reading, product-usage recording. The API Gateway mounts it at `/api/analytics`; every route is versioned under `/v1/...`.
 
+The same binary runs a second gear, `insight-v3-core` ([ADR-0011](../../../domain/insight-v3/specs/ADR/0011-a-second-gear-in-analytics.md)). It holds the definitions that people author: metrics as `MetricQuery` JSON, widgets, dashboards, folders, tags, pins, datasets with their records, alerts, role scoring and chat. The gear serves its routes under `/v3/v1/...`, and the gateway maps `/api/v3` to that prefix. So the service has two public APIs, `/api/analytics` and `/api/v3`, each with its own OpenAPI document. The [v3 design](../../../domain/insight-v3/specs/DESIGN.md) gives the detail of the gear; this document gives the service.
+
+There is one metric catalogue concept with two kinds of metric. A built-in metric is a definition in `registry.yaml`, the same for every tenant. A v3 metric is authored at run time, belongs to one tenant, and reads the warehouse through the `MetricQuery` compiler. Role scoring reads both kinds; the portal lists v3 personal metrics beside the built-in definitions.
+
 ### 1.2 Architecture Drivers
 
 The service has no PRD of its own; the drivers below are the product behaviours it exists to serve. The metric families specified beside this document (see section 4) carry their own PRDs.
@@ -83,14 +87,15 @@ graph TB
         GW[Session to JWT, routing]
     end
 
-    subgraph AnalyticsAPI["Analytics API"]
-        API[REST handlers]
+    subgraph AnalyticsAPI["Analytics service"]
+        API[REST handlers /v1]
         REG[Definition registry]
         VAL[Definition validator]
         QE[Metric results compiler]
         VIS[Visibility gate]
         DD[Drilldown and reports]
-        SQLX[SQL explorer]
+        MCP[MCP server and SQL explorer]
+        V3[insight-v3-core gear /v3]
     end
 
     subgraph Identity["Identity Resolution"]
@@ -98,8 +103,9 @@ graph TB
     end
 
     subgraph Storage
-        CH[(ClickHouse<br/>gold observations and evidence<br/>identity map)]
-        MDB[(MariaDB<br/>metric definitions)]
+        CH[(ClickHouse<br/>gold observations and evidence<br/>identity map, v3 datasets)]
+        MDB[(MariaDB<br/>analytics database, insight_v3 database)]
+        RDS[(Redis<br/>v3 alert and scoring queues)]
     end
 
     FE -->|session| GW
@@ -108,14 +114,20 @@ graph TB
     VIS -->|forwarded bearer| IR
     API --> QE
     API --> DD
-    API --> SQLX
+    GW -->|JWT, /api/v3 to /v3| V3
     QE --> REG
     REG --> MDB
     VAL --> MDB
     VAL -->|probe| CH
     QE -->|parameterized SQL| CH
     DD --> CH
-    SQLX --> CH
+    MCP --> CH
+    MCP -->|v3 tools| V3
+    V3 -->|scoring reads built-in metrics in process| QE
+    V3 --> MDB
+    V3 -->|MetricQuery SQL, dataset writes| CH
+    V3 --> RDS
+    V3 -->|forwarded bearer| IR
 ```
 
 - [ ] `p1` - **ID**: `cpt-insightspec-tech-analytics-layers`
@@ -124,7 +136,8 @@ graph TB
 |-------|---------------|------------|
 | API | Route registration, request parsing, authentication, error envelopes, OpenAPI | Constructor Gears api-gateway host, Axum |
 | Domain | Definition registry and validation, metric results compilation, drilldown, reports, SQL gate | Rust, pure functions over request and definition values |
-| Infrastructure | MariaDB access, ClickHouse client and query execution, identity client, Anthropic client | SeaORM, insight-clickhouse, reqwest |
+| v3 gear | Authored definitions, datasets, `MetricQuery` compiler, alerts, scoring, chat | Rust module `src/v3` of the analytics crate, run as the gear `insight-v3-core` |
+| Infrastructure | MariaDB access, ClickHouse client and query execution, identity client, Anthropic client, BullMQ queues | SeaORM, insight-clickhouse, insight-identity, reqwest, Redis |
 | Authentication | JWT verification and claim mapping per request | oidc-authn-plugin, single-tenant tenant resolver |
 
 ## 2. Principles & Constraints
@@ -173,11 +186,11 @@ A peer view compares a person against the cohort `insight.metric_entity_cohorts_
 
 Schema changes and built-in definition reconciliation run only in the `migrate` subcommand, which Helm runs as a pre-install and pre-upgrade hook under a MariaDB advisory lock. The server refuses to start when the migration ledger is behind the build, and refuses to start when a CHECK constraint the definition tables rely on is missing.
 
-#### Warehouse Writes Are Limited to Usage Events
+#### Warehouse Writes Are Limited to Usage Events and Datasets
 
 - [ ] `p1` - **ID**: `cpt-insightspec-constraint-analytics-warehouse-writes`
 
-The service reads the gold, silver and identity relations and writes nothing there. Its only ClickHouse write is product-usage beacons into `product_usage.usage_events`, using ClickHouse asynchronous inserts; a failed write is logged and the beacon dropped, and with usage recording off the route answers 204 and records nothing.
+The service reads the gold, silver and identity relations and writes nothing there. The analytics gear writes only product-usage beacons into `product_usage.usage_events`, using ClickHouse asynchronous inserts; a failed write is logged and the beacon dropped, and with usage recording off the route answers 204 and records nothing. The v3 gear writes only the dataset tables in `insight_datasets`, one table for each dataset. It stamps each record with the tenant of the session, never with a tenant from the request body.
 
 #### Feature Flags Are Per Tenant
 
@@ -190,6 +203,13 @@ Three flags apply per tenant: `metricCatalog.tenantMetricsEnabled`, `aiAssist.en
 - [ ] `p1` - **ID**: `cpt-insightspec-constraint-analytics-tenant-claim`
 
 The tenant is the signed `tenant_id` claim of the gateway JWT, resolved by the single-tenant resolver; there is no tenant header. Every read of readings, drilldown, reports, absences, usage and person names goes through `insight_clickhouse::Client::scoped` with the caller's `SecurityContext`. The server then filters each relation the statement reads, in joins, CTEs and subqueries too, to the session tenant (`additional_table_filters`). A relation without the tenant column fails the read. There is no switch to turn it off. The SQL explorer is not filtered by tenant.
+
+The v3 gear takes the tenant from the same `SecurityContext`, and from the token on the MCP server. Its rules ([ADR-0012](../../../domain/insight-v3/specs/ADR/0012-metric-reads-keep-to-the-tenant.md)):
+
+- Every v3 table in MariaDB starts with `insight_tenant_id`, and every key and statement names the tenant.
+- The `MetricQuery` compiler builds all SQL and adds `insight_tenant_id = ?` to each table it reads. The run then goes through `Client::scoped`, as a second layer.
+- A metric reads any database except `bronze*`, `staging`, `system` and `information_schema`; a table without `insight_tenant_id` is refused. The ClickHouse role of the v3 reader has the same limits.
+- Jobs, queues and caches are kept per tenant. Each write emits an audit event.
 
 ## 3. Technical Architecture
 
@@ -351,15 +371,37 @@ A reader can ask for a plain-language explanation of one reading.
 
 ##### Responsibility scope
 
-Build a prompt from the reading the client sends, the tenant's system prompt and its context entries; call the Anthropic API with a stand-wide key or the caller's own key, sealed at rest with AES-256-GCM; bound in-flight calls and output length.
+Build a prompt from the reading the client sends, the tenant's system prompt and its context entries; call the Anthropic API with a stand-wide key or the caller's own key, sealed at rest with AES-256-GCM; bound in-flight calls and output length. Call the model for the v3 chat: the chat of the insight-v3-core gear sends each Messages request to the host trait `AiModel`, and analytics adds the deployment key `ai_assist.api_key` and the model `ai_assist.model`. The chat uses only the deployment key, never a personal key. Explanation and chat share one Anthropic client and one cap on calls in flight (`ai_calls`).
 
 ##### Responsibility boundaries
 
-Does not read the warehouse. Every route but its configuration answers 404 when the feature is off for the tenant of the caller (`cpt-insightspec-constraint-analytics-tenant-settings`).
+Does not read the warehouse. Every route but its configuration answers 404 when the feature is off for the tenant of the caller (`cpt-insightspec-constraint-analytics-tenant-settings`). The same per-tenant switch applies to the v3 chat: a chat call of a tenant with AI off does not reach the model, and `/v3/v1/chat` answers 404. A chat call with no deployment key does not reach the model. A call with no free slot answers 429.
 
 ##### Related components (by ID)
 
 - `cpt-insightspec-component-analytics-visibility-gate` -- depends on: the admin check for tenant-wide settings
+
+#### insight-v3-core Gear
+
+- [ ] `p1` - **ID**: `cpt-insightspec-component-analytics-v3-gear`
+
+##### Why this component exists
+
+People author their own metrics, widgets and dashboards, load their own datasets, and set alerts and role scoring. The built-in catalogue cannot hold these, because they belong to one tenant and change at run time.
+
+##### Responsibility scope
+
+Store the authored definitions in the MariaDB database `insight_v3`. Accept dataset records, single or in batches, into the tables of `insight_datasets`. Compile `MetricQuery` JSON into tenant-filtered ClickHouse SQL and run metrics, widgets and drilldowns. Schedule alert checks and deliveries, and the nightly scoring run, on BullMQ queues in Redis. Score roles from v3 metrics and from built-in metrics, which it reads in process from the metric results compiler. Give its authoring tools to the MCP server. Answer chat requests; the model call goes through the host trait `AiModel` to the AI component of analytics (`cpt-insightspec-component-analytics-ai-explain`).
+
+##### Responsibility boundaries
+
+Does not change the built-in catalogue. Is off when its configuration section is absent or `enabled` is false; the analytics gear then behaves as if the v3 gear did not exist. The [v3 design](../../../domain/insight-v3/specs/DESIGN.md) gives its tables and rules.
+
+##### Related components (by ID)
+
+- `cpt-insightspec-component-analytics-query-engine` -- depends on: built-in metric readings for scoring
+- `cpt-insightspec-component-analytics-sql-surfaces` -- called by: the MCP server publishes the v3 tools
+- `cpt-insightspec-component-analytics-visibility-gate` -- shares model with: identity answers who the caller is and whom they may see
 
 #### Operational Reads
 
@@ -386,10 +428,12 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 - [ ] `p1` - **ID**: `cpt-insightspec-interface-analytics-views`
 
 - **Technology**: REST/JSON, RFC 9457 problem details
-- **Location**: [openapi.json](openapi.json), generated from the route table and drift-checked in CI; where this table and the contract disagree, the contract is right
+- **Location**: [openapi.json](openapi.json) for `/api/analytics` and [openapi-v3.json](openapi-v3.json) for `/api/v3`. The commands `analytics openapi` and `analytics openapi-v3` print them from the route tables, and a test fails in CI when a committed document is stale. Where a table below and a contract disagree, the contract is right.
 - **Auth**: every route requires an authenticated caller; "admin" marks routes that also require the admin role
 
-**Endpoints Overview**:
+One service has two public APIs, and each API has one document. The gateway forwards `/api/analytics/...` with the prefix removed and `/api/v3/...` with the prefix changed to `/v3`. The two route tables do not collide.
+
+**Endpoints Overview** (`/api/analytics`):
 
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
@@ -409,9 +453,21 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 | `GET` | `/v1/usage/summary`, `/people`, `/pages`, `/actions` | Usage read model | admin |
 | `POST`, `GET` | `/v1/feedback` | Send feedback; list it | send authenticated; list admin |
 
+**Endpoints Overview** (`/api/v3`, by area; [openapi-v3.json](openapi-v3.json) lists each route):
+
+| Area | Paths | Auth |
+|------|-------|------|
+| Definitions | `/v1/metrics`, `/v1/widgets`, `/v1/dashboards` and their `dependents`, `duplicate`, `run`, `drilldown` | authenticated; writes need the right on the object |
+| Sharing and order | `/v1/folders`, `/v1/tags`, `/v1/pins`, the `grants` and `transfer` routes, `/v1/orphaned-dashboards`, `/v1/orphaned-folders` | authenticated; owner or admin for grants and transfer |
+| Data | `/v1/datasets`, `/v1/raw-data`, `/v1/raw-data/batch`, `/v1/tables` | admin; a personal API token also needs the scope `v3:data-write` to write records |
+| Personal metrics | `/v1/personal-metrics`, `/v1/personal-metrics/values`, `/v1/personal-metrics/{id}/records` | authenticated |
+| Alerts | `/v1/alerts`, `/v1/alert-destinations` | admin |
+| Scoring | `/v1/scoring`, `/v1/scoring/config`, `/v1/scoring/runs` | read authenticated; write admin |
+| Chat | `/v1/chat` | admin |
+
 The SQL explorer listens separately, on the MCP port. One MCP server there serves the tool `query_sql` at `/mcp` and the tools of the insight-v3-core gear at `/mcp/v3`. A token reaches a path only when its audience names that path, and it lists and calls only the tools its scopes allow: `query_sql` needs `mcp:query`, and the v3 tools need `mcp:author`. The server mounts a path only when a tool set serves it. The same port serves an HTTP query endpoint authenticated by a static bearer token.
 
-**Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for AI routes while the feature is off; 415 for a body that is not JSON; 429 when export, drilldown or explanation capacity is exhausted; 500 when identity cannot answer an authorization question.
+**Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for AI routes, and for the v3 chat, while the feature is off; 415 for a body that is not JSON; 429 when export, drilldown, explanation or chat capacity is exhausted; 500 when identity cannot answer an authorization question.
 
 **Audit events**: a successful write to `/v1/ai/settings` or to a tenant-scope entry of `/v1/ai/context` emits one event to the Redpanda topic `insight.audit.events` through the shared crate `insight-audit`. A refused or failed write emits nothing. The tenant, the actor and the view-as impersonator come from the caller's `SecurityContext`, never from the request body. Details never hold a system prompt or the text of a context entry, only their lengths. [Audit events](../audit/AUDIT-EVENTS.md) gives the envelope and the action names. `/v1/ai/credentials` and person-scope context entries emit no event.
 
@@ -420,7 +476,8 @@ The SQL explorer listens separately, on the MCP port. One MCP server there serve
 | Dependency Module | Interface Used | Purpose |
 |-------------------|----------------|---------|
 | Identity Resolution | `POST /v1/visible-persons`, `POST /v1/profiles/batch`, `GET /v1/me`, with the caller's bearer forwarded | Person authorization and the admin check |
-| API Gateway | Signed JWT on every request | Caller, tenant and subject type |
+| API Gateway | Signed JWT on every request | Caller, tenant and subject type; API-token scopes reach the v3 gear in the `roles` claim |
+| Audit | Redpanda topic `insight.audit.events` through `insight-audit` | Events for AI settings and for every v3 write |
 | dbt gold and identity layers | `insight.<family>_metric_observations`, `insight.<family>_metric_evidence`, `insight.metric_entity_cohorts_current`, `identity.person_map`, `identity.account_assignment`, `identity.identity_persons` | Readings, drilldown and person display names |
 | dbt silver layer | `silver.class_person_absences`, `silver.contract_version` | Absence context on readings; a periodic, logged-only contract version check |
 | Ingestion | `product_usage.usage_events` | Usage |
@@ -431,19 +488,25 @@ The SQL explorer listens separately, on the MCP port. One MCP server there serve
 
 | Dependency Module | Interface Used | Purpose |
 |-------------------|----------------|---------|
-| insight-clickhouse | HTTP, bound parameters, per-query settings | Readings, drilldown, reports, usage writes and reads, person names |
+| insight-clickhouse | HTTP, bound parameters, per-query settings | Readings, drilldown, reports, usage writes and reads, person names, v3 metric runs and dataset writes |
 
 #### MariaDB
 
 | Dependency Module | Interface Used | Purpose |
 |-------------------|----------------|---------|
-| SeaORM | Connection pool, migrations, advisory lock | Definitions, feedback, AI settings and keys |
+| SeaORM | Connection pool, migrations, advisory lock | Analytics database: definitions, feedback, AI settings and keys. Database `insight_v3`: the v3 definitions, datasets, alerts and scoring |
+
+#### Redis
+
+| Dependency Module | Interface Used | Purpose |
+|-------------------|----------------|---------|
+| bullmq-official | BullMQ queues `insight-v3-alerts-evaluate`, `insight-v3-alerts-deliver`, `insight-v3-scoring-nightly` | Alert checks and deliveries, the nightly scoring run of each tenant |
 
 #### Anthropic API
 
 | Dependency Module | Interface Used | Purpose |
 |-------------------|----------------|---------|
-| reqwest | Messages API | AI explanation of one reading |
+| reqwest | Messages API | AI explanation of one reading; the model calls of the v3 chat |
 
 ### 3.6 Interactions & Sequences
 
@@ -526,6 +589,8 @@ The analytics database is `mariadb.database` in a chart install and `analytics` 
 
 The catalogue holds built-in rows only. Each row has a NULL tenant and `origin = 'builtin'`. Requests and the validator read only rows with a NULL tenant. Only the reconcile step of `migrate` reads `origin`: it disables a built-in row that the registry no longer lists. The columns `insight_tenant_id` and `origin` stay for one release, because older replicas read them. A stored generated sentinel stands in for the NULL tenant, so a key is unique among built-in rows. CHECK constraints on these tables pin key shapes and enumerated values, and the startup probe refuses to run without them. Triggers reset a source's evidence status to unchecked when its relations, measures, granularity or presentation change.
 
+The v3 gear keeps its tables in the database `insight_v3` (`analytics.v3.databaseName` in the chart). The [v3 design](../../../domain/insight-v3/specs/DESIGN.md#37-database-schemas--tables) lists them. `analytics migrate` applies the v3 migrations and heals the dataset tables in ClickHouse when the v3 gear is on.
+
 #### Product Tables
 
 | Table | Holds | Written by | Read by |
@@ -539,7 +604,14 @@ The catalogue holds built-in rows only. Each row has a NULL tenant and `origin =
 
 - [ ] `p2` - **ID**: `cpt-insightspec-topology-analytics`
 
-One Deployment behind the gateway, plus the `migrate` hook Job that runs before each install and upgrade. The SQL explorer, when enabled, listens on its own port inside the same process. Durable state lives only in MariaDB and ClickHouse; report exports spool to a pod-local temporary volume. Every concurrency cap — exports, drilldown queries, report generations, AI calls — is per process, so the effective limit grows with the replica count. Identity is called with the caller's bearer forwarded.
+One Deployment behind the gateway, plus the `migrate` hook Job that runs before each install and upgrade. `global.insightV3Core.deploy` turns the v3 gear on in the same pods; its settings are under `analytics.v3`. One process listens on two ports:
+
+| Port | Serves |
+|------|--------|
+| 8081 | REST: `/v1/...` for `/api/analytics`, `/v3/v1/...` for `/api/v3` |
+| 8086 | The MCP server at `/mcp` and `/mcp/v3`, and the SQL HTTP endpoint |
+
+Durable state lives in MariaDB, ClickHouse and, for the v3 queues, Redis; report exports spool to a pod-local temporary volume. Every concurrency cap — exports, drilldown queries, report generations, AI calls — is per process, so the effective limit grows with the replica count. Identity is called with the caller's bearer forwarded. The chart refuses the SQL API and `query_sql` in an install with more than one tenant, because they run raw SQL (`insight.validateSingleTenantFeatures`). The v3 gear filters each read by tenant, so the chart keeps it in such an install. The chart refuses v3 alerts there, because an alert destination belongs to the install, not to a tenant (#4777).
 
 ## 4. Additional Context
 
@@ -552,7 +624,7 @@ One Deployment behind the gateway, plus the `migrate` hook Job that runs before 
 The code as it stands, recorded so a reader does not assume otherwise:
 
 - **The SQL explorer reads across tenants.** It applies no tenant filter; it relies on its ClickHouse grants. The chart therefore refuses the SQL API and MCP in an installation with more than one tenant.
-- **No caching.** A Redis URL setting and dependency exist; nothing reads or writes Redis.
+- **No caching in the analytics gear.** Only the v3 gear uses Redis, for its queues.
 
 ### Metric passports
 
@@ -560,7 +632,8 @@ The code as it stands, recorded so a reader does not assume otherwise:
 
 ## 5. Traceability
 
-- **API contract**: [openapi.json](openapi.json)
+- **API contracts**: [openapi.json](openapi.json) (`/api/analytics`), [openapi-v3.json](openapi-v3.json) (`/api/v3`)
+- **v3 gear**: [DESIGN](../../../domain/insight-v3/specs/DESIGN.md), [ADR-0011](../../../domain/insight-v3/specs/ADR/0011-a-second-gear-in-analytics.md), [ADR-0012](../../../domain/insight-v3/specs/ADR/0012-metric-reads-keep-to-the-tenant.md)
 - **Definition registry**: [registry.yaml](../../../../src/backend/services/analytics/src/domain/metric_definitions/registry.yaml)
 - **Metric passports**: [passports.md](../../../../src/backend/services/analytics/src/domain/metric_definitions/passports.md)
 - **ADRs**: [ADR/](specs/ADR/)
@@ -575,3 +648,5 @@ The code as it stands, recorded so a reader does not assume otherwise:
 | Evidence and Reports (3.2) | `src/backend/services/analytics/src/domain/metric_drilldown/`, `src/backend/services/analytics/src/domain/reports/` |
 | SQL Explorer (3.2) | `src/backend/services/analytics/src/sql_explorer/`, `src/backend/services/analytics/src/domain/query_gate.rs` |
 | Startup gates (2.2) | `src/backend/services/analytics/src/gear.rs`, `src/backend/services/analytics/src/infra/db/` |
+| insight-v3-core Gear (3.2) | `src/backend/services/analytics/src/v3/`, `src/backend/services/analytics/src/api/v3_host.rs` |
+| MCP server (3.3) | `src/backend/libs/insight-mcp/`, `src/backend/services/analytics/src/mcp.rs` |

@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import pytest
 from insight_datapath.ch_seeder import CHSeeder
-from insight_datapath.clickhouse import client, execute
+from insight_datapath.clickhouse import client, execute, literal
 from insight_datapath.dbt_runner import DbtRunner
 from insight_datapath.instance import InstanceConfig
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "collab_m365_revised_report"
 
@@ -35,7 +35,8 @@ def test_latest_version_of_a_day_wins_before_any_merge(
     try:
         with client(instance_cfg) as connection:
             rows = connection.query(
-                f"SELECT * FROM {BRONZE} FINAL WHERE unique_key = 'revised-alice-20261202'"
+                f"SELECT * FROM {BRONZE} FINAL "
+                f"WHERE unique_key = {literal(f'{spec.tenant}-revised-alice-20261202')}"
             )
             earlier = next(rows.named_results())
 

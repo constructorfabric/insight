@@ -69,7 +69,7 @@ enum Commands {
     /// drift-check it in CI.
     Openapi,
     /// Print the `OpenAPI` document of the insight-v3-core gear and exit. Offline,
-    /// as `openapi`. Regenerates docs/components/backend/insight-v3-core/openapi.json.
+    /// as `openapi`. Regenerates docs/components/backend/analytics/openapi-v3.json.
     #[command(name = "openapi-v3")]
     OpenapiV3,
     /// Print the metric passports document to stdout and exit. Built offline

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use utoipa::openapi::OpenApi;
 
 const REPO_ROOT_FROM_SERVICE_MANIFEST: &str = "../../../..";
+const COMMITTED_DOCUMENTS: &str = "docs/components/backend";
 
 /// Sorted keys, two-space indent, trailing newline — the `jq -S .` form, so a
 /// committed document diffs by content only, never by emitter key order.
@@ -57,12 +58,13 @@ pub fn check_committed(
     check_committed_printed_by(
         document,
         manifest_dir,
-        service,
+        &format!("{service}/openapi.json"),
         &format!("{service} -- openapi"),
     )
 }
 
 /// As [`check_committed`], for a document that another binary prints.
+/// `committed` is the document's path under `docs/components/backend`;
 /// `printer` is `<package> -- <subcommand>`.
 ///
 /// # Errors
@@ -70,10 +72,10 @@ pub fn check_committed(
 pub fn check_committed_printed_by(
     document: &OpenApi,
     manifest_dir: &str,
-    service: &str,
+    committed: &str,
     printer: &str,
 ) -> Result<(), DriftError> {
-    let repo_path = committed_document_repo_path(service);
+    let repo_path = Path::new(COMMITTED_DOCUMENTS).join(committed);
     let path = committed_document_path(manifest_dir, &repo_path);
     let committed =
         fs::read_to_string(&path).map_err(|source| DriftError::Read { path, source })?;
@@ -82,7 +84,7 @@ pub fn check_committed_printed_by(
         return Ok(());
     }
 
-    let regenerate = regenerate_command(service, printer);
+    let regenerate = regenerate_command(&repo_path, printer);
     match first_difference(&committed, &generated) {
         Some(difference) => Err(DriftError::Stale {
             path: repo_path,
@@ -98,21 +100,16 @@ pub fn check_committed_printed_by(
     }
 }
 
-fn committed_document_repo_path(service: &str) -> PathBuf {
-    Path::new("docs/components/backend")
-        .join(service)
-        .join("openapi.json")
-}
-
 fn committed_document_path(manifest_dir: &str, repo_path: &Path) -> PathBuf {
     Path::new(manifest_dir)
         .join(REPO_ROOT_FROM_SERVICE_MANIFEST)
         .join(repo_path)
 }
 
-fn regenerate_command(service: &str, printer: &str) -> String {
+fn regenerate_command(repo_path: &Path, printer: &str) -> String {
     format!(
-        "(cd src/backend && cargo run -p {printer}) > docs/components/backend/{service}/openapi.json"
+        "(cd src/backend && cargo run -p {printer}) > {}",
+        repo_path.display()
     )
 }
 

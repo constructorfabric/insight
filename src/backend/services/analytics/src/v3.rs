@@ -110,7 +110,7 @@ mod tests {
         insight_openapi::check_committed_printed_by(
             &doc,
             env!("CARGO_MANIFEST_DIR"),
-            "insight-v3-core",
+            "analytics/openapi-v3.json",
             "analytics -- openapi-v3",
         )?;
         Ok(())

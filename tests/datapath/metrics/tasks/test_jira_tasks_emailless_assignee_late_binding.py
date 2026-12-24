@@ -8,13 +8,17 @@ build credits the work on the next request.
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import pytest
+from insight_datapath.bindings import Bindings
 from insight_datapath.fixture_loader import IdentityAccount
+from insight_datapath.instance import InstanceConfig
 from insight_datapath.metric_expect import MetricResponse
 from insight_datapath.spec_runner import SpecRun
+from insight_stand.personas import PersonaSession
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "jira_tasks_emailless_assignee_late_binding"
 
@@ -26,6 +30,16 @@ FORMER_USER = IdentityAccount(
 
 PUBLISH_TIMEOUT_SECS = 30
 PUBLISH_POLL_SECS = 1
+
+
+@pytest.fixture(scope="module")
+def operated(
+    spec: SpecRun, tenant_operator: PersonaSession, instance_cfg: InstanceConfig
+) -> SpecRun:
+    """The spec declares no binding, so its run carries no operator until this one."""
+    return replace(
+        spec, bindings=Bindings(instance_cfg, client=tenant_operator.client, tenant=spec.tenant)
+    )
 
 
 def closed_by_carol(spec: SpecRun) -> MetricResponse:
@@ -53,18 +67,16 @@ def closed_once_published(spec: SpecRun) -> MetricResponse:
         time.sleep(PUBLISH_POLL_SECS)
 
 
-def test_an_unbound_account_counts_the_moment_it_is_bound(spec: SpecRun) -> None:
+def test_an_unbound_account_counts_the_moment_it_is_bound(spec: SpecRun, operated: SpecRun) -> None:
     """None before the binding; the same build serves the closure after it."""
-    # The identity store outlives a run, so a previous run's binding is undone first.
-    spec.detach(FORMER_USER)
     try:
         before = closed_by_carol(spec)
         assert before.status == 200
         before.row("tasks.closed", "period", entity_id=CAROL).equals(value=None)
 
-        spec.bind(FORMER_USER)
+        operated.bind(FORMER_USER)
 
         after = closed_once_published(spec)
         after.row("tasks.closed", "period", entity_id=CAROL).equals(value=1)
     finally:
-        spec.detach(FORMER_USER)
+        operated.detach(FORMER_USER)

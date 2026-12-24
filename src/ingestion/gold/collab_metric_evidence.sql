@@ -61,14 +61,10 @@ chat_source AS (
     -- days still meet the meeting days of that address in the derived measures.
     SELECT
         insight_tenant_id,
-        if(
-            person_key LIKE '%@%',
-            {{ normalized_email('person_key') }},
-            {{ account_entity_key('account_source_type', 'account_source_id', 'account_id') }}
-        ) AS entity_id,
-        if(account_source_type = 'email', '', account_source_type) AS row_account_source_type,
-        if(account_source_type = 'email', '', account_source_id) AS row_account_source_id,
-        if(account_source_type = 'email', '', account_id) AS row_account_id,
+        {{ collab_chat_entity_id() }} AS entity_id,
+        {{ collab_chat_row_account('account_source_type') }} AS row_account_source_type,
+        {{ collab_chat_row_account('account_source_id') }} AS row_account_source_id,
+        {{ collab_chat_row_account('account_id') }} AS row_account_id,
         date AS metric_date,
         total_chat_messages,
         channel_posts,
@@ -81,17 +77,12 @@ chat_source AS (
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS tool_dimensions
     FROM {{ ref('class_collab_chat_activity') }} FINAL
-    WHERE (account_source_type != 'email' OR person_key LIKE '%@%')
-      AND date IS NOT NULL
+    WHERE {{ collab_chat_rows_kept() }}
 ),
 meeting_source AS (
     SELECT
         insight_tenant_id,
-        if(
-            account_source_type = 'email',
-            {{ normalized_email('person_key') }},
-            {{ account_entity_key('account_source_type', 'account_source_id', 'account_id') }}
-        ) AS entity_id,
+        {{ collab_meeting_entity_id() }} AS entity_id,
         insight_source_id,
         date AS metric_date,
         meetings_attended + ifNull(calls_count, 0) AS meetings_and_calls_attended,
@@ -141,8 +132,7 @@ meeting_source AS (
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS teams_call_dimensions
     FROM {{ ref('class_collab_meeting_activity') }} FINAL
-    WHERE (account_source_type != 'email' OR person_key LIKE '%@%')
-      AND date IS NOT NULL
+    WHERE {{ collab_meeting_rows_kept() }}
 ),
 calendar_source AS (
     SELECT
@@ -226,28 +216,7 @@ deliberate_activity AS (
             [tuple('tool', tool_value, {{ collab_tool_label('tool_value') }})]
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS tool_dimensions
-    FROM (
-        SELECT DISTINCT insight_tenant_id, entity_id, row_account_source_type, row_account_source_id, row_account_id, metric_date, tool_value
-        FROM (
-            SELECT insight_tenant_id, entity_id, row_account_source_type, row_account_source_id, row_account_id, metric_date, tool_value
-            FROM chat_source
-            WHERE total_chat_messages > 0
-            UNION ALL
-            SELECT insight_tenant_id, entity_id, '' AS row_account_source_type, '' AS row_account_source_id, '' AS row_account_id, metric_date, tool_value
-            FROM email_source
-            WHERE sent_count > 0
-            UNION ALL
-            SELECT insight_tenant_id, entity_id, '' AS row_account_source_type, '' AS row_account_source_id, '' AS row_account_id, metric_date, tool_value
-            FROM document_source
-            WHERE viewed_or_edited_count > 0
-               OR shared_internally_count > 0
-               OR shared_externally_count > 0
-            UNION ALL
-            SELECT insight_tenant_id, entity_id, '' AS row_account_source_type, '' AS row_account_source_id, '' AS row_account_id, metric_date, tool_value
-            FROM meeting_source
-            WHERE meetings_and_calls_attended > 0
-        )
-    )
+    FROM {{ ref('collab_deliberate_activity') }}
 ),
 meeting_covered_days AS (
     -- INVARIANT: an address no meeting source ever reported has unknown meeting time,
@@ -256,11 +225,8 @@ meeting_covered_days AS (
         insight_tenant_id,
         entity_id,
         metric_date
-    FROM deliberate_activity
-    WHERE (insight_tenant_id, entity_id) IN (
-        SELECT DISTINCT insight_tenant_id, entity_id
-        FROM meeting_source
-    )
+    FROM {{ ref('collab_deliberate_activity') }}
+    WHERE meeting_reported = 1
 ),
 meeting_free_source AS (
     SELECT

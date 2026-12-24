@@ -356,10 +356,13 @@ it":
   - `other_tenant_lead`, a caller with no role that the product must refuse;
   - twins of the demo leads and of one IC per team, with the same emails and
     connector sources, but their own person IDs and activity;
-  - `other_tenant_reader`, the lead above every twin.
+  - `other_tenant_reader`, the lead above every twin;
+  - `other_tenant_operator`, which holds the `admin` grant of the second
+    tenant only, outside the org chart and with no activity.
 
   `api/tenancy/` asserts that each tenant resolves, sees and counts only its
-  own persons. A cluster stand has one tenant (`tenants[]` of the chart), so
+  own persons. It also asserts that each tenant reads and writes only its own
+  insight-v3-core objects and warehouse rows through `/api/v3` and `/mcp/v3`. A cluster stand has one tenant (`tenants[]` of the chart), so
   the second-tenant personas have no realm to sign in to, and `seed-stand.sh`
   refuses `--cross-tenant`. The manifest then omits these fixtures, and the
   tests that declare them skip.

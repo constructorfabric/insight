@@ -41,11 +41,12 @@ from . import config
 # docker-compose.yml and `keycloak_realm`.
 TENANT_DEFAULT = "00000000-df51-5b42-9538-d2b56b7ee953"
 
-# A SECOND tenant: two callers and the twins of some demo persons.
+# A SECOND tenant: three callers and the twins of some demo persons.
 #
 # The caller (`OTHER_TENANT_PERSON_UUID`) signs in and must be refused. It has no
 # team, no org-chart edge and no activity. The reader
-# (`OTHER_TENANT_READER_UUID`) is the lead above every twin.
+# (`OTHER_TENANT_READER_UUID`) is the lead above every twin. The operator
+# (`OTHER_TENANT_OPERATOR_UUID`) holds the `admin` grant of this tenant only.
 #
 # A twin carries the email of a demo person and the same connector sources, but
 # its own person ID and its own activity. Gold and the API must keep the two
@@ -54,6 +55,7 @@ TENANT_OTHER = "11111111-1111-4111-8111-111111111111"
 OTHER_TENANT_PERSON_UUID = "dddddddd-0000-0000-0000-000000000001"
 # Top of the second tenant's org chart, so it sees every twin. Twins do not sign in.
 OTHER_TENANT_READER_UUID = "dddddddd-0000-0000-0000-000000000002"
+OTHER_TENANT_OPERATOR_UUID = "dddddddd-0000-0000-0000-000000000003"
 
 # INVARIANT: `docker-compose.yml` maps every lead tenant in the authenticator's
 # `idp.local_login`, or its lead cannot sign in.
@@ -404,7 +406,7 @@ def build_seeded_roster(dev_user_email: str, headcount: int) -> list[Person]:
 
 
 def build_other_tenant_roster() -> list[Person]:
-    """The second tenant's sign-in personas: the refused caller and the twins' reader.
+    """The second tenant's sign-in personas: the refused caller, the twins' reader and the operator.
 
     Returned as its own roster rather than appended to `build_roster` so the
     demo organisation is untouched — the names in that list are assigned by
@@ -431,6 +433,15 @@ def build_other_tenant_roster() -> list[Person]:
             parent_uuid=None,
             first_name="Ivo",
             last_name="Marek",
+        ),
+        Person(
+            uuid=OTHER_TENANT_OPERATOR_UUID,
+            email=build_email("email_other_tenant_operator"),
+            team=None,
+            role="admin",
+            parent_uuid=None,
+            first_name="Oskar",
+            last_name="Lind",
         ),
     ]
 

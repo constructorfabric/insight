@@ -18,6 +18,7 @@ on:
       - "src/backend/**"
       # Each service's drift test pins its committed OpenAPI contract.
       - "docs/components/backend/*/openapi.json"
+      - "docs/components/backend/analytics/openapi-v3.json"
       - "src/frontend/**"
       - "src/ingestion/connectors/**"
       - "scripts/ci/**"

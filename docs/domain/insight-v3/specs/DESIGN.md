@@ -1,6 +1,6 @@
 ---
 status: draft
-date: 2026-09-07
+date: 2026-12-23
 ---
 
 > [!NOTE]
@@ -57,6 +57,8 @@ Functional requirements and their IDs are in [PRD §5](./PRD.md#5-functional-req
 | `cpt-insightspec-v3-adr-second-gear-in-analytics` | `insight-v3-core` runs as a second gear in the analytics binary, under `/v3` |
 | `cpt-insightspec-v3-adr-frontend-left-untouched` | The existing frontend is left alone; the new pages sit beside it |
 | `cpt-insightspec-v3-adr-schema-driven-widgets` | Widgets are described by a schema, not written as code |
+| `cpt-insightspec-v3-adr-a-table-per-ingest-stream` | Superseded by `cpt-insightspec-v3-adr-a-table-per-dataset` |
+| `cpt-insightspec-v3-adr-a-table-per-dataset` | Each dataset is one ClickHouse table, named by the service, with the tenant first in the sorting key |
 | `cpt-insightspec-v3-adr-definitions-addressed-by-identity` | Definitions are keyed by a generated identity; names are labels ([sharing design](./sharing/DESIGN.md)) |
 
 #### NFR Allocation
@@ -74,8 +76,8 @@ Functional requirements and their IDs are in [PRD §5](./PRD.md#5-functional-req
 | Layer | Responsibility | Technology |
 |-------|---------------|------------|
 | Presentation | Any page renders widgets from a JSON schema | React 19 + TypeScript |
-| Application | Raw-data ingest and read; metric, widget and dashboard definitions | Rust service `insight-v3-core` |
-| Infrastructure | Raw-data storage | ClickHouse |
+| Application | Dataset ingest and read; metric, widget and dashboard definitions; alerts, scoring, chat | Rust module `src/v3` of the analytics crate, run as the gear `insight-v3-core` ([analytics design](../../../components/backend/analytics/DESIGN.md)) |
+| Infrastructure | Definitions; dataset records and warehouse reads; alert and scoring queues | MariaDB database `insight_v3`; ClickHouse; Redis |
 
 ## 2. Principles & Constraints
 
@@ -113,8 +115,8 @@ TBD
 
 ### 3.1 Domain Model
 
-- Raw record — arbitrary JSON under a logical `table_name`.
-- Table — a logical name for a set of records, with optionally declared columns and their types.
+- Dataset — a named set of records with declared columns and their types, stored in one ClickHouse table.
+- Record — one row of a dataset, written through `/v1/raw-data` or `/v1/raw-data/batch`.
 - Metric — a named calculation over raw data.
 - Widget — any visual representation of data over chosen columns.
 - Dashboard — a named, addressable page arranging widgets.
@@ -159,7 +161,7 @@ Answers questions, and creates metrics, widgets, dashboards and alerts.
 
 ##### Responsibility boundaries
 
-TBD
+Does not hold a model key or a model name. Each Messages request goes to the host trait `AiModel`; the analytics service adds its deployment key and model, applies the per-tenant AI switch and the shared cap on calls in flight ([analytics design](../../../components/backend/analytics/DESIGN.md)).
 
 ##### Related components (by ID)
 
@@ -171,7 +173,7 @@ The contract is the OpenAPI spec the service serves and commits, not a list in t
 
 **Technology**: OpenAPI, served by the api-gateway gear
 
-**Location**: `docs/components/backend/insight-v3-core/openapi.json`, drift-checked against the emitted document by the service's `committed_openapi_document_is_current` test.
+**Location**: [docs/components/backend/analytics/openapi-v3.json](../../../components/backend/analytics/openapi-v3.json). `analytics openapi-v3` prints it, and the test `committed_openapi_document_is_current` fails when the committed copy is stale. The gateway serves these routes at `/api/v3`; the analytics service serves them at `/v3`.
 
 ### 3.4 Internal Dependencies
 
@@ -179,7 +181,10 @@ The contract is the OpenAPI spec the service serves and commits, not a list in t
 
 ### 3.5 External Dependencies
 
-- ClickHouse — raw-data storage.
+- ClickHouse — dataset tables in `insight_datasets`; metric reads from every database except `bronze*`, `staging`, `system` and `information_schema` ([ADR-0012](./ADR/0012-metric-reads-keep-to-the-tenant.md)).
+- MariaDB — the database `insight_v3`.
+- Redis — BullMQ queues for alert checks, alert deliveries and the nightly scoring run.
+- Identity Resolution — the caller, the people a caller may see, and profile fields for scoring, through `insight-identity`.
 
 ### 3.6 Interactions & Sequences
 
@@ -193,30 +198,25 @@ TBD
 
 - [ ] `p1` - **ID**: `cpt-insightspec-v3-db-clickhouse`
 
-#### Table: raw_data
+#### Dataset tables
 
 **ID**: `cpt-insightspec-v3-dbtable-raw-data`
 
-The schema lives in the migration, not here: [src/backend/services/insight-v3-core/src/migration.rs](../../../../src/backend/services/insight-v3-core/src/migration.rs).
-
-`raw_data` is the stream the migration brings up. A further ingest stream gets
-a physical table of its own with the identical columns, requested by an
-administrator through `PUT /v1/tables/{table}` — see
-[ADR-0006](./ADR/0006-a-table-per-ingest-stream.md).
+Each dataset is one table in the ClickHouse database `insight_datasets`, named `ds_<name>_<uuidv7>` ([ADR-0013](./ADR/0013-a-table-per-dataset.md)). An administrator creates it through `PUT /v1/datasets/{name}`; the MariaDB row in `datasets` keeps its name, its body with the columns, and the name of its physical table. `insight_tenant_id` is the first column of each table and the first column of its `ORDER BY`. The service stamps it from the session on each insert. A dataset name is unique in its tenant. [store/dataset_tables.rs](../../../../src/backend/services/analytics/src/v3/store/dataset_tables.rs) holds the table shape. `analytics migrate` heals older dataset tables: [src/backend/services/analytics/src/v3/migration.rs](../../../../src/backend/services/analytics/src/v3/migration.rs).
 
 - [ ] `p2` - **ID**: `cpt-insightspec-v3-db-definitions`
 
 #### Definitions store (MariaDB)
 
-Metric, widget, dashboard and dataset definitions, one table per kind. The scripts are in [src/backend/services/insight-v3-core/src/store/definitions/sql/](../../../../src/backend/services/insight-v3-core/src/store/definitions/sql/).
+Metric, widget, dashboard and dataset definitions, one table per kind. The scripts are in [src/backend/services/analytics/src/v3/store/definitions/sql/](../../../../src/backend/services/analytics/src/v3/store/definitions/sql/).
 
-Every table of the definitions store and of the scoring store starts with `insight_tenant_id` (`BINARY(16)`). Every primary, unique and secondary key starts with this column. Every foreign key is `(insight_tenant_id, x)`, so a row cannot point at a row of another tenant. Each store statement names the tenant of the caller. The migration is [m20261221_000017_insight_tenant_id.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261221_000017_insight_tenant_id.rs).
+Every table of the definitions store and of the scoring store starts with `insight_tenant_id` (`BINARY(16)`). Every primary, unique and secondary key starts with this column. Every foreign key is `(insight_tenant_id, x)`, so a row cannot point at a row of another tenant. Each store statement names the tenant of the caller. The migration [m20261221_000017_insight_tenant_id.rs](../../../../src/backend/services/analytics/src/v3/store/definitions/migration/m20261221_000017_insight_tenant_id.rs) adds the column with the install tenant as its default. The migration [m20261224_000018_tenant_without_default.rs](../../../../src/backend/services/analytics/src/v3/store/definitions/migration/m20261224_000018_tenant_without_default.rs) drops the default, so an insert without the tenant fails.
 
 #### Table: folders
 
 **ID**: `cpt-insightspec-v3-dbtable-folders`
 
-A folder is a row of its own, so an empty folder exists. A dashboard names its folder in a nullable `folder_id` column beside its body, not inside it: a whole-body write — the UI's `PUT` or the MCP `put_dashboard` — leaves the folder alone, and a rename carries it to the new name. No foreign key links `folder_id` to `folders`, and the service reads the folders of a dashboard from `folder_entries`. Implements `cpt-insightspec-v3-fr-dashboard-folders`.
+A folder is a row of its own, so an empty folder exists. `folder_entries` links a folder to each dashboard in it, by the dashboard id, outside the body of the dashboard. So a whole-body write — the UI's `PUT` or the MCP `put_dashboard` — leaves the folders of the dashboard alone. Deleting a folder or a dashboard deletes its entries. Implements `cpt-insightspec-v3-fr-dashboard-folders`.
 
 #### Table: tags
 
@@ -234,7 +234,7 @@ A pin is a row of (person, dashboard name), so each person has their own list, i
 
 #### Scoring store (MariaDB)
 
-Roles, the role rows of each person, the main role rule, formulas and scoring runs. The schema is in two migrations: [m20261209_000015_scoring_roles.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261209_000015_scoring_roles.rs) and [m20261210_000016_scoring_open_rows.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261210_000016_scoring_open_rows.rs).
+Roles, the role rows of each person, the main role rule, formulas and scoring runs. The schema is in two migrations: [m20261209_000015_scoring_roles.rs](../../../../src/backend/services/analytics/src/v3/store/definitions/migration/m20261209_000015_scoring_roles.rs) and [m20261210_000016_scoring_open_rows.rs](../../../../src/backend/services/analytics/src/v3/store/definitions/migration/m20261210_000016_scoring_open_rows.rs).
 
 Each write to these tables locks the row of its tenant in `scoring_main_role_rule` first. Thus the role changes and the run of one tenant have one order.
 
@@ -295,7 +295,7 @@ The migration `m20261209_000015_scoring_roles` drops the tables `scoring_config_
 
 ### 3.8 Deployment Topology
 
-TBD
+The gear runs in the pods of the analytics service; there is no separate v3 Deployment. The [analytics design](../../../components/backend/analytics/DESIGN.md#38-deployment-topology) gives the ports, the chart switch and the limits.
 
 
 ## 4. Additional context

@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "jira_tasks_two_accounts_one_email"
 
