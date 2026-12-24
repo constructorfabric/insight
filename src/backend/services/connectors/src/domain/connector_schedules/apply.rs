@@ -413,7 +413,7 @@ async fn attempt_change(
         return (confirmed, None);
     };
     if fence(cluster, &object).await.is_ok() {
-        if matches!(outcome, PatchOutcome::Accepted(_)) {
+        if matches!(outcome, PatchOutcome::Accepted(_)) && observed.read_error.is_none() {
             tracing::error!(
                 reason = failure,
                 connector = instance.connector.as_str(),
