@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlparse
 
 import freezegun
 import pytest
@@ -183,6 +184,38 @@ def test_incremental_state_emitted_and_resume_filters(http_mocker: HttpMocker) -
 
         assert len(second.records) == 0
         assert not second.errors
+
+
+@freezegun.freeze_time(_NOW)
+def test_a_resumed_sync_scans_no_project_idle_since_the_previous_sync(http_mocker: HttpMocker) -> None:
+    config = JiraConfigBuilder().build()
+    projects = [
+        load_fixture(__file__, "discovery_project.json", id=iid, key=key, insight={"lastIssueUpdateTime": updated})
+        for iid, key, updated in (
+            ("10000", "BUSY", "2026-06-15T10:00:00.000+0000"),
+            ("10001", "IDLE", "2026-06-14T10:00:00.000+0000"),
+        )
+    ]
+    http_mocker.get(
+        HttpRequest(_PROJECT_SEARCH_URL, query_params=ANY_QUERY_PARAMS),
+        HttpResponse(body=json.dumps({"values": projects, "isLast": True}), status_code=200),
+    )
+    http_mocker.get(HttpRequest(_JQL_URL, query_params=ANY_QUERY_PARAMS), _issues_response([]))
+
+    def scans() -> list[str]:
+        return [
+            parse_qs(urlparse(r.url).query)["jql"][0] for r in http_mocker._mocker.request_history if "jql" in r.url
+        ]
+
+    first = read_stream(_CONNECTOR, _STREAM, config)
+    assert not first.errors
+    already = len(scans())
+    assert already == 2
+
+    resumed = read_stream(_CONNECTOR, _STREAM, config, state=[m.state for m in first.state_messages][-1:])
+
+    assert not resumed.errors
+    assert [jql.split('"')[1].upper() for jql in scans()[already:]] == ["BUSY"]
 
 
 @freezegun.freeze_time(_NOW)
