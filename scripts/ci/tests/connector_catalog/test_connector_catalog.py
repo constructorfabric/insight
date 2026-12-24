@@ -37,6 +37,7 @@ HELP_SENTENCES = {
     "Without TLS, the password travels unencrypted.",
     "On gitlab.com, enter false.",
     "Each value is a regular expression that can match any part of the path.",
+    "Each value is a regular expression that can match any part of the repository slug.",
 }
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 

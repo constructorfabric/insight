@@ -379,7 +379,7 @@
         {
           "credential_route": false,
           "default": [],
-          "description": "Each value is a regular expression that can match any part of the path.",
+          "description": "Each value is a regular expression that can match any part of the repository slug.",
           "format": null,
           "items": "string",
           "key": "bitbucket_exclude_repositories",
