@@ -1592,7 +1592,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "Include the API path, for example https://zulip.example.com/api.",
           "format": null,
           "items": null,
           "key": "zulip_proxy_base_url",

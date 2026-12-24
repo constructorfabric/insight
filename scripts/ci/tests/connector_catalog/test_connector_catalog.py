@@ -38,6 +38,7 @@ HELP_SENTENCES = {
     "On gitlab.com, enter false.",
     "Each value is a regular expression that can match any part of the path.",
     "Each value is a regular expression that can match any part of the repository slug.",
+    "Include the API path, for example https://zulip.example.com/api.",
 }
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 

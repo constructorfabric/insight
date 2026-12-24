@@ -311,6 +311,7 @@ spec:
       zulip_proxy_base_url:
         type: string
         title: Proxy URL
+        description: Include the API path, for example https://zulip.example.com/api.
         examples:
           - https://zulip.example.com/api
         order: 2
