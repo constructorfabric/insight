@@ -201,7 +201,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "If empty, Insight loads the last 90 days. Use the format YYYY-MM-DD.",
+          "description": "If empty, Insight loads the last 90 days of launches and test results. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "allure_start_date",
@@ -467,7 +467,7 @@
         {
           "credential_route": false,
           "default": "",
-          "description": "If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.",
+          "description": "If empty, Insight loads the last 7 days of activity. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "start_date",
