@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
-from two_tenants import OTHER_TENANT, SOURCE, TENANT, TENANTS, Warehouse
+from dbt.cli.main import dbtRunner
+from two_tenants import DBT, OTHER_TENANT, SOURCE, TENANT, TENANTS, Warehouse
 
 ACCOUNT = "account-1"
 EMAIL = "author@example.com"
@@ -234,3 +237,31 @@ def test_a_bronze_row_without_a_valid_tenant_fails_the_build(case: Warehouse, wr
 
     assert not built, f"{source}: a bronze row with tenant {tenant!r} reached silver"
     assert "not a UUID" in log, log
+
+
+def test_class_wiki_pages_builds_within_a_memory_budget_on_many_threads(case: Warehouse) -> None:
+    """Each arm is a view with three joins, read three times by the union. Without size
+    statistics from an earlier run, `parallel_hash` takes a hash table per thread for each join."""
+    for tenant in TENANTS:
+        _confluence(case, tenant, edits=1, comments=0)
+        _jira_user(case, tenant, EMAIL)
+        _outline(case, tenant, edits=1, comments=0)
+        _outline_user(case, tenant, EMAIL)
+    case.build("+class_wiki_pages")
+
+    compiled = dbtRunner().invoke(
+        ["compile", "--project-dir", str(DBT), "--profiles-dir", str(case.profile), "--quiet", "--full-refresh"]
+        + ["--select", "class_wiki_pages"]
+    )
+    assert compiled.success, compiled.exception
+    model = json.loads((DBT / "target/manifest.json").read_text())["nodes"]["model.ingestion.class_wiki_pages"]
+    settings = model["config"]["query_settings"]
+    assert settings["join_algorithm"] == "hash"
+
+    cold = {"collect_hash_table_stats_during_joins": 0, "max_threads": 8}
+    rebuilt = case.client.query(model["compiled_code"], settings=settings | cold | {"max_memory_usage": 100_000_000})
+    built = case.rows("SELECT unique_key FROM silver.class_wiki_pages FINAL")
+
+    keys = sorted(row["unique_key"] for row in rebuilt.named_results())
+    assert keys, "the case built no page"
+    assert keys == sorted(row["unique_key"] for row in built)
