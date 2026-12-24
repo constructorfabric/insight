@@ -50,10 +50,11 @@ def wire_account(source_type: str, source_id: str, account_id: str) -> dict[str,
 
 
 class Bindings:
-    """Applies a spec's declared account decisions as an operator."""
+    """Applies a spec's declared account decisions as the operator of one tenant."""
 
-    def __init__(self, cfg: InstanceConfig, *, client: ApiClient) -> None:
+    def __init__(self, cfg: InstanceConfig, *, client: ApiClient, tenant: str) -> None:
         self.cfg = cfg
+        self.tenant = tenant
         self._client = client
 
     def apply(
@@ -117,7 +118,7 @@ class Bindings:
         for canonical, alternates in aliases.items():
             person = self._person(canonical, person_ids)
             for alias in alternates:
-                found = self._accounts_claiming(alias)
+                found = self.accounts_claiming(alias)
                 if not found:
                     raise BindingError(
                         f"no account in the identity inputs claims {alias}, so there is nothing "
@@ -136,7 +137,7 @@ class Bindings:
             )
         return person
 
-    def _accounts_claiming(self, email: str) -> list[dict[str, str]]:
+    def accounts_claiming(self, email: str) -> list[dict[str, str]]:
         rows = ch.query(
             self.cfg,
             f"""
@@ -145,7 +146,8 @@ class Bindings:
                 toString(insight_source_id),
                 lower(trimBoth(source_account_id))
             FROM identity.identity_inputs
-            WHERE value_type = 'email'
+            WHERE toString(insight_tenant_id) = {ch.literal(self.tenant)}
+              AND value_type = 'email'
               AND operation_type = 'UPSERT'
               AND lower(trimBoth(value)) = {ch.literal(email.strip().lower())}
               AND coalesce(source_account_id, '') != ''

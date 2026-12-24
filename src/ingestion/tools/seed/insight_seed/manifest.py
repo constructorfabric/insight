@@ -60,6 +60,8 @@ class TenantRefs(TypedDict):
     twin_golden_metrics: GoldenMetricsDoc | None
     # Fixture name -> tenant of each lead tenant's one lead. Empty without the fixture.
     leads: dict[str, str]
+    # Fixture name -> tenant of each lead tenant's admin operator. Empty without the fixture.
+    operators: dict[str, str]
 
 
 class Capabilities(TypedDict):
@@ -334,6 +336,11 @@ def build_manifest(
 
     # The leads stay out of the golden roster below: they own no seeded activity.
     leads = profiles.build_lead_tenant_roster() if config.cross_tenant_fixture_enabled(env) else []
+    operators = (
+        profiles.build_lead_tenant_operator_roster()
+        if config.cross_tenant_fixture_enabled(env)
+        else []
+    )
     personas = [_persona(p) for p in roster]
     fixtures = _fixtures(personas)
     lead_tenants: dict[str, str] = {}
@@ -343,6 +350,13 @@ def build_manifest(
         name = profiles.lead_tenant_fixture(index)
         fixtures[name] = persona
         lead_tenants[name] = lead_tenant
+    operator_tenants: dict[str, str] = {}
+    for index, (lead_tenant, operator) in enumerate(operators, start=1):
+        persona = _persona(operator)
+        personas.append(persona)
+        name = profiles.lead_tenant_operator_fixture(index)
+        fixtures[name] = persona
+        operator_tenants[name] = lead_tenant
 
     # INVARIANT: the `analytics` step writes the catalogue whenever this names a
     # database, so the manifest declares it on the same condition.
@@ -370,6 +384,7 @@ def build_manifest(
             },
             "twin_golden_metrics": twin_golden,
             "leads": lead_tenants,
+            "operators": operator_tenants,
         },
         "realm": {"name": REALM_NAME, "issuer": issuer},
         "personas": personas,
