@@ -6,7 +6,7 @@ check:
 definitions:
   requester:
     type: HttpRequester
-    url: "{{ config['base_url'] }}/streams/{{ parameters['name'] }}"
+    url: "{{ config['base_url'].rstrip('/') }}/streams/{{ parameters['name'] }}"
     http_method: GET
     authenticator:
       type: BearerAuthenticator
@@ -91,7 +91,7 @@ streams:
       $ref: "#/definitions/retriever"
       requester:
         $ref: "#/definitions/requester"
-        url: "{{ config['base_url'] }}/probe"
+        url: "{{ config['base_url'].rstrip('/') }}/probe"
       paginator:
         type: NoPagination
 schemas:

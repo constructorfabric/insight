@@ -119,7 +119,7 @@ definitions:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         request_parameters:
           expand: insight
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
     transformations:
       - type: AddFields
         fields:
@@ -202,7 +202,7 @@ definitions:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
     transformations:
       - type: AddFields
         fields:
@@ -257,7 +257,7 @@ definitions:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/worklog/updated?since={{ stream_slice.start_time }}"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/worklog/updated?since={{ stream_slice.start_time }}"
     incremental_sync:
       type: DatetimeBasedCursor
       cursor_field: updatedTime
@@ -307,7 +307,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/agile/1.0/board"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board"
     schema_loader:
       type: InlineSchemaLoader
       schema:
@@ -432,7 +432,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/field"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/field"
     transformations:
       - type: AddFields
         fields:
@@ -637,7 +637,7 @@ streams:
         # the lead_account_id stamp below is always empty.
         request_parameters:
           expand: lead
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
     transformations:
       - type: AddFields
         fields:
@@ -850,7 +850,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/users/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/users/search"
     transformations:
       - type: AddFields
         fields:
@@ -1019,7 +1019,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         request_parameters:
           $ref: "#/definitions/linked/HttpRequester/request_parameters"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/search/jql"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/search/jql"
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -1303,7 +1303,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/api/3/issue/{{ stream_partition.id_readable }}/changelog
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/issue/{{ stream_partition.id_readable }}/changelog
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -1516,7 +1516,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/api/3/issue/{{ stream_partition.id_readable }}/comment
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/issue/{{ stream_partition.id_readable }}/comment
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -1786,7 +1786,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/worklog/list"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/worklog/list"
         request_body_json:
           ids: "{{ stream_partition.worklog_id }}"
       # /worklog/list takes at most 1000 ids and returns them unpaginated.
@@ -2067,7 +2067,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/sprint
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/sprint
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -2092,7 +2092,7 @@ streams:
                     $ref: "#/definitions/linked/HttpRequester/authenticator"
                   error_handler:
                     $ref: "#/definitions/linked/HttpRequester/error_handler"
-                  url: "{{ config['jira_instance_url'] }}/rest/agile/1.0/board?type=scrum"
+                  url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board?type=scrum"
               schema_loader:
                 type: InlineSchemaLoader
                 schema:
@@ -2258,7 +2258,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/status"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/status"
     transformations:
       - type: AddFields
         fields:
@@ -2425,7 +2425,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/priority"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/priority"
     transformations:
       - type: AddFields
         fields:
@@ -2525,7 +2525,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/issuetype"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/issuetype"
     transformations:
       - type: AddFields
         fields:
@@ -2667,7 +2667,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/resolution"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/resolution"
     transformations:
       - type: AddFields
         fields:
@@ -2793,7 +2793,7 @@ streams:
           jql: >-
             project = "{{ stream_partition.project_key }}" AND updated >= "{{ stream_slice.start_time }}" AND updated <= "{{ stream_slice.end_time }}" ORDER BY updated ASC
           fields: updated
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/search/jql"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/search/jql"
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -2956,7 +2956,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         request_parameters:
           status: "{{ stream_partition.project_status }}"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
       partition_router:
         type: ListPartitionRouter
         cursor_field: project_status
@@ -3138,7 +3138,7 @@ streams:
           jql: >-
             project = "{{ stream_partition.project_key }}" ORDER BY created ASC
           fields: key
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/search/jql"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/search/jql"
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -3256,7 +3256,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/worklog/deleted?since=0"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/worklog/deleted?since=0"
     transformations:
       - type: AddFields
         fields:
@@ -3355,7 +3355,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/configuration
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/configuration
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:

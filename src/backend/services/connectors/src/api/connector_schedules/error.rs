@@ -4,7 +4,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, Problem};
 
 use crate::api::ADMIN_ONLY;
 use crate::api::error::ConnectorScheduleError;
-use crate::domain::connector_schedules::{Error, validation::Violation};
+use crate::domain::connector_schedules::{Error, Instance, resources_capacity::Refusal};
 
 pub(super) fn admin_only() -> CanonicalError {
     ConnectorScheduleError::permission_denied()
@@ -51,9 +51,13 @@ pub(super) fn invalid(field: &str, problem: impl Into<String>) -> CanonicalError
         .create()
 }
 
-fn unschedulable(problem: Violation) -> CanonicalError {
+fn unschedulable(refusal: &Refusal) -> CanonicalError {
+    let (stage, reason) = match refusal {
+        Refusal::TooLarge(stage) => (stage, "UNSCHEDULABLE"),
+        Refusal::NoMachine(stage) => (stage, "NO_MACHINE"),
+    };
     ConnectorScheduleError::invalid_argument()
-        .with_field_violation(&problem.field, problem.problem, "UNSCHEDULABLE")
+        .with_field_violation(*stage, refusal.to_string(), reason)
         .with_override(Http::status_code(422))
         .create()
 }
@@ -68,7 +72,7 @@ pub(super) fn unsupported_media_type() -> ScheduleError {
     error
 }
 
-pub(super) fn domain_error(error: Error) -> ScheduleError {
+pub(super) fn domain_error(instance: &Instance, error: Error) -> ScheduleError {
     let error = match error {
         Error::NotFound { .. } => ConnectorScheduleError::not_found(error.to_string())
             .with_resource("connector instance")
@@ -112,7 +116,7 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
                 .create()
         }
         Error::Invalid(problem) => invalid(&problem.field, problem.problem),
-        Error::UnschedulableResources(problem) => unschedulable(problem),
+        Error::UnschedulableResources(refusal) => unschedulable(&refusal),
         Error::SuspensionUnconfirmed
         | Error::NotChanged(_)
         | Error::ResourcesNotChanged(_)
@@ -120,17 +124,17 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
         | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
             .with_detail(error.to_string())
             .create(),
-        Error::Database(error) => unavailable(&error),
+        Error::Database(error) => unavailable(instance, &error),
         Error::SyncHistory(error) => crate::api::error::quota_refusal("connector schedule", &error)
-            .unwrap_or_else(|| unavailable(&error)),
-        Error::StoredCrons(error) | Error::StoredResources(error) => unavailable(&error),
-        Error::Cluster(error) => unavailable(&error),
-        Error::Lock(error) => unavailable(&error),
+            .unwrap_or_else(|| unavailable(instance, &error)),
+        Error::StoredCrons(error) | Error::StoredResources(error) => unavailable(instance, &error),
+        Error::Cluster(error) => unavailable(instance, &error),
+        Error::Lock(error) => unavailable(instance, &error),
         Error::LockBusy => {
             return busy("The schedule did not change because Insight is busy. Try again.");
         }
-        Error::Task(error) => unavailable(&error),
-        Error::ClusterIdentity | Error::WorkflowName => unavailable(&error),
+        Error::Task(error) => unavailable(instance, &error),
+        Error::ClusterIdentity | Error::WorkflowName => unavailable(instance, &error),
     };
     error.into()
 }
@@ -144,8 +148,13 @@ pub(super) fn busy(detail: &str) -> ScheduleError {
     response
 }
 
-pub(super) fn unavailable(error: &dyn std::fmt::Display) -> CanonicalError {
-    tracing::error!(error = %error, "connector schedule operation failed");
+pub(super) fn unavailable(instance: &Instance, error: &dyn std::fmt::Display) -> CanonicalError {
+    tracing::error!(
+        error = %error,
+        connector = instance.connector(),
+        source_id = instance.source_id(),
+        "connector schedule operation failed"
+    );
     CanonicalError::service_unavailable()
         .with_detail("The schedule cannot be read or changed now. Try again later.")
         .create()
@@ -155,8 +164,53 @@ pub(super) fn unavailable(error: &dyn std::fmt::Display) -> CanonicalError {
 mod tests {
     use super::*;
 
+    type R = Result<(), Box<dyn std::error::Error>>;
+
     #[test]
-    fn busy_and_missing_reset_target_errors_explain_why_the_schedule_cannot_change() {
+    fn a_failed_operation_is_logged_with_the_sync_job() -> R {
+        let instance = Instance::parse("example-tracker", "main")?;
+        let output = insight_log_context::test_support::capture_output(|| {
+            domain_error(&instance, Error::ClusterIdentity);
+        });
+        let line: serde_json::Value = serde_json::from_str(output.trim())?;
+        assert_eq!(line["fields"]["connector"], "example-tracker", "{line}");
+        assert_eq!(line["fields"]["source_id"], "main", "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_resource_refusal_names_the_stage_and_what_the_admin_can_do() -> R {
+        let instance = Instance::parse("example-tracker", "main")?;
+        for (refusal, reason, advice) in [
+            (
+                Refusal::TooLarge("airbyte"),
+                "UNSCHEDULABLE",
+                "Enter smaller values.",
+            ),
+            (
+                Refusal::NoMachine("airbyte"),
+                "NO_MACHINE",
+                "Ask your operator.",
+            ),
+        ] {
+            let response = domain_error(&instance, Error::UnschedulableResources(refusal));
+            let violation = &response.problem.context["field_violations"][0];
+            assert_eq!(violation["field"], "airbyte", "{violation}");
+            assert_eq!(violation["reason"], reason, "{violation}");
+            assert!(
+                violation["description"]
+                    .as_str()
+                    .is_some_and(|text| text.ends_with(advice)),
+                "{violation}"
+            );
+            assert_eq!(response.into_response().status().as_u16(), 422);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn busy_and_missing_reset_target_errors_explain_why_the_schedule_cannot_change() -> R {
+        let instance = Instance::parse("example-tracker", "main")?;
         for (error, status, reason) in [
             (Error::LockBusy, 503, "schedule did not change"),
             (Error::LockBusy, 503, "Try again"),
@@ -166,7 +220,7 @@ mod tests {
                 "default schedule is not known yet",
             ),
         ] {
-            let response = domain_error(error);
+            let response = domain_error(&instance, error);
             assert!(
                 response.problem.detail.contains(reason),
                 "{}: {reason}",
@@ -174,10 +228,12 @@ mod tests {
             );
             assert_eq!(response.into_response().status().as_u16(), status);
         }
+        Ok(())
     }
 
     #[test]
-    fn the_editor_knows_the_sentence_of_each_refusal() {
+    fn the_editor_knows_the_sentence_of_each_refusal() -> R {
+        let instance = Instance::parse("example-tracker", "main")?;
         let sentences: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../../../tests/fixtures/connector-schedule-refusals.json"
         ))
@@ -190,10 +246,11 @@ mod tests {
             ("no_default", Error::ResetUnavailable),
         ] {
             assert_eq!(
-                domain_error(error).problem.detail,
+                domain_error(&instance, error).problem.detail,
                 sentences[name],
                 "{name}"
             );
         }
+        Ok(())
     }
 }
