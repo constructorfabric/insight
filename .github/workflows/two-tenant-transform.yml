@@ -140,6 +140,7 @@ jobs:
               - 'src/ingestion/connectors/**/dbt/**'
               - 'src/ingestion/connectors/**/descriptor.yaml'
               - 'src/ingestion/connectors/ai/claude-team-invoices/source_claude_team_invoices/**'
+              - 'src/ingestion/connectors/collaboration/outlook-calendar/source_outlook_calendar/**'
               - 'src/ingestion/connectors/collaboration/slack/source_slack/**'
               - 'src/ingestion/connectors/crm/hubspot/source_hubspot/**'
               - 'src/ingestion/connectors/hr-directory/active-directory/source_active_directory/**'

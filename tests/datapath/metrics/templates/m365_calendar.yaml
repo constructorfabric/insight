@@ -1,0 +1,62 @@
+# Reusable rows of bronze_m365.calendar_events. The base lists EVERY schema field.
+# The defaults describe round 20261231T020000Z of a mailbox: its range starts on
+# 2026-12-04 and its newest read is on 2026-12-31, so it covers Dec 4 .. Dec 30.
+# An event row is an accepted, busy, timed meeting; a test sets its id, key and times.
+templates:
+  m365_calendar_row:
+    _airbyte_raw_id: "00000000-0000-0000-0000-000000000000"
+    _airbyte_extracted_at: "2026-12-31T02:00:00"
+    _airbyte_meta: "{}"
+    _airbyte_generation_id: 0
+    unique_key: null
+    insight_tenant_id: "{{ tenant }}"
+    insight_source_id: "m365-test"
+    kind: event
+    user_id: null
+    userPrincipalName: null
+    round_id: "20261231T020000Z"
+    range_start: "2026-12-04"
+    range_end: "2027-01-30"
+    read_on: null
+    id: null
+    iCalUId: null
+    type: singleInstance
+    start_time: null
+    end_time: null
+    isAllDay: false
+    isCancelled: false
+    isOrganizer: false
+    showAs: busy
+    response: accepted
+    other_invitees: 1
+    synced_at: "2026-12-31T02:00:00+00:00"
+
+  alice_event:
+    $ref: "#/templates/m365_calendar_row"
+    user_id: "00000000-0000-0000-0000-0000000000a1"
+    userPrincipalName: alice@example.com
+
+  alice_read:
+    $ref: "#/templates/alice_event"
+    kind: read
+    unique_key: cal-alice-r1-read
+    read_on: "2026-12-31"
+    type: null
+    showAs: null
+    response: null
+    other_invitees: null
+
+  bob_event:
+    $ref: "#/templates/m365_calendar_row"
+    user_id: "00000000-0000-0000-0000-0000000000b2"
+    userPrincipalName: bob@example.com
+
+  bob_read:
+    $ref: "#/templates/bob_event"
+    kind: read
+    unique_key: cal-bob-r1-read
+    read_on: "2026-12-31"
+    type: null
+    showAs: null
+    response: null
+    other_invitees: null

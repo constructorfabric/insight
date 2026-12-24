@@ -310,6 +310,13 @@ COMPONENTS = [
         "cov_package": "source_slack",
         "paths": ["src/ingestion/connectors/collaboration/slack"],
     },
+    {
+        "name": "outlook-calendar",
+        "lang": "python",
+        "root": "src/ingestion/connectors/collaboration/outlook-calendar",
+        "cov_package": "source_outlook_calendar",
+        "paths": ["src/ingestion/connectors/collaboration/outlook-calendar"],
+    },
     # Deploy-time ClickHouse schema tooling (the migration Job's Python half).
     # Owning the whole scripts/ tree means a change anywhere in it re-runs these
     # tests. Shell scripts in the same tree have no measured lines.

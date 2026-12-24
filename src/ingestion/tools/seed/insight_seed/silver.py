@@ -195,11 +195,12 @@ COLLAB_CHAIN_SELECT = (
     "m365__collab_chat_activity+",
     "m365__collab_email_activity+",
     "m365__collab_meeting_activity+",
-    # No row is emitted for these two, but the class they feed has to exist:
-    # gold's collab evidence reads it, and an unbuilt relation fails the model
+    # No row is emitted for these, but the classes they feed have to exist:
+    # gold's collab evidence reads them, and an unbuilt relation fails the model
     # rather than contributing nothing.
     "m365__collab_document_activity_onedrive+",
     "m365__collab_document_activity_sharepoint+",
+    "m365__collab_calendar_activity+",
     "slack__collab_chat_activity+",
     # Named before the activity model, which reads it by raw name rather than
     # ref() — so dbt cannot infer the dependency and would build neither.

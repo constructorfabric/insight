@@ -1,0 +1,57 @@
+{
+  "documentationUrl": "https://learn.microsoft.com/en-us/graph/api/event-delta",
+  "connectionSpecification": {
+    "type": "object",
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Outlook Calendar Spec",
+    "required": [
+      "insight_tenant_id",
+      "insight_source_id",
+      "azure_tenant_id",
+      "azure_client_id",
+      "azure_client_secret"
+    ],
+    "properties": {
+      "insight_tenant_id": {
+        "type": "string",
+        "title": "Insight Tenant ID",
+        "description": "Tenant isolation identifier stamped onto every emitted record.",
+        "order": 0
+      },
+      "insight_source_id": {
+        "type": "string",
+        "title": "Insight Source ID",
+        "description": "Unique identifier for this connector instance (e.g., m365-main).",
+        "order": 1
+      },
+      "azure_tenant_id": {
+        "type": "string",
+        "title": "Azure Tenant ID",
+        "description": "Azure AD tenant ID of the app registration.",
+        "order": 2
+      },
+      "azure_client_id": {
+        "type": "string",
+        "title": "Azure Client ID",
+        "description": "Client ID of the app registration.",
+        "order": 3
+      },
+      "azure_client_secret": {
+        "type": "string",
+        "title": "Azure Client Secret",
+        "description": "Client secret of the app registration.",
+        "airbyte_secret": true,
+        "order": 4
+      },
+      "calendar_days": {
+        "type": "string",
+        "title": "Calendar history days",
+        "description": "Finished days before the start of each read round that the round reads again (1 to 30). Calendars are read only when the app holds the Calendars.ReadBasic.All, Calendars.Read or Calendars.ReadWrite application role.",
+        "pattern": "^([1-9]|[12][0-9]|30)$",
+        "default": "7",
+        "order": 5
+      }
+    },
+    "additionalProperties": true
+  }
+}
