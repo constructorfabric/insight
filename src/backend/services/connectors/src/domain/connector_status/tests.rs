@@ -16,14 +16,14 @@ fn now() -> DateTime<Utc> {
 
 fn main(last_finished: Option<SyncStatus>) -> Part<'static> {
     Part {
-        title: "Zoom",
+        bundled_title: None,
         last_finished,
     }
 }
 
 fn bundled(last_finished: Option<SyncStatus>) -> Part<'static> {
     Part {
-        title: "Zoom Joined Meetings",
+        bundled_title: Some("Zoom Joined Meetings"),
         last_finished,
     }
 }
@@ -125,11 +125,11 @@ fn after_a_passed_check_the_latest_finished_sync_of_each_part_decides() {
         (vec![main(Some(SyncStatus::Succeeded))], Status::Working),
         (
             vec![main(Some(SyncStatus::Failed))],
-            failing("The last sync of Zoom failed.", Failure::Sync),
+            failing("The last sync failed.", Failure::Sync),
         ),
         (
             vec![main(Some(SyncStatus::Incomplete))],
-            failing("The last sync of Zoom did not finish.", Failure::Sync),
+            failing("The last sync did not finish.", Failure::Sync),
         ),
         (
             vec![
@@ -223,7 +223,7 @@ fn action_cases() -> Vec<(Status, Vec<PauseCause>, Vec<Action>)> {
     use Action::{Pause, Resume, SyncNow};
     use PauseCause::{Admin, Operator, Upgrade};
 
-    let sync_failed = failing("The last sync of Zoom failed.", Failure::Sync);
+    let sync_failed = failing("The last sync failed.", Failure::Sync);
     let check_failed = failing(REFUSED, Failure::Settings);
     let paused = |cause| Status::Paused { cause };
     vec![

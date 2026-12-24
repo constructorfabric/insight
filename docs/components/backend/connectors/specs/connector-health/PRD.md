@@ -311,20 +311,20 @@ restores the saved request. A paused sync job shows Paused regardless of its sav
 and its schedule strip shows no next runs. If one instance cannot be evaluated, its badge shows
 Unavailable with the reason while other instances keep their badges. If live jobs cannot be read,
 the API reports that failure explicitly.
-The sync history and last-checked stamp continue to describe the recorded sweep facts.
+The sync history and the "Updated" stamp continue to describe the recorded sweep facts.
 
 The Next sync column shows approximately how long until the earliest next scheduled start,
 computed from the live cron expressions and timezone against the viewer's clock when
 the row renders. It has no live timer and does not refresh when its tooltip opens. It rounds
 to the nearest whole minute below an hour, hour below a day, or day otherwise, marking the
 interval approximate (`in ~2 h`); below one minute it reads `in < 1 min`.
-The tooltip shows each recorded cron expression in monospace, the timezone and suspension,
-and explains an unknown next start. Its button is keyboard focusable and exposes the
-tooltip through `aria-describedby`. This is a forecast from
+A start time is plain text and takes no keyboard focus. On hover, a tooltip gives the exact start
+time in UTC. `Unknown` takes keyboard focus. On hover or focus, a tooltip gives the reason. The expanded row lists the next starts. This is a forecast from
 recorded facts, never a measured fact or a late, fresh or stale verdict. The next start is
 unknown when the timezone is not recorded or an expression cannot be read; there is none
 when the CronWorkflow is suspended. The column reads `Unknown` for an unknown next start,
-`Suspended` for suspension, or `—` without a tooltip when no schedule was recorded.
+or `—` without a tooltip when no sync is due: no schedule was recorded, the schedule is
+suspended, or the status is Checking or Failing because of the settings.
 Argo skips a start while the previous run of that
 CronWorkflow is still going (`concurrencyPolicy: Forbid`), so a forecast start may not
 happen.
@@ -354,12 +354,12 @@ A cluster read failure is reported explicitly instead of serving a guessed sched
 Recording failures are swallowed so they cannot disturb reconciliation (NFR-2), which means a
 recorder that stops leaves the page showing its last picture indefinitely. So the page states
 when the mover was last read, dating the sync history; and when that read is far older
-than the interval between the reads before it, the page says recording appears to have
-stopped and the connector states shown may no longer be current.
+than the interval between the reads before it, the page says that the
+list may be out of date.
 
 Both the age and the interval are recorded facts about the recorder, independent of the
 connector's sync history. Live schedule observations carry their own read time (FR-13). Where too few reads establish an interval,
-the page shows the age and says the cadence is unmeasured — it does not conclude that
+the page shows the age only — it does not conclude that
 recording stopped, because with no cadence recorded there is nothing for the age to be late
 against.
 
@@ -481,8 +481,8 @@ it; listing it would mean reading storage the reader deliberately holds no acces
 - [ ] On a ledger-less install the first sweep populates history from the mover's retained
       jobs (FR-3).
 - [ ] The page renders one row per connector with the fields of FR-5, expandable per FR-6.
-- [ ] Each instance shows its live applied schedule, timezone and suspension
-      in a tooltip; an absent schedule renders as
+- [ ] Each instance shows its live applied schedule and suspension
+      in its expanded row; an absent schedule renders as
       `—` without a tooltip. The Next sync column shows an approximate interval until the
       earliest next start, computed against the viewer's clock when the row renders with no
       live updates or refresh on tooltip opening, never a

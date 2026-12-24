@@ -52,7 +52,11 @@ export function createConnectorScheduleMocks(
     connector: string,
     sourceId: string,
     suspended: boolean
-  ) => void
+  ) => void,
+  decide?: (
+    connector: string,
+    sourceId: string
+  ) => Pick<ConnectorSchedule, "instance_status" | "actions"> | undefined
 ) {
   const states = new Map<string, MockSchedule>();
   const suspensionChanges = new Set<string>();
@@ -106,7 +110,8 @@ export function createConnectorScheduleMocks(
     if (state.live?.suspended && !state.read_error) state.status = "paused";
     Object.assign(
       state,
-      decision(state.suspension?.manual === true, state.live ?? null)
+      decide?.(state.connector, state.source_id) ??
+        decision(state.suspension?.manual === true, state.live ?? null)
     );
     state.resources = {
       requested: {},
@@ -182,7 +187,7 @@ export function createConnectorScheduleMocks(
         {
           status: 503,
           detail:
-            "The schedule was not changed: the cluster refused the change because the sync job is locked.",
+            "The schedule did not change. Try again. If this repeats, ask your operator.",
         },
         { status: 503 }
       );
@@ -191,13 +196,13 @@ export function createConnectorScheduleMocks(
         {
           status: 409,
           detail:
-            "Reset requires the deployment schedule annotation; run reconcile before resetting",
+            "The default schedule is not known yet. Try again after the next check.",
         },
         { status: 409 }
       );
     if (failure)
       return problem(failure, [
-        "Cron minute field must be a number, range, list, step or *. Replay with a valid UTC expression.",
+        'Schedule 1, "60 0 * * *": minute: value "60" is outside 0–59',
       ]);
     let crons: string[] = [];
     if (request.method === "PUT") {
@@ -208,12 +213,10 @@ export function createConnectorScheduleMocks(
         body.crons.length > 10 ||
         body.crons.some((cron) => typeof cron !== "string")
       )
-        return problem(400, ["Supply one to ten UTC cron expressions."]);
+        return problem(400, ["Enter 1 to 10 schedules."]);
       crons = body.crons as string[];
       if (!hasScheduledRun(crons, new Date()))
-        return problem(400, [
-          "A cron expression cannot be read or never runs.",
-        ]);
+        return problem(400, ["The schedule cannot be read or never runs."]);
     }
     if (
       JSON.stringify(state.requested?.crons ?? []) !== JSON.stringify(crons)
@@ -319,7 +322,9 @@ export function createConnectorScheduleMocks(
               observed_at: new Date().toISOString(),
             }
           : null;
-        if (live) state.suspension.manual = live.suspended;
+        if (live && !decide) state.suspension.manual = live.suspended;
+        if (state.status === "paused" && !live?.suspended)
+          state.status = "inherited";
         if (!scenario && live?.origin && live.origin !== "api")
           state.inherited = { crons: live.crons, origin: live.origin };
       }

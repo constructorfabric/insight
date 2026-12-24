@@ -712,36 +712,26 @@ spec:
         order: 1
       confluence_instance_url:
         type: string
-        description: >-
-          Confluence Cloud instance URL (e.g. https://myorg.atlassian.net). Do
-          not include a trailing slash.
-        title: Confluence Instance URL
+        title: Confluence Cloud URL
         order: 2
       confluence_email:
         type: string
-        description: Email address associated with the Atlassian API token.
-        title: Confluence Email
+        title: Email
         order: 3
       confluence_api_token:
         type: string
-        description: Atlassian API token generated at id.atlassian.com.
-        title: Confluence API Token
+        title: API token
         airbyte_secret: true
         order: 4
       confluence_start_date:
         type: string
-        description: >-
-          Earliest date for incremental sync (YYYY-MM-DD). Defaults to
-          2020-01-01.
-        title: Start Date
+        title: Start date
         format: date
         default: "2020-01-01"
         order: 5
       confluence_page_size:
         type: integer
-        description: >-
-          Number of results per API page (default 100, max 250).
-        title: Page Size
+        title: Page size
         default: 100
         minimum: 1
         maximum: 250

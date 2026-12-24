@@ -3,10 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  ConnectorHealth,
-  ConnectorRun,
-} from "@/api/connector-health-client";
+import type { ConnectorRun } from "@/api/connector-health-client";
+import type { ConnectorRow } from "@/lib/portal/connector-rows";
 import { AppTooltips } from "@/test/tooltip";
 import { ConnectorSyncAction } from "./connector-sync-action";
 
@@ -19,15 +17,19 @@ vi.mock("@/queries/connector-health", () => ({
   useConnectorSyncAction: () => mutation,
 }));
 
-const row: ConnectorHealth = {
+const row: ConnectorRow = {
   connector: "example-tracker",
   configured: true,
   source_id: "main",
   schedule: { crons: ["0 6 * * *"], suspended: false },
   status: { state: "working" },
   actions: ["sync_now", "pause"],
+  title: "Example Tracker",
+  name: "Main",
+  instance: null,
+  includedWith: null,
 };
-const paused: ConnectorHealth = {
+const paused: ConnectorRow = {
   ...row,
   schedule: { crons: ["0 6 * * *"], suspended: true },
   status: { state: "paused", cause: "admin" },
@@ -44,13 +46,19 @@ beforeEach(() => mutation.mutate.mockClear());
 
 describe("connector sync actions", () => {
   it("starts a sync when the connection is ready", async () => {
-    render(<ConnectorSyncAction row={row} />, { wrapper: AppTooltips });
+    render(<ConnectorSyncAction startable row={row} />, {
+      wrapper: AppTooltips,
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
 
     expect(mutation.mutate).not.toHaveBeenCalled();
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByText(/example-tracker \/ main/)).toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        "Start a sync outside the schedule for Example Tracker · Main."
+      )
+    ).toBeInTheDocument();
     await userEvent.click(dialog.getByRole("button", { name: "Sync now" }));
 
     expect(mutation.mutate).toHaveBeenCalledWith(
@@ -59,25 +67,16 @@ describe("connector sync actions", () => {
     );
   });
 
-  it("disables start when the schedule is paused", () => {
-    render(<ConnectorSyncAction row={paused} />, { wrapper: AppTooltips });
+  it("offers no start that the status refuses", () => {
+    render(<ConnectorSyncAction startable={false} row={row} />, {
+      wrapper: AppTooltips,
+    });
 
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
-  });
-
-  it("disables start when the service does not list sync now", () => {
-    const checking: ConnectorHealth = {
-      ...row,
-      status: { state: "checking" },
-      actions: ["pause"],
-    };
-    render(<ConnectorSyncAction row={checking} />, { wrapper: AppTooltips });
-
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
   });
 
   it("cancels the visible active run even when the schedule is paused", async () => {
-    render(<ConnectorSyncAction row={paused} run={active} />, {
+    render(<ConnectorSyncAction startable row={paused} run={active} />, {
       wrapper: AppTooltips,
     });
 
@@ -85,6 +84,9 @@ describe("connector sync actions", () => {
 
     expect(mutation.mutate).not.toHaveBeenCalled();
     const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByRole("button", { name: "Keep syncing" })
+    ).toBeInTheDocument();
     await userEvent.click(dialog.getByRole("button", { name: "Cancel sync" }));
 
     expect(mutation.mutate).toHaveBeenCalledWith(
@@ -97,14 +99,43 @@ describe("connector sync actions", () => {
     );
   });
 
+  it("keeps its question until the dialog is gone", async () => {
+    const finished = Promise.withResolvers<void>();
+    Element.prototype.getAnimations = () =>
+      [{ finished: finished.promise }] as unknown as Animation[];
+    try {
+      render(<ConnectorSyncAction startable row={row} run={active} />, {
+        wrapper: AppTooltips,
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Cancel sync" })
+      );
+      const dialog = screen.getByRole("dialog", { name: "Cancel this sync?" });
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Keep syncing" })
+      );
+
+      expect(dialog).toBeInTheDocument();
+      expect(dialog).toHaveAccessibleName("Cancel this sync?");
+      expect(within(dialog).getByText("Keep syncing")).toBeInTheDocument();
+    } finally {
+      finished.resolve();
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    }
+  });
+
   it("disables confirmation if a different run becomes active", async () => {
     const { rerender } = render(
-      <ConnectorSyncAction row={row} run={active} />,
+      <ConnectorSyncAction startable row={row} run={active} />,
       { wrapper: AppTooltips }
     );
     await userEvent.click(screen.getByRole("button", { name: "Cancel sync" }));
     rerender(
-      <ConnectorSyncAction row={row} run={{ ...active, sync_id: "new-run" }} />
+      <ConnectorSyncAction
+        startable
+        row={row}
+        run={{ ...active, sync_id: "new-run" }}
+      />
     );
 
     const dialog = within(screen.getByRole("dialog"));
@@ -115,6 +146,7 @@ describe("connector sync actions", () => {
   it("disables the action while cancellation is confirmed", () => {
     render(
       <ConnectorSyncAction
+        startable
         row={row}
         run={{ ...active, status: "cancelling" }}
       />,

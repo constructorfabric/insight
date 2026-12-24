@@ -1204,28 +1204,19 @@ spec:
       atlassian_email:
         type: string
         minLength: 1
-        title: Atlassian Account Email
-        description: Email of the Atlassian account owning the API token. Used as the Basic-auth username.
+        title: Email
         order: 2
       atlassian_api_token:
         type: string
         minLength: 1
-        title: Atlassian API Token
+        title: API token
+        description: Needs access to Compass.
         airbyte_secret: true
-        description: |
-          Atlassian account API token (id.atlassian.com → Security → API tokens).
-          The account needs Compass product access; the Teams streams need no
-          extra grant. No OAuth application is required.
         order: 3
       atlassian_cloud_id:
         type: string
         minLength: 1
-        title: Atlassian Cloud ID
-        description: |
-          Site identifier required by every Compass field, and the basis of the
-          site-scoped ARI the Teams streams use. Read it from the site itself:
-          `curl -s https://<your-site>.atlassian.net/_edge/tenant_info`.
-          Not discoverable through the GraphQL gateway, so it must be supplied.
+        title: Cloud ID
         order: 4
     additionalProperties: true
 

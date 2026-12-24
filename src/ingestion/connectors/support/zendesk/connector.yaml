@@ -841,29 +841,28 @@ spec:
       zendesk_subdomain:
         type: string
         title: Zendesk subdomain
-        description: The `{subdomain}` of `{subdomain}.zendesk.com`.
         pattern: ^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$
         order: 2
       zendesk_client_id:
         type: string
         title: OAuth client identifier
-        description: Identifier of a confidential OAuth client created by an administrator, allowed the `read` scope.
         order: 3
       zendesk_secret:
         type: string
         title: OAuth client secret
+        description: Needs an OAuth client that an administrator created, with the permission read.
         airbyte_secret: true
         order: 4
       zendesk_start_date:
         type: string
         title: Start date
-        description: Earliest day to read (YYYY-MM-DD). Empty reads the whole account.
+        description: If empty, Insight loads all data. Use the format YYYY-MM-DD.
         pattern: "^(\\d{4}-\\d{2}-\\d{2})?$"
         order: 5
       zendesk_jira_external_id:
         type: string
-        title: Jira integration V2 external ID
-        description: Only for an account on the Jira integration V2. Copy it from Admin Center, Apps and integrations, Integrations, Jira, Edit. Empty skips the V2 links.
+        title: Jira integration external ID
+        description: If empty, Insight skips links from the Jira integration V2.
         order: 6
     additionalProperties: true
 

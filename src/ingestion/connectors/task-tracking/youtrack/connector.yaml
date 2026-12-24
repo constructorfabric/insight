@@ -2319,32 +2319,29 @@ spec:
       youtrack_base_url:
         type: string
         title: YouTrack URL
-        description: Base service URL without the API path.
         examples:
           - https://example.youtrack.cloud
         order: 2
       youtrack_token:
         type: string
-        title: YouTrack Permanent Token
+        title: Permanent token
         airbyte_secret: true
         order: 3
       youtrack_start_date:
         type: string
-        title: Start Date
-        description: Earliest UTC date included in incremental history reads.
+        title: Start date
+        description: Use the format YYYY-MM-DD.
         pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
         order: 4
       youtrack_page_size:
         type: string
-        title: Page Size
-        description: Maximum number of records requested from paginated resources.
+        title: Page size
         pattern: ^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$
         default: "100"
         order: 5
       youtrack_activities_page_size:
         type: string
-        title: Activity Page Size
-        description: Maximum number of activity records requested per page.
+        title: Activity page size
         pattern: ^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$
         default: "200"
         order: 6

@@ -4016,9 +4016,6 @@ spec:
         order: 1
       allure_url:
         type: string
-        description: >-
-          HTTPS base URL of the Allure TestOps instance without a trailing slash,
-          e.g. https://allure.example.com.
         title: Allure TestOps URL
         pattern: "^https://\\S+[^\\/]$"
         examples:
@@ -4026,36 +4023,28 @@ spec:
         order: 2
       allure_api_token:
         type: string
-        description: Allure TestOps API token, sent on every request as the header Authorization "Api-Token <token>".
-        title: Allure TestOps API Token
+        title: API token
         airbyte_secret: true
         order: 3
       allure_project_ids:
         type: array
         items:
           type: integer
-        description: >-
-          Optional. Numeric ids of the Allure TestOps projects to sync. Empty or
-          unset syncs every project the token can see, including projects created
-          later.
         title: Project IDs
+        description: If empty, Insight loads every project the token can see.
         examples:
           - - 1
         order: 4
       allure_page_size:
         type: string
-        description: Page size requested from every paginated Allure TestOps endpoint, 1 to 1000.
-        title: Page Size
+        title: Page size
         pattern: "^([1-9]|[1-9][0-9]{1,2}|1000)$"
         default: "100"
         order: 5
       allure_start_date:
         type: string
-        description: >-
-          Earliest lastModifiedDate (UTC, YYYY-MM-DD) the first sync of launches and
-          test results reads from. Empty means 90 days back. Test cases are always
-          read in full.
-        title: Start Date
+        title: Start date
+        description: If empty, Insight loads the last 90 days. Use the format YYYY-MM-DD.
         pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         examples:
           - "2025-01-01"

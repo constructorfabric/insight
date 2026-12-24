@@ -44,19 +44,24 @@ pub(crate) struct Crons(Vec<String>);
 impl Crons {
     pub(crate) fn parse(raw: &[String]) -> Result<Self, Violation> {
         if !(1..=10).contains(&raw.len()) {
-            return Err(Violation::new("crons", "expected 1 to 10 cron expressions"));
+            return Err(Violation::new("crons", "Enter 1 to 10 schedules."));
         }
         let mut normalized = Vec::with_capacity(raw.len());
         for (index, cron) in raw.iter().enumerate() {
             let field = format!("crons[{index}]");
             let expression = expression(cron).map_err(|problem| {
-                Violation::new(&field, format!("expression {index} {cron:?}: {problem}"))
+                Violation::new(
+                    &field,
+                    format!("Schedule {}, {cron:?}: {problem}", index + 1),
+                )
             })?;
             if let Some(previous) = normalized.iter().position(|item| item == &expression) {
                 return Err(Violation::new(
                     field,
                     format!(
-                        "expression {index} {cron:?} duplicates crons[{previous}] {expression:?} after whitespace normalization"
+                        "Schedule {} is the same as schedule {}. Remove one of them.",
+                        index + 1,
+                        previous + 1
                     ),
                 ));
             }
@@ -79,22 +84,22 @@ pub(super) fn normalize(raw: &str) -> String {
 
 fn expression(raw: &str) -> Result<String, String> {
     if raw.chars().count() > 100 {
-        return Err("cron expression exceeds 100 characters".to_owned());
+        return Err("use 100 characters or fewer".to_owned());
     }
     if raw.chars().any(|c| c.is_control() && c != '\t') {
-        return Err("cron expression contains control characters or line breaks".to_owned());
+        return Err("remove the control characters and line breaks".to_owned());
     }
     let normalized = normalize(raw);
     if normalized.contains('@') {
-        return Err("@ descriptors are not supported".to_owned());
+        return Err("names that start with @ are not supported".to_owned());
     }
     if normalized.contains("TZ=") {
-        return Err("TZ= and CRON_TZ= prefixes are not supported".to_owned());
+        return Err("remove TZ= or CRON_TZ=, because schedules use UTC".to_owned());
     }
     let fields: Vec<_> = normalized.split(' ').collect();
     if fields.len() != 5 {
         return Err(
-            "cron expression must have exactly five fields (no seconds or years)".to_owned(),
+            "enter five fields: minute, hour, day of month, month, and day of week".to_owned(),
         );
     }
     let mut bits = [0; 5];
@@ -121,7 +126,7 @@ fn calendar(bits: &[u64; 5]) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "expression never runs: no listed month has any listed day of month (listed months have at most {max_day} days, including leap years)"
+        "it never runs: no listed month has any listed day of month (listed months have at most {max_day} days, including leap years)"
     ))
 }
 

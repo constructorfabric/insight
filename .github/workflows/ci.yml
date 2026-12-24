@@ -46,6 +46,7 @@ on:
       # The guards job runs the reconcile renderer's contract tests.
       - "src/ingestion/reconcile-connectors/**"
       - "tests/fixtures/connector-resource-parameters.json"
+      - "tests/fixtures/connector-schedule-refusals.json"
       # The connectors guards compare the sync-failed alert with the Connectors page.
       - "deploy/gitops/system/grafana/values.yaml"
   workflow_dispatch:

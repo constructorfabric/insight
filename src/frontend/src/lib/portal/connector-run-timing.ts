@@ -28,9 +28,6 @@ type QueueRange = Range & {
   connectionEnd?: number;
 };
 
-export type RunSegment =
-  (Range & { kind: RunStep }) | (QueueRange & { kind: "queued" });
-
 interface StepTiming {
   step: RunStep;
   at: number | null;
@@ -50,10 +47,7 @@ interface QueueTiming {
 }
 
 export interface RunTiming {
-  start: number | null;
-  end: number | null;
   steps: StepTiming[];
-  segments: RunSegment[];
   queued: QueueTiming | undefined;
   currentQueue: QueueRange | undefined;
   trailingQueue: QueueTiming | undefined;
@@ -303,7 +297,6 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
       describeRun(currentWindow.stage.status).kind === "queued")
       ? lastQueue
       : undefined;
-  const workSegments: RunSegment[] = [];
   const steps = RUN_STEPS.flatMap((step): StepTiming[] => {
     const matching = windows.filter((window) => window.step === step);
     const last = matching.at(-1);
@@ -311,9 +304,6 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
 
     const working = matching.filter((window) => window.expectedWork);
     const ranges = mergeWork(work.get(step) ?? []);
-    workSegments.push(
-      ...ranges.map((range): RunSegment => ({ ...range, kind: step }))
-    );
     const measured =
       working.length > 0 &&
       working.every(
@@ -355,15 +345,8 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
       },
     ];
   });
-  const segments: RunSegment[] = [
-    ...workSegments,
-    ...queue.map((entry): RunSegment => ({ ...entry, kind: "queued" })),
-  ];
   return {
-    start,
-    end,
     steps,
-    segments: segments.sort((a, b) => a.start - b.start),
     queued: queueTiming(queue, currentQueue != null),
     currentQueue,
     trailingQueue: currentQueue

@@ -252,16 +252,9 @@ spec:
         order: 1
       github_token:
         type: string
-        title: GitHub Token
+        title: Access token
+        description: Needs the permissions read:org and user:email (or read:user).
         airbyte_secret: true
-        description: |
-          Personal access token or GitHub App installation token with BOTH
-          `read:org` and `user:email` (or `read:user`).
-
-          `user:email` is not optional: GitHub validates the whole GraphQL
-          document up front and rejects it outright when the token cannot read
-          the `email` field, so a `read:org`-only token collects nothing at all
-          rather than returning members with null emails.
         order: 2
       github_organizations:
         type: array
@@ -273,7 +266,6 @@ spec:
         items:
           type: string
           minLength: 1
-        description: GitHub organization logins whose members form the directory.
         order: 3
     additionalProperties: true
 
