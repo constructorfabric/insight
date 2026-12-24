@@ -8,17 +8,21 @@ import { apiErrorReason } from "@/lib/query-console/api-error";
 import { useIsAdmin } from "@/queries/identity-me";
 import { useGrantAdmin, usePersonAdminRole, useRevokeAdmin } from "@/queries/person-roles";
 
-const LAST_ADMIN_REASON = "last_admin_protected";
+const REFUSALS = new Map([
+  ["last_admin_protected", "identities.person.admin_last"],
+  ["owner_keeps_admin", "identities.person.admin_owner"],
+]);
 
 type Change = "grant" | "revoke";
 
-function isLastAdminRefusal(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
+function refusalKey(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
   const body = (error as { body?: unknown }).body;
-  if (typeof body !== "object" || body === null) return false;
+  if (typeof body !== "object" || body === null) return undefined;
   const context = (body as { context?: unknown }).context;
-  if (typeof context !== "object" || context === null) return false;
-  return (context as { reason?: unknown }).reason === LAST_ADMIN_REASON;
+  if (typeof context !== "object" || context === null) return undefined;
+  const { reason } = context as { reason?: unknown };
+  return typeof reason === "string" ? REFUSALS.get(reason) : undefined;
 }
 
 function RoleSection({ children }: { children: React.ReactNode }) {
@@ -62,8 +66,8 @@ export function AdminRoleControl({ personId, name }: { personId: string; name: s
     );
   }
 
-  const refusedAsLastAdmin = isLastAdminRefusal(revoke.error);
-  const failed = !refusedAsLastAdmin && (grant.isError || revoke.isError);
+  const refusal = refusalKey(revoke.error);
+  const failed = !refusal && (grant.isError || revoke.isError);
   const done = (title: string) => () => toast.add({ type: "success", title });
   const close = () => setConfirming(null);
 
@@ -88,8 +92,8 @@ export function AdminRoleControl({ personId, name }: { personId: string; name: s
           </Button>
         </div>
       )}
-      {refusedAsLastAdmin ? (
-        <p className="text-xs text-destructive">{t("identities.person.admin_last")}</p>
+      {refusal ? (
+        <p className="text-xs text-destructive">{t(refusal)}</p>
       ) : failed ? (
         <p className="text-xs text-destructive">
           {apiErrorReason(grant.error ?? revoke.error, t("identities.person.admin_failed"))}

@@ -162,6 +162,11 @@ describe("the admin role control", () => {
       { status: 409, body: { context: { reason: "last_admin_protected" } } },
       "The tenant's last admin cannot be removed.",
     ],
+    [
+      "the refusal to remove admin from an owner",
+      { status: 409, body: { context: { reason: "owner_keeps_admin" } } },
+      "An owner is always an admin. Remove the owner role first.",
+    ],
     ["any other failure", new IdentityApiError(500, null), "The role was not changed. Try again."],
   ])("closes the removal confirm and names %s beside the role", async (_case, error, text) => {
     hooks.adminRole.isAdmin = true;

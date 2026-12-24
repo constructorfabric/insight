@@ -502,6 +502,7 @@
       "admin_revoke_description": "{{name}} can no longer open admin pages, such as this one. Another admin can give the role back.",
       "admin_unknown": "Admin status could not be read.",
       "admin_last": "The tenant's last admin cannot be removed.",
+      "admin_owner": "An owner is always an admin. Remove the owner role first.",
       "admin_failed": "The role was not changed. Try again.",
       "admin_viewer_unknown": "Your admin status could not be checked. Retry.",
       "accounts": "Accounts · {{count}}",
