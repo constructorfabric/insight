@@ -236,7 +236,7 @@ impl IdentityClient {
         };
 
         let me = client.me(bearer).await?;
-        let role = if me.is_admin {
+        let role = if me.access.is_admin() {
             Role::Administrator
         } else {
             Role::Member

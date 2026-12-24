@@ -16,6 +16,7 @@ The `connectors` service provides connector health and sync history.
 | User | What they do here |
 |---|---|
 | Instance admin | Reads connector health and manages each instance’s sync schedule and resource settings |
+| Owner | An instance admin who also adds, changes and deletes connector instances |
 | Operator | Deploys the install and sets the deployment defaults |
 
 Only users with the admin role reach these pages and APIs. Everyone else gets 403; an unauthenticated
@@ -182,7 +183,8 @@ request gets 401.
 
 ### 4.8 Connector instances
 
-1. A tenant admin lists, adds, changes and deletes the connector instances of the tenant.
+1. A tenant admin lists the connector instances of the tenant.
+   Only an owner adds, changes and deletes them.
    An admin of another tenant cannot read or change them.
 2. A form offers only the fields of the connector in the catalog.
    The service refuses a form with a problem and names each field with the problem.

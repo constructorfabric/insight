@@ -20,7 +20,7 @@ use toolkit_security::SecurityContext;
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health as connector_health_domain;
 use crate::domain::connector_instances::dto::source_id_schema;
-use insight_identity::IdentityClient;
+use insight_identity::{Access, IdentityClient};
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 pub(crate) const AUDIT_SERVICE: &str = "connectors";
@@ -83,19 +83,33 @@ pub(crate) async fn require_admin(
     headers: &HeaderMap,
     denied: fn() -> CanonicalError,
 ) -> Result<(), CanonicalError> {
-    if !state.identity.is_configured() {
-        tracing::error!("identity service is not configured; admin access cannot be verified");
-        return Err(error::identity_unavailable());
-    }
-    let bearer = Bearer::forwarded(headers)?;
-    let admin = state.identity.is_admin(&bearer).await.map_err(|error| {
-        tracing::error!(error = %error, "admin role check failed");
-        error::identity_unavailable()
-    })?;
-    if admin {
+    if caller_access(state, headers).await?.is_admin() {
         return Ok(());
     }
     Err(denied())
+}
+
+pub(crate) async fn require_owner(
+    state: &AppState,
+    headers: &HeaderMap,
+    denied: fn() -> CanonicalError,
+) -> Result<(), CanonicalError> {
+    if caller_access(state, headers).await?.is_owner() {
+        return Ok(());
+    }
+    Err(denied())
+}
+
+async fn caller_access(state: &AppState, headers: &HeaderMap) -> Result<Access, CanonicalError> {
+    if !state.identity.is_configured() {
+        tracing::error!("identity service is not configured; caller access cannot be verified");
+        return Err(error::identity_unavailable());
+    }
+    let bearer = Bearer::forwarded(headers)?;
+    state.identity.access(&bearer).await.map_err(|error| {
+        tracing::error!(error = %error, "caller role check failed");
+        error::identity_unavailable()
+    })
 }
 
 pub(crate) fn register_routes(

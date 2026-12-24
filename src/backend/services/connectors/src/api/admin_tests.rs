@@ -8,7 +8,7 @@ use sea_orm::{DatabaseBackend, MockDatabase};
 use serde_json::json;
 use toolkit_canonical_errors::CanonicalError;
 
-use super::{AppState, require_admin};
+use super::{AppState, require_admin, require_owner};
 use insight_identity::IdentityClient;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -161,5 +161,36 @@ async fn identity_failures_are_server_errors() -> R {
             .status(),
         StatusCode::INTERNAL_SERVER_ERROR
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_admin_who_is_an_owner_passes_the_owner_check() -> R {
+    let admin = json!({"role_id": "a4d11000-0000-4000-8000-000000000001"});
+    let owner = json!({"role_id": "a4d11000-0000-4000-8000-000000000003"});
+    for (case, roles, expected) in [
+        ("owner", json!([admin, owner]), StatusCode::OK),
+        ("admin", json!([admin]), StatusCode::FORBIDDEN),
+        ("owner without admin", json!([owner]), StatusCode::FORBIDDEN),
+        ("no role", json!([]), StatusCode::FORBIDDEN),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let app = Router::new().route(
+            "/v1/me",
+            get(move || async move { Json(json!({"roles": roles})) }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let result = require_owner(
+            &state(&format!("http://{address}"))?,
+            &bearer_headers()?,
+            denied,
+        )
+        .await;
+        server.abort();
+        let status =
+            result.map_or_else(|error| error.into_response().status(), |()| StatusCode::OK);
+        assert_eq!(status, expected, "{case}");
+    }
     Ok(())
 }

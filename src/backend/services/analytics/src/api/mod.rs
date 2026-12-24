@@ -79,7 +79,7 @@ pub(crate) async fn is_admin_caller(
         CanonicalError::internal("failed to verify caller permissions").create()
     })?;
 
-    Ok(me.is_admin)
+    Ok(me.access.is_admin())
 }
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";

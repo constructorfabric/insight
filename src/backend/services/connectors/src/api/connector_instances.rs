@@ -19,7 +19,7 @@ use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::Schema;
 
 use super::error::ConnectorInstanceError;
-use super::{ADMIN_ONLY, AppState, audit_instance, require_admin};
+use super::{ADMIN_ONLY, AppState, audit_instance, require_admin, require_owner};
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::ConnectorSummary;
 use crate::domain::connector_instances::dto::{
@@ -56,7 +56,7 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
 
     router = OperationBuilder::post(LIST)
         .operation_id("connectors_api.instances.create")
-        .summary("Add a connector instance to the caller's tenant (admin)")
+        .summary("Add a connector instance to the caller's tenant (owner)")
         .authenticated()
         .no_license_required()
         .json_request::<CreateRequest>(openapi, "The connector, its display name and its fields")
@@ -96,7 +96,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
 
     router = OperationBuilder::patch(ONE)
         .operation_id("connectors_api.instances.update")
-        .summary("Change the display name or the fields of a connector instance (admin)")
+        .summary("Change the display name or the fields of a connector instance (owner)")
         .authenticated()
         .no_license_required()
         .path_param("connector", "Connector name")
@@ -134,7 +134,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
 
     OperationBuilder::delete(ONE)
         .operation_id("connectors_api.instances.delete")
-        .summary("Delete a connector instance; its loaded data stays (admin)")
+        .summary("Delete a connector instance; its loaded data stays (owner)")
         .authenticated()
         .no_license_required()
         .path_param("connector", "Connector name")
@@ -219,7 +219,7 @@ async fn create(
     headers: HeaderMap,
     body: Result<Json<Map<String, Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    require_admin(&state, &headers, admin_only).await?;
+    require_owner(&state, &headers, owner_only).await?;
     let request: CreateRequest = object(body)?;
     let keys: Vec<String> = request.fields.keys().cloned().collect();
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
@@ -263,7 +263,7 @@ async fn update(
     Path((connector, source_id)): Path<(String, String)>,
     body: Result<Json<Map<String, Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    require_admin(&state, &headers, admin_only).await?;
+    require_owner(&state, &headers, owner_only).await?;
     let instance = path_instance(&connector, &source_id)?;
     let revision = if_match_revision(&headers)?;
     require_media_type(&headers, MERGE_PATCH)?;
@@ -297,7 +297,7 @@ async fn delete(
     headers: HeaderMap,
     Path((connector, source_id)): Path<(String, String)>,
 ) -> Result<StatusCode, CanonicalError> {
-    require_admin(&state, &headers, admin_only).await?;
+    require_owner(&state, &headers, owner_only).await?;
     let instance = path_instance(&connector, &source_id)?;
     let revision = if_match_revision(&headers)?;
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
@@ -469,6 +469,17 @@ fn admin_only() -> CanonicalError {
     ConnectorInstanceError::permission_denied()
         .with_reason(ADMIN_ONLY)
         .create()
+}
+
+fn owner_only() -> CanonicalError {
+    let mut denied = ConnectorInstanceError::permission_denied()
+        .with_reason("owner_role_required")
+        .create();
+    // WORKAROUND: the builder of a permission error takes no detail.
+    if let CanonicalError::PermissionDenied { detail, .. } = &mut denied {
+        "Only an owner can add, change or remove a connector.".clone_into(detail);
+    }
+    denied
 }
 
 fn domain_error(error: Error) -> CanonicalError {

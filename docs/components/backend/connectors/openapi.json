@@ -2165,7 +2165,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Add a connector instance to the caller's tenant (admin)"
+        "summary": "Add a connector instance to the caller's tenant (owner)"
       }
     },
     "/v1/connectors/{connector}/{source_id}": {
@@ -2312,7 +2312,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Delete a connector instance; its loaded data stays (admin)"
+        "summary": "Delete a connector instance; its loaded data stays (owner)"
       },
       "get": {
         "operationId": "connectors_api.instances.get",
@@ -2624,7 +2624,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Change the display name or the fields of a connector instance (admin)"
+        "summary": "Change the display name or the fields of a connector instance (owner)"
       }
     },
     "/v1/connectors/{connector}/{source_id}/schedule": {

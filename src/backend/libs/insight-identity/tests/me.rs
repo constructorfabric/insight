@@ -2,17 +2,19 @@ mod common;
 
 use authenticator_sdk::Bearer;
 use axum::http::StatusCode;
-use insight_identity::{ADMIN_ROLE_ID, IdentityClient, IdentityError};
+use insight_identity::{ADMIN_ROLE_ID, Access, IdentityClient, IdentityError, OWNER_ROLE_ID};
 use serde_json::json;
 
 use common::{R, calls, fixed, person, stub, stub_at};
 
 #[test]
-fn the_admin_role_id_matches_the_identity_services_own_constant() {
-    assert_eq!(
-        ADMIN_ROLE_ID.to_string(),
-        "a4d11000-0000-4000-8000-000000000001"
-    );
+fn the_built_in_role_ids_match_the_identity_services_own_constants() {
+    for (role, expected) in [
+        (ADMIN_ROLE_ID, "a4d11000-0000-4000-8000-000000000001"),
+        (OWNER_ROLE_ID, "a4d11000-0000-4000-8000-000000000003"),
+    ] {
+        assert_eq!(role.to_string(), expected);
+    }
 }
 
 #[test]
@@ -23,23 +25,34 @@ fn an_unset_url_is_not_configured() -> R {
 }
 
 #[tokio::test]
-async fn the_roles_a_caller_holds_decide_whether_it_is_an_administrator() -> R {
+async fn the_roles_a_caller_holds_decide_its_access() -> R {
     let cases = [
-        ("the admin role", ADMIN_ROLE_ID, true),
-        ("another role", person(9), false),
+        ("no role", vec![], Access::Member),
+        ("another role", vec![person(9)], Access::Member),
+        ("admin", vec![ADMIN_ROLE_ID], Access::Admin),
+        (
+            "admin and owner",
+            vec![ADMIN_ROLE_ID, OWNER_ROLE_ID],
+            Access::Owner,
+        ),
+        ("owner without admin", vec![OWNER_ROLE_ID], Access::Member),
     ];
 
-    for (case, role, expected) in cases {
+    for (case, roles, expected) in cases {
+        let roles: Vec<_> = roles
+            .iter()
+            .map(|role| json!({ "role_id": role }))
+            .collect();
         let (client, seen) = stub(fixed(
             StatusCode::OK,
-            json!({ "person_id": person(1), "roles": [{ "role_id": role }] }),
+            json!({ "person_id": person(1), "roles": roles }),
         ))
         .await;
 
         let me = client.me(&Bearer::synthetic("Bearer caller-token")).await?;
 
         assert_eq!(me.person_id, person(1), "{case}");
-        assert_eq!(me.is_admin, expected, "{case}");
+        assert_eq!(me.access, expected, "{case}");
         let seen = calls(&seen);
         assert_eq!(seen[0].path, "/v1/me", "{case}");
         assert_eq!(
@@ -94,15 +107,29 @@ async fn a_refused_token_is_about_the_caller() {
     );
 }
 
+#[test]
+fn an_owner_is_also_an_admin() {
+    for (access, admin, owner) in [
+        (Access::Member, false, false),
+        (Access::Admin, true, false),
+        (Access::Owner, true, true),
+    ] {
+        assert_eq!(access.is_admin(), admin, "{access:?}");
+        assert_eq!(access.is_owner(), owner, "{access:?}");
+    }
+}
+
 #[tokio::test]
-async fn the_admin_check_reads_only_the_roles() -> R {
+async fn the_access_check_reads_only_the_roles() -> R {
     let (client, _) = stub(fixed(
         StatusCode::OK,
         json!({ "roles": [{ "role_id": ADMIN_ROLE_ID }] }),
     ))
     .await;
 
-    assert!(client.is_admin(&Bearer::synthetic("Bearer t")).await?);
+    let access = client.access(&Bearer::synthetic("Bearer t")).await?;
+
+    assert_eq!(access, Access::Admin);
     Ok(())
 }
 

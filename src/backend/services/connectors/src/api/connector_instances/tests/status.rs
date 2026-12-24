@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{instance_rows, instance_status};
-use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause};
+use super::{Harness, OWNER, PERSON, R, TENANT_A, TENANT_B, pause};
 use crate::domain::connector_health::read_health;
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::connector_status::Decision;
@@ -119,7 +119,7 @@ async fn seeded() -> Result<Harness, Box<dyn std::error::Error>> {
         pause(Some("paused-upgrade"), false, true),
         pause(None, false, false),
     ];
-    let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+    let harness = Harness::with_pauses(OWNER, pauses).await?;
     let saved_at = Utc::now() - TimeDelta::minutes(5);
     for seed in seeds() {
         let tenant = seed.tenant.to_string();
@@ -520,7 +520,7 @@ async fn the_status_of_one_instance_answers_while_every_write_slot_is_taken() ->
 
 #[tokio::test]
 async fn a_write_takes_its_slot_while_every_status_slot_is_taken() -> R {
-    let harness = Harness::start(ADMIN_ROLE).await?;
+    let harness = Harness::start(OWNER).await?;
     let _reads = harness.state.status_slots.acquire_many(4).await?;
 
     let (status, _, created) = harness.create(TENANT_A, super::github(None)).await?;

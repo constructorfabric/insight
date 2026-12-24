@@ -10,11 +10,15 @@ mod wire;
 
 pub use client::IdentityClient;
 pub use error::IdentityError;
-pub use model::{Me, Person, Profile, ProfileRelationship};
+pub use model::{Access, Me, Person, Profile, ProfileRelationship};
 
 /// The role identity-resolution grants to tenant administrators.
 pub const ADMIN_ROLE_ID: uuid::Uuid =
     uuid::Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
+
+/// The role above [`ADMIN_ROLE_ID`]. Only an owner grants it.
+pub const OWNER_ROLE_ID: uuid::Uuid =
+    uuid::Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0003);
 
 /// Most people [`IdentityClient::tenant_roster`] reads before it answers
 /// [`IdentityError::Truncated`].

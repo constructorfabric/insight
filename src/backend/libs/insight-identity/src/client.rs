@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use crate::error::IdentityError;
-use crate::model::{Me, Person, Profile};
+use crate::model::{Access, Me, Person, Profile};
 use crate::wire::{
     Cursors, MeResponse, PeoplePage, PersonIds, PersonList, ProfilesRequest, ProfilesResponse,
     RolesResponse, Subchart, VisibleResponse,
@@ -59,14 +59,14 @@ impl IdentityClient {
         !self.base_url.is_empty()
     }
 
-    /// True when the caller of `bearer` holds the admin role, from `/v1/me`.
+    /// What the caller of `bearer` may do, from the roles of `/v1/me`.
     ///
     /// # Errors
     /// As [`IdentityError`].
-    pub async fn is_admin(&self, bearer: &Bearer) -> Result<bool, IdentityError> {
+    pub async fn access(&self, bearer: &Bearer) -> Result<Access, IdentityError> {
         let me: RolesResponse = self.get("/v1/me", &[], bearer).await?;
 
-        Ok(me.roles.iter().any(|role| role.role_id == ADMIN_ROLE_ID))
+        Ok(Access::of(&me.roles))
     }
 
     /// The caller of `bearer`, from `/v1/me`.
@@ -75,11 +75,10 @@ impl IdentityClient {
     /// As [`IdentityError`].
     pub async fn me(&self, bearer: &Bearer) -> Result<Me, IdentityError> {
         let me: MeResponse = self.get("/v1/me", &[], bearer).await?;
-        let is_admin = me.roles.iter().any(|role| role.role_id == ADMIN_ROLE_ID);
 
         Ok(Me {
             person_id: me.person_id,
-            is_admin,
+            access: Access::of(&me.roles),
         })
     }
 

@@ -9,12 +9,12 @@ EPIC: constructorfabric/insight#4387.
 
 ## 1. Goal
 
-A tenant admin adds, configures and removes the connectors of their tenant in the portal. No cluster access is needed.
+An owner adds, configures and removes the connectors of their tenant in the portal. No cluster access is needed. An admin who is not an owner reads the connectors and controls their syncs, but does not change the connectors.
 
-- The admin picks a connector from a fixed catalog. Insight ships every connector; the admin only chooses which to use.
-- The admin enters the connector's settings (base URL, organization, start date) and its credentials.
+- The owner picks a connector from a fixed catalog. Insight ships every connector; the owner only chooses which to use.
+- The owner enters the connector's settings (base URL, organization, start date) and its credentials.
 - A credential can be written and replaced, but never read back.
-- A tenant admin never sees or changes the connectors of another tenant.
+- An admin or an owner never sees or changes the connectors of another tenant.
 
 There is no credstore in version 1. Connector settings and credentials stay in Kubernetes Secrets, as today.
 
@@ -31,6 +31,7 @@ There is no credstore in version 1. Connector settings and credentials stay in K
 | Bundled connector | A connector with no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
 | Reconcile | The loop that runs every 15 minutes. It turns connector Secrets into Airbyte sources, connections and sync CronWorkflows |
 | Tenant admin | A person with the admin role in a tenant |
+| Owner | A tenant admin who also has the owner role in the tenant. The install config names the first owners. Only an owner grants or revokes the role (identity-resolution ADR-0017) |
 
 ## 3. Components
 
@@ -59,7 +60,7 @@ flowchart LR
     end
 
     UI -->|/api/connectors| GW --> CS
-    CS -->|is admin?| IR
+    CS -->|is admin or owner?| IR
     CS -->|create / patch / delete| sec
     CS -->|reconcile run for one instance| RC
     CS -->|schedules, history| DB
@@ -70,7 +71,7 @@ flowchart LR
 
 | Component | Role in connector management |
 |---|---|
-| Portal | Catalog picker, instance form, edit and delete. Admin only |
+| Portal | Catalog picker, instance form, edit and delete. Admin only. Add, edit and delete are for owners only |
 | connectors service | Owns the catalog API and the instance API. The only writer of connector Secrets. Starts a reconcile run for an instance after each write |
 | Connector Secret | The store of one instance: plain and secret fields, tenant label, `managed-by` label |
 | Reconcile | Reads connector Secrets, checks the connection, provisions Airbyte objects and sync jobs. Same Secret contract, but the tenant comes from each Secret (section 5.4). Runs every 15 minutes, and for one instance when the service asks |
@@ -98,7 +99,7 @@ A connector that uses the Secret of another connector (`secret.from_connector`) 
 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
-- One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
+- One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an owner adds GitHub once, with one form and one token, and also gets the people of its organizations.
 - The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too.
 
 For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
@@ -210,7 +211,9 @@ The rule has two copies, Bash and Rust. One file of shared test vectors keeps th
 
 ## 6. API
 
-All routes are under `/api/connectors/v1`. Admin only. The tenant always comes from the caller's token, never from the path, the query or the body.
+All routes are under `/api/connectors/v1`. The reads are for each admin. `POST`, `PATCH` and `DELETE` are for owners only. The tenant always comes from the caller's token, never from the path, the query or the body.
+
+An admin who is not an owner gets 403 on a write, with the reason `owner_role_required` and the text "Only an owner can add, change or remove a connector." The service checks the role before it reads the path, the headers or the body. So the answer says nothing about an instance or a field. Pause, resume, sync now and schedule changes stay with each admin.
 
 | Method and path | Does |
 |---|---|
@@ -226,7 +229,7 @@ Rules:
 - A response shows a plain field with its value and a secret field only as `set: true` or `set: false`.
 - A secret value never appears in a response or in a log line. Logs carry field keys only.
 - `PATCH` is a merge patch. For a secret field: absent means keep, a string means replace, `null` means clear (optional fields only).
-- When a `PATCH` changes the value of a `network` field or a `credential_route` field, it must also send each secret field of the connector. Otherwise it answers 400, with one violation for each secret field that it did not send. So an admin cannot send a secret value that another person saved to an address that the admin chooses. A `PATCH` that sends such a field with its stored value needs no secret field.
+- When a `PATCH` changes the value of a `network` field or a `credential_route` field, it must also send each secret field of the connector. Otherwise it answers 400, with one violation for each secret field that it did not send. So an owner cannot send a secret value that another person saved to an address that the owner chooses. A `PATCH` that sends such a field with its stored value needs no secret field.
 - `PATCH` starts from all the data of the stored Secret. It keeps each key that the patch does not name, also a key that is not a catalog field, for example a setting that an operator added. It keeps the stored bytes of such a key, also when they are not UTF-8 text. A secret field that the patch does not name counts as present when its stored value is not empty, also when the value is not UTF-8 text. A patch cannot set or clear a key that is not a catalog field.
 - `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the connector Secrets of all connectors, also the Secrets of an operator (else 409). The API reads each connector Secret in the `connector-secrets` namespace whose tenant label is the tenant in its lowercase hyphenated form. The API does not see a Secret with another spelling of the label, so this check does not include it. For a Secret with the name that the API gives, the `source_id` check is atomic. For a Secret with another name, the API lists the Secrets and then creates the new one. The check also includes each row of the instance list, so an operator instance that only the ledger shows also blocks its `source_id`. The list does not show an instance that the API deleted while Argo shows that the API made it (connectors DESIGN, section 3.11). So its `source_id` is free again before its reconcile run removes it from the ledger. A bundled instance uses the `source_id` of its main instance (section 4).
 - The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
@@ -252,7 +255,7 @@ Rules:
 
 ```mermaid
 sequenceDiagram
-    actor A as Tenant admin
+    actor A as Owner
     participant P as Portal
     participant C as connectors service
     participant K as connector-secrets
@@ -264,7 +267,7 @@ sequenceDiagram
     C-->>P: connectors and fields
     A->>P: pick GitHub, fill in the form
     P->>C: POST /connectors
-    C->>C: tenant from token, check admin, validate fields and URLs
+    C->>C: tenant from token, check owner, validate fields and URLs
     C->>K: create Secret (tenant in name and label)
     C->>R: start a reconcile run for this instance
     C-->>P: 201, status checking
@@ -285,14 +288,14 @@ sequenceDiagram
     end
 ```
 
-What the admin sees:
+What the owner sees:
 
 1. **Pick.** Manage → Connectors → Add connector opens the catalog, grouped by area. A connector with `ui_supported: false` is shown as "Ask your operator".
-2. **Fill in.** The form shows the fields of the catalog entry in their `order`. A secret field is a password input. The admin does not see the fields that reconcile adds. For GitHub, the form has the name, the token, the organizations and the start date. A line under the form says that GitHub also brings in the people of these organizations (`github-directory`, a bundled connector, section 4).
+2. **Fill in.** The form shows the fields of the catalog entry in their `order`. A secret field is a password input. The owner does not see the fields that reconcile adds. For GitHub, the form has the name, the token, the organizations and the start date. A line under the form says that GitHub also brings in the people of these organizations (`github-directory`, a bundled connector, section 4).
 3. **Save.** The form closes, and the row of the instance shows "Checking". A notice says: "Saved. Not confirmed yet. The connection check runs now." Save works the same for a new instance and for a change.
-4. **Result.** While a row shows "Checking", the list reads the statuses again by itself. The admin can leave the page at any time: the run does not depend on it. After the run, the row shows one of:
+4. **Result.** While a row shows "Checking", the list reads the statuses again by itself. The owner can leave the page at any time: the run does not depend on it. After the run, the row shows one of:
    - "Working", when the check passes.
-   - "Failing" with the reason, for example that GitHub refused the token. The admin opens Edit, fixes the field and saves again.
+   - "Failing" with the reason, for example that GitHub refused the token. The owner opens Edit, fixes the field and saves again.
 
 The run for one instance:
 
@@ -322,7 +325,7 @@ The run for one instance:
 
 ### 7.2 Change and delete
 
-- **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
+- **Change:** the portal shows the plain fields and "set" for each secret field. An owner edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
 - **Delete:** the portal asks for confirmation: "Syncs stop. The data already loaded stays." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
 - **The data stays.** A delete keeps the bronze rows and everything built from them (section 7.3). A new instance with the same connector and `source_id` continues that data.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
@@ -338,7 +341,7 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 - **Filter in shared relations.** A shared silver or gold relation holds rows of several connectors. There the purge deletes by tenant, `insight_source_id` and connector. The relation declares its connector column in `schema.yml` (`meta.connector_column`, for example `data_source`). The purge filters only a relation that declares it.
 - **Rebuild.** A relation in scope without `insight_source_id`, or a shared relation without a declared connector column, is not filtered. It aggregates rows of several sources, for example `gold/git_commit_file_line_totals`. After the deletes, the purge rebuilds these relations with a dbt `--full-refresh`. A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does (#4385).
 - **Identity.** The purge deletes the identity evidence of the instance, by tenant, connector and `source_id`.
-- **Shared source ids.** The API makes `source_id` unique among the instances that admins add. A bundled instance still shares the `source_id` of its main instance. So the connector filter is needed for bundled instances and for legacy instances.
+- **Shared source ids.** The API makes `source_id` unique among the instances that owners add. A bundled instance still shares the `source_id` of its main instance. So the connector filter is needed for bundled instances and for legacy instances.
 - Gold shows the rows until the purge ends. After the purge and the rebuild, no metric uses them.
 - The purge runs after reconcile removes the connection, under the same dbt mutexes as the transforms. It writes a report: each relation, filtered or rebuilt, with the deleted row count.
 - The rows of other tenants, other connectors and other instances do not change. A two-tenant test with two connectors that both have `source_id` `main` proves it.
@@ -457,7 +460,7 @@ The same connector, `source_id` and tenant give the same config hash. The source
 | A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only; a check reason that holds a piece of a secret value is replaced by a fixed reason |
 | The connectors service reads platform secrets | Own namespace; no Secret access in the app namespace |
 | A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The API accepts an internal address |
-| A non-admin manages connectors | Admin role checked on every route; the portal hides the actions |
+| A person without the role manages connectors | Admin role checked on every route, owner role on each write of an instance; the portal hides the actions |
 | The connectors service deletes a sync Workflow or a tick Workflow | The admission policy allows the service to delete only a Workflow that runs `reconcile-instance` |
 
 Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airbyte's Postgres, the same as today. The operator turns on etcd encryption at rest on a hosted cluster.

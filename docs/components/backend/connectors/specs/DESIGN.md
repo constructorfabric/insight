@@ -126,12 +126,14 @@ reconcile into Rust is Phase 2.
   `secretKeyRef` from `mariadb.passwordSecret` and `clickhouse.passwordSecret` (`insight-db-creds` by
   chart convention, required on every install). The scoped account the legacy loop uses is generated
   by a chart hook, which also creates the Secret that holds it; operators provide nothing.
-- **Connector credentials in Secrets that the service writes.** A tenant admin adds, changes and
+- **Connector credentials in Secrets that the service writes.** An owner adds, changes and
   deletes connector instances through the API (Section 3.11). The service writes each instance as a
   Secret in the namespace `connector_secrets_namespace`, in the contract that reconcile reads. A
   response or a log line never holds a secret value.
 - **Fail closed.** The admin gate is identity `GET /v1/me` (admin role id
   `a4d11000-0000-4000-8000-000000000001`); an unconfigured or unreachable identity service is a 500.
+  The owner gate reads the same answer and needs the owner role id
+  `a4d11000-0000-4000-8000-000000000003` too.
   A legacy pass that cannot read the saved schedules leaves every CronWorkflow as it is.
 - **Gears and the workspace.** Rust on `cf-gears-toolkit =0.12.0`, `kube 5.0`, `sea-orm 2.0`,
   `clickhouse 0.15`, no new crate: CronWorkflows go through `kube::api::DynamicObject` and
@@ -193,6 +195,7 @@ flowchart LR
 
 The service serves `/v1/*`; the gateway strips `/api/connectors`. Every route requires a gateway JWT
 (401 from the host) and the admin role (403), and answers errors as `application/problem+json`.
+The writes of a connector instance also require the owner role (Section 3.11).
 
 | Method | Path | Operation id |
 |---|---|---|
@@ -276,7 +279,7 @@ reloads after a failed save and displays a short message for refusals, timeouts,
 restoration failures. It keeps the Reset reconcile instruction visible and puts the full server detail
 in an expandable Details disclosure. Initial loading uses a neutral label; Unavailable requires a completed failed read.
 
-**Audit events.** Each successful admin write emits one event to the `insight.audit.events` topic.
+**Audit events.** Each successful write emits one event to the `insight.audit.events` topic.
 These are the writes:
 
 - `POST` on the instances, and `PATCH` and `DELETE` on an instance.
@@ -620,8 +623,8 @@ reason `airbyte_cancellation_timeout`. An unconfirmed Airbyte job may still be r
 
 ### 3.11 Connector instances
 
-A tenant admin lists, adds, changes and deletes the connector instances of the tenant. The tenant
-comes from the session. An instance of another tenant answers 404. The full contract is in
+A tenant admin lists the connector instances of the tenant. Only an owner adds, changes and deletes
+them: another admin gets 403 with the reason `owner_role_required`. The tenant comes from the session. An instance of another tenant answers 404. The full contract is in
 [management/SPEC.md](management/SPEC.md), sections 5 to 7.
 
 - **Store.** The `ConnectorStore` trait holds the instances. Its Kubernetes implementation writes the
