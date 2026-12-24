@@ -368,27 +368,19 @@ def test_a_return_that_no_event_recorded_counts_after_a_sync_that_saw_the_close(
     assert outcomes(tracker) == [("close", 60, DEV, True)]
 
 
-def test_a_close_that_the_source_dates_ends_the_stay_at_that_date(tracker: Warehouse) -> None:
+def test_a_verification_that_ends_with_no_event_recorded_counts(tracker: Warehouse) -> None:
     name_status_kinds(tracker)
-    for number, resolved in enumerate((62, 130)):
-        issue(
-            tracker,
-            (0, PROGRESS, DEV),
-            (10, DONE, DEV),
-            (20, PROGRESS, TESTER),
-            (60, VERIFY, DEV),
-            now_in=DONE,
-            resolved=resolved,
-            issue_id=f"issue-{number}",
-        )
+    issue(
+        tracker,
+        (0, PROGRESS, DEV),
+        (10, DONE, DEV),
+        (20, PROGRESS, TESTER),
+        (60, VERIFY, DEV),
+        now_in=DONE,
+        resolved=62,
+    )
 
-    assert outcomes(tracker) == [
-        ("close", 10, DEV, True),
-        ("close", 10, DEV, True),
-        ("close", 62, DEV, False),
-        ("close", 130, DEV, False),
-        ("verification", 130, DEV, False),
-    ]
+    assert outcomes(tracker) == [("close", 10, DEV, True), ("close", 62, DEV, False), ("verification", 62, DEV, False)]
 
 
 def test_new_issues_do_not_make_a_return_a_bulk_move(tracker: Warehouse) -> None:

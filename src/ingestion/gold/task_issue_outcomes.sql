@@ -48,12 +48,6 @@ moves AS (
             is_done, 'closed',
             'work') AS phase,
         event_kind = 'changelog' AS is_recorded,
-        -- INVARIANT: the source dates a `snapshot_diff` only when it closes the
-        -- issue. Any other date is the earliest possible one, not the real one.
-        event_kind = 'snapshot_diff' AND (NOT is_done OR entered_at <= lagInFrame(entered_at) OVER (
-            PARTITION BY {{ issue_key }} ORDER BY event_order
-            ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-        ) + INTERVAL 1 MILLISECOND) AS is_undated,
         is_recorded AND uniqExactIf(issue_id, event_kind = 'changelog') OVER {{ moves_nearby }} >= 5 AS is_crowded
     FROM {{ ref('task_status_entries') }}
 ),
@@ -76,7 +70,9 @@ phase_moves AS (
 stays AS (
     SELECT
         * EXCEPT (previous_phase),
-        leadInFrame(if(is_undated, NULL, toNullable(entered_at))) OVER (
+        -- INVARIANT: the date of a `snapshot_diff` can be the last event or the
+        -- last sync plus 1 ms. It cannot measure the stay before it.
+        leadInFrame(if(event_kind = 'snapshot_diff', NULL, toNullable(entered_at))) OVER (
             PARTITION BY {{ issue_key }} ORDER BY event_order
             ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
         ) AS left_at

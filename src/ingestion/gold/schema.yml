@@ -1287,13 +1287,16 @@ models:
     description: >
       One row per close of finished work and one row per verification result.
       Consecutive statuses that all mean work, verification or a close are one
-      stay, and a stay shorter than 5 minutes does not count. A close gives no
-      row when the status kind is `cancelled` or the resolution in force is
-      `duplicate` or `wontfix`. A close that goes on to a verification status
-      within 14 days belongs to that verification and gives no close row. A
-      verification gives a row when the issue closes or when a person sends it
-      back to work. The account is the task_status_entries worker of the entry
-      into the close or into the verification.
+      stay, and a stay shorter than 5 minutes does not count. A move that no
+      event recorded (`snapshot_diff`) has the date that the history gives it,
+      which can be earlier than the real one. The stay before such a move
+      always counts. A close gives no row when the status kind is `cancelled`
+      or the resolution in force is `duplicate` or `wontfix`. A close that goes
+      on to a verification status within 14 days belongs to that verification
+      and gives no close row. A verification gives a row when the issue closes
+      or when a person sends it back to work. The account is the
+      task_status_entries worker of the entry into the close or into the
+      verification.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1344,9 +1347,7 @@ models:
           project into one status, all within 60 seconds of one of these moves.
           Only `changelog` moves count, and those with no known author group as
           one account. An issue that such a move sends back for 5 minutes or
-          longer, and that closes again, has two close rows. A return that no
-          event recorded takes the earliest date it can have, and the status
-          before it counts as kept for 5 minutes or longer.
+          longer, and that closes again, has two close rows.
         tests:
           - not_null
 
