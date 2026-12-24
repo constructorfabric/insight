@@ -12,7 +12,7 @@ import pytest
 from insight_datapath.metric_expect import MetricResponse
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "jira_tasks_emailless_assignee"
 
