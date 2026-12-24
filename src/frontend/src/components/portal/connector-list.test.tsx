@@ -1720,6 +1720,45 @@ describe("adding and changing a connector", () => {
     }
   );
 
+  it("still needs the secret after a second reload that changes no address or account", async () => {
+    const user = userEvent.setup();
+    const created = await createConnectorInstance({
+      connector: "active-directory",
+      display_name: "Example Contested",
+      fields: DIRECTORY,
+    });
+    renderPage();
+    const form = await openForm(
+      user,
+      /Example Contested/,
+      "Active Directory · Example Contested"
+    );
+    const password = within(form).getByLabelText(/Bind password/);
+    const save = within(form).getByRole("button", { name: "Save" });
+    await user.type(password, "typed-before");
+    const moved = await patchConnectorInstance(created, {
+      fields: { ad_use_ssl: false, ad_bind_password: "their-password" },
+    });
+    await user.click(save);
+    await waitFor(() => expect(password).toHaveValue(""));
+
+    await user.type(password, "typed-after");
+    await patchConnectorInstance(moved, { fields: { ad_page_size: 200 } });
+    await user.click(save);
+    await waitFor(() =>
+      expect(within(form).getByLabelText(/Page size/)).toHaveValue(200)
+    );
+    expect(password).toHaveValue("typed-after");
+
+    await user.clear(password);
+    expect(password).toBeRequired();
+    await user.click(save);
+    expect(password).toBeInvalid();
+    expect(password).toHaveAccessibleDescription(
+      expect.stringContaining("Enter it again.")
+    );
+  });
+
   it("keeps a typed secret when someone else changed no address or account", async () => {
     const user = userEvent.setup();
     const created = await createConnectorInstance({

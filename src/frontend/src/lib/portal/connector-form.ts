@@ -161,7 +161,7 @@ export function holdsValue(field: CatalogField, draft: FieldDraft): boolean {
   );
 }
 
-// SAFETY: a saved secret must not go to an address or account that the admin changed, so each one is entered again.
+// SAFETY: a secret must not go to an address or account that changed after it was entered, so each one is entered again.
 export function asksSecretsAgain(
   entry: CatalogEntry,
   initial: Drafts,
