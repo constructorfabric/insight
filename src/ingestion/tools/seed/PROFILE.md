@@ -17,7 +17,7 @@ builder that writes `manifest.json`, so the two cannot disagree.
 | realm | `insight` |
 | anchor_date | `2026-06-30` |
 | data_window | `2026-05-02..2026-06-30` |
-| seed_revision | `e521cd08256da169` |
+| seed_revision | `bc7a190dd0d0e7f7` |
 | manifest_version | 2 |
 
 `anchor_date` is the last day carrying seeded activity. It is resolved
@@ -29,9 +29,10 @@ page was rendered against, not necessarily the one on your stand.
 
 ## Roster
 
-60 people who sign in. Two are in the second tenant.
+61 people who sign in. Three are in the second tenant.
 `other_tenant_lead` has no team, no org-chart edge and no activity: the
-product must refuse it. `other_tenant_reader` is the lead above the
+product must refuse it. `other_tenant_operator` holds the admin grant of
+the second tenant only. `other_tenant_reader` is the lead above the
 8 twins of the second tenant. A twin has the email
 and the connector sources of a demo person, but its own person ID and
 activity. Twins do not sign in, so they are not in this table.
@@ -75,6 +76,7 @@ person.
 | `email_admin_operator@company.nonpresent` | Beau Lowe | — | admin | insight-admin | `cccccccc-0000-0000-0000-000000000001` |
 | `email_other_tenant_lead@company.nonpresent` | Vera Kovac | — | lead | insight-lead | `dddddddd-0000-0000-0000-000000000001` |
 | `email_other_tenant_reader@company.nonpresent` | Ivo Marek | — | lead | insight-lead | `dddddddd-0000-0000-0000-000000000002` |
+| `email_other_tenant_operator@company.nonpresent` | Oskar Lind | — | admin | insight-admin | `dddddddd-0000-0000-0000-000000000003` |
 | `email_lead_tenant_01@company.nonpresent` | Lead Tenant 01 | — | lead | insight-lead | `1ead0000-0000-0000-0000-000000000001` |
 | `email_lead_tenant_02@company.nonpresent` | Lead Tenant 02 | — | lead | insight-lead | `1ead0000-0000-0000-0000-000000000002` |
 | `email_lead_tenant_03@company.nonpresent` | Lead Tenant 03 | — | lead | insight-lead | `1ead0000-0000-0000-0000-000000000003` |
@@ -159,6 +161,7 @@ renaming one breaks every test that declares it.
 | `lead_tenant_16` | `email_lead_tenant_16@company.nonpresent` | — | lead | `1ead0000-0000-0000-0000-000000000016` |
 | `lead_tenant_16_operator` | `email_lead_tenant_16_operator@company.nonpresent` | — | admin | `1ead0000-0000-0000-0001-000000000016` |
 | `other_tenant_lead` | `email_other_tenant_lead@company.nonpresent` | — | lead | `dddddddd-0000-0000-0000-000000000001` |
+| `other_tenant_operator` | `email_other_tenant_operator@company.nonpresent` | — | admin | `dddddddd-0000-0000-0000-000000000003` |
 | `other_tenant_reader` | `email_other_tenant_reader@company.nonpresent` | — | lead | `dddddddd-0000-0000-0000-000000000002` |
 | `sales_ic` | `email_sales_01@company.nonpresent` | sales | ic | `bbbbbbbb-0000-0000-0000-000000020001` |
 | `sales_lead` | `email_sales_lead@company.nonpresent` | sales | lead | `aaaaaaaa-0000-0000-0000-000000000020` |

@@ -81,6 +81,9 @@ OTHER_TENANT_FIXTURE: Final[str] = "other_tenant_lead"
 #: The second tenant's lead above every twin: it reads that tenant's own data.
 OTHER_TENANT_READER_FIXTURE: Final[str] = "other_tenant_reader"
 
+#: The second tenant's admin operator: the `admin` grant of that tenant only.
+OTHER_TENANT_OPERATOR_FIXTURE: Final[str] = "other_tenant_operator"
+
 
 def realm_export_path() -> Path:
     """The realm export to read, honouring `$INSIGHT_STAND_REALM_EXPORT`."""
@@ -353,6 +356,7 @@ __all__: Sequence[str] = (
     "MEMBER_ROLE",
     "OPERATOR_PERSON_ROLE",
     "OTHER_TENANT_FIXTURE",
+    "OTHER_TENANT_OPERATOR_FIXTURE",
     "OTHER_TENANT_READER_FIXTURE",
     "PASSWORD_ENV",
     "REALM_EXPORT_PATH",

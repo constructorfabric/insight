@@ -466,13 +466,15 @@ def run() -> None:
         n_org = seed_org_chart(cur, tenant, roster)
         n_roles = seed_person_roles(cur, tenant, roster)
 
-        # INVARIANT: no person_roles in the second tenant. A role would make a
-        # cross-tenant refusal ambiguous: the tenant or the grant?
+        # INVARIANT: in the second tenant only its operator holds a role. A role
+        # on the lead or the reader makes a cross-tenant refusal ambiguous:
+        # the tenant or the grant?
         if other_roster:
             n_persons += seed_persons(cur, TENANT_OTHER, other_roster)
             n_login_id += seed_login_ids(cur, TENANT_OTHER, other_roster)
             n_names += seed_person_names(cur, TENANT_OTHER, other_roster)
             n_people += seed_people(cur, TENANT_OTHER, other_roster)
+            n_roles += seed_person_roles(cur, TENANT_OTHER, other_roster)
 
         # Twins do not sign in, so they get no login rows.
         if twins:

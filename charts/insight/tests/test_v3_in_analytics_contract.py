@@ -331,8 +331,8 @@ def test_an_uppercase_destination_under_analytics_names_its_own_path(umbrella: P
     assert "analytics.v3.alerts.destinations.Ops must be a lowercase name" in stderr
 
 
-def test_the_single_tenant_guard_still_refuses_v3_in_analytics(umbrella: Path) -> None:
-    stderr = refused(
+def test_an_install_with_two_tenants_runs_v3_and_scores_each_tenant(umbrella: Path) -> None:
+    docs = rendered(
         umbrella,
         **{
             "tenants[1].realm": "other",
@@ -343,9 +343,15 @@ def test_the_single_tenant_guard_still_refuses_v3_in_analytics(umbrella: Path) -
             "tenants[1].identityProviders[0].sourceType": "ms-entra",
             "tenants[1].identityProviders[0].externalIdClaim": "idp_sub",
             "tenants[1].identityProviders[0].config.issuer": "https://idp.example.test",
+            "global.mcp.querySql": "false",
         },
     )
-    assert "global.insightV3Core.deploy" in stderr
+
+    assert "insight-v3-core" in analytics_gears(docs)
+    platform = named(docs, "ConfigMap", f"{RELEASE}-platform")
+    assert platform is not None
+    scored = platform["data"]["APP__gears__insight_v3_core__config__scoring_nightly__tenants"]
+    assert set(scored.split(",")) == {TENANT, OTHER_TENANT}, scored
 
 
 @pytest.mark.skipif(shutil.which("yq") is None, reason="compose-app-secrets.sh needs yq")

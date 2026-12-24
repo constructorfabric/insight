@@ -31,7 +31,8 @@ class ScoringAdmin:
         self.origin = origin.rstrip("/")
         self.token = token
 
-    def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+    def attempt(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The tool result as it came, a refusal (`isError`) included."""
         response = httpx.post(
             f"{self.origin}/mcp/v3",
             headers={"authorization": f"Bearer {self.token}", **MCP_HEADERS},
@@ -41,7 +42,10 @@ class ScoringAdmin:
         assert response.status_code == 200, f"{name} {response.status_code} {response.text[:400]}"
         payload = response.json()
         assert "error" not in payload, payload
-        result = payload["result"]
+        return payload["result"]
+
+    def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+        result = self.attempt(name, arguments)
         if result.get("isError"):
             raise AssertionError(f"{name} refused: {result}")
         structured = result.get("structuredContent")

@@ -80,12 +80,14 @@ render fails when a tenant host is not a hostname of `gateway.route` or
 Keep these values off in an install with more than one tenant. The chart
 refuses the first three: the render fails and names the value. The chart does
 not refuse the last two: check them yourself before each deploy.
+insight-v3-core (`global.insightV3Core.deploy`) and its MCP tools can stay on:
+every read and write of v3 keeps to the tenant of the caller (#4379).
 
 | Value | Chart refuses | Why |
 |---|---|---|
 | `global.sqlApi.enabled: false` | Yes | The SQL explorer and the SQL API run raw SQL with no tenant filter. One tenant can read the rows of all tenants (#4378). |
-| `global.mcp.enabled: false` | Yes | The MCP tool `query_sql` runs raw SQL with no tenant filter (#4590). The other MCP tools are the v3 tools, and the next row keeps them off. The chart refuses an MCP server with no tool set (#4593). |
-| `global.insightV3Core.deploy: false` | Yes | The people queries of insight-v3-core can map a person of one tenant to a person of another tenant (#4485). |
+| `global.mcp.querySql: false` | Yes | The MCP tool `query_sql` runs raw SQL with no tenant filter (#4590). With `global.mcp.enabled: true`, the MCP server then serves only the v3 tools. The chart refuses an MCP server with no tool set (#4593). |
+| `analytics.v3.alerts.enabled: false` | Yes | An alert destination belongs to the install, not to a tenant. An admin of one tenant can send the metric rows of that tenant to the channel of another tenant (#4777). |
 | `authenticator.overrideEnabled: false` | No | View-as (`/auth/login?__override=`) is for dev and demo stands only. |
 | `authenticator.tokenLoginEnabled: false` | No | Token sign-in is for stand smoke tests only. |
 
@@ -432,12 +434,17 @@ ClickHouse and MariaDB tables hold the rows of all tenants.
   at `/mcp` and the v3 tools at `/mcp/v3`. The chart refuses
   `global.mcp.enabled` when the server has no tool set: turn on
   `global.mcp.querySql` or `global.insightV3Core.deploy`. In an install with
-  more than one tenant, both are refused, so keep `global.mcp.enabled: false`.
+  more than one tenant, `global.mcp.querySql` is refused: set it to `false`,
+  and the server serves only the v3 tools.
 - **Features that read every tenant (#4589).** After this upgrade, the render
-  of an install with more than one tenant fails when `global.sqlApi.enabled`,
-  `global.mcp.enabled` or `global.insightV3Core.deploy` is on. Turn these
-  values off before the upgrade. See
+  of an install with more than one tenant fails when `global.sqlApi.enabled`
+  or `global.mcp.querySql` with `global.mcp.enabled` is on. Turn these values
+  off before the upgrade. See
   [Features that must stay off](#features-that-must-stay-off).
+- **insight-v3-core with more than one tenant (#4379).** The chart no longer
+  refuses `global.insightV3Core.deploy` in an install with more than one
+  tenant. It refuses `analytics.v3.alerts.enabled` there until each alert
+  destination belongs to one tenant (#4777).
 - **Host check of sessions and tokens (#4424).** From umbrella 0.7.271, the
   authenticator refuses a session or an API token of one tenant on the host of
   another tenant. The gateway sends the Host to the authenticator for this
