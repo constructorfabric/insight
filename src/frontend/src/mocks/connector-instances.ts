@@ -80,7 +80,7 @@ const nameInUse = () =>
   conflict(
     409,
     "DISPLAY_NAME_IN_USE",
-    "Another connector instance of this type uses this name."
+    "Another connector of this type uses this name."
   );
 
 const conflict = (status: number, code: string, description: string) =>

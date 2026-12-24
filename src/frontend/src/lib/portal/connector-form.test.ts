@@ -618,12 +618,7 @@ describe("saveRefusal", () => {
     },
     {
       error: conflict(409, "SOURCE_ID_IN_USE"),
-      refusal: {
-        kind: "fields",
-        problems: {
-          display_name: "Another Example connector uses this name.",
-        },
-      },
+      refusal: message("Could not save. Try again."),
     },
     {
       error: conflict(409, "INSTANCE_LIMIT"),

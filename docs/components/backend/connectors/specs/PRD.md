@@ -191,7 +191,8 @@ request gets 401.
 3. A response shows a secret field only as set or not set. It never shows the value.
 4. After a save, the instance shows Checking until reconcile checks the saved settings.
    Then it shows Working, Failing with a reason, or Paused.
-5. A delete removes the Airbyte source, the connection and the sync job. The loaded data stays.
+5. A delete removes the Airbyte source, the connection and the sync job. The data of the
+   instance no longer counts in analytics.
 6. The instances that an operator configured show as read-only.
 
 ## 5. Constraints
