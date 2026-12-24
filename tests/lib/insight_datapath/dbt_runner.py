@@ -23,6 +23,7 @@ import shutil
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -183,6 +184,23 @@ class DbtRunner:
                 self._failure_message(f"dbt run failed for selector {selector!r}", res.exception)
             )
         self._require_parsed_models(f"dbt run for selector {selector!r}")
+
+    def compile(self, selector: str) -> dict[str, dict[str, Any]]:
+        """Compile the selected nodes over the relations present now, by unique id."""
+        if self._runner is None:
+            raise DbtError("dbt_runner.setup() must be called before compile()")
+        LOG.info("dbt compile --select %s", selector)
+        res = self._runner.invoke(
+            ["compile", "--select", selector, *self._base_flags(), *self._warm_parse_flags()]
+        )
+        if not res.success:
+            raise DbtError(
+                self._failure_message(
+                    f"dbt compile failed for selector {selector!r}", res.exception
+                )
+            )
+        self._require_parsed_models(f"dbt compile for selector {selector!r}")
+        return {r.node.unique_id: r.node.to_dict() for r in res.result.results}
 
     def derive_selectors(self, tables: set[tuple[str, str]]) -> tuple[list[str], list[str]]:
         """From the seeded bronze tables, find the dbt models to build.
