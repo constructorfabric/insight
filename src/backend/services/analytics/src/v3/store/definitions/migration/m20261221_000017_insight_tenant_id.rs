@@ -311,6 +311,10 @@ fn rekey(table: &Table, default: &str) -> String {
     format!("ALTER TABLE {} {}", table.name, clauses.join(", "))
 }
 
+pub(super) fn tables() -> impl Iterator<Item = &'static str> {
+    TABLES.iter().map(|table| table.name)
+}
+
 fn tenant_first(columns: &[&str]) -> String {
     std::iter::once(TENANT)
         .chain(columns.iter().copied())
