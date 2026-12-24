@@ -7,6 +7,7 @@ import type {
   JsonValue,
 } from "@/api/connector-instances-client";
 import { ConnectorsApiError } from "@/api/connectors-client";
+import { pickedDay, pickerDate } from "@/lib/picker-day";
 
 export type SecretAction =
   { kind: "keep" } | { kind: "replace"; value: string } | { kind: "clear" };
@@ -106,14 +107,21 @@ export function addTyped(
   };
 }
 
+export function typedDay(text: string): Date | undefined {
+  const day = text.trim();
+  const date = pickerDate(day);
+  return date && pickedDay(date) === day ? date : undefined;
+}
+
 function wireValue(
   field: CatalogField,
   draft: FieldDraft
 ): JsonValue | undefined {
   switch (draft.kind) {
     case "text":
-    case "date":
       return draft.value === "" ? undefined : draft.value;
+    case "date":
+      return draft.value.trim() || undefined;
     case "number":
       return draft.value.trim() === "" ? undefined : Number(draft.value);
     case "checkbox":
@@ -299,8 +307,11 @@ function limitProblem(
         ? null
         : rangeProblem(t, field, Number(draft.value));
     case "text":
-    case "date":
       return textProblem(t, field, draft.value);
+    case "date":
+      return draft.value.trim() === "" || typedDay(draft.value)
+        ? null
+        : t("connectors.manage.limits.not_date");
     case "secret":
       return draft.action.kind === "replace"
         ? textProblem(t, field, draft.action.value)

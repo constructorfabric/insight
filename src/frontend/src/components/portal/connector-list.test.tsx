@@ -40,6 +40,7 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   toast: { add: toast },
 }));
 
+import type { ConnectorInstance } from "@/api/connector-instances-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { createConnectorMocks } from "@/mocks/connectors";
 import { toastsOf } from "@/test/toast";
@@ -91,6 +92,26 @@ async function expectStatusCell(name: RegExp, state: string, detail: string) {
   await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
 }
 
+const ONLY_INSTANCE: ConnectorInstance = {
+  connector: "github",
+  source_id: "github-example-corp",
+  display_name: "Example Corp",
+  managed_by: "connectors-api",
+  read_only: false,
+  revision: "1",
+  fields: {},
+  secret_fields: {},
+  bundled: [],
+  created_by: null,
+  created_at: null,
+  updated_by: null,
+  updated_at: null,
+  status: { state: "working" },
+  actions: [],
+};
+const SYNC_FAILURE =
+  "The last sync failed. A metric could not be computed. If this repeats, ask your operator.";
+
 async function menuOf(user: UserEvent, name: RegExp) {
   await user.click(
     within(await rowOf(name)).getByRole("button", { name: /More actions/ })
@@ -102,7 +123,7 @@ async function openForm(user: UserEvent, row: RegExp, title: string) {
   await user.click(
     within(await menuOf(user, row)).getByRole("menuitem", { name: "Edit" })
   );
-  return screen.findByRole("dialog", { name: title });
+  return screen.findByRole("dialog", { name: `Edit ${title}` });
 }
 
 async function addGitHub(user: UserEvent, name: string, token: string) {
@@ -120,7 +141,7 @@ async function addGitHub(user: UserEvent, name: string, token: string) {
   );
   await user.type(
     within(form).getByRole("textbox", { name: /Start date/ }),
-    "January 01, 2026"
+    "2026-01-01"
   );
   await user.click(within(form).getByRole("button", { name: "Save" }));
   return form;
@@ -631,7 +652,7 @@ describe("adding and changing a connector", () => {
     );
     expect(toastsOf(toast, "info")).toEqual([
       expect.objectContaining({
-        title: "Saved",
+        title: "Saved. Checking the connection.",
       }),
     ]);
     expect(toastsOf(toast, "success")).toEqual([]);
@@ -655,7 +676,7 @@ describe("adding and changing a connector", () => {
     );
   });
 
-  it("shows a new bundled connector with its main one, and no sync before it existed", async () => {
+  it("shows a new bundled connector with its main one, and starts the first sync of both when the check passes", async () => {
     const user = fakeTimers();
     renderPage();
     await user.click(
@@ -685,7 +706,17 @@ describe("adding and changing a connector", () => {
     const main = rows.indexOf(await rowOf(/^Zoom\s*Example Meet/));
     expect(rows[main + 1]).toBe(await rowOf(bundled));
     for (const row of [rows[main], rows[main + 1]])
-      expect(within(row).getAllByRole("cell")[3].textContent).toBe("—");
+      expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(
+        /^(Queued|Syncing)/
+      );
+
+    await act(() => vi.advanceTimersByTimeAsync(22_000));
+    for (const row of [/^Zoom\s*Example Meet/, bundled])
+      await waitFor(async () =>
+        expect(
+          within(await rowOf(row)).getAllByRole("cell")[3]
+        ).toHaveTextContent(/^just now$/)
+      );
   });
 
   it("shows the reason of a refused token and lets the admin fix it", async () => {
@@ -801,7 +832,7 @@ describe("adding and changing a connector", () => {
     await expectPaneFailing(user, row);
   });
 
-  it("offers Edit in the banner of a connector that fails because of its settings, and not after a failed sync", async () => {
+  it("offers Edit in the banner of a connector that fails because of its settings, and Sync now after a failed sync", async () => {
     const user = fakeTimers();
     renderPage();
     await addGitHub(user, "Example Lab", "bad-token");
@@ -815,13 +846,18 @@ describe("adding and changing a connector", () => {
       within(await rowOf(row)).queryByRole("button", { name: "Sync now" })
     ).not.toBeInTheDocument();
     await user.click(await rowOf(/GitHub\s*Example Corp/));
-    expect(await screen.findByText("The last sync failed.")).toBeVisible();
+    const failedSync = await screen.findByRole("alert");
+    expect(failedSync).toHaveTextContent(`${SYNC_FAILURE}Sync now`);
+    expect(
+      within(failedSync).getByRole("button", { name: "Sync now" })
+    ).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    await expectStatusCell(/GitHub\s*Example Corp/, "Failing", SYNC_FAILURE);
 
     await user.click(await rowOf(row));
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     expect(
-      await screen.findByRole("dialog", { name: "GitHub · Example Lab" })
+      await screen.findByRole("dialog", { name: "Edit GitHub · Example Lab" })
     ).toBeInTheDocument();
   });
 
@@ -831,14 +867,9 @@ describe("adding and changing a connector", () => {
     await addGitHub(user, "Example Lab", "good-token");
     await settleChecks();
     const row = /GitHub\s*Example Lab/;
-    await user.click(
-      await within(await rowOf(row)).findByRole("button", { name: "Sync now" })
-    );
-    await user.click(
-      within(
-        await screen.findByRole("dialog", { name: "Start sync now?" })
-      ).getByRole("button", { name: "Sync now" })
-    );
+    await within(await rowOf(row)).findByRole("button", {
+      name: "Cancel sync",
+    });
     const form = await openForm(user, row, "GitHub · Example Lab");
     await user.type(within(form).getByLabelText(/Access token/), "bad-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
@@ -912,6 +943,94 @@ describe("adding and changing a connector", () => {
 
     expect(within(form).getByLabelText(/API token/)).toHaveValue("new-token");
   });
+
+  it("says the date format when the admin leaves a date that does not parse, and not while they type", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const form = await FORMS.add(user);
+    const date = within(form).getByRole("textbox", { name: /Start date/ });
+
+    await user.type(date, "2026-02-31");
+    expect(date).not.toHaveAttribute("aria-invalid");
+    await user.tab();
+    expect(date).toHaveAccessibleDescription(/Use the format YYYY-MM-DD\./);
+    expect(date).toHaveAttribute("aria-invalid", "true");
+
+    await user.type(date, "{Backspace}");
+    expect(date).not.toHaveAttribute("aria-invalid");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    expect(date).toHaveAccessibleDescription(/Use the format YYYY-MM-DD\./);
+  });
+
+  it("returns the focus to Add connector when the picker or the add form closes", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const add = await screen.findByRole("button", { name: "Add connector" });
+    await openPicker(user);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(add).toHaveFocus());
+
+    await FORMS.add(user);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(add).toHaveFocus());
+  });
+
+  it("moves the focus to the new row after Save, and to the next row after Remove", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await addGitHub(user, "Example Lab", "example-token");
+    await waitFor(async () =>
+      expect(await rowOf(/GitHub\s*Example Lab/)).toHaveFocus()
+    );
+
+    await removeRow(user, /GitHub\s*Example Corp/);
+    await waitFor(async () =>
+      expect(await rowOf(/GitHub\s*Example Lab/)).toHaveFocus()
+    );
+  });
+
+  it("moves the focus to Add connector after the last row is removed", async () => {
+    const user = userEvent.setup();
+    let removed = false;
+    server.use(
+      http.get(`${CONNECTORS_BASE}/connector-health`, () =>
+        HttpResponse.json({
+          as_of: new Date().toISOString(),
+          history_available: true,
+          sync_actions_available: true,
+          connectors: [],
+        })
+      ),
+      http.get(`${CONNECTORS_BASE}/connectors`, () =>
+        HttpResponse.json({ instances: removed ? [] : [ONLY_INSTANCE] })
+      ),
+      http.delete(`${CONNECTORS_BASE}/connectors/:connector/:sourceId`, () => {
+        removed = true;
+        return new HttpResponse(null, { status: 204 });
+      })
+    );
+    renderPage();
+    await removeRow(user, /GitHub\s*Example Corp/);
+
+    expect(await screen.findByText("No connectors yet.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add connector" })
+      ).toHaveFocus()
+    );
+  });
+
+  async function removeRow(user: UserEvent, row: RegExp) {
+    await user.click(
+      within(await menuOf(user, row)).getByRole("menuitem", { name: "Remove" })
+    );
+    await user.click(
+      within(await screen.findByRole("dialog", { name: /^Remove / })).getByRole(
+        "button",
+        { name: "Remove" }
+      )
+    );
+  }
 
   it("reads the error of a field as the description of its input", async () => {
     const user = userEvent.setup();
@@ -993,7 +1112,7 @@ describe("adding and changing a connector", () => {
     for (const control of [
       within(form).getByLabelText(/^Name/),
       within(form).getByLabelText(/Access token/),
-      within(form).getByRole("group", { name: "Start date" }),
+      within(form).getByRole("textbox", { name: /Start date/ }),
     ])
       await waitFor(() =>
         expect(control).toHaveAccessibleDescription(
@@ -1072,7 +1191,7 @@ describe("adding and changing a connector", () => {
     await user.type(within(form).getByLabelText(/Access token/), "x");
     await user.type(
       within(form).getByRole("textbox", { name: /Start date/ }),
-      "January 01, 2026"
+      "2026-01-01"
     );
     await user.type(
       within(form).getByRole("combobox", { name: /Organizations/ }),
@@ -1129,7 +1248,7 @@ describe("adding and changing a connector", () => {
     );
     await user.type(
       within(form).getByRole("textbox", { name: /Start date/ }),
-      "January 01, 2026"
+      "2026-01-01"
     );
     await user.clear(within(form).getByLabelText(/^Name/));
     await user.type(within(form).getByLabelText(/^Name/), "Example Corp");
@@ -1194,7 +1313,9 @@ describe("adding and changing a connector", () => {
       const confirm = await screen.findByRole("dialog", {
         name: "Discard your changes?",
       });
-      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await user.click(
+        within(confirm).getByRole("button", { name: "Keep editing" })
+      );
       await waitFor(() => expect(confirm).not.toBeInTheDocument());
       expect(
         within(form).getByRole("button", { name: "Remove example-two" })
@@ -1432,15 +1553,18 @@ describe("adding and changing a connector", () => {
       "other-admin@example.com"
     );
     expect(within(form).getByLabelText(/Email/)).toHaveAccessibleDescription(
-      expect.stringContaining("Someone else changed this value.")
+      expect.stringContaining("Changed by someone else")
     );
+    expect(
+      within(form).getByText("Changed by someone else").className
+    ).toContain("variantWarning");
     expect(
       within(form).getByLabelText(/Jira Cloud URL/)
     ).not.toHaveAccessibleDescription(
-      expect.stringContaining("Someone else changed this value.")
+      expect.stringContaining("Changed by someone else")
     );
     expect(name).not.toHaveAccessibleDescription(
-      expect.stringContaining("Someone else changed this value.")
+      expect.stringContaining("Changed by someone else")
     );
 
     await user.click(within(form).getByRole("button", { name: "Save" }));

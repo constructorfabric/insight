@@ -1,25 +1,37 @@
-import { useId, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
+import { CalendarIcon } from "lucide-react";
+import {
+  useId,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import {
+  Badge,
   Button,
+  Calendar,
   Checkbox,
   Combobox,
   ComboboxChip,
   ComboboxChips,
   ComboboxChipsInput,
-  DatePicker,
   Field,
   FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
   Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
 } from "@gears-frontx/ui-kit";
 import type { CatalogField } from "@/api/connector-instances-client";
-import { pickedDay, pickerDate } from "@/lib/picker-day";
+import { pickedDay } from "@/lib/picker-day";
 import {
   addTyped,
+  typedDay,
   type FieldDraft,
   type SecretAction,
 } from "@/lib/portal/connector-form";
@@ -38,15 +50,19 @@ export function ConnectorField({
   draft,
   required = field.required,
   note,
+  changedByOther = false,
   problem,
   onChange,
+  onLeave,
 }: {
   field: CatalogField;
   draft: FieldDraft;
   required?: boolean;
   note?: string;
+  changedByOther?: boolean;
   problem?: string;
   onChange: (draft: FieldDraft) => void;
+  onLeave?: () => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -60,10 +76,11 @@ export function ConnectorField({
     .join(" ");
   const helpId = help ? `${id}-help` : undefined;
   const errorId = problem ? `${id}-error` : undefined;
+  const changedId = changedByOther ? `${id}-changed` : undefined;
   const control: Control = {
     id,
     "aria-describedby":
-      [helpId, errorId].filter(Boolean).join(" ") || undefined,
+      [changedId, helpId, errorId].filter(Boolean).join(" ") || undefined,
     "aria-invalid": problem ? true : undefined,
     required,
   };
@@ -78,6 +95,7 @@ export function ConnectorField({
         />
         <FieldContent>
           <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          {changedId && <ChangedMark id={changedId} />}
           <Help id={helpId} errorId={errorId} text={help} problem={problem} />
         </FieldContent>
       </Field>
@@ -102,6 +120,7 @@ export function ConnectorField({
           label={label}
           draft={draft}
           onChange={onChange}
+          onLeave={onLeave}
         />
       ) : draft.kind === "secret" ? (
         <SecretInput
@@ -123,6 +142,7 @@ export function ConnectorField({
           }
         />
       )}
+      {changedId && <ChangedMark id={changedId} />}
       <Help id={helpId} errorId={errorId} text={help} problem={problem} />
     </Field>
   );
@@ -139,6 +159,17 @@ function nativeLimits(field: CatalogField) {
     max: field.maximum ?? undefined,
     pattern: field.pattern ?? undefined,
   };
+}
+
+export function ChangedMark({ id }: { id: string }) {
+  const { t } = useTranslation();
+  return (
+    <div>
+      <Badge id={id} variant="warning">
+        {t("connectors.manage.changed_by_other")}
+      </Badge>
+    </div>
+  );
 }
 
 function Help({
@@ -164,35 +195,57 @@ function DateInput({
   label,
   draft,
   onChange,
+  onLeave,
   ...control
 }: Control & {
   label: string;
   draft: { value: string };
   onChange: (draft: FieldDraft) => void;
+  onLeave?: () => void;
 }) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const selected = typedDay(draft.value);
 
   return (
-    // WORKAROUND: the kit's DatePicker forwards no aria-describedby or aria-invalid, so the group around it carries them.
-    <div
-      role="group"
-      aria-label={label}
-      aria-describedby={control["aria-describedby"]}
-      aria-invalid={control["aria-invalid"]}
-    >
-      <DatePicker
-        variant="input"
-        id={control.id}
-        placeholder={t("connectors.manage.date_placeholder")}
-        openCalendarLabel={t("connectors.manage.open_calendar", {
-          field: label,
-        })}
-        selected={pickerDate(draft.value)}
-        onSelect={(date) =>
-          onChange({ kind: "date", value: date ? pickedDay(date) : "" })
-        }
-      />
-    </div>
+    <Input
+      {...control}
+      autoComplete="off"
+      placeholder={t("connectors.manage.date_placeholder")}
+      value={draft.value}
+      onChange={(event) =>
+        onChange({ kind: "date", value: event.target.value })
+      }
+      onBlur={onLeave}
+      end={
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<CalendarIcon />}
+                aria-label={t("connectors.manage.open_calendar", {
+                  field: label,
+                })}
+              />
+            }
+          />
+          <PopoverContent align="end" className="w-auto p-0">
+            <Calendar
+              mode="single"
+              defaultMonth={selected}
+              selected={selected}
+              onSelect={(date) => {
+                onChange({ kind: "date", value: date ? pickedDay(date) : "" });
+                setOpen(false);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+      }
+    />
   );
 }
 
@@ -309,7 +362,7 @@ function ListInput({
         else onChange({ ...draft, typed });
       }}
     >
-      <ComboboxChips>
+      <ComboboxChips aria-invalid={control["aria-invalid"]}>
         {draft.value.map((item) => (
           <ComboboxChip
             key={item}

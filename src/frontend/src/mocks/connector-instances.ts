@@ -284,7 +284,10 @@ export function createConnectorInstanceMocks(
     connector: string,
     sourceId: string,
     createdAt: number
-  ) => SyncOutcome | null = () => null
+  ) => SyncOutcome | null = () => null,
+  startFirstSync: (
+    connection: Pick<MockConnection, "connector" | "sourceId" | "createdAt">
+  ) => void = () => {}
 ) {
   const store = new Map<string, Stored>();
   const key = (connector: string, sourceId: string) =>
@@ -311,7 +314,17 @@ export function createConnectorInstanceMocks(
       ? { kind: "failed", reason: `${title} refused the credentials.` }
       : { kind: "passed" };
     stored.unapplied = refused && stored.provisioned;
-    if (!refused) stored.provisioned = true;
+    if (refused || stored.provisioned) return;
+    stored.provisioned = true;
+    for (const connector of [
+      stored.instance.connector,
+      ...stored.instance.bundled,
+    ])
+      startFirstSync({
+        connector,
+        sourceId: stored.instance.source_id,
+        createdAt: createdAt(stored),
+      });
   }
 
   function statusOf(stored: Stored, connector: string): InstanceStatus {

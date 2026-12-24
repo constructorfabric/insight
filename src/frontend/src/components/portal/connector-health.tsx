@@ -1,6 +1,6 @@
 import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
 import {
-  useId,
+  useRef,
   useState,
   type KeyboardEvent,
   type MouseEvent,
@@ -39,7 +39,11 @@ import {
 } from "@/components/portal/connector-instances";
 import { ConnectorStatus } from "@/components/portal/connector-instances/connector-status";
 import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
-import { hasActiveSync, projectRun } from "@/lib/portal/connector-runs";
+import {
+  hasActiveSync,
+  isActiveRun,
+  projectRun,
+} from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
 import { ConnectorSyncAction } from "./connector-sync-action";
 import { ConnectorLastSync } from "./connector-run-state";
@@ -48,13 +52,16 @@ import {
   UNMEASURED,
   describeNextRun,
   describeRecording,
-  describeSchedule,
-  instanceKey,
   panelIdFor,
   settingsBlockSync,
 } from "@/lib/portal/connector-health";
-import { describeCrons } from "@/lib/portal/connector-schedule-display";
-import { offeredActions, type ConnectorRow } from "@/lib/portal/connector-rows";
+import {
+  failureReason,
+  offeredActions,
+  rowId,
+  rowKey,
+  type ConnectorRow,
+} from "@/lib/portal/connector-rows";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 import { useConnectorList } from "@/queries/connector-list";
 import { rowActivation } from "@/lib/identities/row-activation";
@@ -77,9 +84,12 @@ export function ConnectorHealthPane() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
 
+  const addButton = useRef<HTMLButtonElement>(null);
+
   const entries = catalog.data ?? [];
   const add = (
     <Button
+      ref={addButton}
       icon={<Plus />}
       disabled={!catalog.isSuccess}
       onClick={() => setDialog({ kind: "pick" })}
@@ -88,7 +98,13 @@ export function ConnectorHealthPane() {
     </Button>
   );
   const dialogs = (
-    <ConnectorDialogs dialog={dialog} catalog={entries} onChange={setDialog} />
+    <ConnectorDialogs
+      dialog={dialog}
+      catalog={entries}
+      rows={rows ?? []}
+      addButton={addButton}
+      onChange={setDialog}
+    />
   );
 
   if (isPending)
@@ -204,7 +220,8 @@ export function ConnectorHealthPane() {
                     setDialog({ kind: "form", entry, instance: row.instance });
                 };
                 const offered = offeredActions(row, entry);
-                const key = instanceKey(row);
+                const failure = failureReason(row);
+                const key = rowKey(row);
                 const open = expanded === key;
                 const panelId = panelIdFor(row);
                 const toggle = (
@@ -233,6 +250,7 @@ export function ConnectorHealthPane() {
                 return [
                   <TableRow
                     key={key}
+                    id={rowId(row)}
                     data-state={open ? "selected" : undefined}
                     aria-expanded={open}
                     aria-controls={panelId}
@@ -256,7 +274,7 @@ export function ConnectorHealthPane() {
                       {stacked && (
                         <div className="flex flex-col items-start gap-1 ps-5">
                           <RowName row={row} />
-                          <ConnectorStatus status={row.status} />
+                          <ConnectorStatus row={row} />
                           {hasActiveSync(row) && lastSync}
                         </div>
                       )}
@@ -267,7 +285,7 @@ export function ConnectorHealthPane() {
                           <RowName row={row} />
                         </TableCell>
                         <TableCell className="whitespace-normal">
-                          <ConnectorStatus status={row.status} />
+                          <ConnectorStatus row={row} />
                         </TableCell>
                         <TableCell className="tabular-nums">
                           {lastSync}
@@ -325,13 +343,22 @@ export function ConnectorHealthPane() {
                           instance={row}
                           asOf={data.as_of}
                           failure={
-                            row.status?.state === "failing" && (
+                            failure && (
                               <Alert variant="destructive">
                                 <TriangleAlert />
-                                <AlertDescription>
-                                  {row.status.reason}
-                                </AlertDescription>
-                                {offered.editAfterFailure && (
+                                <AlertDescription>{failure}</AlertDescription>
+                                {offered.afterFailure === "sync_now" &&
+                                  syncActions &&
+                                  !(run && isActiveRun(run)) && (
+                                    <AlertAction>
+                                      <ConnectorSyncAction
+                                        row={row}
+                                        run={run}
+                                        startable
+                                      />
+                                    </AlertAction>
+                                  )}
+                                {offered.afterFailure === "edit" && (
                                   <AlertAction>
                                     <Button
                                       type="button"
@@ -461,7 +488,6 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
     settingsBlockSync(row)
       ? null
       : planned;
-  const tooltipId = useId();
   const nextRun =
     schedule == null ? null : describeNextRun(schedule, new Date());
 
@@ -475,30 +501,8 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
           <span className="text-muted-foreground">{UNMEASURED}</span>
         ) : (
           <Tooltip>
-            <TooltipTrigger
-              aria-describedby={tooltipId}
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-auto cursor-help p-0 text-left font-normal"
-                />
-              }
-            >
-              {nextRun?.text}
-            </TooltipTrigger>
-            <TooltipContent id={tooltipId} role="tooltip">
-              <div className="flex flex-col">
-                <span className="block">{describeCrons(schedule.crons)}</span>
-                <span className="block text-muted-foreground">
-                  {describeSchedule(schedule)}
-                </span>
-                {nextRun?.detail != null && (
-                  <span className="block">{nextRun.detail}</span>
-                )}
-              </div>
-            </TooltipContent>
+            <TooltipTrigger render={<span />}>{nextRun?.text}</TooltipTrigger>
+            <TooltipContent role="tooltip">{nextRun?.detail}</TooltipContent>
           </Tooltip>
         )}
         <ConnectorScheduleRequestChip row={row} />

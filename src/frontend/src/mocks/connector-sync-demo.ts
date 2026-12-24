@@ -143,6 +143,18 @@ export function createConnectorSyncDemo(
     return history;
   }
 
+  function start(owner: RunOwner, id: string = crypto.randomUUID()): DemoRun {
+    const now = Date.now();
+    const run: DemoRun = {
+      id,
+      started: now,
+      completes: now + RUN_MS,
+      records: RECORDS,
+    };
+    historyOf(owner).unshift(run);
+    return run;
+  }
+
   function outcome(owner: RunOwner): SyncOutcome | null {
     const now = Date.now();
     const last = historyOf(owner)
@@ -201,14 +213,9 @@ export function createConnectorSyncDemo(
       const latest = history[0];
       if (latest && terminalAt(latest) > now)
         return problem("The sync is already running.", 409);
-      const active: DemoRun = {
-        id: requestId,
-        started: now,
-        completes: now + RUN_MS,
-        records: RECORDS,
-      };
-      history.unshift(active);
-      return HttpResponse.json(view(active, now), { status: 202 });
+      return HttpResponse.json(view(start(connection, requestId), now), {
+        status: 202,
+      });
     }),
     http.post(`${runPath}/:runId/cancel`, async ({ params, request }) => {
       const { execution_started_at } = (await request.json()) as {
@@ -259,5 +266,5 @@ export function createConnectorSyncDemo(
     ),
   ];
 
-  return { handlers, outcome };
+  return { handlers, outcome, start };
 }

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog, DialogContent, toast } from "@gears-frontx/ui-kit";
+import type { ConnectorInstanceRef } from "@/api/connector-health-client";
 import type {
   CatalogEntry,
   ConnectorInstance,
@@ -9,7 +10,12 @@ import type {
 import { ConnectorsApiError } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { saveRefusal } from "@/lib/portal/connector-form";
-import { bundledTitles } from "@/lib/portal/connector-rows";
+import {
+  bundledTitles,
+  rowAfterRemoval,
+  rowId,
+  type ConnectorRow,
+} from "@/lib/portal/connector-rows";
 import {
   sameInstance,
   useConnectorInstances,
@@ -26,15 +32,21 @@ export type ConnectorDialog =
   | { kind: "form"; entry: CatalogEntry; instance?: ConnectorInstance }
   | { kind: "remove"; instance: ConnectorInstance; title: string };
 
+type FocusTarget = "opener" | "add" | ConnectorInstanceRef;
+
 const NO_FIELDS: ReadonlySet<string> = new Set();
 
 export function ConnectorDialogs({
   dialog,
   catalog,
+  rows,
+  addButton,
   onChange,
 }: {
   dialog: ConnectorDialog;
   catalog: readonly CatalogEntry[];
+  rows: readonly ConnectorRow[];
+  addButton: RefObject<HTMLButtonElement | null>;
   onChange: (dialog: ConnectorDialog) => void;
 }) {
   const { t } = useTranslation();
@@ -43,6 +55,13 @@ export function ConnectorDialogs({
   const saving = useConnectorInstanceSaving();
   const [unsaved, setUnsaved] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const focusOnClose = useRef<FocusTarget>("opener");
+  const empty = rows.length === 0;
+
+  useEffect(() => {
+    if (empty && focusOnClose.current === "add") addButton.current?.focus();
+  }, [empty, addButton]);
+
   const bundled = new Set(
     catalog.flatMap((entry) => entry.bundled_connectors.map(({ name }) => name))
   );
@@ -57,7 +76,10 @@ export function ConnectorDialogs({
         )
       : null;
 
-  function close() {
+  function close(focus: FocusTarget = "opener") {
+    const adds =
+      dialog.kind === "pick" || (dialog.kind === "form" && !dialog.instance);
+    focusOnClose.current = focus === "opener" && adds ? "add" : focus;
     remove.reset();
     setDiscarding(false);
     onChange({ kind: "closed" });
@@ -68,6 +90,15 @@ export function ConnectorDialogs({
     else close();
   }
 
+  function returnFocus() {
+    const target = focusOnClose.current;
+    if (target === "opener") return true;
+    const row =
+      target === "add" ? null : document.getElementById(rowId(target));
+    row?.scrollIntoView?.({ block: "nearest" });
+    return row ?? addButton.current;
+  }
+
   async function reload(instance: ConnectorInstance, title: string) {
     const { data, isError } = await instances.refetch();
     if (isError) return;
@@ -76,11 +107,11 @@ export function ConnectorDialogs({
     else close();
   }
 
-  function saved() {
-    close();
+  function saved(instance: ConnectorInstance) {
+    close(dialog.kind === "form" && dialog.instance ? "opener" : instance);
     toast.add({
       type: "info",
-      title: t("connectors.manage.saved"),
+      title: t("connectors.manage.saved_checking"),
     });
   }
 
@@ -93,7 +124,11 @@ export function ConnectorDialogs({
           if (!next && !saving) leaveForm();
         }}
       >
-        <DialogContent className="sm:max-w-lg" showCloseButton={!saving}>
+        <DialogContent
+          className="sm:max-w-lg"
+          showCloseButton={!saving}
+          finalFocus={returnFocus}
+        >
           {dialog.kind === "pick" && (
             <ConnectorPicker
               catalog={addable}
@@ -115,9 +150,10 @@ export function ConnectorDialogs({
           onOpenChange={setDiscarding}
           title={t("connectors.manage.discard_title")}
           confirmLabel={t("connectors.manage.discard")}
+          cancelLabel={t("connectors.manage.keep_editing")}
           destructive
           isPending={false}
-          onConfirm={close}
+          onConfirm={() => close()}
         />
       </Dialog>
 
@@ -139,6 +175,7 @@ export function ConnectorDialogs({
           confirmLabel={t("connectors.manage.remove")}
           destructive
           isPending={removing}
+          finalFocus={returnFocus}
           error={
             refusal && !removing
               ? refusal.kind === "message"
@@ -156,7 +193,7 @@ export function ConnectorDialogs({
                   void reload(dialog.instance, dialog.title);
               },
               onSuccess: () => {
-                close();
+                close(rowAfterRemoval(rows, dialog.instance) ?? "add");
                 toast.add({
                   type: "success",
                   title: t("connectors.manage.removed", {

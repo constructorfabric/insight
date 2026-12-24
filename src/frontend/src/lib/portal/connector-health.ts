@@ -27,16 +27,9 @@ export function settingsBlockSync(row: Decided): boolean {
   return row.status?.state === "checking" || settingsFailure(row) !== null;
 }
 
-export function describeSchedule(schedule: AppliedSchedule): string {
-  const timezone = schedule.timezone ?? i18n.t("connectors.controller_time");
-  return schedule.suspended
-    ? i18n.t("connectors.schedule_suspended", { timezone })
-    : timezone;
-}
-
 export interface NextRunView {
   text: string;
-  detail: string | null;
+  detail: string;
 }
 
 export function describeNextRun(
@@ -88,7 +81,10 @@ export function describeNextRun(
     }
     if (!Number.isFinite(delay)) return unreadable;
 
-    return { text: describeNextRunDelay(delay), detail: null };
+    return {
+      text: describeNextRunDelay(delay),
+      detail: `${formatStarted(new Date(earliest).toISOString())} UTC`,
+    };
   } catch {
     return unreadable;
   }
@@ -193,7 +189,7 @@ export function describeRecording(
   if (threshold === null) {
     return {
       state: "unmeasured",
-      label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
+      label: i18n.t("connectors.updated", { age: describeAge(age) }),
       detail: "",
     };
   }
@@ -201,14 +197,14 @@ export function describeRecording(
   if (age > threshold) {
     return {
       state: "stopped",
-      label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
+      label: i18n.t("connectors.updated", { age: describeAge(age) }),
       detail: i18n.t("connectors.may_be_old"),
     };
   }
 
   return {
     state: "current",
-    label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
+    label: i18n.t("connectors.updated", { age: describeAge(age) }),
     detail: "",
   };
 }
@@ -317,16 +313,13 @@ export function describeDuration(
     return { text: formatDuration(sync.duration_ms), inFlight: false };
   }
 
+  if (sync.status === "pending") return { text: UNMEASURED, inFlight: false };
+
   const running = elapsedMs(asOf, sync.started_at);
   if (running === null) return { text: UNMEASURED, inFlight: false };
 
   return {
-    text: i18n.t(
-      sync.status === "pending"
-        ? "connectors.runs.queued_duration"
-        : "connectors.so_far",
-      { duration: formatDuration(running) }
-    ),
+    text: i18n.t("connectors.so_far", { duration: formatDuration(running) }),
     inFlight: true,
   };
 }

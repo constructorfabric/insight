@@ -1,13 +1,20 @@
 import type {
   ConnectorAction,
   ConnectorHealth,
+  ConnectorInstanceRef,
 } from "@/api/connector-health-client";
 import type {
   CatalogEntry,
   ConnectorInstance,
 } from "@/api/connector-instances-client";
 import { LOCALE } from "@/config/constants";
-import { settingsFailure } from "@/lib/portal/connector-health";
+import { pausedByOthers, settingsFailure } from "@/lib/portal/connector-health";
+import {
+  describeRun,
+  projectRun,
+  stageFailureReason,
+  stepFailure,
+} from "@/lib/portal/connector-runs";
 
 export interface ConnectorRow extends ConnectorHealth {
   title: string;
@@ -35,6 +42,13 @@ export const rowLabel = ({ title, name }: ConnectorRow) =>
 
 const keyOf = (connector: string, sourceId: string | null | undefined) =>
   `${connector}/${sourceId ?? ""}`;
+
+// INVARIANT: the tenant stays out. A new connector has no tenant until the next status read, and its row must keep its identity.
+export const rowKey = ({ connector, source_id }: ConnectorInstanceRef) =>
+  keyOf(connector, source_id);
+
+export const rowId = (ref: ConnectorInstanceRef) =>
+  `connector-row-${rowKey(ref)}`;
 
 function titles(catalog: readonly CatalogEntry[]): Map<string, string> {
   const named = new Map<string, string>();
@@ -120,12 +134,39 @@ function byTitleThenName(left: ConnectorRow, right: ConnectorRow): number {
   );
 }
 
+export function failureReason({
+  status,
+  actions,
+  latest_run,
+}: Pick<ConnectorHealth, "status" | "actions" | "latest_run">): string | null {
+  if (status?.state !== "failing") return null;
+  if (settingsFailure({ status, actions }) || !latest_run) return status.reason;
+
+  const run = projectRun(latest_run);
+  const failed =
+    describeRun(run.status).kind === "failed" && stepFailure(run.stages);
+  const step = failed ? stageFailureReason(failed) : null;
+  return step ? `${status.reason} ${step}` : status.reason;
+}
+
+export function rowAfterRemoval(
+  rows: readonly ConnectorRow[],
+  removed: ConnectorInstance
+): ConnectorRow | undefined {
+  const index = rows.findIndex(
+    (row) =>
+      row.connector === removed.connector && row.source_id === removed.source_id
+  );
+  const next = rows.slice(index + 1).find((row) => row.includedWith === null);
+  return next ?? rows[index - 1];
+}
+
 export interface OfferedActions {
   syncNow: boolean;
   suspension: "pause" | "resume" | null;
   edit: boolean;
   remove: boolean;
-  editAfterFailure: boolean;
+  afterFailure: "edit" | "sync_now" | null;
 }
 
 export function offeredActions(
@@ -134,13 +175,12 @@ export function offeredActions(
 ): OfferedActions {
   const accepts = (action: ConnectorAction) =>
     actions?.includes(action) === true;
-  const pausedByOthers = status?.state === "paused" && status.cause !== "admin";
   const editable = instance !== null && !instance.read_only;
   const edit = editable && entry?.ui_supported === true;
 
   return {
     syncNow: accepts("sync_now"),
-    suspension: pausedByOthers
+    suspension: pausedByOthers(status)
       ? null
       : accepts("resume")
         ? "resume"
@@ -149,6 +189,13 @@ export function offeredActions(
           : null,
     edit,
     remove: editable,
-    editAfterFailure: edit && settingsFailure({ status, actions }) !== null,
+    afterFailure:
+      status?.state !== "failing"
+        ? null
+        : accepts("sync_now")
+          ? "sync_now"
+          : edit
+            ? "edit"
+            : null,
   };
 }

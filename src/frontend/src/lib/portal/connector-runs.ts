@@ -6,7 +6,6 @@ import type {
 } from "@/api/connector-health-client";
 import i18n from "@/i18n";
 import {
-  describeDuration,
   elapsedMs,
   formatDuration,
   formatStarted,
@@ -254,23 +253,19 @@ export function describeQueued(
   const run = latest_run && projectRun(latest_run);
   if (run ? !isQueuedRun(run) : last_sync?.status !== "pending") return null;
 
-  const duration = !run
-    ? describeDuration(last_sync, asOf).text
-    : isWaitingToStart(run)
-      ? runDuration(run, asOf)
-      : UNMEASURED;
-  return duration === UNMEASURED ? i18n.t("connectors.runs.queued") : duration;
+  const since = !run || isWaitingToStart(run) ? (run ?? last_sync) : null;
+  const waited = elapsedMs(asOf, since?.started_at);
+  return waited === null
+    ? i18n.t("connectors.runs.queued")
+    : i18n.t("connectors.runs.queued_duration", {
+        duration: formatDuration(waited),
+      });
 }
 
 export function runDuration(run: ConnectorRun, asOf: string): string {
   const active = isActiveRun(run);
   const state = describeRun(run.status);
-  if (isWaitingToStart(run)) {
-    const duration = formatDuration(elapsedMs(asOf, run.started_at));
-    return duration === UNMEASURED
-      ? duration
-      : i18n.t("connectors.runs.queued_duration", { duration });
-  }
+  if (isWaitingToStart(run)) return UNMEASURED;
 
   const end =
     run.finished_at ?? (active && state.kind !== "unknown" ? asOf : null);

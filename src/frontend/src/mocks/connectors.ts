@@ -23,7 +23,8 @@ export function createConnectorMocks() {
     (connector, sourceId) =>
       schedules.read(connector, sourceId).suspension.manual,
     (connector, sourceId, createdAt) =>
-      syncs.outcome({ connector, sourceId, createdAt })
+      syncs.outcome({ connector, sourceId, createdAt }),
+    (connection) => void syncs.start(connection)
   );
   return {
     instances,

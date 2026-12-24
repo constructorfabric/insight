@@ -7,7 +7,6 @@ import {
   describeAge,
   describeDuration,
   describeRecording,
-  describeSchedule,
   describeSync,
   formatDuration,
   formatRecords,
@@ -17,63 +16,6 @@ import {
 } from "@/lib/portal/connector-health";
 
 const MINUTE = 60_000;
-
-describe("the recorded schedule", () => {
-  it.each(["api", "annotation", "descriptor", "default"] as const)(
-    "keeps the muted schedule line independent of %s origin",
-    (origin) => {
-      const schedule = { crons: ["0 22 * * *"], origin, suspended: false };
-
-      expect(describeSchedule({ ...schedule, timezone: "UTC" })).toBe("UTC");
-      expect(describeSchedule({ ...schedule, timezone: null })).toBe(
-        "server time"
-      );
-      expect(
-        describeSchedule({ ...schedule, timezone: "UTC", suspended: true })
-      ).toBe("UTC · paused");
-      expect(
-        describeSchedule({ ...schedule, timezone: null, suspended: true })
-      ).toBe("server time · paused");
-    }
-  );
-
-  it.each([
-    ["Europe/Sofia", "annotation", "Europe/Sofia · paused"],
-    [null, null, "server time · paused"],
-  ] as const)(
-    "shows suspension with timezone %s without origin %s",
-    (timezone, origin, text) => {
-      expect(
-        describeSchedule({
-          crons: ["0 22 * * *"],
-          timezone,
-          origin,
-          suspended: true,
-        })
-      ).toBe(text);
-    }
-  );
-  it.each([
-    ["Europe/Sofia", "annotation", "Europe/Sofia"],
-    [null, "descriptor", "server time"],
-    [null, "default", "server time"],
-    ["UTC", null, "UTC"],
-    [null, null, "server time"],
-    [undefined, undefined, "server time"],
-  ] as const)(
-    "describes timezone %s without origin %s",
-    (timezone, origin, text) => {
-      expect(
-        describeSchedule({
-          crons: ["0 22 * * *"],
-          timezone,
-          origin,
-          suspended: false,
-        })
-      ).toBe(text);
-    }
-  );
-});
 
 function sync(over: Partial<SyncFact> = {}): SyncFact {
   return {
@@ -237,13 +179,16 @@ describe("how long a sync has been going", () => {
     expect(view.text).toBe("22m 0s so far");
   });
 
-  it("a queued sync has no start to measure from, so it prints absence", () => {
-    const view = describeDuration(
-      sync({ status: "pending", started_at: null, duration_ms: null }),
-      AS_OF
-    );
-    expect(view).toEqual({ text: UNMEASURED, inFlight: false });
-  });
+  it.each([null, "2026-01-15T09:00:00.000Z"])(
+    "a queued sync has no duration yet: started_at %s",
+    (started_at) => {
+      const view = describeDuration(
+        sync({ status: "pending", started_at, duration_ms: null }),
+        AS_OF
+      );
+      expect(view).toEqual({ text: UNMEASURED, inFlight: false });
+    }
+  );
 
   it("a start the page cannot date prints absence rather than an epoch span", () => {
     const view = describeDuration(
@@ -395,7 +340,7 @@ describe("what the page says about its own freshness", () => {
       })
     );
     expect(view.state).toBe("unmeasured");
-    expect(view.label).toMatch(/last checked 6 h ago/i);
+    expect(view.label).toMatch(/updated 6 h ago/i);
     expect(view.label).not.toMatch(/stopped/i);
     expect(view.detail).toBe("");
   });

@@ -157,12 +157,12 @@ it.each([true, false])(
     await waitFor(() =>
       expect(api.getConnectorHealth).toHaveBeenCalledTimes(2)
     );
-    const scheduleButton = within(row).getByRole("button");
-    await userEvent.hover(scheduleButton);
+    const nextSync = within(row).getByText(/^in /);
+    await userEvent.hover(nextSync);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "At 09:00, only on Sunday"
+      /· 09:00:00 UTC$/
     );
-    await userEvent.unhover(scheduleButton);
+    await userEvent.unhover(nextSync);
     if (!expanded) await userEvent.click(row);
     await screen.findByText(/Saved by Example Admin/);
     expect(screen.getByRole("textbox")).toHaveValue("0 9 * * 0");

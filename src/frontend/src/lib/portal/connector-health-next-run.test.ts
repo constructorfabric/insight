@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AppliedSchedule } from "@/api/connector-health-client";
-import { describeNextRun } from "@/lib/portal/connector-health";
+import { describeNextRun, formatStarted } from "@/lib/portal/connector-health";
 import { nextScheduledRun } from "@/lib/portal/connector-schedule";
 
 const NOW = new Date("2026-01-15T12:00:00Z");
@@ -21,7 +21,10 @@ function expectStart(
   expected: string,
   text: string
 ): void {
-  expect(describeNextRun(recorded, now)).toEqual({ text, detail: null });
+  expect(describeNextRun(recorded, now)).toEqual({
+    text,
+    detail: `${formatStarted(expected)} UTC`,
+  });
 
   const starts = recorded.crons.map((cron) =>
     nextScheduledRun(cron, recorded.timezone!, now)?.toISOString()
@@ -207,7 +210,7 @@ describe("the next scheduled start", () => {
         describeNextRun(schedule({ crons, timezone: "UTC" }), NOW)
       ).toEqual({
         text: "in ~1 h",
-        detail: null,
+        detail: "15 Jan 2026 · 13:00:00 UTC",
       });
     }
   );

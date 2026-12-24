@@ -25,14 +25,6 @@ function rowFor(connector: string): HTMLElement {
   return row;
 }
 
-function expectTooltipLines(tooltip: HTMLElement, expected: string[]): void {
-  const lines = Array.from(tooltip.querySelectorAll("span"));
-  expect(lines.map((line) => line.textContent)).toEqual(expected);
-  for (const line of lines) {
-    expect(line).toHaveClass("block");
-  }
-}
-
 const mocks = vi.hoisted(() => ({
   layout: "wide" as "wide" | "phone",
   summary: {
@@ -210,6 +202,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const nextSyncCell = () =>
+  within(rowFor("example-tracker")).getAllByRole("cell")[4];
+const nextSync = () => within(nextSyncCell()).getByText(/^(in |Unknown)/);
+
+async function point(trigger: HTMLElement) {
+  await act(async () => {
+    fireEvent.mouseEnter(trigger);
+    fireEvent.mouseMove(trigger);
+  });
+}
+
 describe("the next sync is captured when the row renders", () => {
   beforeEach(() => {
     vi.useRealTimers();
@@ -237,7 +240,7 @@ describe("the next sync is captured when the row renders", () => {
 
   function forecast() {
     render(<ConnectorHealthPane />);
-    return within(rowFor("example-tracker")).getByRole("button");
+    return nextSync();
   }
 
   it("uses the render clock rather than the response time or tooltip opening time", async () => {
@@ -247,14 +250,11 @@ describe("the next sync is captured when the row renders", () => {
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
 
     vi.setSystemTime(new Date("2026-01-15T14:00:00.000Z"));
-    await act(async () => {
-      trigger.focus();
-    });
+    await point(trigger);
 
-    expect(trigger).toHaveFocus();
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "Every hour at :00UTC"
+      "15 Jan 2026 · 13:00:00 UTC"
     );
   });
 
@@ -264,12 +264,10 @@ describe("the next sync is captured when the row renders", () => {
     mocks.summary.data!.as_of = openingTime;
     const trigger = forecast();
 
-    await act(async () => {
-      trigger.focus();
-    });
+    await point(trigger);
     expect(trigger).toHaveTextContent(/^in < 1 min$/);
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "Every hour at :00UTC"
+      "15 Jan 2026 · 13:00:00 UTC"
     );
 
     await act(async () => {
@@ -282,7 +280,7 @@ describe("the next sync is captured when the row renders", () => {
     });
     expect(trigger).toHaveTextContent(/^in < 1 min$/);
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "Every hour at :00UTC"
+      "15 Jan 2026 · 13:00:00 UTC"
     );
     expect(mocks.summary.refetch).not.toHaveBeenCalled();
   });
@@ -291,35 +289,31 @@ describe("the next sync is captured when the row renders", () => {
     vi.setSystemTime(new Date("2026-01-15T12:20:00.000Z"));
     const trigger = forecast();
 
-    await act(async () => {
-      trigger.focus();
-    });
+    await point(trigger);
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "Every hour at :00UTC"
+      "15 Jan 2026 · 13:00:00 UTC"
     );
 
     await act(async () => {
-      trigger.blur();
+      fireEvent.mouseLeave(trigger);
     });
     await act(async () => {
       vi.advanceTimersByTime((2 * 60 + 10) * 60_000);
     });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
-    await act(async () => {
-      trigger.focus();
-    });
+    await point(trigger);
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "Every hour at :00UTC"
+      "15 Jan 2026 · 13:00:00 UTC"
     );
   });
 
   it("recomputes against the viewer's clock when the row renders again", () => {
     vi.setSystemTime(new Date("2026-01-15T12:20:00.000Z"));
     const view = render(<ConnectorHealthPane />);
-    const trigger = within(rowFor("example-tracker")).getByRole("button");
+    const trigger = nextSync();
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
 
     vi.setSystemTime(new Date("2026-01-15T12:50:00.000Z"));
@@ -367,13 +361,8 @@ describe("the pane prints what it was served", () => {
       expect(mark).toBeInTheDocument();
       const scheduleCell = mark.closest("td")!;
       if (known) {
-        expect(within(scheduleCell).getByRole("button")).toHaveTextContent(
-          "in ~1 h"
-        );
+        expect(scheduleCell).toHaveTextContent("in ~1 h");
       } else {
-        expect(
-          within(scheduleCell).queryByRole("button")
-        ).not.toBeInTheDocument();
         expect(scheduleCell).toHaveTextContent("—");
       }
       expect(rowFor("example-tracker")).toHaveAttribute(
@@ -516,118 +505,54 @@ describe("the pane prints what it was served", () => {
 
     const rows = screen.getAllByRole("row", { expanded: false });
     expect(rows).toHaveLength(2);
-    const words = ["Every day at 05:00", "Every day at 17:00"];
-    for (const [index, detail] of ["UTC", "Europe/Berlin"].entries()) {
-      const cell = within(rows[index]).getAllByRole("cell")[4];
-      const trigger = within(cell).getByRole("button");
-      expect(trigger).toHaveTextContent(
-        index === 0 ? /^in ~\d+ h$/ : /^in ~4 h$/
+    for (const [index, start] of [
+      "16 Jan 2026 · 05:00:00 UTC",
+      "15 Jan 2026 · 16:00:00 UTC",
+    ].entries()) {
+      const trigger = within(
+        within(rows[index]).getAllByRole("cell")[4]
+      ).getByText(index === 0 ? /^in ~17 h$/ : /^in ~4 h$/);
+      await userEvent.hover(trigger);
+      await waitFor(() =>
+        expect(screen.getByRole("tooltip")).toHaveTextContent(start)
       );
-      await act(async () => {
-        trigger.focus();
-      });
-      const tooltip = await screen.findByRole("tooltip");
-      expect(tooltip).toHaveTextContent(words[index]);
-      expect(within(tooltip).getByText(detail)).toHaveClass(
-        "text-muted-foreground"
-      );
-      expect(tooltip).not.toHaveTextContent(words[1 - index]);
-      expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
-      await act(async () => {
-        trigger.blur();
-      });
+      await userEvent.unhover(trigger);
       await waitFor(() =>
         expect(screen.queryByRole("tooltip")).not.toBeInTheDocument()
       );
     }
   });
 
-  it.each(["click", "Enter", "Space"])(
-    "the schedule button leaves expansion unchanged on %s",
-    async (gesture) => {
-      mocks.summary.data = summary({
-        connectors: [
-          {
-            connector: "example-tracker",
-            configured: true,
-            schedule: {
-              crons: ["0 22 * * *"],
-              timezone: "UTC",
-              suspended: false,
-            },
-            last_sync: null,
+  it("shows the next sync as text with the exact time on hover, and opens the row on a click", async () => {
+    mocks.summary.data = summary({
+      connectors: [
+        {
+          connector: "example-tracker",
+          configured: true,
+          schedule: {
+            crons: ["0 22 * * *", "0 10 * * *"],
+            timezone: "Europe/Sofia",
+            suspended: false,
           },
-        ],
-      });
-      render(<ConnectorHealthPane />);
+          last_sync: null,
+        },
+      ],
+    });
+    render(<ConnectorHealthPane />);
 
-      const row = rowFor("example-tracker");
-      const trigger = within(row).getByRole("button");
-      const user = userEvent.setup();
-      for (const expanded of [false, true]) {
-        if (expanded)
-          await user.click(
-            within(row).getByRole("cell", { name: "example-tracker" })
-          );
-        trigger.focus();
-        if (gesture === "click") {
-          await user.click(trigger);
-        } else {
-          await user.keyboard(gesture === "Enter" ? "{Enter}" : " ");
-        }
-        expect(row).toHaveAttribute("aria-expanded", String(expanded));
-      }
-    }
-  );
+    expect(
+      nextSyncCell().querySelector('button, [role="button"], [tabindex]')
+    ).toBeNull();
+    expect(nextSync()).toHaveTextContent(/^in ~8 h$/);
+    await userEvent.hover(nextSync());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^15 Jan 2026 · 20:00:00 UTC$/
+    );
 
-  it.each(["hover", "focus"] as const)(
-    "exposes the recorded schedule on %s",
-    async (gesture) => {
-      mocks.summary.data = summary({
-        connectors: [
-          {
-            connector: "example-tracker",
-            configured: true,
-            schedule: {
-              crons: ["0 22 * * *"],
-              timezone: "Europe/Sofia",
-              suspended: false,
-            },
-            last_sync: null,
-          },
-        ],
-      });
-      render(<ConnectorHealthPane />);
+    await userEvent.click(nextSync());
+    expect(rowFor("example-tracker")).toHaveAttribute("aria-expanded", "true");
+  });
 
-      const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
-      const trigger = within(cell).getByRole("button");
-      const user = userEvent.setup();
-      if (gesture === "hover") {
-        await user.hover(trigger);
-      } else {
-        for (
-          let stop = 0;
-          stop < 5 && document.activeElement !== trigger;
-          stop++
-        ) {
-          await user.tab();
-        }
-        expect(trigger).toHaveFocus();
-      }
-
-      const tooltip = await screen.findByRole("tooltip");
-      expect(trigger).toHaveTextContent(/^in ~8 h$/);
-      expect(within(tooltip).getByText("Every day at 22:00")).toBeVisible();
-      expect(within(tooltip).getByText("Europe/Sofia")).toHaveClass(
-        "text-muted-foreground"
-      );
-      expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
-      expect(rowFor("example-tracker")).toHaveAttribute(
-        "aria-expanded",
-        "false"
-      );
-    }
-  );
   it.each([
     ["checking", { state: "checking" }, [], /^—$/],
     [
@@ -675,20 +600,10 @@ describe("the pane prints what it was served", () => {
     }
   );
 
-  it("shows the next sync after the instance, and its tooltip states every scheduled time in words", async () => {
+  it("orders the columns", () => {
     mocks.summary.data = summary({
       connectors: [
-        {
-          connector: "example-tracker",
-          configured: true,
-          schedule: {
-            suspended: false,
-            crons: ["0 22 * * *", "0 10 * * *"],
-            timezone: "Europe/Sofia",
-            origin: "annotation",
-          },
-          last_sync: null,
-        },
+        { connector: "example-tracker", configured: true, last_sync: null },
       ],
     });
     render(<ConnectorHealthPane />);
@@ -704,98 +619,31 @@ describe("the pane prints what it was served", () => {
       "Next sync",
       "Actions",
     ]);
-    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
-    const trigger = within(cell).getByRole("button");
-    expect(trigger).toHaveTextContent(/^in ~8 h$/);
-    await act(async () => {
-      trigger.focus();
-    });
-    const tooltip = await screen.findByRole("tooltip");
-    expectTooltipLines(tooltip, [
-      "Every day at 22:00; every day at 10:00",
-      "Europe/Sofia",
-    ]);
-    expect(within(tooltip).getByText("Europe/Sofia")).toHaveClass(
-      "text-muted-foreground"
-    );
   });
 
   it.each([
-    [null, "descriptor", "server time"],
-    [null, "default", "server time"],
-    ["UTC", null, "UTC"],
-    [null, null, "server time"],
-  ] as const)(
-    "prints recorded timezone %s without origin %s",
-    async (timezone, origin, detail) => {
+    [null, ["0 22 * * *"], "The time zone of the schedule is unknown."],
+    ["UTC", ["0 22 * * *", "@every 5m"], "The schedule cannot be read."],
+  ])(
+    "says why the next sync is unknown: time zone %s, schedule %j",
+    async (timezone, crons, reason) => {
       mocks.summary.data = summary({
         connectors: [
           {
             connector: "example-tracker",
             configured: true,
-            schedule: {
-              crons: ["0 22 * * *"],
-              timezone,
-              origin,
-              suspended: false,
-            },
+            schedule: { crons, timezone, suspended: false },
             last_sync: null,
           },
         ],
       });
       render(<ConnectorHealthPane />);
 
-      const cell = within(rowFor("example-tracker")).getAllByRole("cell")[4];
-      const trigger = within(cell).getByRole("button");
-      expect(trigger).toHaveTextContent(
-        timezone == null ? /^Unknown$/ : /^in ~10 h$/
-      );
-      await act(async () => {
-        trigger.focus();
-      });
-      const tooltip = await screen.findByRole("tooltip");
-      expect(within(tooltip).getByText(detail)).toBeInTheDocument();
-      expect(tooltip.textContent).not.toMatch(/ · $/);
-      expect(tooltip).not.toHaveTextContent(/descriptor|default/);
-      if (timezone == null) {
-        expect(tooltip).toHaveTextContent(
-          "The time zone of the schedule is unknown."
-        );
-      }
+      expect(nextSync()).toHaveTextContent(/^Unknown$/);
+      await userEvent.hover(nextSync());
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
     }
   );
-
-  it("says that a schedule it cannot describe is custom and cannot be read", async () => {
-    mocks.summary.data = summary({
-      connectors: [
-        {
-          connector: "example-tracker",
-          configured: true,
-          schedule: {
-            crons: ["0 22 * * *", "@every 5m"],
-            timezone: "UTC",
-            suspended: false,
-          },
-          last_sync: null,
-        },
-      ],
-    });
-    render(<ConnectorHealthPane />);
-
-    const trigger = within(rowFor("example-tracker")).getByRole("button");
-    expect(trigger).toHaveTextContent(/^Unknown$/);
-    await act(async () => {
-      trigger.focus();
-    });
-    const tooltip = await screen.findByRole("tooltip");
-    expectTooltipLines(tooltip, [
-      "Custom schedule",
-      "UTC",
-      "The schedule cannot be read.",
-    ]);
-    expect(within(tooltip).getByText("UTC")).toBeInTheDocument();
-    expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
-  });
 
   it("prints an unrecorded schedule as unknown and spans all six columns when expanded", async () => {
     mocks.summary.data = summary({
@@ -1045,7 +893,7 @@ describe("the pane prints what it was served", () => {
     mocks.summary.data = summary({ connectors: [], history_available: true });
     render(<ConnectorHealthPane />);
 
-    expect(screen.queryByText(/last checked/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/updated/i)).not.toBeInTheDocument();
     expect(
       screen.queryByText(/nothing has been read/i)
     ).not.toBeInTheDocument();
@@ -1059,7 +907,7 @@ describe("the pane dates itself", () => {
       connectors: [{ connector: "alpha", configured: true, last_sync: null }],
     });
     render(<ConnectorHealthPane />);
-    expect(screen.getByText(/last checked 1 min ago/i)).toBeInTheDocument();
+    expect(screen.getByText(/^updated 1 min ago$/i)).toBeInTheDocument();
   });
 
   it("announces a stopped recorder together with its consequence", () => {
@@ -1081,7 +929,7 @@ describe("the pane dates itself", () => {
     render(<ConnectorHealthPane />);
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      /time of the last check is unknown/i
+      /time of the last update is unknown/i
     );
   });
 });
@@ -2764,11 +2612,7 @@ describe("connector workflow runs", () => {
     expect(within(row).getByText("Queued 1m 0s")).toBeVisible();
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     await userEvent.click(row);
-    expect(
-      within(screen.getByRole("table", { name: "Recent syncs" })).getByText(
-        "Queued 1m 0s"
-      )
-    ).toBeVisible();
+    expect(selectedRun().getAllByRole("cell")[2]).toHaveTextContent(/^—$/);
     const history = screen.getByRole("list", { name: /status/i });
     const marks = within(history).getAllByRole("button");
     expect(marks).toHaveLength(50);

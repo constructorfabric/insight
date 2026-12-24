@@ -171,6 +171,7 @@ describe("limitProblems", () => {
       field("key", { secret: true, max_length: 4 }),
       field("orgs", { type: "array", min_items: 2, max_items: 3 }),
       field("ids", { type: "array", items: "integer" }),
+      field("start", { format: "date" }),
     ],
   };
   const check = (key: string, draft: FieldDraft) =>
@@ -196,6 +197,16 @@ describe("limitProblems", () => {
       "size",
       { kind: "number", value: "301" },
       "Enter a number of 300 or less.",
+    ],
+    [
+      "start",
+      { kind: "date", value: "2026-02-31" },
+      "Use the format YYYY-MM-DD.",
+    ],
+    [
+      "start",
+      { kind: "date", value: "January 01, 2026" },
+      "Use the format YYYY-MM-DD.",
     ],
     ["domain", text("ab"), "Enter 3 characters or more."],
     ["domain", text("abcdef"), "Enter 5 characters or fewer."],
@@ -232,6 +243,8 @@ describe("limitProblems", () => {
     ["key", { kind: "secret", set: true, action: { kind: "keep" } }],
     ["orgs", list("a", "b", "c")],
     ["orgs", list()],
+    ["start", { kind: "date", value: "" }],
+    ["start", { kind: "date", value: " 2026-01-01 " }],
   ] satisfies [string, FieldDraft][])(
     "accepts %s = %j inside its limits or left empty",
     (key, draft) => {

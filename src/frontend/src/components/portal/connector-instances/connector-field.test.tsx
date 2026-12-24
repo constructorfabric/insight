@@ -149,34 +149,55 @@ describe("ConnectorField", () => {
     expect(last(seen)).toEqual({ kind: "number", value: "50" });
   });
 
-  it("keeps a partly typed date and writes it once the date is whole", async () => {
+  it("drafts a date as it is typed, and as it is picked from the calendar", async () => {
     const user = userEvent.setup();
     const seen: FieldDraft[] = [];
     render(
-      <>
-        <Harness
-          of={field({ key: "a", title: "Start", format: "date" })}
-          initial={{ kind: "date", value: "" }}
-          seen={seen}
-        />
-        <Harness
-          of={field({ key: "b", title: "Saved", format: "date" })}
-          initial={{ kind: "date", value: "2026-03-09" }}
-          seen={[]}
-        />
-      </>
+      <Harness
+        of={field({ title: "Start", format: "date" })}
+        initial={{ kind: "date", value: "" }}
+        seen={seen}
+      />
     );
     const start = screen.getByRole("textbox", { name: "Start" });
 
-    await user.type(start, "January 0");
-    expect(start).toHaveValue("January 0");
-    expect(seen).toEqual([]);
-    await user.type(start, "1, 2026");
-    expect(last(seen)).toEqual({ kind: "date", value: "2026-01-01" });
-    expect(screen.getByRole("textbox", { name: "Saved" })).toHaveValue(
-      "March 09, 2026"
+    await user.type(start, "2026-01-0");
+    expect(last(seen)).toEqual({ kind: "date", value: "2026-01-0" });
+    await user.type(start, "1");
+    expect(start).toHaveValue("2026-01-01");
+
+    await user.click(
+      screen.getByRole("button", { name: "Choose Start on a calendar" })
     );
+    await user.click(
+      await screen.findByRole("button", { name: /January 15th, 2026/ })
+    );
+    expect(last(seen)).toEqual({ kind: "date", value: "2026-01-15" });
+    expect(start).toHaveValue("2026-01-15");
   });
+
+  it.each([
+    [{ format: "date" }, { kind: "date", value: "" }],
+    [{ type: "array" }, { kind: "list", value: [], typed: "" }],
+  ] satisfies [Partial<CatalogField>, FieldDraft][])(
+    "marks the box of a refused field invalid: %j",
+    (of, initial) => {
+      const { container } = render(
+        <Harness
+          of={field(of)}
+          initial={initial}
+          problem="Enter a value."
+          seen={[]}
+        />
+      );
+
+      expect(
+        container.querySelector(
+          'input[class*="_input"][aria-invalid="true"], div[class*="_chips"][aria-invalid="true"]'
+        )
+      ).not.toBeNull();
+    }
+  );
 
   it("toggles a checkbox", async () => {
     const user = userEvent.setup();

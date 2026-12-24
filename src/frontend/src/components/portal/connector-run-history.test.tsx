@@ -150,9 +150,7 @@ it("selects the queued row from its hint and shows the tooltip on focus", async 
 it("separates the initial wait from duration and names the holder in UTC", async () => {
   render(history([{ ...waiting, duration_ms: 1_200_000 }, running]));
   const [active, queued] = rows();
-  expect(within(queued).getAllByRole("cell")[2]).toHaveTextContent(
-    "Queued 20m 0s"
-  );
+  expect(within(queued).getAllByRole("cell")[2]).toHaveTextContent(/^—$/);
   expect(active).toHaveTextContent("50m 0s so far");
   const reason =
     "Waiting for the sync that started at 15 Jan 2026 · 11:10:00 UTC";

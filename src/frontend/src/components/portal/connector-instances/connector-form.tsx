@@ -14,7 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -51,7 +50,7 @@ import {
   type InstanceWrite,
 } from "@/queries/connector-instances";
 
-import { ConnectorField } from "./connector-field";
+import { ChangedMark, ConnectorField } from "./connector-field";
 
 export function ConnectorForm({
   entry,
@@ -62,7 +61,7 @@ export function ConnectorForm({
 }: {
   entry: CatalogEntry;
   instance?: ConnectorInstance;
-  onSaved: () => void;
+  onSaved: (instance: ConnectorInstance) => void;
   onCancel: () => void;
   onUnsavedChange: (unsaved: boolean) => void;
 }) {
@@ -80,6 +79,7 @@ export function ConnectorForm({
   const [name, setName] = useState(instance?.display_name ?? "");
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null);
   const [edited, setEdited] = useState<ReadonlySet<string>>(new Set());
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const form = useRef<HTMLFormElement>(null);
   const { required, advanced } = fieldSections(entry);
   const [advancedOpen, setAdvancedOpen] = useState(() =>
@@ -93,11 +93,14 @@ export function ConnectorForm({
     const opened = base.initial[field.key];
     return again && opened.kind === "secret" && opened.set;
   };
-  const problems = Object.fromEntries(
-    Object.entries(refusal?.kind === "fields" ? refusal.problems : {}).filter(
-      ([key]) => !edited.has(key)
-    )
-  );
+  const problems = Object.fromEntries([
+    ...Object.entries(limitProblems(t, entry, shown)).filter(([key]) =>
+      left.has(key)
+    ),
+    ...Object.entries(
+      refusal?.kind === "fields" ? refusal.problems : {}
+    ).filter(([key]) => !edited.has(key)),
+  ]);
   const failure = base.instance && settingsFailure(base.instance);
   const includes = bundledTitles(entry);
   const unsaved =
@@ -120,6 +123,9 @@ export function ConnectorForm({
 
   function change(key: string, next: FieldDraft) {
     setEdited((current) => new Set(current).add(key));
+    setLeft(
+      (current) => new Set([...current].filter((other) => other !== key))
+    );
     setDrafts((current) => {
       const before = current[key];
       return {
@@ -220,8 +226,6 @@ export function ConnectorForm({
     });
   }
 
-  const changedNote = (key: string) =>
-    changed.has(key) ? t("connectors.manage.changed_by_other") : undefined;
   const fieldOf = (field: CatalogField) => (
     <ConnectorField
       key={field.key}
@@ -229,17 +233,14 @@ export function ConnectorForm({
       draft={shown[field.key]}
       required={field.required || reentered(field)}
       note={
-        [
-          reentered(field) && !problems[field.key]
-            ? t("connectors.manage.enter_again")
-            : undefined,
-          changedNote(field.key),
-        ]
-          .filter(Boolean)
-          .join(" ") || undefined
+        reentered(field) && !problems[field.key]
+          ? t("connectors.manage.enter_again")
+          : undefined
       }
+      changedByOther={changed.has(field.key)}
       problem={problems[field.key]}
       onChange={(next) => change(field.key, next)}
+      onLeave={() => setLeft((current) => new Set(current).add(field.key))}
     />
   );
 
@@ -286,7 +287,7 @@ export function ConnectorForm({
                 aria-invalid={problems.display_name ? true : undefined}
                 aria-describedby={
                   [
-                    changed.has("display_name") && `${formId}-name-help`,
+                    changed.has("display_name") && `${formId}-name-changed`,
                     problems.display_name && `${formId}-name-error`,
                   ]
                     .filter(Boolean)
@@ -299,9 +300,7 @@ export function ConnectorForm({
                 }}
               />
               {changed.has("display_name") && (
-                <FieldDescription id={`${formId}-name-help`}>
-                  {changedNote("display_name")}
-                </FieldDescription>
+                <ChangedMark id={`${formId}-name-changed`} />
               )}
               {problems.display_name && (
                 <FieldError id={`${formId}-name-error`}>

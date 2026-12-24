@@ -1,8 +1,12 @@
 import { useTranslation } from "react-i18next";
 
 import { Badge, type BadgeProps } from "@gears-frontx/ui-kit";
-import type { InstanceStatus } from "@/api/connector-health-client";
+import type {
+  ConnectorHealth,
+  InstanceStatus,
+} from "@/api/connector-health-client";
 import { UNMEASURED } from "@/lib/portal/connector-health";
+import { failureReason } from "@/lib/portal/connector-rows";
 import { RunTooltip } from "../connector-run-state";
 
 const STATUS_BADGE = {
@@ -12,20 +16,15 @@ const STATUS_BADGE = {
   paused: "warning",
 } as const satisfies Record<InstanceStatus["state"], BadgeProps["variant"]>;
 
-export function ConnectorStatus({
-  status,
-}: {
-  status: InstanceStatus | null | undefined;
-}) {
+export function ConnectorStatus({ row }: { row: ConnectorHealth }) {
   const { t } = useTranslation();
+  const { status } = row;
   if (!status) return UNMEASURED;
 
   const detail =
-    status.state === "failing"
-      ? status.reason
-      : status.state === "paused"
-        ? t(`connectors.status.cause.${status.cause}`)
-        : null;
+    status.state === "paused"
+      ? t(`connectors.status.cause.${status.cause}`)
+      : failureReason(row);
 
   return (
     <div className="flex flex-col items-start gap-1">

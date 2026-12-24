@@ -14,8 +14,10 @@ import i18n from "@/i18n";
 
 import {
   bundledTitles,
+  failureReason,
   joinConnectorRows,
   offeredActions,
+  rowAfterRemoval,
   type ConnectorRow,
   type OfferedActions,
 } from "./connector-rows";
@@ -393,7 +395,7 @@ const FULL: OfferedActions = {
   suspension: "pause",
   edit: true,
   remove: true,
-  editAfterFailure: false,
+  afterFailure: null,
 };
 const HELD: OfferedActions = {
   ...FULL,
@@ -407,13 +409,13 @@ it.each([
     "failing because of a sync",
     { state: "failing", reason: "The last sync failed." },
     ["sync_now", "pause"],
-    FULL,
+    { ...FULL, afterFailure: "sync_now" },
   ],
   [
     "failing because of its settings",
     { state: "failing", reason: "GitHub refused the credentials." },
     ["pause"],
-    { ...FULL, syncNow: false, editAfterFailure: true },
+    { ...FULL, syncNow: false, afterFailure: "edit" },
   ],
   ["checking", { state: "checking" }, ["pause"], { ...FULL, syncNow: false }],
   [
@@ -498,3 +500,66 @@ it.each([
     });
   }
 );
+
+const failedRun = (reason: string | null, status = "failed") =>
+  ({
+    sync_id: "example-run",
+    status,
+    stages: [{ stage: "bronze", attempt: 1, status: "failed", reason }],
+  }) as unknown as ConnectorHealth["latest_run"];
+
+it.each([
+  [
+    "a failed step with a known reason",
+    ["sync_now"],
+    failedRun("airbyte_job_failed"),
+    "It failed. The data load failed. If this repeats, ask your operator.",
+  ],
+  ["a failed step with no reason", ["sync_now"], failedRun(null), "It failed."],
+  [
+    "settings that fail after a failed sync",
+    ["pause"],
+    failedRun("airbyte_job_failed"),
+    "It failed.",
+  ],
+  ["no recorded run", ["sync_now"], null, "It failed."],
+] satisfies [
+  string,
+  ConnectorAction[],
+  ConnectorHealth["latest_run"] | null,
+  string,
+][])("states why a connector fails: %s", (_case, actions, latest_run, text) => {
+  expect(
+    failureReason({
+      status: { state: "failing", reason: "It failed." },
+      actions,
+      latest_run,
+    })
+  ).toBe(text);
+});
+
+it("gives no failure reason for a connector that does not fail", () => {
+  expect(
+    failureReason({
+      status: { state: "working" },
+      latest_run: failedRun("airbyte_job_failed"),
+    })
+  ).toBeNull();
+});
+
+it("picks the row after a removed connector and its bundled ones, or the row before the last", () => {
+  const zoom = instance("zoom", "b", { bundled: ["zoom-joined"] });
+  const rows = joinConnectorRows(
+    [instance("github", "a"), zoom, instance("zoom", "c")],
+    [health("zoom", "b"), health("zoom-joined", "b")],
+    CATALOG
+  );
+
+  expect(rowAfterRemoval(rows, zoom)?.source_id).toBe("c");
+  expect(rowAfterRemoval(rows, instance("zoom", "c"))?.connector).toBe(
+    "zoom-joined"
+  );
+  expect(
+    rowAfterRemoval(rows.slice(0, 1), instance("github", "a"))
+  ).toBeUndefined();
+});
