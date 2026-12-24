@@ -645,8 +645,9 @@ def test_pipelines_row_conforms_and_an_empty_page_is_not_an_error(http_mocker: H
     assert_records_conform(output.records, _CONNECTOR, "pipelines", strict=True)
 
 
+@pytest.mark.parametrize("quota", [{}, {"x-ratelimit-remaining": "0"}], ids=["no quota header", "no quota left"])
 @freezegun.freeze_time(_FROZEN)
-def test_a_429_is_retried_rather_than_failing_the_stream(http_mocker: HttpMocker) -> None:
+def test_a_429_is_retried_rather_than_failing_the_stream(http_mocker: HttpMocker, quota: dict[str, str]) -> None:
     """Bitbucket meters the API, and a refusal is transient by nature: the
     stream must wait it out and still deliver the page."""
     config = BitbucketCloudConfigBuilder().build()
@@ -654,7 +655,7 @@ def test_a_429_is_retried_rather_than_failing_the_stream(http_mocker: HttpMocker
     http_mocker.get(
         HttpRequest(f"{BB_URL}/repositories/acme/app/pullrequests", query_params=ANY_QUERY_PARAMS),
         [
-            HttpResponse(body="", status_code=429, headers={"Retry-After": "0"}),
+            HttpResponse(body="", status_code=429, headers={"Retry-After": "0", **quota}),
             HttpResponse(
                 body=json.dumps({"values": [_pr(1, author={"uuid": "{u-1}", "display_name": "Alice"})]}),
                 status_code=200,
