@@ -334,6 +334,39 @@ models:
       subject, so distinct counts stay exact at every supported breakdown.
     columns: *metric_evidence_columns
 
+  - name: collab_deliberate_activity
+    description: >
+      One row per tenant, collaboration key, account, day and tool on which the
+      key did deliberate work: sent chat messages, sent email, touched or shared
+      files, or attended meetings or calls. Keyed as collab_metric_evidence keys
+      its rows. meeting_reported marks a key that some meeting source reported.
+      Materialized so the evidence build reads the deduplicated days once per
+      read, not the four activity classes again.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: entity_id
+        description: "Normalized email, or the opaque account key of a row without one"
+        tests:
+          - not_null
+      - name: row_account_source_type
+        description: "Account source type of a chat row keyed by its account; '' otherwise"
+      - name: row_account_source_id
+        description: "Account source id of a chat row keyed by its account; '' otherwise"
+      - name: row_account_id
+        description: "Account id of a chat row keyed by its account; '' otherwise"
+      - name: metric_date
+        description: "Activity day"
+        tests:
+          - not_null
+      - name: tool_value
+        description: "Source tool: data_source without the insight_ prefix"
+      - name: meeting_reported
+        description: "1 when a meeting source reported the key on any day, else 0"
+
   - name: collab_metric_evidence
     description: >
       Materialized MergeTree evidence serving table for collaboration source
