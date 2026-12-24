@@ -210,7 +210,7 @@ Each dataset is one table in the ClickHouse database `insight_datasets`, named `
 
 Metric, widget, dashboard and dataset definitions, one table per kind. The scripts are in [src/backend/services/analytics/src/v3/store/definitions/sql/](../../../../src/backend/services/analytics/src/v3/store/definitions/sql/).
 
-Every table of the definitions store and of the scoring store starts with `insight_tenant_id` (`BINARY(16)`). Every primary, unique and secondary key starts with this column. Every foreign key is `(insight_tenant_id, x)`, so a row cannot point at a row of another tenant. Each store statement names the tenant of the caller. The column has no default, so an insert without the tenant fails. The migration is [m20261221_000017_insight_tenant_id.rs](../../../../src/backend/services/analytics/src/v3/store/definitions/migration/m20261221_000017_insight_tenant_id.rs).
+Every table of the definitions store and of the scoring store starts with `insight_tenant_id` (`BINARY(16)`). Every primary, unique and secondary key starts with this column. Every foreign key is `(insight_tenant_id, x)`, so a row cannot point at a row of another tenant. Each store statement names the tenant of the caller. The migration [m20261221_000017_insight_tenant_id.rs](../../../../src/backend/services/analytics/src/v3/store/definitions/migration/m20261221_000017_insight_tenant_id.rs) adds the column with the install tenant as its default. The migration [m20261224_000018_tenant_without_default.rs](../../../../src/backend/services/analytics/src/v3/store/definitions/migration/m20261224_000018_tenant_without_default.rs) drops the default, so an insert without the tenant fails.
 
 #### Table: folders
 
