@@ -623,7 +623,7 @@ Durable state lives in MariaDB, ClickHouse and, for the v3 queues, Redis; report
 
 The code as it stands, recorded so a reader does not assume otherwise:
 
-- **The SQL explorer reads across tenants.** It applies no tenant filter; it relies on its ClickHouse grants. The chart therefore refuses the SQL API and MCP in an installation with more than one tenant.
+- **The SQL explorer reads across tenants.** It applies no tenant filter; it relies on its ClickHouse grants. The chart therefore refuses the SQL API and the MCP tool `query_sql` in an installation with more than one tenant.
 - **No caching in the analytics gear.** Only the v3 gear uses Redis, for its queues.
 
 ### Metric passports
