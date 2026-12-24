@@ -140,14 +140,14 @@ describe("useIsOwner", () => {
     { who: "a member", roles: [], isAdmin: false, isOwner: false },
     { who: "an admin", roles: [admin], isAdmin: true, isOwner: false },
     { who: "an owner", roles: [admin, owner], isAdmin: true, isOwner: true },
-    { who: "the owner role alone", roles: [owner], isAdmin: true, isOwner: true },
+    { who: "the owner role alone", roles: [owner], isAdmin: false, isOwner: false },
     {
       who: "another role named owner",
       roles: [{ ...owner, role_id: "01900000-0000-7000-8000-00000000aaaa" }],
       isAdmin: false,
       isOwner: false,
     },
-  ])("reads the level of $who", async ({ roles, isAdmin, isOwner }) => {
+  ])("counts a caller as an owner only with both the admin and the owner role: $who", async ({ roles, isAdmin, isOwner }) => {
     getMe.mockResolvedValueOnce(me(roles));
 
     const { result } = renderHook(

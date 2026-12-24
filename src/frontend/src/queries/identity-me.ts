@@ -35,8 +35,8 @@ type Access = "member" | "admin" | "owner";
 
 function accessOf(roles: readonly MeRole[] = []): Access {
   const holds = (id: string) => roles.some((role) => role.role_id === id);
-  if (holds(OWNER_ROLE_ID)) return "owner";
-  return holds(ADMIN_ROLE_ID) ? "admin" : "member";
+  if (!holds(ADMIN_ROLE_ID)) return "member";
+  return holds(OWNER_ROLE_ID) ? "owner" : "admin";
 }
 
 export type AdminGate =
