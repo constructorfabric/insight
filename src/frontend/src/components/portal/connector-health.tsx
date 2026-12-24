@@ -156,7 +156,7 @@ export function ConnectorHealthPane() {
     >
       {isError && (
         <p role="alert" className="text-sm text-warning">
-          {t("connectors.load_failed")}
+          {t("connectors.details_unread")}
         </p>
       )}
       {data.schedule_read_error && (

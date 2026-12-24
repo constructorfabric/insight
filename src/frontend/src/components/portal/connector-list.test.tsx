@@ -1636,13 +1636,62 @@ describe("adding and changing a connector", () => {
     await act(() => client.invalidateQueries({ queryKey: INSTANCES_KEY }));
 
     expect(
-      await screen.findByText("The list of connectors did not load.")
+      await screen.findByText(
+        "Some connector details did not load. The page tries again by itself."
+      )
     ).toBeInTheDocument();
     expect(form).toBeInTheDocument();
     expect(within(form).getByLabelText(/^Name/)).toHaveValue("Example Lab");
     expect(
       screen.getByRole("row", { name: /Example Corp/, hidden: true })
     ).toBeInTheDocument();
+  });
+
+  it("lists the connectors that only the health read knows, also while the settings are read again", async () => {
+    server.use(
+      http.get(
+        `${CONNECTORS_BASE}/connectors`,
+        () => new HttpResponse(null, { status: 503 })
+      )
+    );
+    const client = renderPage();
+    expect(await rowOf(/^Zoom —/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Some connector details did not load. The page tries again by itself."
+    );
+    server.use(
+      http.get(`${CONNECTORS_BASE}/connectors`, () => new Promise(() => {}))
+    );
+
+    act(() => {
+      void client.invalidateQueries({ queryKey: INSTANCES_KEY });
+    });
+    await waitFor(() => expect(client.isFetching()).toBeGreaterThan(0));
+
+    expect(screen.getByRole("row", { name: /^Zoom —/ })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("shows the error page, not an empty list, when neither read knows a connector", async () => {
+    server.use(
+      http.get(
+        `${CONNECTORS_BASE}/connectors`,
+        () => new HttpResponse(null, { status: 503 })
+      ),
+      http.get(`${CONNECTORS_BASE}/connector-health`, () =>
+        HttpResponse.json({
+          as_of: new Date().toISOString(),
+          history_available: true,
+          connectors: [],
+        })
+      )
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText("The list of connectors did not load.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No connectors yet.")).toBeNull();
   });
 
   it("says that someone removed the connector when Save finds none", async () => {
@@ -1743,6 +1792,43 @@ describe("adding and changing a connector", () => {
 
       expect(form).toBeInTheDocument();
       expect(within(form).getByLabelText(/^Name/)).toHaveValue("Example Corp");
+    } finally {
+      finished.resolve();
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    }
+  });
+
+  it("opens another connector with a clean form before the last dialog is gone", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const github = await FORMS.edit(user);
+    await user.type(
+      within(github).getByLabelText(/Access token/),
+      "example-token"
+    );
+    const finished = Promise.withResolvers<void>();
+    Element.prototype.getAnimations = () =>
+      [{ finished: finished.promise }] as unknown as Animation[];
+    try {
+      await user.click(within(github).getByRole("button", { name: "Cancel" }));
+      await user.click(await screen.findByRole("button", { name: "Discard" }));
+      fireEvent.click(
+        within(
+          screen.getByRole("row", {
+            name: /Jira\s*Example Shared/,
+            hidden: true,
+          })
+        ).getByRole("button", { name: /More actions/, hidden: true })
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "Edit", hidden: true })
+      );
+
+      const jira = await screen.findByRole("dialog", {
+        name: "Edit Jira · Example Shared",
+      });
+      expect(jira).toBe(github);
+      expect(within(jira).getByLabelText(/API token/)).toHaveValue("");
     } finally {
       finished.resolve();
       Reflect.deleteProperty(Element.prototype, "getAnimations");

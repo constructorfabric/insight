@@ -1086,6 +1086,7 @@
     "never_read": "No sync data yet",
     "unreadable": "The time of the last update is unknown",
     "load_failed": "The list of connectors did not load.",
+    "details_unread": "Some connector details did not load. The page tries again by itself.",
     "updated": "Updated {{age}}",
     "queued": "queued",
     "syncing": "syncing",

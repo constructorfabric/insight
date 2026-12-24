@@ -137,6 +137,7 @@ export function ConnectorDialogs({
           )}
           {shown.kind === "form" && (
             <ConnectorForm
+              key={`${shown.entry.name}/${shown.instance?.source_id ?? ""}`}
               entry={shown.entry}
               instance={shown.instance}
               onSaved={saved}
