@@ -397,7 +397,7 @@ export const TASK_METRIC_FIXTURES: MetricResult[] = [
   },
   {
     metric_key: "tasks.worklog_accuracy",
-    label: "Worklog Accuracy",
+    label: "Logged share of in-progress time",
     unit: "%",
     format: "percent",
     direction: "higher_is_better",
