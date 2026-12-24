@@ -32,6 +32,7 @@ from insight_datapath.caller import StandCaller
 from insight_datapath.ch_seeder import CHSeeder
 from insight_datapath.dbt_runner import DbtRunner
 from insight_datapath.fixture_loader import IdentityAccount, TestYaml
+from insight_datapath.identity_reset import forget_spec_identity
 from insight_datapath.metric_expect import Ledger, MetricResponse
 from insight_datapath.reset import clear
 from insight_datapath.subjects import SubjectError, Subjects
@@ -185,8 +186,8 @@ class SpecRun:
     def _bindings(self) -> Bindings:
         if self.bindings is None:
             raise RuntimeError(
-                f"{self.spec.name}: an own-tenant spec cannot bind or detach: the operator "
-                "session acts in the stand tenant, not in the lead tenant of this spec"
+                f"{self.spec.name}: this run cannot bind or detach: no operator of tenant "
+                f"{self.tenant} is known"
             )
         return self.bindings
 
@@ -251,6 +252,7 @@ class OwnTenant:
     subjects: Subjects
     caller: StandCaller
     caller_email: str
+    bindings: Bindings | None = None
 
 
 def run_own_tenants(
@@ -262,18 +264,19 @@ def run_own_tenants(
 ) -> list[SpecRun]:
     """Seed every spec under its own tenant, build them all once, and read each apart.
 
-    A binding is an operator decision in the stand's own tenant, so a member that
-    carries one is refused, and no run it returns can bind.
+    A binding is an operator decision in one tenant. A member binds through the
+    operator of its own tenant; a member without one is refused if it carries bindings.
+    A tenant forgets the identity rows earlier specs left, so a reused account starts unbound.
     """
     tenants = [member.subjects.tenant_id for member in members]
     if len(set(tenants)) != len(tenants):
         raise ValueError(f"own-tenant specs must not share a tenant: {tenants}")
     for member in members:
-        if member.spec.identity_accounts or member.spec.identity_aliases:
-            raise ValueError(f"{member.spec.name}: an own-tenant spec cannot carry bindings")
+        _refuse_a_foreign_operator(member)
 
     tracked = TrackedModels(dbt_runner, ch_seeder)
     clear(ch_seeder.cfg, ch_seeder.ledger.drain())
+    forgotten = forget_spec_identity(ch_seeder.cfg, tenants)
     touched: set[tuple[str, str]] = set()
     for member in members:
         ch_seeder.seed_bronze(
@@ -285,9 +288,14 @@ def run_own_tenants(
     resolved = []
     for member in members:
         cast = declared_people(member.spec.bronze, excluding=member.caller_email)
-        if cast:
+        if cast or forgotten[member.subjects.tenant_id]:
             member.subjects.publish()
-        resolved.append(_resolve(member.spec, member.subjects, cast, member.caller_email))
+        person_ids, of_record = _resolve(member.spec, member.subjects, cast, member.caller_email)
+        if member.bindings is not None:
+            member.bindings.apply(
+                member.spec.identity_accounts, member.spec.identity_aliases, person_ids
+            )
+        resolved.append((person_ids, of_record))
 
     _build_gold(dbt_runner)
 
@@ -299,10 +307,27 @@ def run_own_tenants(
             to_person_id=person_ids,
             to_email=canonical_emails(person_ids, of_record),
             ledger=ledger,
-            bindings=None,
+            bindings=member.bindings,
         )
         for member, (person_ids, of_record) in zip(members, resolved, strict=True)
     ]
+
+
+def _refuse_a_foreign_operator(member: OwnTenant) -> None:
+    """A member binds only through the operator of its own tenant."""
+    carries = bool(member.spec.identity_accounts or member.spec.identity_aliases)
+    if member.bindings is None:
+        if carries:
+            raise ValueError(
+                f"{member.spec.name}: an own-tenant spec with bindings needs the operator of "
+                f"tenant {member.subjects.tenant_id}"
+            )
+        return
+    if member.bindings.tenant != member.subjects.tenant_id:
+        raise ValueError(
+            f"{member.spec.name}: its operator acts in tenant {member.bindings.tenant}, "
+            f"not in {member.subjects.tenant_id}"
+        )
 
 
 def _build_identity_inputs(

@@ -14,7 +14,7 @@ import pytest
 from insight_datapath.metric_expect import MetricResponse, Row, some
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = [pytest.mark.fixture, pytest.mark.shared_dataset]
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "git_commit_work_identity"
 

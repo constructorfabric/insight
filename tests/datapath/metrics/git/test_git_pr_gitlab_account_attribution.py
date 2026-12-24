@@ -16,7 +16,7 @@ from __future__ import annotations
 import pytest
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = [pytest.mark.fixture, pytest.mark.shared_dataset]
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "git_pr_gitlab_account_attribution"
 

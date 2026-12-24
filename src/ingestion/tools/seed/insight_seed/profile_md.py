@@ -100,6 +100,8 @@ def render_profile(doc: manifest.Manifest) -> str:
         "activity. Twins do not sign in, so they are not in this table.",
         "",
         f"{len(doc['tenants']['leads'])} lead tenants hold one lead each and no activity.",
+        "Each lead tenant also holds one admin operator, who makes the account",
+        "bindings of a data-path module in that tenant.",
         "A data-path test module seeds and reads its rows under a lead tenant of its own.",
         "",
         "`uuid` is both the Keycloak user id and the",
