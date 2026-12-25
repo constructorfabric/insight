@@ -1031,7 +1031,7 @@ metrics:
     label: Commits, any branch
     short_label: Commits (all)
     description: Authored commits on any branch
-    explanation: Commits that the person authored, on any branch. A commit that is in a repository and also in its fork (same hash) counts once. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one. If the branch contains a merge commit, or Insight read only a part of the branch, the new commit counts too.
+    explanation: Commits that the person authored, on any branch. A commit that is in a repository and also in its fork (same hash) counts once. Merge commits, rebased copies and cherry-picks do not count. When a squash merge makes one squash commit from the 5 commits of a pull request, Insight counts 5. If Insight did not read these 5 commits, because the branch was deleted or is in a fork, it counts 1. If it read only some of them, or if the branch contains a merge commit, it counts the squash commit too.
     unit: commits
     format: integer
     direction: higher_is_better
@@ -1052,7 +1052,7 @@ metrics:
     subject: commits
     label: Commits
     description: Authored commits that reached the default branch
-    explanation: Commits that the person authored and that reached the default branch. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one. If the branch contains a merge commit, or Insight read only a part of the branch, the new commit counts too.
+    explanation: Commits that the person authored and that reached the default branch. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. Merge commits, rebased copies and cherry-picks do not count. When a squash merge makes one squash commit from the 5 commits of a pull request, Insight counts 5. If Insight did not read these 5 commits, because the branch was deleted or is in a fork, it counts 1. If it read only some of them, or if the branch contains a merge commit, it counts the squash commit too.
     unit: commits
     format: integer
     direction: higher_is_better
@@ -1404,7 +1404,7 @@ metrics:
     label: PRs merged, any branch
     short_label: PRs merged (all)
     description: Authored pull requests merged into any branch
-    explanation: Pull requests that the person opened and that merged into any branch. The date is the day of the merge, so the commits of a request can be older. The branch split shows the target branch of the request.
+    explanation: Pull requests that the person opened and that merged into any branch. The date is the day of the merge, so the commits of a request can be older.
     unit: PRs
     format: integer
     direction: higher_is_better
@@ -1813,7 +1813,7 @@ metrics:
     label: PR cycle time
     short_label: PR cycle
     description: Median hours from open to merge
-    explanation: Median hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. The time includes the wait for a review, for a build and for the merge.
+    explanation: Median hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. The time includes the wait for a review, for a build and for the merge. A pull request does not count when its source does not report the time of the merge.
     unit: h
     format: decimal
     direction: neutral
@@ -1838,7 +1838,7 @@ metrics:
     label: PR cycle time (p75)
     short_label: Cycle p75
     description: Three in four merged pull requests took this time or less
-    explanation: Three in four merged pull requests took this time or less from open to merge. It is the 75th percentile of the hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count.
+    explanation: Three in four merged pull requests took this time or less from open to merge. It is the 75th percentile of the hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. A pull request does not count when its source does not report the time of the merge.
     unit: h
     format: decimal
     direction: neutral
