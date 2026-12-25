@@ -448,6 +448,7 @@ def test_a_delete_that_hangs_leaves_time_for_the_tags_after_it(tmp_path: Path) -
     ab_delete_tag() {
       if [[ "$2" == id-catalog:aaaaaaaaaaaa ]]; then SECONDS=$((SECONDS + $3)); return 28; fi
       real_ab_delete_tag "$@"
+      if [[ "$2" == id-catalog:bbbbbbbbbbbb ]]; then SECONDS=$((deadline - RECONCILE_TAG_DELETE_TIMEOUT_SECS + 1)); fi
     }
     """
 
@@ -455,6 +456,13 @@ def test_a_delete_that_hangs_leaves_time_for_the_tags_after_it(tmp_path: Path) -
 
     assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
     assert set(workspace_tags(tmp_path)) == {"insight", CFG_HASH, CATALOG, "catalog:aaaaaaaaaaaa"}
+
+    cap = int(bash(tmp_path, 'echo "$RECONCILE_TAG_DELETE_TIMEOUT_SECS"').stdout)
+    calls = json.loads((tmp_path / "airbyte.json").read_text(encoding="utf-8"))["calls"]
+    limits = [int(call["limit"]) for call in calls if call["path"] == "/api/v1/tags/delete"]
+    assert len(limits) == 3, limits
+    assert max(limits) <= cap, f"a delete takes at most {cap} s: {limits}"
+    assert limits[1] < cap, f"the last delete of a cleanup takes at most the time that remains: {limits}"
 
 
 def test_slow_listings_leave_the_deletes_their_time(tmp_path: Path) -> None:
