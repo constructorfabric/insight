@@ -1,0 +1,11 @@
+{
+  "teamMembers": [
+    {
+      "id": "user_1",
+      "name": "Alex Doe",
+      "email": "alex@example.com",
+      "role": "owner",
+      "isRemoved": false
+    }
+  ]
+}
