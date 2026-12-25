@@ -379,7 +379,7 @@ models:
     description: >
       Materialized MergeTree evidence serving table for task source measures.
       Every row is one issue's share of one measure, carrying the issue's ref
-      and title: closes and reopens per issue-day, in-progress and worklog
+      and title: closes, reopens and verification results per issue-day, in-progress and worklog
       seconds per person-day and issue, and a person-day's estimate deviation
       split equally among the issues estimated that day.
     columns: *metric_evidence_columns
@@ -943,8 +943,8 @@ models:
   - name: task_metric_observations
     description: >
       Source measure observations for the unified metrics runtime, task-delivery
-      family. Reconstructs per-issue lifecycle (status pivot, spans, close/reopen
-      transitions) from the task class contracts. Day-grain sum measures emit one
+      family. Reconstructs per-issue lifecycle (status pivot, spans, close and
+      verification outcomes) from the task class contracts. Day-grain sum measures emit one
       row per (tenant, entity, day, measure); event measures (resolution_days,
       pickup_days) emit one row per closed issue for query-time median. No distinct-count measure, so subject_key is NULL on every row. The
       column set is the same published contract the analytics service schema
@@ -998,8 +998,8 @@ models:
           resolves to no person otherwise counts in the unattributed share.
       - name: metric_date
         description: >
-          Observation date: close date for closed-issue measures, transition
-          date for close/reopen measures, calendar day for worklog measures, and
+          Observation date: close date for closed-issue measures, outcome
+          date for close and verification measures, calendar day for worklog measures, and
           the date of the last status change for stale_in_progress.
         tests:
           - not_null
@@ -1029,6 +1029,8 @@ models:
                   - flow_lead_seconds
                   - close_events
                   - reopened_within_14d
+                  - verification_results
+                  - verification_returns
                   - worklog_seconds
                   - in_progress_seconds
                   - logged_hours
@@ -1155,7 +1157,7 @@ models:
       Per-issue status spans for the task-delivery observation pipeline: each
       status event paired with the next; the last span ends at the close for
       currently-done issues and stays live to build time otherwise. Feeds dev
-      time, close/reopen transitions, and per-day in-progress splitting.
+      time and per-day in-progress splitting.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1186,7 +1188,8 @@ models:
       changing, for example the state an issue had when it moved into the
       project. An issue that enters a status again gets a new row, so count
       distinct issue_id to count issues. Deleted and trashed issues are
-      excluded, as in task_issue_state.
+      excluded, as in task_issue_state. When a `snapshot_diff` dates the done
+      status that the creation row carries, only the `snapshot_diff` row stays.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1203,6 +1206,18 @@ models:
         description: "Raw connector source id of the assignee account"
       - name: account_id
         description: "Tracker account id of the assignee at the entry; '' when the issue had no assignee"
+      - name: worker_entity_id
+        description: "Normalized email of the worker_account_id account; '' when there is none or the account has no email"
+        tests:
+          - not_null
+      - name: worker_account_id
+        description: >
+          Tracker account id of the person whose work the entry ends. It differs
+          from account_id when one instant changes the status and the assignee:
+          then it is the assignee before that instant. It is the new assignee
+          when nobody held the issue before or when that person made the change.
+        tests:
+          - not_null
       - name: insight_source_id
         description: "Connector source instance"
         tests:
@@ -1231,6 +1246,26 @@ models:
         description: "Display name of the status from class_task_statuses"
       - name: status_category
         description: "Category of the status from class_task_statuses"
+      - name: status_kind
+        description: >
+          What the status says beside its category: `cancelled` for work that
+          stops with no result, `verification` for work that is handed over
+          and waits for a check, an approval or a release. Resolved at this build from the operator's
+          config.field_value_map row for (tenant, source, field='status_kind',
+          status id); an unmapped id falls to the tenant's
+          config.field_value_defaults row, then to 'unknown'.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['cancelled', 'verification', 'unknown']
+      - name: resolution_kind
+        description: "Kind of the resolution in force when the issue left the status, or now if it is still there, from the same decisions as task_issue_state.resolution_kind; 'unknown' when the issue had no resolution"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['fixed', 'duplicate', 'wontfix', 'unknown']
       - name: entered_at
         description: "Time of the entry"
         tests:
@@ -1239,8 +1274,80 @@ models:
         description: "Kind of the field-history event that recorded the entry: changelog, snapshot_diff or synthetic_initial"
         tests:
           - not_null
+      - name: author_account_id
+        description: "Tracker account id that made the change; '' when the history names no author"
+        tests:
+          - not_null
       - name: event_order
         description: "Position of the entry in the issue's field history; unique per (insight_source_id, issue_id)"
+        tests:
+          - not_null
+
+  - name: task_issue_outcomes
+    description: >
+      One row per close of finished work and one row per verification result.
+      Consecutive statuses that all mean work, verification or a close are one
+      stay, and a stay shorter than 5 minutes does not count. A move that no
+      event recorded (`snapshot_diff`) has the date that the history gives it,
+      which can be earlier than the real one. The stay before such a move
+      always counts. A close gives no row when the status kind is `cancelled`
+      or the resolution in force is `duplicate` or `wontfix`. A close that goes
+      on to a verification status within 14 days belongs to that verification
+      and gives no close row. A verification gives a row when the issue closes
+      or when a person sends it back to work. The account is the
+      task_status_entries worker of the entry into the close or into the
+      verification.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: entity_id
+        description: "worker_entity_id of the entry into the close or the verification; '' when there is none"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Worker account family in the identity store's vocabulary"
+      - name: account_source_id
+        description: "Raw connector source id of the worker account"
+      - name: account_id
+        description: "worker_account_id of the entry into the close or the verification; '' when the issue had no assignee"
+      - name: insight_source_id
+        description: "Connector source instance"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Tracker family: jira, youtrack or github"
+      - name: issue_id
+        description: "Source issue identifier"
+        tests:
+          - not_null
+      - name: id_readable
+        description: "The issue's current key"
+      - name: title
+        description: "Current issue title"
+      - name: stage
+        description: "What the row is the outcome of: a close or a verification"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['close', 'verification']
+      - name: outcome_at
+        description: "Time of the close, or time the issue left verification"
+        tests:
+          - not_null
+      - name: is_returned
+        description: >
+          1 when the issue went back to work: within 14 days after a close, or
+          straight out of verification. A return by an account bound to the
+          excluded person at this build does not count, and neither does a
+          return in a bulk move: one account moves at least 5 issues of one
+          project into one status, all within 60 seconds of one of these moves.
+          Only `changelog` moves count, and those with no known author group as
+          one account. An issue that such a move sends back for 5 minutes or
+          longer, and that closes again, has two close rows.
         tests:
           - not_null
 

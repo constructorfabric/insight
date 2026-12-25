@@ -15,8 +15,8 @@
 -- so the database accepts any word an operator writes. Gold guards its own
 -- read with the same domain, so a typo classifies as if unmapped without
 -- saying so — this test is what makes it visible. Each standardized `field`
--- declares its domain here; a field this test does not know is itself a
--- finding, because its values would constrain nothing.
+-- takes its domain from `field_value_domain`; a field this test does not know is
+-- itself a finding, because its values would constrain nothing.
 
 WITH latest_value_maps AS (
     SELECT
@@ -52,8 +52,9 @@ SELECT
     target_value AS value
 FROM latest_value_maps
 WHERE is_deleted = 0
-  AND NOT (field = 'issue_type' AND target_value IN ('bug', 'task', 'unknown'))
-  AND NOT (field = 'resolution' AND target_value IN ('fixed', 'duplicate', 'wontfix', 'unknown'))
+  AND NOT (field = 'issue_type' AND target_value IN ({{ field_value_domain('issue_type') }}))
+  AND NOT (field = 'resolution' AND target_value IN ({{ field_value_domain('resolution') }}))
+  AND NOT (field = 'status_kind' AND target_value IN ({{ field_value_domain('status_kind') }}))
 
 UNION ALL
 
@@ -66,5 +67,6 @@ SELECT
     default_value
 FROM latest_defaults
 WHERE is_deleted = 0
-  AND NOT (field = 'issue_type' AND default_value IN ('bug', 'task', 'unknown'))
-  AND NOT (field = 'resolution' AND default_value IN ('fixed', 'duplicate', 'wontfix', 'unknown'))
+  AND NOT (field = 'issue_type' AND default_value IN ({{ field_value_domain('issue_type') }}))
+  AND NOT (field = 'resolution' AND default_value IN ({{ field_value_domain('resolution') }}))
+  AND NOT (field = 'status_kind' AND default_value IN ({{ field_value_domain('status_kind') }}))

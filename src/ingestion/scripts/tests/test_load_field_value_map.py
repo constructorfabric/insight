@@ -136,12 +136,17 @@ class TestParsing:
             parse(line)
 
     def test_a_field_outside_the_supported_set_is_rejected_naming_the_set(self):
-        expected = "field 'status' is not supported; supported fields: issue_type, resolution"
+        expected = "field 'status' is not supported; supported fields: issue_type, resolution, status_kind"
         with pytest.raises(MappingFileError, match=expected):
             parse(f"{TENANT}\tsrc-1\tjira\tstatus\tdone\tDone\ttask")
 
     def test_a_resolution_decision_is_accepted(self):
         assert parse(RESOLUTION_ROW) == [Mapping(TENANT, "src-1", "jira", "resolution", "1", "Fixed", "fixed")]
+
+    def test_a_status_kind_decision_is_accepted(self):
+        assert parse(f"{TENANT}\tsrc-1\tjira\tstatus_kind\t7\tRejected\tcancelled") == [
+            Mapping(TENANT, "src-1", "jira", "status_kind", "7", "Rejected", "cancelled")
+        ]
 
     @pytest.mark.parametrize(
         ("value", "problem"),
@@ -275,7 +280,7 @@ class TestDefaultsParsing:
         assert str(error.value) == f"defaults.tsv:2: {problem}"
 
     def test_a_field_outside_the_supported_set_is_rejected_naming_the_set(self):
-        expected = "field 'status' is not supported; supported fields: issue_type, resolution"
+        expected = "field 'status' is not supported; supported fields: issue_type, resolution, status_kind"
         with pytest.raises(MappingFileError, match=expected):
             parse_default(f"{TENANT}\tsrc-1\tstatus\ttask")
 

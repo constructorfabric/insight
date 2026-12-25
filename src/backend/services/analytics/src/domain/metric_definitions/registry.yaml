@@ -351,6 +351,12 @@ sources:
       - key: reopened_within_14d
         evidence_granularity: event
         evidence_presentation: *issue_counted
+      - key: verification_results
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: verification_returns
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
       - key: worklog_seconds
         evidence_granularity: event
         evidence_presentation: *issue_measured
@@ -2070,8 +2076,8 @@ metrics:
     subject: messaging
     label: Channel messages
     short_label: Channel msgs
-    description: Messages posted to shared channels, including replies
-    explanation: Messages a person posted to shared channels, posts and thread replies together, across messaging tools. Tools that report posts and replies separately are folded so counts stay comparable.
+    description: Messages in channels in Slack and Microsoft Teams
+    explanation: Posts and thread replies that the person sent in channels of Slack and Microsoft Teams.
     unit: messages
     format: integer
     direction: neutral
@@ -2151,8 +2157,8 @@ metrics:
     source_key: collab
     subject: activity
     label: Active days
-    description: Days with collaboration activity
-    explanation: Distinct days on which a person took a deliberate collaboration action — sending a message, sending email, engaging or sharing a file, or attending a meeting or call. Passive activity such as receiving or reading email is excluded.
+    description: Days the person sent a message or an email, opened or shared a file, or joined a meeting or a call
+    explanation: 'Days on which the person did at least one of these: sent a chat message, sent an email, opened, edited, uploaded, downloaded or shared a file in OneDrive or SharePoint, or joined a meeting or a call in Microsoft Teams, or a meeting in Zoom. Received and read emails do not count.'
     unit: days
     format: integer
     direction: higher_is_better
@@ -2188,7 +2194,7 @@ metrics:
     label: Emails received
     short_label: Emails rcvd
     description: Emails received
-    explanation: Messages delivered to the mailbox, including mailing lists and automated notifications. Measures inbox volume, not work, and is not comparable with read events.
+    explanation: Emails received, including mailing lists and automated notifications.
     unit: emails
     format: integer
     direction: neutral
@@ -2354,8 +2360,8 @@ metrics:
     subject: meetings
     label: Meeting-free days
     short_label: Mtg-free days
-    description: Active days with no meeting or call time
-    explanation: Days on which a person was actively collaborating but spent no time in meetings or calls — a proxy for uninterrupted working days. Only addresses some meeting source reports on count, so a person no meeting tool knows has no value.
+    description: Active days without a meeting or a call
+    explanation: Active days without a meeting or a call in Microsoft Teams, and without a meeting in Zoom. Weekend days count. A person without data from a meeting tool has no value.
     unit: days
     format: integer
     direction: higher_is_better
@@ -2608,7 +2614,7 @@ metrics:
     label: Reopen rate
     short_label: Reopen %
     description: Closed issues reopened shortly after
-    explanation: Share of issue closes followed by a reopen within 14 days.
+    explanation: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, duplicate or won't fix does not count, and neither does a close undone in less than 5 minutes. A return by an excluded account or in a bulk move does not count. A close that moves on to verification within 14 days does not count here. The verification return rate counts its result. The field value map names the cancelled and the verification statuses.
     format: percent
     direction: lower_is_better
     entity_type: person
@@ -2621,6 +2627,28 @@ metrics:
         measure_key: reopened_within_14d
       - input_role: denominator
         measure_key: close_events
+    dimensions: []
+  - metric_key: tasks.verification_return_rate
+    source_key: task
+    subject: quality
+    tags:
+      - rate
+    label: Verification return rate
+    short_label: Returned %
+    description: Issues that verification sent back to work
+    explanation: Share of verification results where a person sent the issue back to work instead of closing it. Verification is each status where the work waits for a check, an approval or a release. The field value map names these statuses. A verification shorter than 5 minutes does not count. With no such status the metric has no value.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+      missing_numerator: zero
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: verification_returns
+      - input_role: denominator
+        measure_key: verification_results
     dimensions: []
   - metric_key: tasks.due_date_compliance
     source_key: task

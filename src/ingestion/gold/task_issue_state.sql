@@ -44,98 +44,17 @@
 -- a stale version would skew the pivot.
 
 WITH
--- Operator issue-type decisions: bitemporal latest row per key FIRST, the
--- tombstone/domain filter AFTER. INVARIANT: unique_key includes recorded_at,
--- so a retraction (is_deleted=1) or a typo is a NEWER separate row — filtering
--- before LIMIT 1 BY would resurrect the older live decision. When the newest
--- row is a tombstone or outside the domain, the key classifies as unmapped;
--- `assert_field_values_are_canonical` reports the typo row itself.
 issue_type_map AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        source_key,
-        target_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            source_key,
-            target_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_map') }} FINAL
-        WHERE field = 'issue_type'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id, source_key
-    )
-    WHERE is_deleted = 0
-      AND target_value IN ('bug', 'task', 'unknown')
+    {{ field_value_map_decisions('issue_type') }}
 ),
 issue_type_default AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        default_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            default_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_defaults') }} FINAL
-        WHERE field = 'issue_type'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id
-    )
-    WHERE is_deleted = 0
-      AND default_value IN ('bug', 'task', 'unknown')
+    {{ field_value_default_decisions('issue_type') }}
 ),
--- Operator resolution decisions; same bitemporal shape and domain guard as
--- the issue-type pair above. INVARIANT: all four decision CTEs stay in
--- lockstep — latest row first, tombstone/domain filter after.
 resolution_map AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        source_key,
-        target_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            source_key,
-            target_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_map') }} FINAL
-        WHERE field = 'resolution'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id, source_key
-    )
-    WHERE is_deleted = 0
-      AND target_value IN ('fixed', 'duplicate', 'wontfix', 'unknown')
+    {{ field_value_map_decisions('resolution') }}
 ),
 resolution_default AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        default_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            default_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_defaults') }} FINAL
-        WHERE field = 'resolution'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id
-    )
-    WHERE is_deleted = 0
-      AND default_value IN ('fixed', 'duplicate', 'wontfix', 'unknown')
+    {{ field_value_default_decisions('resolution') }}
 ),
 -- INVARIANT: no email filter, and the issue joins this LEFT. A deleted,
 -- deactivated or app account carries no email, an account the directory never
