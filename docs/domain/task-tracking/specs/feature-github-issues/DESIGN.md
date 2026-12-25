@@ -188,17 +188,24 @@ stay exactly as they are. They feed `class_git_item_events` today and are phase
 ### 3.1 Model Map
 
 ```text
-bronze_github.issues ─────────────┐
-bronze_github.issue_timeline_events ─┼─▶ github__task_field_history ──▶ silver.class_task_field_history
-bronze_github.issue_fields ────────┐ │
-bronze_github.issue_types ─────────┤ └─▶ github__task_field_metadata ─▶ silver.class_task_field_metadata
+bronze_github.issues ────────────────▶ github__task_history_issues ─┐
+bronze_github.issue_timeline_events ─▶ github__task_history_events ─┼─▶ github__task_field_history ──▶ silver.class_task_field_history
+bronze_github.issue_fields ────────┬────────────────────────────────┘
+                                   ├───▶ github__task_field_metadata ─▶ silver.class_task_field_metadata
+bronze_github.issue_types ─────────┤
 config.task_value_map ─────────────┼───▶ github__task_statuses ───────▶ silver.class_task_statuses
                                    └───▶ github__task_issuetypes ─────▶ silver.class_task_issuetypes
 staging.github__account_emails ────────▶ github__task_users ──────────▶ silver.class_task_users
 ```
 
-Every staging model carries a `silver:class_task_*` tag and `union_by_tag` picks
-it up. The silver models themselves need no edit and Jira is untouched.
+Every staging model that feeds a class carries a `silver:class_task_*` tag and
+`union_by_tag` picks it up. The silver models themselves need no edit and Jira
+is untouched.
+
+`github__task_history_issues` and `github__task_history_events` are intermediate
+tables without a class tag. `github__task_field_history` reads each of them at
+many places. ClickHouse inlines a CTE at each reference, so as CTEs they would
+read and parse bronze again at each place.
 
 ### 3.2 Field Encoding
 
