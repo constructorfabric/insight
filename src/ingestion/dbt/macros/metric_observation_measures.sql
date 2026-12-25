@@ -33,28 +33,6 @@
     {% endif %}
 {% endmacro %}
 
-{% macro presence_measure(measure_key, relations) %}
-    SELECT
-        insight_tenant_id,
-        entity_id,
-        metric_date,
-        '{{ measure_key }}' AS measure_key,
-        toNullable(toFloat64(1)) AS value,
-        CAST([] AS Array(Tuple(key String, value String, label Nullable(String)))) AS dimensions
-    FROM (
-        {%- for relation in relations %}
-        SELECT DISTINCT
-            insight_tenant_id,
-            entity_id,
-            metric_date
-        FROM {{ relation }}
-        {%- if not loop.last %}
-        UNION DISTINCT
-        {%- endif %}
-        {%- endfor %}
-    )
-{% endmacro %}
-
 {# One row per source row stamped with the subject to count, feeding
    distinct-count metrics (`uniqExact(subject_key)` at query time). `value` is
    a constant 1 so the same measure also sums to a per-group row count where a
