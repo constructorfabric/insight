@@ -95,7 +95,7 @@ def test_an_admin_lists_the_instances_where_the_install_stores_them(
     response = admin_operator_session.client.get(INSTANCES)
     if not stand_manifest.capabilities.connector_secrets:
         assert response.status_code == 503, f"status={response.status_code} {response.text[:300]}"
-        assert "not available" in response.parse(ProblemDocument).detail
+        assert "cannot be managed here" in response.parse(ProblemDocument).detail
         return
 
     assert response.status_code == 200, f"status={response.status_code} {response.text[:300]}"
