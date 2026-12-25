@@ -134,7 +134,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: seat_cost_usd
 - Formula: sum(seat_cost_usd)
 - Shape: currency, lower_is_better
-- Notes: The price of the person's Claude Team seat for one month, before any extra usage. Insight reads the price from the invoice. The cost has the date of the first day of the month, so a period without that day shows no value. If the plan has yearly billing, only the first month of the billing year shows a value. A seat also shows no value without a spending ceiling, or when the invoice has several prices and Insight cannot match one to it.
+- Notes: The price of the person's Claude Team seat for one billing period, before any extra usage. Insight reads the price from the invoice. The cost has the date of the first day of the month, so a period without that day shows no value. If the plan has yearly billing, the first month of the billing year shows the price of the full year. The other months of that year show no value. A seat also shows no value without a spending ceiling, or when the invoice has several prices and Insight cannot match one to it.
 
 ## ai.extra_usage_cost — AI extra cost
 

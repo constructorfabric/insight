@@ -94,11 +94,11 @@ models:
           the column ai.dev_conversations sums, so that metric reports session
           counts for this source.
       - name: lines_added
-        description: "total_lines_accepted — AI-accepted lines added"
+        description: "total_lines_accepted — lines added or removed in accepted edits. The vendor gives only one total."
         tests:
           - not_null
       - name: lines_removed
-        description: "Always NULL — Claude Team does not surface AI-removed lines (structural, not zero)"
+        description: "Always NULL — Claude Team gives no separate count of removed lines (structural, not zero). lines_added contains them."
       - name: total_lines_added
         description: "Always NULL — total keystrokes not available from the web API"
       - name: total_lines_removed

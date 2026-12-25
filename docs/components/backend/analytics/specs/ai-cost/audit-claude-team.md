@@ -162,10 +162,10 @@ The properties the demonstration rests on, each visible in that query:
   usage included in their fees. See §9.
 - **It concentrates.** A minority of seats accounts for nearly all of it, so the peer view is
   what makes the distribution legible; an average hides it.
-- **Seat-months at or past the ceiling are people being blocked**, not people overspending an
-  allowance.
+- **Seat-months at or past the ceiling are seats whose extra usage stopped**, not people
+  overspending an allowance.
 - **Mean utilisation is of the ceiling on extra usage**, not of a purchased allowance. Room
-  under a ceiling costs nothing, so this reads as proximity to being blocked, never as waste.
+  under a ceiling costs nothing, so this reads as proximity to that stop, never as waste.
   The wasted-seat story needs the seat's price, which arrives with invoices.
 - **A seat with no allowance carries a NULL overage**, not a fabricated zero — the honest-NULL
   path. Whether a null allowance means *unknown* or *unlimited* is not settled; see §16.

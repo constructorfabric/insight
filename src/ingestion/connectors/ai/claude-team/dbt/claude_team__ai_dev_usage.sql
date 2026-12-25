@@ -16,8 +16,9 @@
 --   DQ note: a session counter can read 0 while lines_accepted > 0 —
 --   Anthropic excludes headless / `cc -p` invocations from it. Not a model bug.
 --
--- lines_added: `total_lines_accepted` — AI-accepted lines. Same semantics as
---   Enterprise `code_lines_added`. Total keystrokes not available → NULL.
+-- lines_added: `total_lines_accepted` — lines added or removed in accepted
+--   edits. Enterprise `code_lines_added` contains only added lines.
+--   Total keystrokes not available → NULL.
 --
 -- cost_cents: `total_cost` (decimal-as-string, e.g. "1.23") cast to cents.
 --
@@ -146,7 +147,7 @@ SELECT
     toUInt32(coalesce(total_sessions, 0))               AS session_count,
     toUInt32OrNull(toString(total_sessions))            AS conversation_count,
     toUInt32(coalesce(total_lines_accepted, 0))         AS lines_added,
-    -- NULL: Claude Team does not expose AI-removed
+    -- NULL: Claude Team gives no separate count of removed
     -- lines — structural absence, not zero.
     CAST(NULL AS Nullable(UInt32))                      AS lines_removed,
     -- Total keystrokes (AI + manual) not available from the web API.

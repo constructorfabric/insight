@@ -395,7 +395,7 @@ in it, and where several are priced the seat's own tier has to name one of them.
 the spend that begins once a seat exhausts the usage included in its fee. It is **not** the
 excess over `extra_usage_limit_usd`: that field is an enforced ceiling on the same spend, and
 subtracting it would report a rounding artefact instead of the money. `ai.extra_usage_utilisation`
-therefore measures proximity to being blocked, not waste.
+therefore measures how close a seat is to the stop of its extra usage, not waste.
 
 `explanation` is part of the contract: each key states its billing model, whether it is an
 invoiced amount, and its attribution mode (`derived` for `ai.token_cost`). Until `#1674`

@@ -91,8 +91,8 @@ no metric key. The third does not exist.
 | **Per-seat billing** | a fixed fee per person per month, with an included usage allowance |
 | **Included allowance** | the consumption a seat fee already covers. The vendor publishes no per-tier figure and no ingested source carries it |
 | **Extra usage** | consumption billed above the included allowance, at API rates — `used_credits`. This is the overage |
-| **Extra-usage ceiling** | the admin-set cap on extra usage — `credit_limit_cents`. Reaching it blocks the seat |
-| **Extra-usage utilisation** | `used_credits / credit_limit_cents` — how close a seat is to being blocked |
+| **Extra-usage ceiling** | the admin-set cap on extra usage — `credit_limit_cents`. At the ceiling, the vendor stops the extra usage. The person can still use what the seat includes |
+| **Extra-usage utilisation** | `used_credits / credit_limit_cents` — how close a seat is to the stop of its extra usage |
 | **Price card** | reference data mapping `(tenant, model, token type, tier)` to a per-unit rate |
 | **Attribution mode** | `direct` / `derived` / `allocated`, per `#1674` |
 | **Honest-NULL** | absence of a measurement rendered as absent, never as `0` |
@@ -445,7 +445,7 @@ whose activity is unmeasured are absent rather than shown at zero, so the lead i
 seat is idle when it is simply not tracked.
 
 `ai.extra_usage_utilisation` answers a different question on the same screen — how close a
-seat is to the ceiling that would block it. A low ratio is not waste: the room under a
+seat is to the ceiling that stops its extra usage. A low ratio is not waste: the room under a
 ceiling was never purchased.
 
 ### UC-2 — A lead explains an unexpected bill
