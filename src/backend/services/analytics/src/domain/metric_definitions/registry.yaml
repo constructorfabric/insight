@@ -2471,9 +2471,8 @@ metrics:
     subject: throughput
     label: Issues closed
     short_label: Issues
-    description: Every issue closed in the tracker
-    explanation: >-
-      All issues a person moved into a closed status during the period. Bugs are part of this number and are listed separately by type.
+    description: Closed issues assigned to the person
+    explanation: Issues closed during the period. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2492,9 +2491,8 @@ metrics:
     subject: quality
     label: Bugs closed
     short_label: Bugs
-    description: Bug-type issues closed
-    explanation: >-
-      Issues of a bug type a person closed during the period. Part of issues closed, not a separate total.
+    description: Closed bugs assigned to the person
+    explanation: Bugs closed during the period. A reopened issue does not count until it is closed again, and then it counts once. The configuration decides which issue types are bugs. Each issue counts for its current assignee, whoever closed it. Duplicates and won't-fix bugs also count when their status is configured as done.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2511,9 +2509,8 @@ metrics:
     subject: throughput
     label: Tasks closed
     short_label: Tasks
-    description: Closed issues of a known task (non-bug) type
-    explanation: >-
-      Issues of a known task (non-bug) type a person closed during the period. Issues whose type cannot be determined are excluded rather than counted here.
+    description: Closed tasks assigned to the person, without bugs
+    explanation: Tasks closed during the period. A reopened issue does not count until it is closed again, and then it counts once. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2529,9 +2526,8 @@ metrics:
     subject: throughput
     label: Unclassified issues closed
     short_label: Unclassified
-    description: Closed issues whose type is not mapped to a kind by the operator table
-    explanation: >-
-      Issues a person closed whose type the operator type table maps to no kind, so they count in neither bugs nor tasks. Completes the split of issues closed.
+    description: Closed issues whose type is not yet mapped in Insight
+    explanation: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it. A reopened issue does not count until it is closed again, and then it counts once.
     unit: issues
     format: integer
     direction: lower_is_better
@@ -2547,9 +2543,8 @@ metrics:
     subject: quality
     label: Closed fixed
     short_label: Fixed
-    description: Closed issues resolved as really done
-    explanation: >-
-      Issues a person closed during the period whose resolution class is fixed — work that was really done rather than dismissed. Part of issues closed, not a separate total.
+    description: Issues closed as fixed
+    explanation: Issues closed during the period with a resolution that is configured as fixed. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2565,9 +2560,8 @@ metrics:
     subject: quality
     label: Closed duplicates
     short_label: Duplicates
-    description: Closed issues resolved as duplicates
-    explanation: >-
-      Issues a person closed during the period whose resolution class is duplicate. Part of issues closed, not a separate total.
+    description: Issues closed as duplicates
+    explanation: Issues closed during the period with a resolution that is configured as duplicate. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: neutral
@@ -2583,9 +2577,8 @@ metrics:
     subject: quality
     label: Closed won't-fix
     short_label: Won't fix
-    description: Closed issues resolved as won't-fix
-    explanation: >-
-      Issues a person closed during the period whose resolution class is wontfix. Part of issues closed, not a separate total.
+    description: Issues closed as won't-fix
+    explanation: Issues closed during the period with a resolution that is configured as won't-fix. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: neutral
@@ -2604,8 +2597,8 @@ metrics:
       - distribution
     label: Time to resolution
     short_label: Resolution
-    description: Issue lifetime from creation to close
-    explanation: Median time from issue creation to close.
+    description: Median time from the creation of an issue to its close
+    explanation: Time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed does not count.
     unit: d
     format: decimal
     direction: lower_is_better
@@ -2626,8 +2619,8 @@ metrics:
       - distribution
     label: Pickup time
     short_label: Pickup
-    description: Wait before work starts on an issue
-    explanation: Median time from issue creation to first entering an in-progress status.
+    description: How long closed issues waited before work started
+    explanation: Median time from creation to the first in-progress status, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed, or never had an in-progress status, does not count.
     unit: d
     format: decimal
     direction: lower_is_better
@@ -2647,8 +2640,8 @@ metrics:
       - rate
     label: Flow efficiency
     short_label: Flow %
-    description: Active development share of issue lifetime
-    explanation: Time in active development as a share of total issue lifetime, across closed issues.
+    description: Share of issue lifetime spent in in-progress statuses
+    explanation: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when it is configured as in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The maximum value is 100%.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -2713,8 +2706,8 @@ metrics:
       - rate
     label: On-time delivery
     short_label: On-time %
-    description: On-time share of all closed issues
-    explanation: Share of all closed issues that were closed on or before their due date.
+    description: Share of all closed issues that met a due date
+    explanation: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower. A reopened issue does not count until it is closed again, and then it counts once.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -2735,8 +2728,8 @@ metrics:
       - duration
     label: Average slip
     short_label: Avg slip
-    description: How late overdue issues close
-    explanation: Average days past the due date for issues closed late.
+    description: Average days late, for issues closed after their due date
+    explanation: Average days past the due date, for issues closed late. Issues closed on time and issues without a due date do not count.
     unit: d
     format: decimal
     direction: lower_is_better
@@ -2802,8 +2795,8 @@ metrics:
       - rate
     label: Worklog accuracy
     short_label: Worklog %
-    description: Logged time versus tracked development
-    explanation: Logged work time as a share of time issues spent in in-progress statuses.
+    description: Logged hours as a share of the time that issues were in progress
+    explanation: Logged hours divided by the clock hours that the person's issues were in progress. Nights, weekends and parallel issues count in the clock hours, so a low value is normal. Time logged on a day without an issue in progress does not count. The maximum value is 100%.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -2845,8 +2838,8 @@ metrics:
     subject: throughput
     label: Stale in progress
     short_label: Stale WIP
-    description: In-progress issues idle for over two weeks
-    explanation: Issues in progress with no status change in more than 14 days.
+    description: Issues in progress that last changed status in this period, over 14 days ago
+    explanation: Issues that are in progress now and had no status change for more than 14 days. Each issue is dated by its last status change, so an issue that last changed before the period does not show. Comments and other edits do not count as a change.
     unit: issues
     format: integer
     direction: lower_is_better
