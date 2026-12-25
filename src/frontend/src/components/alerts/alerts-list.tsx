@@ -4,6 +4,9 @@ import { Bell, Ellipsis, Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import type { AlertSummary } from "@/api/alerts-client";
+import { useViewer } from "@/auth";
+import { rememberVisitSearch, usePagePath } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { AlertSwitch } from "@/components/alerts/alert-switch";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CardFrame } from "@/components/custom/catalogue-card";
@@ -24,7 +27,14 @@ import { alertPagesQuery, useDeleteAlert } from "@/queries/alerts";
 const SEARCH_DEBOUNCE_MS = 400;
 
 export function AlertsList() {
-  const [needle, setNeedle] = useState("");
+  const { personId } = useViewer();
+  const path = usePagePath();
+  const needle = usePortalSearch().q ?? "";
+  const setSearch = useSetPortalSearch();
+  const setNeedle = (value: string) => {
+    setSearch({ q: value || undefined }, { replace: true });
+    rememberVisitSearch(personId, path, value);
+  };
   const searching = useDebouncedValue(needle, SEARCH_DEBOUNCE_MS).trim();
   const pages = useInfiniteQuery(alertPagesQuery(searching));
   const alerts = pages.data?.pages.flatMap((page) => page.alerts);

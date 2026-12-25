@@ -1,6 +1,5 @@
 import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 
 import { CustomTable } from "@/components/custom/custom-table";
 import { MetricSummary } from "@/components/custom/definition-summary";
@@ -16,7 +15,10 @@ import {
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { metricQuery, metricResultQuery } from "@/queries/custom";
+import { useViewer } from "@/auth";
 import { RANGE_PRESETS } from "@/lib/custom/time-range";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -101,7 +103,14 @@ function MetricPage() {
 }
 
 function Run({ id, windowed }: { id: string; windowed: boolean }) {
-  const [range, setRange] = useState<string | undefined>(undefined);
+  const { personId } = useViewer();
+  const path = usePagePath();
+  const range = usePortalSearch().range;
+  const setSearch = useSetPortalSearch();
+  const setRange = (next: string | undefined) => {
+    setSearch({ range: next }, { replace: true });
+    rememberChoice(personId, "range", next, pageKey(path));
+  };
   const result = useQuery(
     metricResultQuery(id, range ? { range } : undefined)
   );

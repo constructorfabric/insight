@@ -42,6 +42,9 @@ vi.mock("@/lib/portal/use-cohort-label", () => ({
 vi.mock("@/queries/ic-dashboard", () => ({
   useIcPerson: () => ({ data: undefined, isPending: false, isLoading: false, isError: false, refetch: vi.fn() }),
 }));
+vi.mock("@/queries/visible-roster", () => ({
+  useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
+}));
 
 vi.mock("@/components/portal/domain-lens-view", () => ({
   DomainLensView: ({ config }: { config: { title: string | { key: string } } }) => (

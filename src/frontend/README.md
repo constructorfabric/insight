@@ -105,7 +105,7 @@ src/
     theme-provider.tsx   #   Light/dark/system theme (localStorage-backed)
     app-error-boundary.tsx
     error-fallback.tsx
-  hooks/                 # Shared hooks (use-period, use-mobile)
+  hooks/                 # Shared hooks (use-mobile)
   lib/                   # Domain helpers (format, status, scoring, peers, …)
   mocks/                 # MSW handlers, factories, registry (dev-only, tree-shaken in prod)
   locales/en/            # i18next translation files

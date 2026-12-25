@@ -30,6 +30,9 @@ vi.mock("@/queries/identity-me", () => ({
   useIsAdmin: () => ({ isAdmin: mocks.isAdmin, isPending: false }),
   useVisibilityPolicy: () => ({ policy: "org_chart", isFlat: false, isPending: false }),
 }));
+vi.mock("@/queries/visible-roster", () => ({
+  useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
+}));
 
 import { useZoneNav } from "./use-zone-nav";
 

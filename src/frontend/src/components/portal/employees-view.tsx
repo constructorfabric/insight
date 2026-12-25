@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PeopleListItem } from "@/api/identity-client";
@@ -18,6 +18,9 @@ import {
 } from "@gears-frontx/ui-kit";
 import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { personName } from "@/lib/identities/person-display";
+import { useViewer } from "@/auth";
+import { rememberVisitSearch, usePagePath } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
@@ -54,7 +57,14 @@ export function EmployeesView() {
   const { isFlat } = useVisibilityPolicy();
   const visibleRoster = useVisibleRoster(true);
   const orgScope = useOrgScope();
-  const [query, setQuery] = useState("");
+  const { personId } = useViewer();
+  const path = usePagePath();
+  const query = usePortalSearch().q ?? "";
+  const setSearch = useSetPortalSearch();
+  const setQuery = (value: string) => {
+    setSearch({ q: value || undefined }, { replace: true });
+    rememberVisitSearch(personId, path, value);
+  };
 
   const unnamed = t("identities.person.unnamed");
   const employees = useMemo(

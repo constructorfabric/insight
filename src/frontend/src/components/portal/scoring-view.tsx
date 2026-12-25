@@ -26,7 +26,10 @@ import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
 import { personalKey, type PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
+import { pageKey, rememberChoice } from "@/lib/portal/portal-choices";
 import { linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { useViewer } from "@/auth";
 import { roleChoices } from "@/lib/portal/score-role-choices";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -45,15 +48,19 @@ export function ScoringScreen({ person }: { person?: string }) {
   const filterMatchesNobody = Boolean(search.role) && list.data?.people.length === 0;
   const filterEmpty = listShown && filterMatchesNobody;
 
+  const { personId } = useViewer();
   const changeSearch = useCallback(
     (change: Partial<ScoreSearch>, replace = false) => {
+      if ("role" in change && !replace) {
+        rememberChoice(personId, "role", change.role, pageKey("/people/work-profiles"));
+      }
       void navigate({
         to: ".",
         search: (prev) => ({ ...prev, ...change }),
         replace,
       });
     },
-    [navigate],
+    [navigate, personId],
   );
 
   const openProfile = useCallback(
@@ -128,19 +135,21 @@ export function ScoreListView({
   roleChoices: ScoreList["roles"];
 }) {
   const { t } = useTranslation();
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({
-    key: "rank",
-    dir: 1,
-  });
+  const { personId } = useViewer();
+  const search = usePortalSearch();
+  const setSearch = useSetPortalSearch();
+  const sort = sortFromSearch(search.sort);
   const rows = useMemo(() => sortRows(list.people, sort), [list.people, sort]);
   const chipRowShown = roleChoices.length >= 2 || list.role != null;
 
   function toggle(key: SortKey) {
-    setSort((current) =>
-      current.key === key
-        ? { key, dir: current.dir === 1 ? -1 : 1 }
-        : { key, dir: key === "name" || key === "rank" ? 1 : -1 },
-    );
+    const next =
+      sort.key === key
+        ? { key, dir: sort.dir === 1 ? -1 : 1 }
+        : { key, dir: key === "name" || key === "rank" ? 1 : -1 };
+    const value = next.dir === -1 ? `-${next.key}` : next.key;
+    setSearch({ sort: value }, { replace: true });
+    rememberChoice(personId, "sort", value, pageKey("/people/work-profiles"));
   }
 
   function open(id: string) {
@@ -1106,6 +1115,17 @@ function bandRange(
 function Status({ label, labelKey }: { label?: string; labelKey?: string }) {
   const { t } = useTranslation();
   return <p className="p-8 text-sm text-muted-foreground">{labelKey ? t(labelKey) : label}</p>;
+}
+
+function sortFromSearch(raw: string | undefined): { key: SortKey; dir: 1 | -1 } {
+  const fallback = { key: "rank" as SortKey, dir: 1 as const };
+  if (!raw) return fallback;
+  const dir = raw.startsWith("-") ? -1 : 1;
+  const key = (raw.startsWith("-") ? raw.slice(1) : raw) as SortKey;
+  if (key === "name" || key === "score" || key === "rank" || key === "delta" || key.startsWith("pillar:")) {
+    return { key, dir };
+  }
+  return fallback;
 }
 
 function sortRows(rows: ScoreRow[], sort: { key: SortKey; dir: 1 | -1 }): ScoreRow[] {

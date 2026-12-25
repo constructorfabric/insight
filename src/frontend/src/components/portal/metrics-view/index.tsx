@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type SetStateAction } from "react";
+import { useEffect, useMemo, type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Columns3 } from "lucide-react";
@@ -39,7 +39,8 @@ import {
   withCombinedColumns,
   withCombinedResults,
 } from "@/lib/portal/metrics-view-combined";
-import { readStoredMetricsPick, storeMetricsPick } from "@/lib/portal/metrics-view-pick";
+import { useViewer } from "@/auth";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
@@ -125,21 +126,16 @@ export function MetricsView() {
   const { item, person } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
   const overTime = item === "over-time";
-  const [storedPick, setStoredPick] = useState(readStoredMetricsPick);
-  if (metricsParam != null && metricsParam !== storedPick) setStoredPick(metricsParam);
-  const pickParam = metricsParam ?? storedPick;
+  const { personId } = useViewer();
+  const path = usePagePath();
   const picked = useMemo(
-    () => (pickParam == null ? null : pickParam === "none" ? [] : pickParam.split(",")),
-    [pickParam],
+    () => (metricsParam == null ? null : metricsParam === "none" ? [] : metricsParam.split(",")),
+    [metricsParam],
   );
-  useEffect(() => {
-    if (metricsParam != null) storeMetricsPick(metricsParam);
-  }, [metricsParam]);
   const setPicked = (next: string[] | null) => {
     const value = next == null ? null : next.length === 0 ? "none" : next.join(",");
     setSearch({ metrics: value ?? undefined }, { replace: true });
-    storeMetricsPick(value);
-    setStoredPick(value);
+    rememberChoice(personId, "metrics", value ?? undefined, pageKey(path));
   };
   const defaultKeys = useMemo(() => defaultMetricKeys(catalogKeys), [catalogKeys]);
   const selected = picked ?? defaultKeys;

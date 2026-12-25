@@ -118,6 +118,7 @@ beforeEach(() => {
   ]);
   mocks.grid.previousByKey = new Map();
   act(() => {
+    portalRouter.reset();
     portalRouter.set({ slice: undefined });
     portalRouter.set({ scope: undefined, direct: false });
   });
@@ -215,7 +216,7 @@ describe("TeamStateView", () => {
     ).toEqual(["c"]);
   });
 
-  it("resets the selection when direct reports mode changes", async () => {
+  it("keeps the selected people who stay in the team when direct reports mode changes", async () => {
     mocks.tree = person("boss", [
       person("a", [person("c")]),
       person("b"),
@@ -233,13 +234,13 @@ describe("TeamStateView", () => {
     act(() => portalRouter.set({ direct: true }));
 
     expect(
-      screen.getByRole("button", { name: "Filter people, all 3 shown" }),
+      screen.getByRole("button", { name: "Filter people, 1 of 3 shown" }),
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole("table"))
         .getAllByRole("rowheader")
         .map((header) => header.textContent),
-    ).toEqual(["boss", "a", "b"]);
+    ).toEqual(["boss"]);
   });
 
   it("sums counters into a team total and medians ratios — never the reverse", () => {

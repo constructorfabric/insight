@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AttentionList } from "@/components/portal/attention-list";
@@ -14,7 +14,10 @@ import {
   type MembersGridProps,
 } from "@/components/widgets/dashboard/members-grid";
 import { Button, Switch, Card, CardContent } from "@gears-frontx/ui-kit";
+import { useViewer } from "@/auth";
 import { usePortalPeriod } from "@/hooks/use-portal-period";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { formatMetricValue } from "@/lib/format";
 import {
   attentionSummary,
@@ -46,9 +49,31 @@ import { cn } from "@/lib/utils";
 
 const EMPTY_COLLECTION: MetricCollectionConfig = { metrics: [] };
 
+function selectionFromMembers(
+  membersParam: string | undefined,
+  members: readonly { entityId: string }[],
+): MemberSelection {
+  if (membersParam == null) return { kind: "all" };
+  if (membersParam === "none") return { kind: "selected", ids: new Set() };
+  const known = new Set(members.map((member) => member.entityId));
+  const ids = membersParam.split(",").filter((id) => known.has(id));
+  if (ids.length === 0) return { kind: "all" };
+  return { kind: "selected", ids: new Set(ids) };
+}
+
 function TeamMembersSection({ members, ...gridProps }: MembersGridProps) {
   const { t } = useTranslation();
-  const [selection, setSelection] = useState<MemberSelection>({ kind: "all" });
+  const { personId } = useViewer();
+  const path = usePagePath();
+  const membersParam = usePortalSearch().members;
+  const setSearch = useSetPortalSearch();
+  const selection = selectionFromMembers(membersParam, members);
+  const setSelection = (next: MemberSelection) => {
+    const value =
+      next.kind === "all" ? undefined : next.ids.size === 0 ? "none" : [...next.ids].join(",");
+    setSearch({ members: value }, { replace: true });
+    rememberChoice(personId, "members", value, pageKey(path));
+  };
   const visibleMembers = useMemo(
     () => selectedMembers(members, selection),
     [members, selection],

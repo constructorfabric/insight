@@ -1,4 +1,5 @@
 import { useViewer } from "@/auth";
+import { normalizePersonId } from "@/lib/metrics/entity";
 import { zoneHidden } from "@/lib/portal/nav-policy";
 import {
   ZONES,
@@ -9,8 +10,10 @@ import {
 import { useGo } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
+import { storedPeopleTeam } from "@/lib/portal/portal-choices";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import { useIsAdmin, useVisibilityPolicy } from "@/queries/identity-me";
+import { useVisibleRoster } from "@/queries/visible-roster";
 
 export interface ZoneNav {
   zones: Zone[];
@@ -29,6 +32,12 @@ export function useZoneNav(): ZoneNav {
   const orgZonesVisible = canSeeOthers || reachPending;
   const { isAdmin } = useIsAdmin();
   const { isFlat } = useVisibilityPolicy();
+  const visibleRoster = useVisibleRoster(true);
+  const visible = new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
+  const peopleTeam =
+    activeZone === "people" && activePerson
+      ? activePerson
+      : (storedPeopleTeam(viewerPersonId, visible) ?? me);
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;
@@ -41,28 +50,28 @@ export function useZoneNav(): ZoneNav {
   function selectZone(zone: Zone, item?: string) {
     switch (zone.id) {
       case "person":
-        if (me) go({ zone: "person", person: me, section: item });
+        if (me) go({ zone: "person", person: me, section: item }, { stored: true });
         return;
       case "people":
         if (item === "scoring") {
-          if (canSeeOthers) go({ zone: "people", item: "scoring" });
-          else if (me) go({ zone: "people", person: me, item: "scoring" });
+          if (canSeeOthers) go({ zone: "people", item: "scoring" }, { stored: true });
+          else if (me) go({ zone: "people", person: me, item: "scoring" }, { stored: true });
           return;
         }
-        if (isFlat) go({ zone: "people", item });
-        else if (me) go({ zone: "people", person: me, item });
+        if (isFlat) go({ zone: "people", item }, { stored: true });
+        else if (peopleTeam) go({ zone: "people", person: peopleTeam, item }, { stored: true });
         return;
       case "directions":
-        go({ zone: "directions" });
+        go({ zone: "directions" }, { stored: true });
         return;
       case "custom":
-        go({ zone: "custom" });
+        go({ zone: "custom" }, { stored: true });
         return;
       case "overview":
       case "aicost":
       case "reports":
       case "manage":
-        go({ zone: zone.id, item });
+        go({ zone: zone.id, item }, { stored: true });
     }
   }
 

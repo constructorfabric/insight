@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PeopleListItem } from "@/api/identity-client";
 import { identityPerson, pid } from "@/test/identity";
+import { portalRouter } from "@/test/portal-router";
 import type { IdentityPerson } from "@/types/insight";
 
 const mocks = vi.hoisted(() => ({
@@ -71,6 +72,7 @@ function rosterPerson(
 }
 
 beforeEach(() => {
+  portalRouter.reset("/people/team/roster");
   mocks.ic.refetch.mockClear();
   mocks.personId = pid("boss");
   mocks.isFlat = false;

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useViewer } from "@/auth";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -39,6 +41,13 @@ import type { IdentityPerson } from "@/types/insight";
 import { EmptyNote } from "./empty-note";
 import { LEAVE_TEAM_TIME } from "./leave-team-time";
 
+function sortFromParam(raw: string | undefined): MetricsSort | null {
+  if (!raw) return null;
+  const direction = raw.startsWith("-") ? "descending" : "ascending";
+  const key = raw.startsWith("-") ? raw.slice(1) : raw;
+  return { key, direction };
+}
+
 function nextSort(current: MetricsSort | null, key: string): MetricsSort | null {
   if (current?.key !== key) return { key, direction: "descending" };
   if (current.direction === "descending") return { key, direction: "ascending" };
@@ -73,12 +82,19 @@ export function PeopleBody({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { isFlat } = useVisibilityPolicy();
-  const { compare: compareParam } = usePortalSearch();
+  const { compare: compareParam, sort: sortParam } = usePortalSearch();
   const setSearch = useSetPortalSearch();
+  const { personId } = useViewer();
+  const path = usePagePath();
   const comparing = compareParam ? compareParam.split(",") : null;
   const setComparing = (ids: string[] | null) =>
     setSearch({ ...LEAVE_TEAM_TIME, compare: ids?.length ? ids.join(",") : undefined });
-  const [sort, setSort] = useState<MetricsSort | null>(null);
+  const sort = sortFromParam(sortParam);
+  const setSort = (next: MetricsSort | null) => {
+    const value = next ? (next.direction === "descending" ? `-${next.key}` : next.key) : undefined;
+    setSearch({ sort: value }, { replace: true });
+    rememberChoice(personId, "sort", value, pageKey(path));
+  };
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(pivot ? [normalizePersonId(pivot.person_id)] : []),
   );
@@ -190,7 +206,7 @@ export function PeopleBody({
           range={range}
           roles={roles}
           sort={shownSort}
-          onSort={(key) => setSort((current) => nextSort(current, key))}
+          onSort={(key) => setSort(nextSort(sort, key))}
           onToggle={toggle}
           onScope={(entityId) => {
             void navigate(

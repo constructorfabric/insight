@@ -23,6 +23,8 @@ import {
   reviewRows,
 } from "@/lib/identities/review-rows";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
+import { useViewer } from "@/auth";
+import { rememberVisitSearch, usePagePath } from "@/lib/portal/portal-choices";
 import { useReviewQueue } from "@/lib/identities/use-review-queue";
 import { DEFAULT_SCOPE, parseScope, SCOPES } from "@/lib/portal/identity-scopes";
 import {
@@ -34,6 +36,8 @@ import { MAX_SEARCH_CHARS, useAccountSources } from "@/queries/identity-resoluti
 
 export function Workbench({ scope }: { scope?: string }) {
   const { t } = useTranslation();
+  const { personId } = useViewer();
+  const path = usePagePath();
   const navigate = useNavigate();
   const active = parseScope(scope) ?? DEFAULT_SCOPE;
   const { src, find, kind: kindParam } = usePortalSearch();
@@ -65,6 +69,7 @@ export function Workbench({ scope }: { scope?: string }) {
   const clearSearch = () => {
     setQuery("");
     setSearch({ find: undefined }, { replace: true });
+    rememberVisitSearch(personId, path, "");
     searchField.current?.focus();
   };
   const clearFilter: ClearFilter =
@@ -144,6 +149,7 @@ export function Workbench({ scope }: { scope?: string }) {
               onChange={(event) => {
                 setQuery(event.target.value);
                 setSearch({ find: event.target.value || undefined }, { replace: true });
+                rememberVisitSearch(personId, path, event.target.value);
               }}
               placeholder={searchPlaceholder}
               aria-label={searchLabel}

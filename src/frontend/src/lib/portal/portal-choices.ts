@@ -1,0 +1,174 @@
+import { useRouterState } from "@tanstack/react-router";
+
+import { normalizePersonId } from "@/lib/metrics/entity";
+import { keysReadByPath } from "@/lib/portal/portal-page-search";
+import type { PeriodValue } from "@/types/insight";
+
+export interface StoredChoices {
+  period?: PeriodValue;
+  from?: string;
+  to?: string;
+  slice?: string;
+  team?: string;
+  pages?: Record<string, Record<string, string>>;
+}
+
+const PERIODS = new Set<PeriodValue>(["week", "month", "quarter", "year"]);
+
+function storageKey(personId: string): string {
+  return `insight.choices.${normalizePersonId(personId)}`;
+}
+
+function visitKey(personId: string, path: string): string {
+  return `insight.visit.${normalizePersonId(personId)}.${pageKey(path)}`;
+}
+
+function readJson(store: Storage, key: string): unknown {
+  try {
+    const raw = store.getItem(key);
+    return raw ? (JSON.parse(raw) as unknown) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(store: Storage, key: string, value: unknown): void {
+  try {
+    store.setItem(key, JSON.stringify(value));
+  } catch {
+    return;
+  }
+}
+
+export function usePagePath(): string {
+  return useRouterState({ select: (state) => state.location.pathname });
+}
+
+export function pageKey(pathname: string): string {
+  const path = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (path === "/people/work-profiles" || path.endsWith("/work-profile")) return "work-profiles";
+  if (/\/team\/roster$/.test(path) || /\/people\/(?:team|[^/]+\/team)$/.test(path)) {
+    return path.endsWith("/roster") ? "roster" : "my-team";
+  }
+  if (path.endsWith("/team/metrics") || path === "/people/team/metrics") return "metrics";
+  if (path.endsWith("/over-time")) return "over-time";
+  if (path.startsWith("/reports")) return "reports";
+  if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) return "dashboards";
+  if (path === "/dashboards/metrics") return "metric-list";
+  if (path === "/dashboards/widgets") return "widget-list";
+  if (path === "/dashboards/datasets") return "dataset-list";
+  if (path === "/dashboards/alerts") return "alert-list";
+  if (path.startsWith("/dashboards/datasets/")) return "dataset-records";
+  if (path.startsWith("/dashboards/metrics/")) return "metric-page";
+  if (path.startsWith("/dashboards/widgets/")) return "widget-page";
+  if (path === "/manage/usage") return "platform-usage";
+  if (path.startsWith("/manage/identities")) return "identities";
+  if (path.startsWith("/explore/ai")) return "aicost";
+  if (path.startsWith("/explore")) return "explore";
+  if (path.startsWith("/home")) return "home";
+  if (path.startsWith("/people/")) return "person";
+  return path;
+}
+
+export function readStoredChoices(personId: string | null): StoredChoices {
+  if (!personId) return {};
+  const raw = readJson(window.localStorage, storageKey(personId));
+  if (!raw || typeof raw !== "object") return {};
+  const value = raw as StoredChoices;
+  return {
+    period: value.period && PERIODS.has(value.period) ? value.period : undefined,
+    from: typeof value.from === "string" ? value.from : undefined,
+    to: typeof value.to === "string" ? value.to : undefined,
+    slice: typeof value.slice === "string" ? value.slice : undefined,
+    team: typeof value.team === "string" ? normalizePersonId(value.team) : undefined,
+    pages: value.pages && typeof value.pages === "object" ? value.pages : undefined,
+  };
+}
+
+export function rememberChoice(
+  personId: string | null,
+  key: string,
+  value: string | undefined,
+  page?: string,
+): void {
+  if (!personId) return;
+  const current = readStoredChoices(personId);
+  if (page) {
+    const pages = { ...(current.pages ?? {}) };
+    const nextPage = { ...(pages[page] ?? {}) };
+    if (value == null || value === "") delete nextPage[key];
+    else nextPage[key] = value;
+    pages[page] = nextPage;
+    writeJson(window.localStorage, storageKey(personId), { ...current, pages });
+    return;
+  }
+  const next = { ...current };
+  if (value == null || value === "") delete next[key as keyof StoredChoices];
+  else (next as Record<string, unknown>)[key] = value;
+  writeJson(window.localStorage, storageKey(personId), next);
+}
+
+export function rememberVisitSearch(personId: string | null, path: string, q: string): void {
+  if (!personId) return;
+  try {
+    if (q) window.sessionStorage.setItem(visitKey(personId, path), q);
+    else window.sessionStorage.removeItem(visitKey(personId, path));
+  } catch {
+    return;
+  }
+}
+
+export function readVisitSearch(personId: string | null, path: string): string | undefined {
+  if (!personId) return undefined;
+  try {
+    return window.sessionStorage.getItem(visitKey(personId, path)) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function forgetStoredTeam(personId: string | null): void {
+  rememberChoice(personId, "team", undefined);
+}
+
+export function storedSearchForPath(
+  pathname: string,
+  personId: string | null,
+): Record<string, unknown> {
+  const stored = readStoredChoices(personId);
+  const allowed = new Set(keysReadByPath(pathname));
+  const next: Record<string, unknown> = {};
+  const usage = pageKey(pathname) === "platform-usage";
+  if (!usage && allowed.has("period") && stored.period) next.period = stored.period;
+  if (!usage && allowed.has("from") && stored.from && stored.to) {
+    next.from = stored.from;
+    next.to = stored.to;
+  }
+  if (allowed.has("slice") && stored.slice) next.slice = stored.slice;
+  if (
+    allowed.has("scope") &&
+    stored.team &&
+    personId &&
+    stored.team !== normalizePersonId(personId)
+  ) {
+    next.scope = stored.team;
+  }
+  const page = stored.pages?.[pageKey(pathname)] ?? {};
+  for (const [key, value] of Object.entries(page)) {
+    if (allowed.has(key) && value) next[key] = value;
+  }
+  const visit = readVisitSearch(personId, pathname);
+  if (visit && allowed.has("q")) next.q = visit;
+  if (visit && allowed.has("find")) next.find = visit;
+  return next;
+}
+
+export function storedPeopleTeam(
+  personId: string | null,
+  visible: ReadonlySet<string>,
+): string | undefined {
+  const team = readStoredChoices(personId).team;
+  if (!team || !personId) return undefined;
+  if (team === normalizePersonId(personId)) return team;
+  return visible.has(team) ? team : undefined;
+}

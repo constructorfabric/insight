@@ -50,12 +50,21 @@ export interface DashboardSearch {
   range?: string;
 }
 
+export interface PageChoiceSearch {
+  q?: string;
+  sort?: string;
+  members?: string;
+  subject?: "people" | "tenant";
+  grain?: "day" | "week" | "month" | "quarter" | "year";
+}
+
 export type PortalSearch = GlobalSearch &
   ExploreSearch &
   IdentitiesSearch &
   MetricsViewSearch &
   DashboardListSearch &
-  DashboardSearch;
+  DashboardSearch &
+  PageChoiceSearch;
 
 const PERIODS = new Set<string>(["week", "month", "quarter", "year"]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -159,6 +168,23 @@ export function validateDashboardSearch(raw: Record<string, unknown>): Dashboard
   };
 }
 
+const SORT_KEY = /^-?[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
+const GRAINS = new Set(["day", "week", "month", "quarter", "year"]);
+
+export function validatePageChoiceSearch(raw: Record<string, unknown>): PageChoiceSearch {
+  const sort = str(raw.sort);
+  const subject = str(raw.subject);
+  const grain = str(raw.grain);
+  return {
+    q: str(raw.q),
+    sort: sort && SORT_KEY.test(sort) ? sort : undefined,
+    members:
+      str(raw.members) === "none" ? "none" : list(str(raw.members)?.toLowerCase(), PERSON_ID),
+    subject: subject === "people" || subject === "tenant" ? subject : undefined,
+    grain: grain && GRAINS.has(grain) ? (grain as PageChoiceSearch["grain"]) : undefined,
+  };
+}
+
 export function validatePortalSearch(raw: Record<string, unknown>): PortalSearch {
   return {
     ...validateGlobalSearch(raw),
@@ -167,6 +193,7 @@ export function validatePortalSearch(raw: Record<string, unknown>): PortalSearch
     ...validateMetricsViewSearch(raw),
     ...validateDashboardListSearch(raw),
     ...validateDashboardSearch(raw),
+    ...validatePageChoiceSearch(raw),
   };
 }
 

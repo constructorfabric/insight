@@ -1,4 +1,9 @@
 // @vitest-environment jsdom
+vi.mock("@tanstack/react-router", async () => {
+  const { portalRouterMock } = await import("@/test/portal-router");
+  return portalRouterMock();
+});
+
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -160,6 +165,8 @@ vi.mock("@/components/widgets/period-selector-bar", () => ({
 
 import { resolveDateRange } from "@/api/period-to-date-range";
 
+import { portalRouter } from "@/test/portal-router";
+
 import { PlatformUsage } from "./platform-usage";
 
 const VISITOR = {
@@ -197,6 +204,7 @@ describe("PlatformUsage", () => {
     mocks.pagesAsked.length = 0;
     mocks.actionsAsked.length = 0;
     mocks.feedbackAsked.length = 0;
+    portalRouter.reset("/manage/usage");
     mocks.feedbackDirection.length = 0;
   });
 

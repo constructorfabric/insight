@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
+import { forgetStoredTeam } from "@/lib/portal/portal-choices";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useVisibilityPolicy } from "@/queries/identity-me";
@@ -30,6 +31,7 @@ export function ScopeChip({ label }: { label: string }) {
         aria-label={t("metrics_view.clear_scope", { label })}
         onClick={() => {
           if (!personId) return;
+          forgetStoredTeam(personId);
           void navigate(
             linkTo({
               zone: "people",

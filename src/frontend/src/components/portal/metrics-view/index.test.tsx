@@ -578,7 +578,6 @@ describe("MetricsView", () => {
     await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
 
     expect(portalRouter.search.metrics).toBeUndefined();
-    expect(window.localStorage.getItem("insight.metricsView.metrics")).toBeNull();
     expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
@@ -1026,24 +1025,29 @@ describe("MetricsView", () => {
     expect(screen.getByRole("checkbox", { name: "Lines" })).not.toBeChecked();
   });
 
-  it("opens on the pick saved in this browser when the link names no metrics", () => {
-    window.localStorage.setItem("insight.metricsView.metrics", "collab.messages_sent");
+  it("opens on the default metrics when the link names no metrics", () => {
+    window.localStorage.setItem(
+      `insight.choices.${pid("boss")}`,
+      JSON.stringify({ pages: { metrics: { metrics: "collab.messages_sent" } } }),
+    );
     act(() => portalRouter.set({ metrics: undefined }));
     render(<MetricsView />);
 
-    expect(mocks.requestedKeys).toEqual(["collab.messages_sent"]);
+    expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
   it("lets the link's metrics win over the pick saved in this browser", () => {
-    window.localStorage.setItem("insight.metricsView.metrics", "collab.messages_sent");
+    window.localStorage.setItem(
+      `insight.choices.${pid("boss")}`,
+      JSON.stringify({ pages: { metrics: { metrics: "collab.messages_sent" } } }),
+    );
     act(() => portalRouter.set({ metrics: "tasks.closed" }));
     render(<MetricsView />);
 
     expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
-  it("falls back to the pick the link saved when the link drops its metrics", () => {
-    window.localStorage.setItem("insight.metricsView.metrics", "collab.messages_sent");
+  it("opens on the default metrics when the link drops its metrics", () => {
     act(() => portalRouter.set({ metrics: "tasks.closed" }));
     render(<MetricsView />);
 
@@ -1052,11 +1056,11 @@ describe("MetricsView", () => {
     expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
-  it("saves the link's metrics in this browser", () => {
+  it("does not save the metrics of a link the reader only opened", () => {
     act(() => portalRouter.set({ metrics: "tasks.closed" }));
     render(<MetricsView />);
 
-    expect(window.localStorage.getItem("insight.metricsView.metrics")).toBe("tasks.closed");
+    expect(window.localStorage.getItem(`insight.choices.${pid("boss")}`)).toBeNull();
   });
 
   it("saves the reader's pick in this browser", async () => {
@@ -1066,9 +1070,11 @@ describe("MetricsView", () => {
     await user.click(screen.getByRole("button", { name: "Metrics: 3 of 3" }));
     await user.click(screen.getByRole("checkbox", { name: "Messages" }));
 
-    expect(window.localStorage.getItem("insight.metricsView.metrics")).toBe(
-      "git.default_branch_commits,tasks.closed",
-    );
+    expect(
+      JSON.parse(window.localStorage.getItem(`insight.choices.${pid("boss")}`) ?? "{}"),
+    ).toMatchObject({
+      pages: { metrics: { metrics: "git.default_branch_commits,tasks.closed" } },
+    });
   });
 
   it("opens on the stand's default metrics when the deploy sets them", () => {

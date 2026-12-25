@@ -70,10 +70,14 @@ export function keysReadByPath(pathname: string): string[] {
 
   if (isTeamPage(path)) keys.add("direct");
 
-  if (isWorkProfilePage(path)) keys.add("role");
+  if (isWorkProfilePage(path)) {
+    keys.add("role");
+    keys.add("sort");
+  }
 
   if (/\/team\/(?:metrics|over-time)$/.test(path)) {
     for (const key of METRICS_KEYS) keys.add(key);
+    keys.add("sort");
   }
 
   if (/\/team\/over-time$/.test(path)) {
@@ -81,15 +85,45 @@ export function keysReadByPath(pathname: string): string[] {
     keys.add("change");
   }
 
+  if (/\/team\/roster$/.test(path) || path === "/people/team") keys.add("q");
+  if (/\/people\/(?:team|[^/]+\/team)$/.test(path)) keys.add("members");
+
   if (path === "/manage/identities" || path.startsWith("/manage/identities/")) {
     for (const key of IDENTITY_KEYS) keys.add(key);
   }
 
-  if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) {
-    for (const key of DASHBOARD_LIST_KEYS) keys.add(key);
+  if (path === "/manage/usage") {
+    for (const key of PERIOD_KEYS) keys.add(key);
+    keys.add("q");
   }
 
+  if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) {
+    for (const key of DASHBOARD_LIST_KEYS) keys.add(key);
+    keys.add("q");
+  }
+
+  if (
+    path === "/dashboards/metrics" ||
+    path === "/dashboards/widgets" ||
+    path === "/dashboards/datasets" ||
+    path === "/dashboards/alerts"
+  ) {
+    keys.add("q");
+  }
+
+  if (path.startsWith("/dashboards/datasets/")) keys.add("sort");
+
   if (isDashboardPage(path)) keys.add("range");
+
+  if (path.startsWith("/dashboards/metrics/") || path.startsWith("/dashboards/widgets/")) {
+    keys.add("range");
+  }
+
+  if (path === "/reports" || path.startsWith("/reports/")) {
+    keys.add("metrics");
+    keys.add("subject");
+    keys.add("grain");
+  }
 
   if (/^\/explore\/[^/]+\/[^/]+$/.test(path) && !path.startsWith("/explore/ai")) {
     keys.add("repo");
