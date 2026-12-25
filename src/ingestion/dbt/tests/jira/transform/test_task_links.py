@@ -115,7 +115,7 @@ def test_a_link_removed_and_added_again_is_two_intervals_on_each_side(scenario: 
     ],
 )
 def test_link_occurrences_build_within_a_memory_budget_on_many_threads(scenario: Scenario) -> None:
-    """The inlined CTEs make the model about sixty joins. Without size statistics
+    """The inlined CTEs make the model about thirty joins. Without size statistics
     from an earlier run, `parallel_hash` takes a hash table per thread for each."""
     scenario.warehouse.dbt("compile", "--select", "jira__link_occurrences")
     manifest = json.loads((DBT_DIR / "target/manifest.json").read_text())
