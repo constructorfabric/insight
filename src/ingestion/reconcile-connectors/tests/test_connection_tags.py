@@ -5,7 +5,8 @@ changed definition and each changed credential needs a new tag, so reconcile
 deletes its own tags that no connection carries. A tag that reconcile cannot
 write fails the pass. That pass starts no sync, because the next pass repeats
 it. Only the pass that publishes a definition syncs without the tag: no later
-pass publishes that definition again.
+pass publishes that definition again. A busy lock of the tags is no failure: the
+pass ends without a result, and the next pass writes the tag.
 
 Airbyte is a file that holds the tags and the connections of one workspace.
 
@@ -30,6 +31,7 @@ CONNECTOR_DIR = ROOT.parent / "connectors" / "collaboration" / "zoom"
 TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 DESTINATION = "dest-1"
 TAG_LIMIT = 100
+LIMIT_REASON = "The workspace has no free tag"
 
 CFG_HASH = f"cfg-hash:{hashlib.sha256(b'{}').hexdigest()[:12]}"
 OLD_CFG_HASH = "cfg-hash:000000000000"
@@ -183,8 +185,83 @@ def test_a_tag_that_airbyte_refuses_starts_no_sync_in_any_pass(tmp_path: Path, c
         result, syncs = tick(tmp_path)
 
         assert syncs == 0, f"the {attempt} pass started a sync"
-        assert result.returncode != 0, f"the {attempt} pass reports the failure: {result.stdout}{result.stderr}"
+        output = result.stdout + result.stderr
+        assert result.returncode != 0, f"the {attempt} pass reports the failure: {output}"
         assert connection_tags(tmp_path, "1") == set(carried), f"the {attempt} pass changed the tags"
+        assert output.count(LIMIT_REASON) == 1, f"the {attempt} pass names the limit once: {output}"
+        assert "maximum number of tags" not in output, "the answer of Airbyte stays out of the log"
+
+
+def test_a_tag_that_airbyte_refuses_for_another_reason_is_not_reported_as_the_limit(tmp_path: Path) -> None:
+    carried = ["insight", CFG_HASH, OLD_CATALOG]
+    seed(tmp_path, carried, {"1": carried})
+    refused = """
+    ab__curl() {
+      [[ "$2" != /api/v1/tags/create ]] || { printf '{"message": "example refusal"}'; return 22; }
+      python3 "$FAKE_AIRBYTE" "$STORE" "$1" "$2" "${3:-}" "${6:-}"
+    }
+    """
+
+    result, syncs = tick(tmp_path, refused)
+
+    assert (result.returncode, syncs) == (1, 0), result.stdout + result.stderr
+    assert LIMIT_REASON not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("carried", "definition", "owed"),
+    [
+        (None, "noop\\tnone", []),
+        (["insight", OLD_CFG_HASH, CATALOG], "noop\\tnone", []),
+        (["insight", CFG_HASH, OLD_CATALOG], "noop\\tnone", []),
+        (["insight", CFG_HASH, OLD_CATALOG], "republish\\tmajor", ["SYNC_TRIGGER major"]),
+        (["insight", CFG_HASH, OLD_CATALOG], "republish\\tminor", ["SYNC_TRIGGER minor"]),
+    ],
+    ids=["created", "changed-credential", "changed-catalog", "published-major", "published-minor"],
+)
+def test_a_busy_tag_lock_ends_the_pass_without_a_result(
+    tmp_path: Path, carried: list[str] | None, definition: str, owed: list[str]
+) -> None:
+    seed(tmp_path, carried or [], {"1": carried} if carried else {})
+    busy = """
+    _reconcile_lock() { return 3; }
+    _reconcile_end_instance() { cat >/dev/null; printf 'RESULT %s\\n' "$4" >> "$CALLS"; }
+    trap 'printf "FAILED %s\\n" "${_RECONCILE_FAILED:-0}" >> "$CALLS"' EXIT
+    """
+    publishes = f"reconcile_definitions() {{ printf '{definition}\\tdef-1\\n'; }}"
+
+    for overrides, calls in ((busy + publishes, owed), (busy, [])):
+        result, _ = tick(tmp_path, overrides)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == [*calls, "FAILED 0"], result.stderr
+        assert result.stderr.count("The lock of the Airbyte tags is busy.") == 1, result.stderr
+        assert "ERROR" not in result.stderr, result.stderr
+        assert connection_tags(tmp_path, "1") == set(carried or [])
+
+    result, syncs = tick(tmp_path)
+    assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
+    assert connection_tags(tmp_path, "1") == {"insight", CFG_HASH, CATALOG}
+
+
+@pytest.mark.parametrize("full", [False, True], ids=["free-tag", "no-free-tag"])
+def test_a_recreate_tags_the_connection_and_survives_a_refused_tag(tmp_path: Path, full: bool) -> None:
+    seed(tmp_path, [f"team-{index}" for index in range(TAG_LIMIT)] if full else [], {})
+
+    result = bash(
+        tmp_path,
+        f"""
+        {STUBS}
+        ab_delete_source() {{ :; }}
+        ab_create_source() {{ printf '{{"sourceId": "src-2"}}'; }}
+        reconcile_recreate_with_state "" src-1 def-1 example '{{}}' {"a" * 64} zoom bronze_zoom
+        """,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == "src-2\tconn-1"
+    assert connection_tags(tmp_path, "1") == (set() if full else {"insight", "cfg-hash:aaaaaaaaaaaa"})
+    assert ("Tag write on connection conn-1 failed." in result.stderr) == full, result.stderr
 
 
 @pytest.mark.parametrize("bump_kind", ["major", "minor"])
@@ -213,7 +290,7 @@ def test_a_published_definition_syncs_once_while_airbyte_refuses_its_tag(tmp_pat
 )
 def test_a_workspace_full_of_unused_tags_heals_in_one_pass(tmp_path: Path, carried: list[str]) -> None:
     in_use = ["insight", "cfg-hash:aaaaaaaaaaaa", "catalog:aaaaaaaaaaaa"]
-    kept = {*in_use, "team-a"}
+    kept = {*in_use, "team-a", "catalog:beta", "cfg-hash:team-a"}
     prefixes = ["cfg-hash", "catalog"]
     unused = [f"{prefixes[index % 2]}:{index:012d}" for index in range(1, TAG_LIMIT + 1)]
     tags = [*carried, *sorted(kept - {"insight"}), *unused][:TAG_LIMIT]
@@ -325,3 +402,31 @@ def test_each_call_under_the_tag_lock_has_a_time_limit(tmp_path: Path) -> None:
     calls = json.loads((tmp_path / "airbyte.json").read_text(encoding="utf-8"))["calls"]
     assert {call["path"].split("/")[-1] for call in calls} == {"list", "create", "delete", "conn-1"}, calls
     assert [call for call in calls if not call["limit"]] == []
+
+
+def test_each_call_for_the_token_has_a_time_limit(tmp_path: Path) -> None:
+    secret = {"data": {f"instance-admin-client-{key}": "ZXhhbXBsZQ==" for key in ("id", "secret")}}
+    (tmp_path / "bin").mkdir()
+    for command, answer in {"curl": {"access_token": "example-token"}, "kubectl": secret}.items():
+        fake = tmp_path / "bin" / command
+        fake.write_text(
+            f'#!/usr/bin/env bash\nprintf \'%s limit=%s %s\\n\' {command} "${{LIMIT:-}}" "$*" >> "$CALLS"\n'
+            f"printf '%s' '{json.dumps(answer)}'\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+
+    result = bash(
+        tmp_path,
+        f"""
+        export PATH="{tmp_path / "bin"}:$PATH" AIRBYTE_TOKEN_CACHE="{tmp_path / "token"}"
+        unset AIRBYTE_TOKEN
+        timeout() {{ LIMIT="$1" command timeout "$@"; }}
+        ab_get_token
+        """,
+    )
+
+    assert result.stdout == "example-token", result.stderr
+    kubectl, curl = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert kubectl.startswith("kubectl limit=60 "), kubectl
+    assert "--max-time 60" in curl, curl

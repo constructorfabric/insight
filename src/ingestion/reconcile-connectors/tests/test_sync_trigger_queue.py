@@ -23,7 +23,7 @@ from test_cronworkflow_error_logging import STUBS
 ROOT = Path(__file__).resolve().parents[1]
 COMPLETED = "workflows.argoproj.io/completed"
 
-#: Applies the label selector as the API server does, and keeps each created Workflow.
+#: Applies the label selector as the API server does, warns on stderr, and keeps each created Workflow.
 KUBECTL = """
 import json, sys, yaml
 
@@ -40,6 +40,7 @@ if "create" in argv:
     json.dump([*workflows, created], open(store, "w"))
 elif "workflows.argoproj.io" in argv:
     terms = argv[argv.index("-l") + 1].split(",")
+    print("Warning: example notice", file=sys.stderr)
     print(json.dumps({"items": [w for w in workflows if all(matches(w["metadata"]["labels"], t) for t in terms)]}))
 else:
     print('{"metadata": {"resourceVersion": "1"}, "data": {}}')
@@ -68,9 +69,12 @@ def workflow(
     }
 
 
-def pipeline(phase: str) -> dict[str, Any]:
+def pipeline(phase: str, *, step: str = "") -> dict[str, Any]:
     """Argo gives a Workflow the phase Running while its `pipeline` node waits for the mutex."""
-    return {"phase": "Running", "nodes": {"example": {"type": "DAG", "templateName": "pipeline", "phase": phase}}}
+    nodes = {"example": {"type": "DAG", "templateName": "pipeline", "phase": phase}}
+    if step:
+        nodes["example-step"] = {"type": "Pod", "templateName": "run", "phase": step}
+    return {"phase": "Running", "nodes": nodes}
 
 
 def passes(
@@ -110,7 +114,9 @@ def submitted(tmp_path: Path) -> list[str]:
 
 
 def levels_that_name(waiting: str, log: str) -> list[str]:
-    return [entry["level"] for entry in map(json.loads, log.splitlines()) if waiting in entry["msg"]]
+    return [
+        entry["level"] for entry in map(json.loads, log.splitlines()) if f"Workflow {waiting} waits" in entry["msg"]
+    ]
 
 
 @pytest.mark.parametrize(
@@ -129,12 +135,13 @@ def test_no_sync_is_submitted_behind_one_that_waits(tmp_path: Path, status: dict
     "other",
     [
         workflow(pipeline("Running")),
+        workflow(pipeline("Running", step="Pending")),
         workflow(pipeline("Pending"), source_id="second"),
         workflow(pipeline("Pending"), tenant="example-other-tenant"),
         workflow(pipeline("Pending"), connector="example-other-connector"),
         workflow({"phase": "Pending"}, completed="true"),
     ],
-    ids=["executes", "other-instance", "other-tenant", "other-connector", "completed"],
+    ids=["executes", "executes-and-a-step-waits", "other-instance", "other-tenant", "other-connector", "completed"],
 )
 def test_a_sync_is_submitted_when_no_run_of_the_instance_waits(tmp_path: Path, other: dict[str, Any]) -> None:
     log = passes(tmp_path, [other])
@@ -168,10 +175,26 @@ def test_no_plain_run_is_submitted_behind_a_full_refresh_that_waits(tmp_path: Pa
 
 def test_an_unreadable_queue_submits_no_sync_and_reports_the_failure(tmp_path: Path) -> None:
     unreadable = """
-    kubectl() { [[ "$*" != *' get workflows.argoproj.io '* ]] || return 1; cluster "$@"; }
+    kubectl() {
+      [[ "$*" != *' get workflows.argoproj.io '* ]] || { printf 'example refusal\n' >&2; return 1; }
+      cluster "$@"
+    }
     """
 
     log = passes(tmp_path, [], overrides=unreadable)
 
     assert submitted(tmp_path) == [], log
-    assert "example-connector: failed to trigger sync" in log
+    assert "example-connector: failed to trigger sync: example refusal" in log
+
+
+def test_a_dry_run_announces_the_sync_of_a_refreshed_catalog(tmp_path: Path) -> None:
+    refreshes = """
+    export RECONCILE_DRY_RUN=1
+    reconcile_connections() { printf 'noop\texample-connection\tcatalog:earlier\n'; }
+    reconcile_refresh_catalog() { :; }
+    """
+
+    log = passes(tmp_path, [], overrides=refreshes)
+
+    assert submitted(tmp_path) == [], log
+    assert log.count("would trigger a one-shot sync") == 1, log
