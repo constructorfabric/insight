@@ -734,7 +734,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: bugs_fixed
 - Formula: sum(bugs_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Part of issues closed, limited to issues of a bug type. Each issue counts for its current assignee, whoever closed it. Bugs closed as duplicate or won't-fix count too.
+- Notes: Bugs closed during the period. The configuration decides which issue types are bugs. Each issue counts for its current assignee, whoever closed it. Duplicates and won't-fix bugs also count when their status is configured as done.
 
 ## tasks.closed_task — Tasks closed
 
@@ -742,7 +742,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_task
 - Formula: sum(closed_task)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Part of issues closed, limited to issues whose type is mapped to task. Each issue counts for its current assignee, whoever closed it. An issue with an unmapped type counts here only when task is the configured default type.
+- Notes: Tasks closed during the period. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it. An issue type that is not configured counts only when the default type is task.
 
 ## tasks.closed_unknown — Unclassified issues closed
 
@@ -758,7 +758,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_fixed
 - Formula: sum(closed_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Part of issues closed, limited to issues whose resolution is mapped to fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count here. An unmapped resolution counts here only when fixed is the configured default.
+- Notes: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is fixed.
 
 ## tasks.closed_duplicate — Closed duplicates
 
@@ -766,7 +766,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_duplicate
 - Formula: sum(closed_duplicate)
 - Shape: integer, neutral, unit issues
-- Notes: Part of issues closed, limited to issues whose resolution is mapped to duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count here. An unmapped resolution counts here only when duplicate is the configured default.
+- Notes: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is duplicate.
 
 ## tasks.closed_wontfix — Closed won't-fix
 
@@ -774,7 +774,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_wontfix
 - Formula: sum(closed_wontfix)
 - Shape: integer, neutral, unit issues
-- Notes: Part of issues closed, limited to issues whose resolution is mapped to won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count here. An unmapped resolution counts here only when won't-fix is the configured default.
+- Notes: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is won't-fix.
 
 ## tasks.resolution_time — Time to resolution
 
@@ -798,7 +798,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: flow_dev_seconds, flow_lead_seconds
 - Formula: 100 * (flow_dev_seconds / flow_lead_seconds) -> x, clamped to <= 100
 - Shape: percent, higher_is_better
-- Notes: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when the tracker maps it to in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The value stops at 100%.
+- Notes: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when it is configured as in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The value stops at 100%.
 
 ## tasks.reopen_rate — Reopen rate
 
