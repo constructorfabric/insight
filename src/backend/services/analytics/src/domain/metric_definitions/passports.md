@@ -758,7 +758,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_fixed
 - Formula: sum(closed_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
+- Notes: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.closed_duplicate — Closed duplicates
 
@@ -766,7 +766,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_duplicate
 - Formula: sum(closed_duplicate)
 - Shape: integer, neutral, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
+- Notes: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.closed_wontfix — Closed won't-fix
 
@@ -774,7 +774,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_wontfix
 - Formula: sum(closed_wontfix)
 - Shape: integer, neutral, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
+- Notes: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.resolution_time — Time to resolution
 

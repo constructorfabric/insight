@@ -2487,8 +2487,8 @@ metrics:
     subject: quality
     label: Closed fixed
     short_label: Fixed
-    description: Closed issues whose work was done
-    explanation: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
+    description: Issues closed as fixed
+    explanation: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2505,7 +2505,7 @@ metrics:
     label: Closed duplicates
     short_label: Duplicates
     description: Issues closed as duplicates
-    explanation: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
+    explanation: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: neutral
@@ -2522,7 +2522,7 @@ metrics:
     label: Closed won't-fix
     short_label: Won't fix
     description: Issues closed as won't-fix
-    explanation: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
+    explanation: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: neutral
