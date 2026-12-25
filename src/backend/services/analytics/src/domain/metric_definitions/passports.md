@@ -134,7 +134,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: seat_cost_usd
 - Formula: sum(seat_cost_usd)
 - Shape: currency, lower_is_better
-- Notes: The price of the person's Claude Team seat for one month, before any extra usage. Insight reads the price from the invoice. The cost has the date of the first day of the month, so a period without that day shows no value. A seat also shows no value when it has no spending ceiling, or when the invoice has several prices and none is for its tier.
+- Notes: The price of the person's Claude Team seat for one month, before any extra usage. Insight reads the price from the invoice. The cost has the date of the first day of the month, so a period without that day shows no value. A seat also shows no value when it has no spending ceiling, or when the invoice has several prices and none matches its tier.
 
 ## ai.extra_usage_cost — AI extra cost
 
@@ -142,7 +142,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: extra_usage_usd
 - Formula: sum(extra_usage_usd)
 - Shape: currency, lower_is_better
-- Notes: The usage cost of Claude Team and Codex for one month, on top of the seat fee. For Claude, it is the amount that the vendor billed after the included usage ran out, at the last reading of the month. For Codex, it is an estimate from the credits used and the price in the Insight configuration. The cost has the date of the first day of the month, so a period without that day shows no value. Do not add it to AI potential cost.
+- Notes: The usage cost of Claude Team and Codex for one month, on top of the seat fee. For Claude, it is the amount that the vendor billed after the included usage ran out, at the last reading of the month. For Codex, it is an estimate from the credits used and the price in the Insight configuration. Without that price, Codex shows no value. The cost has the date of the first day of the month, so a period without that day shows no value. Do not add it to AI potential cost.
 
 ## ai.daily_approximate_extra_usage_cost — AI extra cost, spread by day
 
@@ -182,7 +182,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: assistant_messages
 - Formula: sum(assistant_messages)
 - Shape: integer, higher_is_better, unit messages
-- Notes: Messages in ChatGPT and in Claude chat, Cowork, Excel and PowerPoint, as each vendor counts them. Insight gets the Excel and PowerPoint messages only from the Claude Enterprise plan. On that plan, messages in the combined Chat and Cowork mode do not count. Messages in coding tools do not count.
+- Notes: Messages in ChatGPT and in Claude chat, Cowork, Excel and PowerPoint, as each vendor counts them. Insight gets the Excel and PowerPoint messages only from the Claude Enterprise plan. Messages in the combined Chat and Cowork mode can be missing. Messages in coding tools do not count.
 
 ## ai.assistant_actions — AI assistant actions
 
@@ -206,7 +206,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: chat_assistant_conversations
 - Formula: sum(chat_assistant_conversations)
 - Shape: integer, higher_is_better, unit conversations
-- Notes: Conversations in Claude chat, as the vendor counts them. A conversation that continues on another day can count again. On the Claude Enterprise plan, conversations in the combined Chat and Cowork mode do not count. ChatGPT reports messages but not conversations, so it gives no value.
+- Notes: Conversations in Claude chat, as the vendor counts them. A conversation that continues on another day can count again. Conversations in the combined Chat and Cowork mode can be missing. ChatGPT reports messages but not conversations, so it gives no value.
 
 ## ai.prs_with_assistant — PRs with AI assistance
 
