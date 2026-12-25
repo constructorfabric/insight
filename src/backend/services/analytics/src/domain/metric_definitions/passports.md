@@ -902,7 +902,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pages_edited
 - Formula: sum(pages_edited)
 - Shape: integer, higher_is_better, unit pages
-- Notes: Wiki pages that the person edited, each counted once per day. A page edited on five days counts five times. A new page counts too. If several people edit a page together, it can count for only one of them.
+- Notes: Wiki pages that the person edited, each counted once per day. A page edited on five days counts five times. A new page counts too. If several people edit a page together, it sometimes counts for only one of them.
 
 ## wiki.comments — Comments received
 

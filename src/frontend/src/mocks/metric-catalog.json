@@ -1297,7 +1297,7 @@
     "label": "Pages edited",
     "short_label": "Pages edited",
     "description": "Wiki pages edited, each counted once per day",
-    "explanation": "Wiki pages that the person edited, each counted once per day. A page edited on five days counts five times. A new page counts too. If several people edit a page together, it can count for only one of them.",
+    "explanation": "Wiki pages that the person edited, each counted once per day. A page edited on five days counts five times. A new page counts too. If several people edit a page together, it sometimes counts for only one of them.",
     "unit": "pages",
     "format": "integer",
     "direction": "higher_is_better",
