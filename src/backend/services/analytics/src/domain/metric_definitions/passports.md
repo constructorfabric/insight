@@ -726,7 +726,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: tasks_closed
 - Formula: sum(tasks_closed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues that are closed now and whose last close is in the period. Each issue counts for its current assignee, whoever closed it. Bugs, duplicates and won't-fix issues are included, and bugs are listed separately by type. An issue without an assignee counts for no person.
+- Notes: Issues closed during the period. Each issue counts for its current assignee, whoever closed it. Bugs, duplicates and won't-fix issues are included. An issue without an assignee counts for no person.
 
 ## tasks.bugs_fixed — Bugs closed
 
@@ -782,7 +782,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: resolution_days
 - Formula: median(resolution_days)
 - Shape: decimal, lower_is_better, unit d
-- Notes: Time from creation to the last close, for issues whose last close is in the period. An issue that was reopened later counts too. An issue that never closed does not count.
+- Notes: Time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed does not count.
 
 ## tasks.pickup_time — Pickup time
 
@@ -790,7 +790,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pickup_days
 - Formula: median(pickup_days)
 - Shape: decimal, lower_is_better, unit d
-- Notes: Median time from creation to the first in-progress status, for issues whose last close is in the period. An issue that was reopened later counts too. An issue that never closed, or never had an in-progress status, does not count.
+- Notes: Median time from creation to the first in-progress status, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed, or never had an in-progress status, does not count.
 
 ## tasks.flow_efficiency — Flow efficiency
 
@@ -798,7 +798,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: flow_dev_seconds, flow_lead_seconds
 - Formula: 100 * (flow_dev_seconds / flow_lead_seconds) -> x, clamped to <= 100
 - Shape: percent, higher_is_better
-- Notes: Time in in-progress statuses, divided by the time from creation to the last close, for issues whose last close is in the period. An issue that was reopened later counts too. A review or test status counts when the tracker maps it to in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The value stops at 100%.
+- Notes: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when the tracker maps it to in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The value stops at 100%.
 
 ## tasks.reopen_rate — Reopen rate
 
