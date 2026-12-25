@@ -14,7 +14,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs
 - Formula: sum(runs)
 - Shape: integer, higher_is_better
-- Notes: CI pipeline runs that finished, with any trigger and any result. The date is the day on which the run started. A retried run counts once. On GitHub, a run that waits for approval to start also counts. On Bitbucket, a run that is paused at a manual step also counts. On GitLab, a run that waits for a manual step does not count, and a run that was cancelled or skipped before it started does not count. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
+- Notes: CI pipeline runs that finished, with any trigger and any result, dated by the day on which the run started. A retried run counts once. On GitHub, a run that waits for approval to start also counts. On Bitbucket, a run that is paused at a manual step also counts. On GitLab, a run does not count while a manual job blocks it, or if it ended before any job started. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
 
 ## ci.gate_pass_rate — Gate pass rate
 
@@ -22,7 +22,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_passed, gate_runs
 - Formula: 100 * (gate_passed / gate_runs)
 - Shape: percent, higher_is_better
-- Notes: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed.
+- Notes: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count.
 
 ## ci.gate_first_try_pass_rate — First-try pass rate
 
@@ -30,7 +30,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_first_try_passed, gate_runs
 - Formula: 100 * (gate_first_try_passed / gate_runs)
 - Shape: percent, higher_is_better
-- Notes: CI runs that passed without a retry, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. This metric does not read GitLab retries, so a GitLab run that passed after a retry also counts.
+- Notes: CI runs that passed without a retry, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so a GitLab run that passed after a retry also counts.
 
 ## ci.gate_retry_share — Retried gate runs
 
@@ -38,7 +38,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_retried, gate_runs
 - Formula: 100 * (gate_retried / gate_runs)
 - Shape: percent, lower_is_better
-- Notes: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at its last attempt. This metric does not read GitLab retries, so GitLab runs never count as retried.
+- Notes: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at its last attempt. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so GitLab runs never count as retried.
 
 ## ci.run_duration_min — Gate run duration
 
@@ -46,7 +46,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: median(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: Median time that a CI run takes, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. Parallel jobs count as the elapsed time of the run, not as their sum. A run that took 0 seconds does not count.
+- Notes: Median time that a CI run takes, in minutes, by the day on which the run started. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. Parallel jobs count as the elapsed time of the run, not as their sum. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
 
 ## ci.run_duration_min_p90 — Gate run duration p90
 
@@ -54,7 +54,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: p90(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: Nine in ten CI runs finish within this time. It is the 90th percentile of the run time, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count.
+- Notes: Nine in ten CI runs finish within this time. It is the 90th percentile of the run time, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
 
 ## ci.run_duration_min_stddev — Gate run duration spread
 
@@ -62,7 +62,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: stddev(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: How much the CI run time changes from run to run, in minutes. It is the sample standard deviation. A small value means that the runs take almost the same time. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count.
+- Notes: How much the CI run time changes from run to run, in minutes, as a sample standard deviation. A small value means that the runs take almost the same time. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
 
 ## ci.run_hours — CI hours
 
@@ -70,7 +70,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_hours
 - Formula: sum(run_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. For a retried run, only the last attempt counts. Filter by outcome to see the hours of failed runs.
+- Notes: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. For a retried run, only the last attempt counts. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause. Filter by outcome to see the hours of failed runs.
 
 ## ci.runs_matched_commit — Runs matching a collected commit
 
@@ -78,7 +78,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs_matched_commit
 - Formula: sum(runs_matched_commit)
 - Shape: integer, higher_is_better
-- Notes: CI runs that Insight can link to a git commit. Each CI run is for one commit, but Insight does not have all commits. This number shows how complete the data is.
+- Notes: Finished CI runs that Insight can link to a git commit. Each CI run is for one commit, but Insight does not have all commits, for example the commits of a fork.
 
 ## ci.commits_observed — Commits collected
 
@@ -94,7 +94,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: deployments
 - Formula: sum(deployments)
 - Shape: integer, higher_is_better
-- Notes: Deployments created in the period, with any result. The outcome is the latest status of the deployment, and a deployment without a status is pending.
+- Notes: Deployments created in the period, with any result. On Bitbucket, a deployment that waits for a manual step does not count until that step runs. The outcome is the latest status of the deployment, and a deployment without a status is pending.
 
 ## ai.accepted_lines — AI-added lines
 

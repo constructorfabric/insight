@@ -495,7 +495,7 @@ metrics:
     label: CI runs
     short_label: Runs
     description: Finished pipeline runs, cancelled and skipped runs included
-    explanation: CI pipeline runs that finished, with any trigger and any result. The date is the day on which the run started. A retried run counts once. On GitHub, a run that waits for approval to start also counts. On Bitbucket, a run that is paused at a manual step also counts. On GitLab, a run that waits for a manual step does not count, and a run that was cancelled or skipped before it started does not count. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
+    explanation: CI pipeline runs that finished, with any trigger and any result, dated by the day on which the run started. A retried run counts once. On GitHub, a run that waits for approval to start also counts. On Bitbucket, a run that is paused at a manual step also counts. On GitLab, a run does not count while a manual job blocks it, or if it ended before any job started. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
     format: integer
     direction: higher_is_better
     entity_type: tenant
@@ -518,7 +518,7 @@ metrics:
     label: Gate pass rate
     short_label: Pass rate
     description: Share of commit-triggered runs that passed
-    explanation: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed.
+    explanation: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count.
     format: percent
     direction: higher_is_better
     entity_type: tenant
@@ -542,7 +542,7 @@ metrics:
     label: First-try pass rate
     short_label: First try
     description: Share of CI runs that passed without a retry
-    explanation: CI runs that passed without a retry, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. This metric does not read GitLab retries, so a GitLab run that passed after a retry also counts.
+    explanation: CI runs that passed without a retry, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so a GitLab run that passed after a retry also counts.
     format: percent
     direction: higher_is_better
     entity_type: tenant
@@ -565,7 +565,7 @@ metrics:
     label: Retried gate runs
     short_label: Retried
     description: Share of CI runs that had more than one attempt
-    explanation: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at its last attempt. This metric does not read GitLab retries, so GitLab runs never count as retried.
+    explanation: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at its last attempt. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so GitLab runs never count as retried.
     format: percent
     direction: lower_is_better
     entity_type: tenant
@@ -589,7 +589,7 @@ metrics:
     label: Gate run duration
     short_label: Duration
     description: Median minutes that a CI run takes
-    explanation: Median time that a CI run takes, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. Parallel jobs count as the elapsed time of the run, not as their sum. A run that took 0 seconds does not count.
+    explanation: Median time that a CI run takes, in minutes, by the day on which the run started. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. Parallel jobs count as the elapsed time of the run, not as their sum. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
     unit: min
     format: decimal
     direction: lower_is_better
@@ -612,7 +612,7 @@ metrics:
     label: Gate run duration p90
     short_label: Duration p90
     description: Nine in ten CI runs finish within this time
-    explanation: Nine in ten CI runs finish within this time. It is the 90th percentile of the run time, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count.
+    explanation: Nine in ten CI runs finish within this time. It is the 90th percentile of the run time, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
     unit: min
     format: decimal
     direction: lower_is_better
@@ -635,7 +635,7 @@ metrics:
     label: Gate run duration spread
     short_label: Duration spread
     description: How much the CI run time varies, in minutes
-    explanation: How much the CI run time changes from run to run, in minutes. It is the sample standard deviation. A small value means that the runs take almost the same time. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count.
+    explanation: How much the CI run time changes from run to run, in minutes, as a sample standard deviation. A small value means that the runs take almost the same time. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
     unit: min
     format: decimal
     direction: lower_is_better
@@ -656,7 +656,7 @@ metrics:
     label: CI hours
     short_label: CI hours
     description: Hours that finished pipeline runs took
-    explanation: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. For a retried run, only the last attempt counts. Filter by outcome to see the hours of failed runs.
+    explanation: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. For a retried run, only the last attempt counts. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause. Filter by outcome to see the hours of failed runs.
     unit: h
     format: decimal
     direction: lower_is_better
@@ -678,7 +678,7 @@ metrics:
     label: Runs matching a collected commit
     short_label: Runs matched
     description: CI runs that Insight can link to a git commit
-    explanation: CI runs that Insight can link to a git commit. Each CI run is for one commit, but Insight does not have all commits. This number shows how complete the data is.
+    explanation: Finished CI runs that Insight can link to a git commit. Each CI run is for one commit, but Insight does not have all commits, for example the commits of a fork.
     format: integer
     direction: higher_is_better
     entity_type: tenant
@@ -713,8 +713,8 @@ metrics:
       - delivery
     label: Deployments
     short_label: Deploys
-    description: All deployments, failed and skipped ones included
-    explanation: Deployments created in the period, with any result. The outcome is the latest status of the deployment, and a deployment without a status is pending.
+    description: Deployments with any result, failed and skipped ones included
+    explanation: Deployments created in the period, with any result. On Bitbucket, a deployment that waits for a manual step does not count until that step runs. The outcome is the latest status of the deployment, and a deployment without a status is pending.
     format: integer
     direction: higher_is_better
     entity_type: tenant
