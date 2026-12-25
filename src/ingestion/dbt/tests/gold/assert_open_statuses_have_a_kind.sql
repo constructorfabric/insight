@@ -7,7 +7,7 @@
         'domain': 'task',
         'category': 'coverage',
         'tier': 'warn',
-        'remediation': 'Issues entered an open status that has no status_kind row, on a source that has at least one. A move from verification to this status counts as a return to work. Add the row to environments/<env>/clickhouse/field-value-map/: verification for a status that waits for a check, an approval or a release, cancelled for one that ends an issue with no finished work, unknown for all others.'
+        'remediation': 'Issues entered an open status that has no status_kind decision, on a source that has at least one. A move from verification to this status counts as a return to work. Add the row to environments/<env>/clickhouse/field-value-map/: verification for a status that waits for a check, an approval or a release, cancelled for one that ends an issue with no finished work, unknown for all others. The loader skips a status with a retracted row: insert its new decision directly in ClickHouse.'
     }
 ) }}
 -- A source default does not count as a decision: it gives each new status the
