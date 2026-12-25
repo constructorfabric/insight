@@ -261,6 +261,12 @@ def test_the_value_map_carries_a_bug_decision_for_the_snapshot_id(rows: Rows) ->
     assert decisions[(task.JIRA_SOURCE_ID, "issue_type", _BUG_TYPE_ID)] == "bug"
 
 
+def test_every_changelog_entry_has_its_own_key(rows: Rows) -> None:
+    keys = [row["unique_key"] for row in rows["bronze_jira.jira_issue_history"]]
+
+    assert len(set(keys)) == len(keys), "two changelog entries share a unique_key"
+
+
 def test_reviews_pass_some_issues_and_send_some_back(
     rows: Rows, closes: dict[str, list[dict[str, Any]]]
 ) -> None:

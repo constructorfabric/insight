@@ -49,10 +49,11 @@ approval or a release. Name each such status: a move from a `verification`
 status to a status with no row and no `done` category counts as a return to
 work. With no row a status reads as `unknown`, and only its lifecycle category
 counts. On a source with at least one `status_kind` row,
-`assert_open_statuses_have_a_kind` reports each open status that has none. To
-keep a status unclassified, map it to `unknown`. On GitHub the cancelled
-statuses are `closed:not_planned` and `closed:duplicate`. A close with a
-`duplicate` or `wontfix` resolution needs no `status_kind` row.
+`assert_open_statuses_have_a_kind` reports each open status that an issue
+entered and that has no row, also when a default exists. To keep a status
+unclassified, map it to `unknown`. On GitHub the cancelled statuses are
+`closed:not_planned` and `closed:duplicate`. A close with a `duplicate` or
+`wontfix` resolution needs no `status_kind` row.
 
 A `field` outside the supported set is rejected — the loader names the set in
 the error. A new field needs its domain in `FIELD_DOMAINS` of the loader and in

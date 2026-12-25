@@ -133,8 +133,8 @@ def test_golden_totals_equal_the_bronze_the_generator_writes(
 
     The derivation and the emitter both call `plan_issues`; what this pins is
     the remaining gap — that the emitter turns every planned close into exactly
-    one changelog entry, carrying the issue's own type and assignee, so the
-    journal dbt derives from it reproduces the oracle. The rest of that chain
+    one changelog entry into a done status, carrying the issue's own type and
+    assignee, so the journal dbt derives from it reproduces the oracle. The rest of that chain
     is proven against a warehouse, not here.
     """
     monkeypatch.setattr(base, "_anchor_cache", _ANCHOR)

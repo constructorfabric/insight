@@ -23,6 +23,7 @@ REJECTED = {"id": "state-rejected", "name": "Epsilon", "isResolved": True, "$typ
 DEV = "user-dev"
 TESTER = "user-tester"
 ROBOT = "User-Robot"
+OTHER_TENANT = "cccccccc-3333-4333-8333-333333333333"
 EXCLUDED_PERSON = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
 State = dict[str, str | bool]
@@ -41,11 +42,21 @@ def tracker(case: Warehouse) -> Warehouse:
     return case
 
 
-def decide(case: Warehouse, field: str, value: State, target: str, *, second: int = 0, is_deleted: int = 0) -> None:
+def decide(
+    case: Warehouse,
+    field: str,
+    value: State,
+    target: str,
+    *,
+    second: int = 0,
+    is_deleted: int = 0,
+    tenant: str = TENANT,
+    source: str = SOURCE,
+) -> None:
     case.client.command(f"""INSERT INTO config.field_value_map
         (insight_tenant_id, insight_source_id, data_source, field, source_key, valid_from, recorded_at,
          target_value, display_name, is_deleted)
-        VALUES ('{TENANT}', '{SOURCE}', 'youtrack', '{field}', '{value["id"]}', toDateTime64(0, 3),
+        VALUES ('{tenant}', '{source}', 'youtrack', '{field}', '{value["id"]}', toDateTime64(0, 3),
                 toDateTime64({second}, 3), '{target}', '{value["name"]}', {is_deleted})""")
 
 
@@ -509,6 +520,8 @@ def test_the_latest_valid_decision_names_the_kind_of_a_status(tracker: Warehouse
 def test_an_observed_open_status_with_no_kind_is_reported(tracker: Warehouse) -> None:
     issue(tracker, (0, PROGRESS, DEV), (60, VERIFY, DEV), (120, DONE, TESTER))
     name_default_status_kind(tracker, "unknown")
+    decide(tracker, "status_kind", PROGRESS, "unknown", source="source-other")
+    decide(tracker, "status_kind", PROGRESS, "unknown", tenant=OTHER_TENANT)
     build(tracker)
 
     assert statuses_with_no_kind(tracker) == []
