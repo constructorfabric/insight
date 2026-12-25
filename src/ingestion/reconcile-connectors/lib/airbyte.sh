@@ -881,9 +881,9 @@ ab_unused_tag_ids() {
 }
 
 ab_delete_tag() {
-  local workspace_id="$1" tag_id="$2"
+  local workspace_id="$1" tag_id="$2" max_time_secs="$3"
   ab__curl POST /api/v1/tags/delete \
-    "$(printf '{"tagId":"%s","workspaceId":"%s"}' "${tag_id}" "${workspace_id}")" "" "" "${AB_TAG_CALL_TIMEOUT_SECS}"
+    "$(printf '{"tagId":"%s","workspaceId":"%s"}' "${tag_id}" "${workspace_id}")" "" "" "${max_time_secs}"
 }
 
 # names_json: JSON array of strings, e.g. '["insight","cfg-hash:abc"]'.
@@ -919,7 +919,7 @@ for t in json.load(sys.stdin):
       if ! created="$(ab__curl POST /api/v1/tags/create "${create_body}" "" "" "${AB_TAG_CALL_TIMEOUT_SECS}")"; then
         # WORKAROUND: only the message of the answer tells the tag limit from another refusal.
         if [[ "${created}" == *"maximum number of tags"* ]]; then
-          _log_json ERROR "" "Airbyte refused a new tag. The workspace has no free tag, and reconcile has no tag that it can delete. Delete a tag in Airbyte." \
+          _log_json ERROR "" "Airbyte refused a new tag. The workspace has no free tag. When the next run also fails, delete a tag in Airbyte." \
             "$(jq -cn --arg workspace_id "${workspace_id}" --arg tag "${tag_name}" '{workspace_id: $workspace_id, tag: $tag}')" >&2
         fi
         return 1

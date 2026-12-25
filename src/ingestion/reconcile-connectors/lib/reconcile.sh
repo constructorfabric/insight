@@ -51,6 +51,10 @@ _RECONCILE_FAILED=0
 _RECONCILE_SKIPPED=0
 _RECONCILE_CHECK_SECS=0
 
+# INVARIANT: shorter than the lock wait of schedule_lock.py (60 s), so that the
+# cleanup alone does not make a run that waits for the tags give up.
+RECONCILE_TAG_CLEANUP_BUDGET_SECS=30
+
 # Connectors this tick refuses to touch, as `|name|` entries. Set by
 # _reconcile_mark_colliding_connectors before the plan is walked.
 _RECONCILE_REFUSED=""
@@ -1230,15 +1234,16 @@ reconcile_set_connection_tags() {
 
 _reconcile_write_tags() {
   local workspace_id="$1" connection_id="$2" names_json="$3" tags_json
+  local deadline=$((SECONDS + RECONCILE_TAG_CLEANUP_BUDGET_SECS))
   # INVARIANT: the first delete makes room in a workspace at the tag limit of Airbyte.
-  _reconcile_delete_unused_tags "${workspace_id}"
+  _reconcile_delete_unused_tags "${workspace_id}" "${deadline}"
   tags_json="$(ab_resolve_tags "${workspace_id}" "${names_json}")" || return 1
   ab_patch_connection_tags "${connection_id}" "${tags_json}" >/dev/null || return 1
-  _reconcile_delete_unused_tags "${workspace_id}"
+  (( SECONDS >= deadline )) || _reconcile_delete_unused_tags "${workspace_id}" "${deadline}"
 }
 
 _reconcile_delete_unused_tags() {
-  local workspace_id="$1" unused tag_id
+  local workspace_id="$1" deadline="$2" unused tag_id remaining
   # INVARIANT: an empty session means that no lock is held. A delete can then
   # remove a tag that another run did not attach yet.
   [[ -n "${_RECONCILE_LOCK_SESSION:-}" ]] || return 0
@@ -1248,10 +1253,13 @@ _reconcile_delete_unused_tags() {
   fi
   while IFS= read -r tag_id; do
     [[ -n "${tag_id}" ]] || continue
-    if ! ab_delete_tag "${workspace_id}" "${tag_id}" >/dev/null; then
-      reconcile__log WARN "tags" "Delete of the unused Airbyte tag ${tag_id} failed. The next tag write tries again."
+    remaining=$((deadline - SECONDS))
+    if (( remaining <= 0 )); then
+      reconcile__log WARN "tags" "The cleanup of the unused Airbyte tags stopped at its time limit. The next tag write continues it."
       return 0
     fi
+    ab_delete_tag "${workspace_id}" "${tag_id}" "${remaining}" >/dev/null \
+      || reconcile__log WARN "tags" "Delete of the unused Airbyte tag ${tag_id} failed. The next tag write tries again."
   done <<<"${unused}"
 }
 

@@ -247,8 +247,9 @@ lock `#tags/<workspace>`. Under this lock it also deletes each `cfg-hash:<hex>`
 and `catalog:<hex>` tag that no connection carries, because an Airbyte workspace
 holds at most 100 tags. Reconcile deletes no other tag. It deletes unused tags
 only when the schedule database is configured, because there is no lock without
-it. When no tag is free, the run logs an ERROR and fails until a person deletes
-a tag in Airbyte.
+it. The cleanup stops after 30 seconds, and the next tag write continues it. When
+no tag is free, the run logs an ERROR and fails. When the next run also fails,
+delete a tag in Airbyte.
 These locks use the lease of the instance lock, with a key that names no tenant.
 A run takes such a lock under no lock or under the instance lock, and takes no
 other lock while it holds it. When the lock of the destination or of the tags is
