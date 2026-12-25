@@ -1,0 +1,164 @@
+"""Reconcile queues at most one triggered sync of an instance.
+
+Every run of a connection waits for the mutex of that connection. A second run
+that waits behind the first one syncs nothing new.
+
+Run: pytest src/ingestion/reconcile-connectors/tests
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_cronworkflow_error_logging import STUBS
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPLETED = "workflows.argoproj.io/completed"
+
+#: Applies the label selector as the API server does, and keeps each created Workflow.
+KUBECTL = """
+import json, sys, yaml
+
+store, *argv = sys.argv[1:]
+workflows = json.load(open(store))
+
+def matches(labels, term):
+    key, value = term.split("=", 1)
+    return labels.get(key[:-1]) != value if key.endswith("!") else labels.get(key) == value
+
+if "create" in argv:
+    created = yaml.safe_load(sys.stdin)
+    created["metadata"]["name"] = f"example-new-{len(workflows)}"
+    json.dump([*workflows, created], open(store, "w"))
+elif "workflows.argoproj.io" in argv:
+    terms = argv[argv.index("-l") + 1].split(",")
+    print(json.dumps({"items": [w for w in workflows if all(matches(w["metadata"]["labels"], t) for t in terms)]}))
+else:
+    print('{"metadata": {"resourceVersion": "1"}, "data": {}}')
+"""
+
+
+def workflow(
+    status: dict[str, Any] | None,
+    *,
+    name: str = "example-earlier",
+    source_id: str = "main",
+    tenant: str = "example-tenant",
+    connector: str = "example-connector",
+    completed: str = "false",
+) -> dict[str, Any]:
+    labels = {
+        "app.kubernetes.io/component": "connector-sync-trigger",
+        "insight.cyberfabric.com/tenant": tenant,
+        "insight.cyberfabric.com/connector": connector,
+        COMPLETED: completed,
+    }
+    return {
+        "metadata": {"name": name, "labels": labels},
+        "spec": {"arguments": {"parameters": [{"name": "insight_source_id", "value": source_id}]}},
+        "status": status or {},
+    }
+
+
+def pipeline(phase: str) -> dict[str, Any]:
+    """Argo gives a Workflow the phase Running while its `pipeline` node waits for the mutex."""
+    return {"phase": "Running", "nodes": {"example": {"type": "DAG", "templateName": "pipeline", "phase": phase}}}
+
+
+def passes(
+    tmp_path: Path, workflows: list[dict[str, Any]], *, bump: str = "none", count: int = 1, overrides: str = ""
+) -> str:
+    """The log of <count> passes that each owe the instance a sync."""
+    store = tmp_path / "workflows.json"
+    store.write_text(json.dumps(workflows), encoding="utf-8")
+    (tmp_path / "kubectl.py").write_text(KUBECTL, encoding="utf-8")
+    (tmp_path / "descriptor.yaml").write_text("name: example-connector\n", encoding="utf-8")
+    script = f"""
+    set -uo pipefail
+    export INSIGHT_NAMESPACE=example-namespace CONNECTORS_DIR="{tmp_path}"
+    export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_TENANT_ID=example-tenant
+    source "{ROOT}/lib/reconcile.sh"
+    {STUBS}
+    cluster() {{ python3 "{tmp_path / "kubectl.py"}" "{store}" "$@"; }}
+    kubectl() {{ cluster "$@"; }}
+    argo_apply_cronworkflow() {{ :; }}
+    reconcile_record_catalog() {{ :; }}
+    reconcile_definitions() {{ printf 'noop\t{bump}\texample-definition\n'; }}
+    reconcile_connections() {{ printf 'created\texample-connection\n'; }}
+    {overrides}
+    for _ in {{1..{count}}}; do
+      _reconcile_one_connector example-connector "{tmp_path}" 1 nocode '' '' \\
+        bronze_example main example-secret 0 0 '' '' example-workspace
+    done
+    """
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")}
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env['PATH']}"
+    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False).stdout
+
+
+def submitted(tmp_path: Path) -> list[str]:
+    workflows = json.loads((tmp_path / "workflows.json").read_text(encoding="utf-8"))
+    return [name for each in workflows if (name := each["metadata"]["name"]).startswith("example-new-")]
+
+
+def levels_that_name(waiting: str, log: str) -> list[str]:
+    return [entry["level"] for entry in map(json.loads, log.splitlines()) if waiting in entry["msg"]]
+
+
+@pytest.mark.parametrize(
+    "status",
+    [None, {"phase": "Pending"}, pipeline("Pending")],
+    ids=["not-seen-by-argo", "pending", "waits-for-the-mutex"],
+)
+def test_no_sync_is_submitted_behind_one_that_waits(tmp_path: Path, status: dict[str, Any] | None) -> None:
+    log = passes(tmp_path, [workflow(pipeline("Running"), name="example-executing"), workflow(status)])
+
+    assert submitted(tmp_path) == [], log
+    assert levels_that_name("example-earlier", log) == ["info"], log
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        workflow(pipeline("Running")),
+        workflow(pipeline("Pending"), source_id="second"),
+        workflow(pipeline("Pending"), tenant="example-other-tenant"),
+        workflow(pipeline("Pending"), connector="example-other-connector"),
+        workflow({"phase": "Pending"}, completed="true"),
+    ],
+    ids=["executes", "other-instance", "other-tenant", "other-connector", "completed"],
+)
+def test_a_sync_is_submitted_when_no_run_of_the_instance_waits(tmp_path: Path, other: dict[str, Any]) -> None:
+    log = passes(tmp_path, [other])
+
+    assert submitted(tmp_path) == ["example-new-1"], log
+
+
+def test_later_passes_add_no_run_to_the_queue(tmp_path: Path) -> None:
+    log = passes(tmp_path, [workflow(pipeline("Running"))], count=3)
+
+    assert submitted(tmp_path) == ["example-new-1"], log
+
+
+def test_a_full_refresh_that_is_not_submitted_is_a_warning(tmp_path: Path) -> None:
+    log = passes(tmp_path, [workflow(pipeline("Pending"))], bump="major")
+
+    assert submitted(tmp_path) == [], log
+    assert levels_that_name("example-earlier", log) == ["warn"], log
+
+
+def test_an_unreadable_queue_submits_no_sync_and_reports_the_failure(tmp_path: Path) -> None:
+    unreadable = """
+    kubectl() { [[ "$*" != *' get workflows.argoproj.io '* ]] || return 1; cluster "$@"; }
+    """
+
+    log = passes(tmp_path, [], overrides=unreadable)
+
+    assert submitted(tmp_path) == [], log
+    assert "example-connector: failed to trigger sync" in log

@@ -11,11 +11,12 @@ from test_connector_schedule_runs import ROOT, bash
 from test_cronworkflow_error_logging import STUBS
 
 
+@pytest.mark.parametrize("connection", ["created", "refreshed"])
 @pytest.mark.parametrize("failure", ["secret", "descriptor", "saved"])
 @pytest.mark.parametrize("bump_kind", ["major", "minor"])
 @pytest.mark.parametrize("trigger_mode", ["enabled", "disabled", "dry-run"])
-def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_instance(
-    tmp_path: Path, failure: str, bump_kind: str, trigger_mode: str
+def test_schedule_failure_syncs_only_a_created_connection_and_counts_one_failed_instance(
+    tmp_path: Path, connection: str, failure: str, bump_kind: str, trigger_mode: str
 ) -> None:
     directory = tmp_path / "area" / "example-connector"
     directory.mkdir(parents=True)
@@ -29,6 +30,8 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
     plan = f"example-connector\t{directory}\t2.0.0\tnocode\t\ttag:example\tbronze_example\tmain\texample-secret\thash\texample-tenant"
     dry_run = int(trigger_mode == "dry-run")
     no_sync_trigger = int(trigger_mode == "disabled")
+    created = connection == "created"
+    connection_result = "created\\texample-connection" if created else "noop\\texample-connection\\tcatalog:earlier"
     result = bash(
         f"""
         set -euo pipefail
@@ -45,6 +48,7 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
         }}
         disc_load_instances() {{ printf '%s\n' {shlex.quote(plan)}; }}
         reconcile_definitions() {{ printf 'republish\t{bump_kind}\texample-definition\n'; }}
+        reconcile_connections() {{ printf '{connection_result}\n'; }}
         ab_source_definition_spec() {{ printf '{{}}'; }}
         reconcile_refresh_catalog() {{ printf 'catalog\n' >> '{calls}'; }}
         argo_apply_cronworkflow() {{ printf 'apply\n' >> '{calls}'; }}
@@ -68,8 +72,8 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
 
     assert result.returncode == 2, result.stdout + result.stderr
     recorded = calls.read_text().splitlines()
-    expected_calls = ["catalog", "sync"] if trigger_mode == "enabled" else ["catalog"]
-    assert recorded == expected_calls, result.stdout + result.stderr
+    syncs = created and trigger_mode == "enabled"
+    assert recorded == ([] if created else ["catalog"]) + (["sync"] if syncs else []), result.stdout + result.stderr
     assert summary.read_text().split()[1] == "1", result.stdout + result.stderr
     logs = [json.loads(line) for line in result.stdout.splitlines()]
     errors = [entry["msg"] for entry in logs if entry["level"] == "error"]
@@ -78,10 +82,10 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
         "example-connector: reconcile failed (continuing with next)",
     ], result.stdout + result.stderr
 
-    if trigger_mode != "enabled":
+    announced = created and trigger_mode == "dry-run"
+    assert ("would trigger a one-shot sync" in result.stdout) == announced, result.stdout
+    if not syncs:
         assert not manifest.exists()
-        if trigger_mode == "dry-run":
-            assert "would trigger a one-shot sync" in result.stdout
         return
 
     document = yaml.safe_load(manifest.read_text())
