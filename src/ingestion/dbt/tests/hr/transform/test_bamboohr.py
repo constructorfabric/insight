@@ -86,6 +86,15 @@ def _absences(case: Warehouse) -> dict[str, list[dict[str, object]]]:
     )
 
 
+def _deletes(case: Warehouse, value_type: str) -> dict[str, list[dict[str, object]]]:
+    return case.by_tenant(
+        "SELECT DISTINCT toString(insight_tenant_id) AS insight_tenant_id, source_account_id, value"
+        " FROM identity.identity_inputs FINAL"
+        f" WHERE insight_source_type = 'bamboohr' AND value_type = '{value_type}' AND operation_type = 'DELETE'"
+        " ORDER BY insight_tenant_id, source_account_id"
+    )
+
+
 def _bind_person(case: Warehouse, tenant: str) -> None:
     case.client.command(
         "INSERT INTO identity.identity_persons"
@@ -142,6 +151,34 @@ def test_each_tenant_reads_only_its_own_employee(case: Warehouse) -> None:
         OTHER_TENANT: [{"source_account_id": EMPLOYEE, "value": "active"}],
         TENANT: [],
     }
+
+
+def test_a_terminated_employee_leaves_the_roster(case: Warehouse) -> None:
+    _employee(case, OTHER_TENANT, "Analyst")
+    _employee(case, TENANT, "Engineer")
+    case.build(PEOPLE)
+    _employee(case, TENANT, "Engineer", extracted="2026-01-11T00:00:00", status="Terminated")
+    case.build(PEOPLE)
+
+    deleted = {OTHER_TENANT: [], TENANT: [{"source_account_id": EMPLOYEE, "value": ""}]}
+    assert _deletes(case, "roster_membership") == deleted
+    assert _deletes(case, "email") == deleted
+    assert _deletes(case, "id") == deleted
+
+
+def test_a_cleared_job_title_deletes_only_the_person_profile_claim(case: Warehouse) -> None:
+    _employee(case, OTHER_TENANT, "Analyst")
+    _employee(case, TENANT, "Engineer")
+    case.build(PEOPLE)
+    _employee(case, TENANT, "Engineer", extracted="2026-01-11T00:00:00", jobTitle="")
+    case.build(PEOPLE)
+
+    assert _deletes(case, "person_job_title") == {
+        OTHER_TENANT: [],
+        TENANT: [{"source_account_id": EMPLOYEE, "value": ""}],
+    }
+    assert _deletes(case, "job_title") == {tenant: [] for tenant in TENANTS}
+    assert _deletes(case, "roster_membership") == {tenant: [] for tenant in TENANTS}
 
 
 def test_each_tenant_attaches_a_leave_to_its_own_employee(case: Warehouse) -> None:

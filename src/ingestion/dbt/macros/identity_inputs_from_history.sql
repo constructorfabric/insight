@@ -6,6 +6,8 @@
     roster_membership=none,
     person_profile_fields=none
 ) %}
+{#- The one GROUP BY below holds every observation; let it spill like fields_history. -#}
+{{ config(query_settings=instance_query_settings({'max_bytes_before_external_group_by': 268435456})) }}
 {% if roster_membership is none %}
     {% set roster_membership_kind = 'none' %}
     {% set roster_active_condition = none %}
@@ -130,348 +132,134 @@ WITH history AS (
     {% endif %}
 ),
 
-{% if identity_fields %}
--- DISTINCT: one member appearing as several history entities at one instant
--- (e.g. a GitHub member of two configured orgs) is one observation, not two
--- rows sharing a unique_key.
-identity_field_events AS (
-    {% for f in identity_fields %}
-    SELECT DISTINCT
-        CAST(concat(
-            coalesce(insight_tenant_id, ''), '-',
-            coalesce(r.insight_source_id, ''), '-',
-            '{{ source_type }}', '-',
-            coalesce(entity_id, ''), '-',
-            '{{ f.value_type }}', '-',
-            if(new_value = '', 'DELETE-', 'UPSERT-'),
-            toString(toUnixTimestamp64Milli(toDateTime64(updated_at, 3)))
-        ) AS String) AS unique_key,
-        {{ tenant_uuid('insight_tenant_id') }} AS insight_tenant_id,
-        toUUID(UUIDNumToString(sipHash128(coalesce(r.insight_source_id, '')))) AS insight_source_id,
-        '{{ source_type }}' AS insight_source_type,
-        entity_id AS source_account_id,
-        '{{ f.value_type }}' AS value_type,
-        new_value AS value,
-        '{{ f.value_field_name }}' AS value_field_name,
-        if(new_value = '', 'DELETE', 'UPSERT') AS operation_type,
-        toDateTime64(updated_at, 3) AS _synced_at,
-        toUnixTimestamp64Milli(toDateTime64(updated_at, 3)) AS _version
-    FROM history AS r
-    WHERE field_name = '{{ f.field }}'
-      -- A row without an account key can never bind (the persons-seed fails
-      -- the whole run on a NULL source_account_id).
-      AND entity_id IS NOT NULL AND entity_id != ''
-    {{ 'UNION ALL' if not loop.last }}
-    {% endfor %}
-),
-
-upserts AS (
-    SELECT
-        unique_key,
-        insight_tenant_id,
-        insight_source_id,
-        insight_source_type,
-        source_account_id,
-        value_type,
-        value,
-        value_field_name,
-        operation_type,
-        _synced_at,
-        _version
-    FROM identity_field_events
-    WHERE operation_type = 'UPSERT'
-),
-{% endif %}
-
-account_deactivation_events AS (
-    SELECT DISTINCT
-        insight_tenant_id,
-        insight_source_id,
-        entity_id,
-        updated_at
+{% if roster_inactive_condition is not none %}
+roster_inactivations AS (
+    SELECT insight_tenant_id, insight_source_id, entity_id, updated_at
     FROM history
-    {% if deactivation_condition is none %}
-    WHERE false
-    {% else %}
-    WHERE ({{ deactivation_condition }})
-    {% endif %}
-      AND entity_id IS NOT NULL AND entity_id != ''
-),
-
-{% if roster_membership_kind != 'none' %}
-roster_inactivation_events AS (
-    SELECT DISTINCT
-        insight_tenant_id,
-        insight_source_id,
-        entity_id,
-        updated_at
-    FROM history
-    {% if roster_inactive_condition is none %}
-    WHERE false
-    {% else %}
     WHERE ({{ roster_inactive_condition }})
-    {% endif %}
       AND entity_id IS NOT NULL AND entity_id != ''
 ),
-
-roster_membership_upserts AS (
-    SELECT DISTINCT
-        CAST(concat(
-            coalesce(h.insight_tenant_id, ''), '-',
-            coalesce(h.insight_source_id, ''), '-',
-            '{{ source_type }}', '-',
-            coalesce(h.entity_id, ''), '-',
-            'roster_membership-',
-            'UPSERT-',
-            toString(toUnixTimestamp64Milli(toDateTime64(h.updated_at, 3)))
-        ) AS String) AS unique_key,
-        {{ tenant_uuid('h.insight_tenant_id') }} AS insight_tenant_id,
-        toUUID(UUIDNumToString(sipHash128(coalesce(h.insight_source_id, '')))) AS insight_source_id,
-        '{{ source_type }}' AS insight_source_type,
-        h.entity_id AS source_account_id,
-        'roster_membership' AS value_type,
-        'active' AS value,
-        '{{ source_type }}.roster_membership' AS value_field_name,
-        'UPSERT' AS operation_type,
-        toDateTime64(h.updated_at, 3) AS _synced_at,
-        toUnixTimestamp64Milli(toDateTime64(h.updated_at, 3)) AS _version
-    FROM history h
-    LEFT ANTI JOIN roster_inactivation_events d
-        ON  d.insight_tenant_id  = h.insight_tenant_id
-        AND d.insight_source_id  = h.insight_source_id
-        AND d.entity_id  = h.entity_id
-        AND d.updated_at = h.updated_at
-    WHERE ({{ roster_active_condition }})
-      AND h.entity_id IS NOT NULL AND h.entity_id != ''
-),
-
-roster_membership_deletes AS (
-    SELECT DISTINCT
-        CAST(concat(
-            coalesce(d.insight_tenant_id, ''), '-',
-            coalesce(d.insight_source_id, ''), '-',
-            '{{ source_type }}', '-',
-            coalesce(d.entity_id, ''), '-',
-            'roster_membership-',
-            'DELETE-',
-            toString(toUnixTimestamp64Milli(toDateTime64(d.updated_at, 3)))
-        ) AS String) AS unique_key,
-        {{ tenant_uuid('d.insight_tenant_id') }} AS insight_tenant_id,
-        toUUID(UUIDNumToString(sipHash128(coalesce(d.insight_source_id, '')))) AS insight_source_id,
-        '{{ source_type }}' AS insight_source_type,
-        d.entity_id AS source_account_id,
-        'roster_membership' AS value_type,
-        '' AS value,
-        '{{ source_type }}.roster_membership' AS value_field_name,
-        'DELETE' AS operation_type,
-        toDateTime64(d.updated_at, 3) AS _synced_at,
-        toUnixTimestamp64Milli(toDateTime64(d.updated_at, 3)) AS _version
-    FROM roster_inactivation_events d
-),
-
-person_profile_events AS (
-    SELECT
-        concat(unique_key, '-person-profile') AS unique_key,
-        insight_tenant_id,
-        insight_source_id,
-        insight_source_type,
-        source_account_id,
-        concat('person_', profile.value_type) AS value_type,
-        value,
-        value_field_name,
-        operation_type,
-        _synced_at,
-        _version
-    FROM identity_field_events AS profile
-    WHERE profile.value_type IN (
-        {% for profile_field in person_profile_fields %}
-        '{{ profile_field }}'{{ ',' if not loop.last }}
-        {% endfor %}
-    )
-),
 {% endif %}
 
-{% if identity_fields %}
-deletes AS (
-    {% for f in identity_fields %}
+-- Conditions are SQL over history columns: evaluate them before any alias can
+-- shadow a column name.
+-- A row without an account key can never bind (the persons-seed fails the
+-- whole run on a NULL source_account_id).
+flagged AS (
     SELECT
-        CAST(concat(
-            coalesce(d.insight_tenant_id, ''), '-',
-            coalesce(d.insight_source_id, ''), '-',
-            '{{ source_type }}', '-',
-            coalesce(d.entity_id, ''), '-',
-            '{{ f.value_type }}', '-',
-            'DELETE-',
-            toString(toUnixTimestamp64Milli(toDateTime64(d.updated_at, 3)))
-        ) AS String) AS unique_key,
-        {{ tenant_uuid('d.insight_tenant_id') }} AS insight_tenant_id,
-        toUUID(UUIDNumToString(sipHash128(coalesce(d.insight_source_id, '')))) AS insight_source_id,
-        '{{ source_type }}' AS insight_source_type,
-        d.entity_id AS source_account_id,
-        '{{ f.value_type }}' AS value_type,
-        '' AS value,
-        '{{ f.value_field_name }}' AS value_field_name,
-        'DELETE' AS operation_type,
-        toDateTime64(d.updated_at, 3) AS _synced_at,
-        toUnixTimestamp64Milli(toDateTime64(d.updated_at, 3)) AS _version
-    FROM account_deactivation_events d
-    {{ 'UNION ALL' if not loop.last }}
-    {% endfor %}
-),
-{% endif %}
-
--- DISTINCT: several fields changing at one instant are several history rows
--- but ONE binding observation — without it they share one unique_key and the
--- staging model's uniqueness test fails.
-id_upserts AS (
-    SELECT DISTINCT
-        CAST(concat(
-            coalesce(insight_tenant_id, ''), '-',
-            coalesce(r.insight_source_id, ''), '-',
-            '{{ source_type }}', '-',
-            coalesce(entity_id, ''), '-',
-            'id-',
-            'UPSERT-',
-            toString(toUnixTimestamp64Milli(toDateTime64(updated_at, 3)))
-        ) AS String) AS unique_key,
-        {{ tenant_uuid('insight_tenant_id') }} AS insight_tenant_id,
-        toUUID(UUIDNumToString(sipHash128(coalesce(r.insight_source_id, '')))) AS insight_source_id,
-        '{{ source_type }}' AS insight_source_type,
-        entity_id AS source_account_id,
-        'id' AS value_type,
-        entity_id AS value,
-        '{{ source_type }}.entity_id' AS value_field_name,
-        'UPSERT' AS operation_type,
-        toDateTime64(updated_at, 3) AS _synced_at,
-        toUnixTimestamp64Milli(toDateTime64(updated_at, 3)) AS _version
-    FROM history AS r
+        *,
+        {% if deactivation_condition is none %}false{% else %}({{ deactivation_condition }}){% endif %} AS _deactivates,
+        {% if roster_membership_kind != 'none' %}
+        ({{ roster_active_condition }}) AS _roster_active,
+        {% if roster_inactive_condition is none %}
+        false AS _roster_inactive,
+        false AS _roster_inactivated
+        {% else %}
+        ({{ roster_inactive_condition }}) AS _roster_inactive,
+        (insight_tenant_id, insight_source_id, entity_id, updated_at) IN (SELECT * FROM roster_inactivations) AS _roster_inactivated
+        {% endif %}
+        {% else %}
+        false AS _roster_active,
+        false AS _roster_inactive,
+        false AS _roster_inactivated
+        {% endif %}
+    FROM history
     WHERE entity_id IS NOT NULL AND entity_id != ''
 ),
 
-id_deletes AS (
-    SELECT DISTINCT
-        CAST(concat(
-            coalesce(d.insight_tenant_id, ''), '-',
-            coalesce(d.insight_source_id, ''), '-',
-            '{{ source_type }}', '-',
-            coalesce(d.entity_id, ''), '-',
-            'id-',
-            'DELETE-',
-            toString(toUnixTimestamp64Milli(toDateTime64(d.updated_at, 3)))
-        ) AS String) AS unique_key,
-        {{ tenant_uuid('d.insight_tenant_id') }} AS insight_tenant_id,
-        toUUID(UUIDNumToString(sipHash128(coalesce(d.insight_source_id, '')))) AS insight_source_id,
-        '{{ source_type }}' AS insight_source_type,
-        d.entity_id AS source_account_id,
-        'id' AS value_type,
-        '' AS value,
-        '{{ source_type }}.entity_id' AS value_field_name,
-        'DELETE' AS operation_type,
-        toDateTime64(d.updated_at, 3) AS _synced_at,
-        toUnixTimestamp64Milli(toDateTime64(d.updated_at, 3)) AS _version
-    FROM account_deactivation_events d
+{#-
+  Every observation a history row can carry, by name, as
+  (key value_type, value_type, value_field_name, operation, key suffix).
+  Rows carry the kind's position in this list: grouping by a small integer is
+  much cheaper than by the strings it names. `kind` maps each name to its
+  position, so the SQL never spells a position out.
+-#}
+{% set named_kinds = [
+    ('id_upsert', ('id', 'id', source_type ~ '.entity_id', 'UPSERT', '')),
+    ('id_delete', ('id', 'id', source_type ~ '.entity_id', 'DELETE', '')),
+    ('roster_upsert', ('roster_membership', 'roster_membership', source_type ~ '.roster_membership', 'UPSERT', '')),
+    ('roster_delete', ('roster_membership', 'roster_membership', source_type ~ '.roster_membership', 'DELETE', '')),
+] %}
+{% for f in identity_fields %}
+    {% set field = 'field_' ~ loop.index0 %}
+    {% do named_kinds.append((field ~ '_delete', (f.value_type, f.value_type, f.value_field_name, 'DELETE', ''))) %}
+    {% do named_kinds.append((field ~ '_upsert', (f.value_type, f.value_type, f.value_field_name, 'UPSERT', ''))) %}
+    {% do named_kinds.append((field ~ '_profile_upsert', (f.value_type, 'person_' ~ f.value_type, f.value_field_name, 'UPSERT', '-person-profile'))) %}
+    {% do named_kinds.append((field ~ '_profile_delete', (f.value_type, 'person_' ~ f.value_type, f.value_field_name, 'DELETE', '-person-profile'))) %}
+{% endfor %}
+{% set observation_kinds = [] %}
+{% set kind = {} %}
+{% for name, observation in named_kinds %}
+    {% do observation_kinds.append(observation) %}
+    {% do kind.update({name: loop.index}) %}
+{% endfor %}
+
+-- One read of history: each row expands to the observations it carries.
+-- GROUP BY: several history rows at one instant (several fields changing, or
+-- one member seen as several entities, e.g. a GitHub member of two configured
+-- orgs) are ONE observation, not several rows sharing a unique_key. Not
+-- DISTINCT: its final step runs on one thread.
+observations AS (
+    SELECT
+        h.insight_tenant_id AS tenant_raw,
+        h.insight_source_id AS source_raw,
+        h.entity_id AS account_id,
+        h.updated_at AS observed_at,
+        o.1 AS kind,
+        o.2 AS out_value
+    FROM flagged AS h
+    ARRAY JOIN arrayConcat(
+        -- ADR-0002 binding row from every activity.
+        [(toUInt16({{ kind['id_upsert'] }}), h.entity_id)],
+        -- Deactivation deletes the binding and every identity field.
+        if(h._deactivates, [
+            (toUInt16({{ kind['id_delete'] }}), '')
+            {% for f in identity_fields %}
+            , (toUInt16({{ kind['field_' ~ loop.index0 ~ '_delete'] }}), '')
+            {% endfor %}
+        ], []),
+        {% for f in identity_fields %}
+        {% set field = 'field_' ~ loop.index0 %}
+        -- A cleared field emits no identity delete; a roster profile field
+        -- publishes the clear as a person profile delete.
+        if(h.field_name = '{{ f.field }}' AND h.new_value != '',
+            [(toUInt16({{ kind[field ~ '_upsert'] }}), h.new_value)], []),
+        {% if f.value_type in person_profile_fields %}
+        if(h.field_name = '{{ f.field }}',
+            [(if(h.new_value = '', toUInt16({{ kind[field ~ '_profile_delete'] }}), toUInt16({{ kind[field ~ '_profile_upsert'] }})), h.new_value)], []),
+        {% endif %}
+        {% endfor %}
+        if(h._roster_active AND NOT h._roster_inactivated, [(toUInt16({{ kind['roster_upsert'] }}), 'active')], []),
+        if(h._roster_inactive, [(toUInt16({{ kind['roster_delete'] }}), '')], [])
+    ) AS o
+    GROUP BY tenant_raw, source_raw, account_id, observed_at, kind, out_value
 )
 
-{% if identity_fields %}
 SELECT
-    unique_key,
-    insight_tenant_id,
-    insight_source_id,
-    insight_source_type,
-    source_account_id,
-    value_type,
-    value,
-    value_field_name,
-    operation_type,
-    _synced_at,
-    _version
-FROM upserts
-UNION ALL
-SELECT
-    unique_key,
-    insight_tenant_id,
-    insight_source_id,
-    insight_source_type,
-    source_account_id,
-    value_type,
-    value,
-    value_field_name,
-    operation_type,
-    _synced_at,
-    _version
-FROM deletes
-UNION ALL
-{% endif %}
-SELECT
-    unique_key,
-    insight_tenant_id,
-    insight_source_id,
-    insight_source_type,
-    source_account_id,
-    value_type,
-    value,
-    value_field_name,
-    operation_type,
-    _synced_at,
-    _version
-FROM id_upserts
-UNION ALL
-SELECT
-    unique_key,
-    insight_tenant_id,
-    insight_source_id,
-    insight_source_type,
-    source_account_id,
-    value_type,
-    value,
-    value_field_name,
-    operation_type,
-    _synced_at,
-    _version
-FROM id_deletes
-{% if roster_membership_kind != 'none' %}
-UNION ALL
-SELECT
-    unique_key,
-    insight_tenant_id,
-    insight_source_id,
-    insight_source_type,
-    source_account_id,
-    value_type,
-    value,
-    value_field_name,
-    operation_type,
-    _synced_at,
-    _version
-FROM roster_membership_upserts
-UNION ALL
-SELECT
-    unique_key,
-    insight_tenant_id,
-    insight_source_id,
-    insight_source_type,
-    source_account_id,
-    value_type,
-    value,
-    value_field_name,
-    operation_type,
-    _synced_at,
-    _version
-FROM roster_membership_deletes
-UNION ALL
-SELECT
-    unique_key,
-    insight_tenant_id,
-    insight_source_id,
-    insight_source_type,
-    source_account_id,
-    value_type,
-    value,
-    value_field_name,
-    operation_type,
-    _synced_at,
-    _version
-FROM person_profile_events
-{% endif %}
+    CAST(concat(
+        coalesce(tenant_raw, ''), '-',
+        coalesce(source_raw, ''), '-',
+        '{{ source_type }}', '-',
+        coalesce(account_id, ''), '-',
+        {{ _observation_kind_column(observation_kinds, 0) }}, '-',
+        {{ _observation_kind_column(observation_kinds, 3) }}, '-',
+        toString(toUnixTimestamp64Milli(toDateTime64(observed_at, 3))),
+        {{ _observation_kind_column(observation_kinds, 4) }}
+    ) AS String) AS unique_key,
+    {{ tenant_uuid('tenant_raw') }} AS insight_tenant_id,
+    toUUID(UUIDNumToString(sipHash128(coalesce(source_raw, '')))) AS insight_source_id,
+    '{{ source_type }}' AS insight_source_type,
+    account_id AS source_account_id,
+    {{ _observation_kind_column(observation_kinds, 1) }} AS value_type,
+    out_value AS value,
+    {{ _observation_kind_column(observation_kinds, 2) }} AS value_field_name,
+    {{ _observation_kind_column(observation_kinds, 3) }} AS operation_type,
+    toDateTime64(observed_at, 3) AS _synced_at,
+    toUnixTimestamp64Milli(toDateTime64(observed_at, 3)) AS _version
+FROM observations
 
 {% endmacro %}
+
+{% macro _observation_kind_column(observation_kinds, position) -%}
+[{% for k in observation_kinds %}'{{ k[position] }}'{{ ', ' if not loop.last }}{% endfor %}][kind]
+{%- endmacro %}

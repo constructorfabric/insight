@@ -11,11 +11,10 @@ id on both the links and the journal.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
-from conftest import DBT_DIR, LINKS_SELECTOR, Scenario, case
+from conftest import LINKS_SELECTOR, Scenario, case
 from helpers import census_entry, event, field, issue, item, project_visibility
 from phased import Build, phased
 
@@ -115,10 +114,10 @@ def test_a_link_removed_and_added_again_is_two_intervals_on_each_side(scenario: 
     ],
 )
 def test_link_occurrences_build_within_a_memory_budget_on_many_threads(scenario: Scenario) -> None:
-    """The inlined CTEs make the model about sixty joins. Without size statistics
+    """The inlined CTEs make the model about twenty joins. Without size statistics
     from an earlier run, `parallel_hash` takes a hash table per thread for each."""
     scenario.warehouse.dbt("compile", "--select", "jira__link_occurrences")
-    manifest = json.loads((DBT_DIR / "target/manifest.json").read_text())
+    manifest = scenario.warehouse.dbt_project.manifest()
     model = manifest["nodes"]["model.ingestion.jira__link_occurrences"]
     settings = model["config"]["query_settings"]
     assert settings["join_algorithm"] == "hash"

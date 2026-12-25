@@ -59,7 +59,7 @@ interface RangeGrains {
   interval_days: { days: number; grain: Grain }[];
 }
 
-// INVARIANT: a test in insight-v3-core applies the rule of bucketGrain to this table and compares each grain with the service.
+// INVARIANT: a test of the analytics v3 gear applies the rule of bucketGrain to this table and compares each grain with the service.
 const RANGE_GRAINS = rangeGrains as RangeGrains;
 
 const PRESET_GRAINS = new Map(Object.entries(RANGE_GRAINS.presets));

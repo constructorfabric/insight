@@ -127,6 +127,42 @@ def test_calendar_meeting_hours_count_accepted_booked_time(
     _assert_hours(_hours(spec, day_from, day_to), day_from, day_to, expected)
 
 
+def test_calendar_meeting_hours_views(spec: SpecRun) -> None:
+    """Runs before the tests that change bronze. The department holds alice and bob,
+    two people under the disclosure pool of five, so the peer view keeps only n."""
+    r = spec.call(
+        {
+            "url": "/v1/metric-results",
+            "method": "POST",
+            "body": {
+                "entity": {"type": "person", "ids": [ALICE]},
+                "period": {"from": "2026-12-01", "to": "2026-12-31"},
+                "metrics": [
+                    {
+                        "metric_key": METRIC,
+                        "views": [
+                            {"view": "peer"},
+                            {"view": "timeseries", "bucket": "day"},
+                            {"view": "breakdown", "dimensions": ["tool"]},
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+    assert r.status == 200
+
+    r.row(METRIC, "peer", entity_id=ALICE).equals(
+        target_value=20, p25=None, median=None, p75=None, min=None, max=None, n=2
+    )
+    r.row(METRIC, "timeseries", entity_id=ALICE).contains(
+        points={"bucket_start": "2026-12-16", "value": 8}
+    )
+    r.row(METRIC, "breakdown", entity_id=ALICE, dimensions={"key": "tool", "value": "m365"}).equals(
+        value=20
+    )
+
+
 # INVARIANT: a covered day the newest round leaves without a meeting is an explicit 0, never absent.
 BOB_DAYS_AFTER_THE_JAN_6_READ = {
     "2026-12-09": 1.0,

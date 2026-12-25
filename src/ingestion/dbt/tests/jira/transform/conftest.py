@@ -83,6 +83,20 @@ def _env(name: str) -> str:
     return value
 
 
+def _worker_port() -> int:
+    """The HTTP port of this worker's own ClickHouse.
+
+    INVARIANT: one server per pytest-xdist worker. The models and the tests name
+    their databases literally, so two workers on one server overwrite each other.
+    """
+    ports = [int(port) for port in _env("CLICKHOUSE_HTTP_PORT").split(",")]
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
+    index = int(worker.removeprefix("gw"))
+    if index >= len(ports):
+        raise RuntimeError(f"CLICKHOUSE_HTTP_PORT lists {len(ports)} servers; worker {worker} needs its own.")
+    return ports[index]
+
+
 @dataclass(frozen=True)
 class Invocation:
     """What one dbt call did: whether it succeeded, what each node reported,
@@ -111,7 +125,21 @@ class Dbt:
     """
 
     def __init__(self, profiles_dir: Path) -> None:
-        self._base = ["--project-dir", str(DBT_DIR), "--profiles-dir", str(profiles_dir), "--quiet"]
+        # INVARIANT: dbt rewrites its manifest and partial-parse cache on every
+        # call, so each xdist worker keeps them in a directory of its own.
+        worker = os.environ.get("PYTEST_XDIST_WORKER", "")
+        self.target_dir = DBT_DIR / "target" / worker
+        self._base = [
+            "--project-dir",
+            str(DBT_DIR),
+            "--profiles-dir",
+            str(profiles_dir),
+            "--target-path",
+            str(self.target_dir),
+            "--log-path",
+            str(DBT_DIR / "logs" / worker),
+            "--quiet",
+        ]
         self._log: list[str] = []
         parsed = self._invoke("parse")
         if not parsed.success:
@@ -143,13 +171,17 @@ class Dbt:
     def invoke(self, *args: str) -> Invocation:
         return self._invoke(*args)
 
+    def manifest(self) -> dict[str, Any]:
+        """The manifest the last call wrote."""
+        return json.loads((self.target_dir / "manifest.json").read_text())
+
 
 class Warehouse:
     """The ClickHouse under test, plus the dbt invocation that targets it."""
 
     def __init__(self, profiles_dir: Path) -> None:
         self.host = _env("CLICKHOUSE_HOST")
-        self.port = int(_env("CLICKHOUSE_HTTP_PORT"))
+        self.port = _worker_port()
         self.user = _env("CLICKHOUSE_USER")
         self.password = _env("CLICKHOUSE_PASSWORD")
         self.profiles_dir = profiles_dir
@@ -229,11 +261,19 @@ class Warehouse:
         )
 
 
-#: The class relations that must stand before the first test runs: two a module
+#: The class relations that must stand before the first test runs: four a module
 #: writes into directly (`test_title_role` seeds the journal and an actor,
-#: `test_silver_incremental_boundary` plants another producer's row) and two more
-#: that `task_issue_state` joins by name, which no test seeds.
-SEEDED_CLASSES = ("class_task_field_history", "class_task_users", "class_task_issuetypes", "class_task_statuses")
+#: `test_silver_incremental_boundary` plants another producer's row,
+#: `test_two_tenants_text` deletes its rows from both text classes before it builds)
+#: and two more that `task_issue_state` joins by name, which no test seeds.
+SEEDED_CLASSES = (
+    "class_task_field_history",
+    "class_task_users",
+    "class_task_issuetypes",
+    "class_task_statuses",
+    "class_task_field_text",
+    "class_task_field_current_text",
+)
 
 #: Their Jira arms, built first: `union_by_tag` unions the contributors that are
 #: readable and skips the rest, so a class built with none of them would fall back
@@ -244,6 +284,8 @@ SEEDED_CLASS_ARMS = (
     "+jira__task_users",
     "+jira__task_issuetypes",
     "+jira__task_statuses",
+    "+jira__task_field_text",
+    "+jira__task_field_current_text",
 )
 
 

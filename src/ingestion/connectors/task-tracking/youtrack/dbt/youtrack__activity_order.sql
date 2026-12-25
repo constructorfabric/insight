@@ -1,4 +1,15 @@
-{{ config(materialized='table', schema='staging', engine=insight_engine('MergeTree'), order_by=['insight_tenant_id', 'insight_source_id', 'issue_id', 'event_id'], tags=['youtrack', 'staging']) }}
+{#- WORKAROUND: one groupArray state per instant of each issue; the states spill instead of growing with the feed. -#}
+{{ config(
+    materialized='table',
+    schema='staging',
+    engine=insight_engine('MergeTree'),
+    order_by=['insight_tenant_id', 'insight_source_id', 'issue_id', 'event_id'],
+    query_settings=instance_query_settings({
+        'max_bytes_before_external_group_by': 300000000,
+        'min_insert_block_size_bytes': 67108864,
+    }),
+    tags=['youtrack', 'staging'],
+) }}
 
 WITH groups AS (
     SELECT insight_tenant_id, insight_source_id, issue_id, event_at,
