@@ -77,6 +77,15 @@ CLICKHOUSE_USER=insight CLICKHOUSE_PASSWORD=insight \
 /tmp/jira-dbt-venv/bin/pytest -q
 ```
 
+To run the suite on several workers, start one ClickHouse for each worker and
+give all their ports in `CLICKHOUSE_HTTP_PORT`, separated by commas. Worker
+`gwN` uses the port at position N. Then add
+`-n <workers> --dist loadfile --max-worker-restart=0` to the `pytest` command.
+`loadfile` keeps a module on one worker, because a module shares one build.
+`--max-worker-restart=0` stops the run when a worker crashes: a replacement
+worker gets the next id, and no server has its port. Give each server at least
+3 GB: an idle server uses about 1 GB.
+
 `CLICKHOUSE_CONTAINER_HOST` is how the destination's container reaches the same
 server: a loopback address is the host's, not the container's. The value above is
 Docker Desktop's; on Linux use the bridge gateway
