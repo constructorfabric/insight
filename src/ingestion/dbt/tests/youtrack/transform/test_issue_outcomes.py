@@ -169,6 +169,16 @@ def outcomes(case: Warehouse) -> list[tuple[str, int, str, bool]]:
     ]
 
 
+def statuses_with_no_kind(case: Warehouse) -> list[str]:
+    case.dbt("test", "--select", "assert_open_statuses_have_a_kind")
+    return [
+        row["status_id"]
+        for row in case.rows(
+            "SELECT status_id FROM dbt_test__audit.assert_open_statuses_have_a_kind ORDER BY status_id"
+        )
+    ]
+
+
 def test_finished_work_that_goes_back_to_work_is_a_returned_close(tracker: Warehouse) -> None:
     issue(tracker, (0, PROGRESS, DEV), (60, DONE, DEV), (120, PROGRESS, TESTER), (180, DONE, DEV))
 
@@ -494,3 +504,18 @@ def test_the_latest_valid_decision_names_the_kind_of_a_status(tracker: Warehouse
         (REJECTED["id"], "verification"),
         (DONE["id"], "cancelled"),
     ]
+
+
+def test_an_observed_open_status_with_no_kind_is_reported(tracker: Warehouse) -> None:
+    issue(tracker, (0, PROGRESS, DEV), (60, VERIFY, DEV), (120, DONE, TESTER))
+    name_default_status_kind(tracker, "unknown")
+    build(tracker)
+
+    assert statuses_with_no_kind(tracker) == []
+
+    decide(tracker, "status_kind", VERIFY, "verification")
+    decide(tracker, "status_kind", OPEN, "unknown")
+    decide(tracker, "status_kind", PROGRESS, "unknown")
+    decide(tracker, "status_kind", PROGRESS, "unknown", second=1, is_deleted=1)
+
+    assert statuses_with_no_kind(tracker) == [PROGRESS["id"]]
