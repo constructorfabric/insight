@@ -8,7 +8,8 @@ failure just as much as a row missing.
 
 from __future__ import annotations
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import CREATED_AT, event, field, issue, item
 
 STORY_POINTS = "customfield_10001"

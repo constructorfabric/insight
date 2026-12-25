@@ -8,16 +8,18 @@ inside the recent window, more than the race window before the scan last ran.
 
 The id-floor arm measures from the first census sighting, which the
 availability snapshot stamps with the build time, so every time here derives
-from one instant captured before the build.
+from one instant, captured when the batch first seeds the rows, just before the build.
 """
 
 from __future__ import annotations
 
+import functools
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from batch import case
 from conftest import Scenario
 from helpers import SOURCE_ID, TENANT_ID, census_entry, issue, worklog
 
@@ -132,52 +134,52 @@ def _issue_key(case: CensusCase, updated: str, extracted_at: str) -> dict[str, A
     }
 
 
-def _flagged(scenario: Scenario) -> set[str]:
-    invocation = scenario.warehouse.dbt_status("test", "--select", CHECK)
-    assert "error" not in invocation.statuses, invocation.log
-    rows = scenario.warehouse.rows(
-        "SELECT jira_id FROM dbt_test__audit.assert_census_issue_has_full_record WHERE insight_source_id = {source:String}",
-        {"source": SOURCE_ID},
-    )
-    return {row["jira_id"] for row in rows}
-
-
 def _full_record(case: CensusCase, clock: Clock) -> dict[str, Any]:
     created = _stamp(clock.now - timedelta(days=1)) if case.created_recently else _stamp(clock.now - timedelta(days=90))
     return issue(case.key, jira_id=case.jira_id, created=created, extracted_at=_stamp(clock.scan))
 
 
-def test_a_missing_full_record_is_a_finding_only_for_an_issue_that_changed_before_the_scan(scenario: Scenario) -> None:
-    clock = Clock(datetime.now(UTC).replace(microsecond=0))
+@functools.cache
+def _now() -> Clock:
+    return Clock(datetime.now(UTC).replace(microsecond=0))
+
+
+def _issues() -> list[dict[str, Any]]:
+    clock = _now()
+    return [_full_record(case, clock) for case in _cases(clock) if case.has_full_record]
+
+
+def _census() -> list[dict[str, Any]]:
+    clock = _now()
+    return [census_entry(case.key, jira_id=case.jira_id, extracted_at=_stamp(clock.now)) for case in _cases(clock)]
+
+
+def _issue_keys() -> list[dict[str, Any]]:
+    clock = _now()
     seen = _stamp(clock.now)
-    cases = _cases(clock)
+    return [_issue_key(case, case.enumerated_at, seen) for case in _cases(clock) if case.enumerated_at]
 
-    scenario.seed(
-        fields=[],
-        issues=[_full_record(case, clock) for case in cases if case.has_full_record],
-        census=[census_entry(case.key, jira_id=case.jira_id, extracted_at=seen) for case in cases],
-    )
-    scenario.warehouse.insert(
-        "bronze_jira.jira_issue_keys",
-        [_issue_key(case, case.enumerated_at, seen) for case in cases if case.enumerated_at],
-    )
-    scenario.warehouse.insert(
-        "bronze_jira.jira_worklogs",
-        [
-            worklog(
-                int(f"9{case.jira_id}"),
-                jira_id=case.jira_id,
-                key=case.key,
-                started=case.worklog_changed_at,
-                extracted_at=seen,
-            )
-            for case in cases
-            if case.worklog_changed_at
-        ],
-    )
 
-    scenario.build(SELECTOR)
-    flagged = _flagged(scenario)
+def _worklogs() -> list[dict[str, Any]]:
+    clock = _now()
+    return [
+        worklog(
+            int(f"9{case.jira_id}"),
+            jira_id=case.jira_id,
+            key=case.key,
+            started=case.worklog_changed_at,
+            extracted_at=_stamp(clock.now),
+        )
+        for case in _cases(clock)
+        if case.worklog_changed_at
+    ]
 
-    for case in cases:
-        assert (case.jira_id in flagged) == case.flagged, f"{case.rule}: {case.key} flagged={flagged}"
+
+@case(fields=[], issues=_issues, census=_census, issue_keys=_issue_keys, worklogs=_worklogs)
+def test_a_missing_full_record_is_a_finding_only_for_an_issue_that_changed_before_the_scan(scenario: Scenario) -> None:
+    rows = scenario.failing_rows(CHECK)
+    assert all("jira_id" in row for row in rows), f"{CHECK} did not run cleanly: {rows}"
+    flagged = {row["jira_id"] for row in rows}
+
+    for expected in _cases(_now()):
+        assert (expected.jira_id in flagged) == expected.flagged, f"{expected.rule}: {expected.key} flagged={flagged}"

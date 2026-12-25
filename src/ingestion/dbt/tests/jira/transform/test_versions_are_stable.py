@@ -11,7 +11,8 @@ one issue receives an entry, only that issue's rows move.
 from __future__ import annotations
 
 from conftest import Scenario
-from helpers import LATER_SYNC, SOURCE_ID, event, field, issue, item
+from helpers import LATER_SYNC, event, field, issue, item
+from phased import Build, phased
 
 STORY_POINTS = "customfield_10001"
 
@@ -22,11 +23,12 @@ def _versions(scenario: Scenario) -> dict[str, tuple[str, int]]:
         "SELECT unique_key, id_readable, _version"
         " FROM staging.jira__field_history_derived FINAL"
         " WHERE insight_source_id = {src:String}",
-        {"src": SOURCE_ID},
+        {"src": scenario.source},
     )
     return {r["unique_key"]: (r["id_readable"], r["_version"]) for r in rows}
 
 
+@phased(group="rebuild")
 def test_a_rebuild_over_unchanged_bronze_keeps_every_version(scenario: Scenario) -> None:
     scenario.seed(
         fields=[field(STORY_POINTS, name="Story Points", schema_type="number")],
@@ -35,25 +37,27 @@ def test_a_rebuild_over_unchanged_bronze_keeps_every_version(scenario: Scenario)
             event("TST-1", 101, "2026-01-06T10:00:00", [item(STORY_POINTS, frm="3", frm_str="3", to="5", to_str="5")])
         ],
     )
-    scenario.build()
+    yield Build()
     first = _versions(scenario)
     assert first, "the scenario produced no journal"
 
-    scenario.build()
+    yield Build()
     assert _versions(scenario) == first
 
 
+@phased(group="rebuild")
 def test_only_the_issue_that_received_an_entry_moves(scenario: Scenario) -> None:
     scenario.seed(
         fields=[field(STORY_POINTS, name="Story Points", schema_type="number")],
         issues=[issue("TST-1", fields={STORY_POINTS: 5}), issue("TST-2", fields={STORY_POINTS: 8})],
     )
-    scenario.build()
+    yield Build()
     before = _versions(scenario)
 
-    scenario.warehouse.insert(
-        "bronze_jira.jira_issue_history",
-        [
+    scenario.seed(
+        fields=[],
+        issues=[],
+        events=[
             event(
                 "TST-2",
                 201,
@@ -63,7 +67,7 @@ def test_only_the_issue_that_received_an_entry_moves(scenario: Scenario) -> None
             )
         ],
     )
-    scenario.build()
+    yield Build()
     after = _versions(scenario)
 
     untouched = {k: v for k, v in before.items() if v[0] == "TST-1"}

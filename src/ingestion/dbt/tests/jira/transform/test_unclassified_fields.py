@@ -14,11 +14,13 @@ not arrived yet.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
-import pytest
-from conftest import Scenario, case, clear_stateful_link_inputs
-from helpers import LATER_SYNC, SOURCE_ID, event, field, issue, item
+from batch import case
+from conftest import Scenario, clear_stateful_link_inputs
+from helpers import LATER_SYNC, event, field, issue, item
+from phased import Build, phased
 
 GHOST = "customfield_19001"
 POINTS = "customfield_10001"
@@ -99,6 +101,11 @@ def test_the_registry_records_the_exclusion(scenario: Scenario) -> None:
     assert rows[0]["issues_affected"] == 1
 
 
+@case(
+    fields=[field(POINTS, name="Story Points", schema_type="number", extracted_at="2026-01-01T00:00:00")],
+    issues=[issue("TST-1", fields={POINTS: 5})],
+    events=[event("TST-1", 101, "2026-06-01T10:00:00", [item(GHOST, to="7001", to_str="Kernel")])],
+)
 def test_a_field_whose_metadata_has_not_arrived_yet_fails_the_guard(scenario: Scenario) -> None:
     """The dangerous half of §3.2.
 
@@ -108,17 +115,11 @@ def test_a_field_whose_metadata_has_not_arrived_yet_fails_the_guard(scenario: Sc
     gone, and dropping it silently is the defect this design removes. The guard
     is the event timestamp, and it is the only thing that separates them.
     """
-    scenario.seed(
-        fields=[field(POINTS, name="Story Points", schema_type="number", extracted_at="2026-01-01T00:00:00")],
-        issues=[issue("TST-1", fields={POINTS: 5})],
-        events=[event("TST-1", 101, "2026-06-01T10:00:00", [item(GHOST, to="7001", to_str="Kernel")])],
-    )
-    scenario.build()
-
     assert (
         scenario.warehouse.rows(
-            "SELECT metadata_is_missing FROM staging.jira__task_field_unclassified WHERE field_id = {field:String}",
-            {"field": GHOST},
+            "SELECT metadata_is_missing FROM staging.jira__task_field_unclassified"
+            " WHERE field_id = {field:String} AND insight_source_id = {src:String}",
+            {"field": GHOST, "src": scenario.source},
         )[0]["metadata_is_missing"]
         == 1
     )
@@ -136,17 +137,17 @@ def test_an_ancient_deleted_field_passes_the_guard(scenario: Scenario) -> None:
     assert scenario.invariants_hold("assert_jira_unclassified_fields_are_old")
 
 
-def _seed_first_sync_then_a_later_catalogue(scenario: Scenario) -> None:
-    scenario.seed(
-        fields=[field(POINTS, name="Story Points", schema_type="number", extracted_at=FIRST_SYNC)],
-        issues=[issue("TST-1", fields={POINTS: 5})],
+FIRST_CATALOGUE = [field(POINTS, name="Story Points", schema_type="number", extracted_at=FIRST_SYNC)]
+LATER_CATALOGUE = [field(POINTS, name="Story Points", schema_type="number", extracted_at=LATER_SYNC)]
+
+
+def _forget_the_first_sync(scenario: Scenario) -> None:
+    """What a merge of the catalogue's parts leaves: only the later extraction."""
+    scenario.warehouse.execute(
+        "DELETE FROM bronze_jira.jira_fields WHERE insight_source_id = {src:String} SETTINGS mutations_sync = 2",
+        {"src": scenario.source},
     )
-    scenario.build()
-    clear_stateful_link_inputs(scenario.warehouse)
-    scenario.warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_fields")
-    scenario.warehouse.insert(
-        "bronze_jira.jira_fields", [field(POINTS, name="Story Points", schema_type="number", extracted_at=LATER_SYNC)]
-    )
+    scenario.seed(fields=LATER_CATALOGUE, issues=[])
 
 
 def _first_syncs(scenario: Scenario) -> list[str]:
@@ -154,61 +155,83 @@ def _first_syncs(scenario: Scenario) -> list[str]:
         "SELECT toString(catalogue_first_sync) AS first_sync"
         " FROM staging.jira__catalogue_first_seen FINAL"
         " WHERE insight_source_id = {src:String}",
-        {"src": SOURCE_ID},
+        {"src": scenario.source},
     )
     return [row["first_sync"] for row in rows]
 
 
-@pytest.mark.parametrize(
-    "run_flags",
-    [
-        pytest.param((), id="the pipeline's incremental run"),
-        pytest.param(("--full-refresh",), id="an upgrade's full refresh"),
-    ],
-)
-def test_the_first_sync_survives_a_catalogue_that_forgot_it(scenario: Scenario, run_flags: tuple[str, ...]) -> None:
+@phased
+def test_the_first_sync_survives_a_catalogue_that_forgot_it(scenario: Scenario) -> Iterator[Build]:
     """`bronze_jira.jira_fields` keeps only each field's latest extraction once
     its parts merge, so a watermark recomputed from it creeps towards the newest
     sync and an ever-younger set of events counts as "old". The first-seen
-    instant is therefore written once and left alone: neither a later sync nor a
-    full refresh of the same source may move it."""
-    _seed_first_sync_then_a_later_catalogue(scenario)
+    instant is therefore written once and left alone: a later sync may not move it."""
+    scenario.seed(fields=FIRST_CATALOGUE, issues=[issue("TST-1", fields={POINTS: 5})])
+    yield Build()
+    _forget_the_first_sync(scenario)
 
-    scenario.warehouse.dbt("run", "--select", "jira__catalogue_first_seen", *run_flags)
-
-    first_syncs = _first_syncs(scenario)
-    assert len(first_syncs) == 1, f"{run_flags}: {first_syncs}"
-    assert first_syncs[0].startswith(FIRST_SYNC_TEXT), f"{run_flags}: {first_syncs}"
-
-
-def test_two_runs_recording_one_source_keep_the_earlier_boundary(scenario: Scenario) -> None:
-    """Two runs that both found the source unrecorded each append a row; the
-    merge must settle on the one that saw the catalogue first, whichever landed
-    last."""
-    _seed_first_sync_then_a_later_catalogue(scenario)
-    scenario.warehouse.execute("DROP TABLE IF EXISTS staging.jira__catalogue_first_seen_early")
-    scenario.warehouse.execute(
-        "CREATE TABLE staging.jira__catalogue_first_seen_early ENGINE = Memory"
-        " AS SELECT * FROM staging.jira__catalogue_first_seen"
-    )
-    scenario.warehouse.execute("TRUNCATE TABLE staging.jira__catalogue_first_seen")
-    scenario.warehouse.dbt("run", "--select", "jira__catalogue_first_seen")
-    scenario.warehouse.execute(
-        "INSERT INTO staging.jira__catalogue_first_seen SELECT * FROM staging.jira__catalogue_first_seen_early"
-    )
-    scenario.warehouse.execute("DROP TABLE staging.jira__catalogue_first_seen_early")
+    yield Build("jira__catalogue_first_seen", full_refresh=False)
 
     first_syncs = _first_syncs(scenario)
     assert len(first_syncs) == 1, first_syncs
     assert first_syncs[0].startswith(FIRST_SYNC_TEXT), first_syncs
 
 
+def test_the_first_sync_survives_a_full_refresh_of_a_catalogue_that_forgot_it(scenario: Scenario) -> None:
+    """An upgrade's full refresh may not move the first-seen instant either.
+
+    Exclusive: a shared full-refresh build empties the record for every source,
+    and this run must refresh the model over a record that holds the first sync."""
+    scenario.seed(fields=FIRST_CATALOGUE, issues=[issue("TST-1", fields={POINTS: 5})])
+    scenario.build()
+    clear_stateful_link_inputs(scenario.warehouse)
+    scenario.warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_fields")
+    scenario.warehouse.insert("bronze_jira.jira_fields", LATER_CATALOGUE)
+
+    scenario.warehouse.dbt("run", "--select", "jira__catalogue_first_seen", "--full-refresh")
+
+    first_syncs = _first_syncs(scenario)
+    assert len(first_syncs) == 1, first_syncs
+    assert first_syncs[0].startswith(FIRST_SYNC_TEXT), first_syncs
+
+
+@phased
+def test_two_runs_recording_one_source_keep_the_earlier_boundary(scenario: Scenario) -> Iterator[Build]:
+    """Two runs that both found the source unrecorded each append a row; the
+    merge must settle on the one that saw the catalogue first, whichever landed
+    last."""
+    scenario.seed(fields=FIRST_CATALOGUE, issues=[issue("TST-1", fields={POINTS: 5})])
+    yield Build()
+    _forget_the_first_sync(scenario)
+    warehouse = scenario.warehouse
+    warehouse.execute("DROP TABLE IF EXISTS staging.jira__catalogue_first_seen_early")
+    warehouse.execute(
+        "CREATE TABLE staging.jira__catalogue_first_seen_early ENGINE = Memory"
+        " AS SELECT * FROM staging.jira__catalogue_first_seen WHERE insight_source_id = {src:String}",
+        {"src": scenario.source},
+    )
+    warehouse.execute(
+        "DELETE FROM staging.jira__catalogue_first_seen WHERE insight_source_id = {src:String}"
+        " SETTINGS mutations_sync = 2",
+        {"src": scenario.source},
+    )
+
+    yield Build("jira__catalogue_first_seen", full_refresh=False)
+    warehouse.execute(
+        "INSERT INTO staging.jira__catalogue_first_seen SELECT * FROM staging.jira__catalogue_first_seen_early"
+    )
+    warehouse.execute("DROP TABLE staging.jira__catalogue_first_seen_early")
+
+    first_syncs = _first_syncs(scenario)
+    assert len(first_syncs) == 1, first_syncs
+    assert first_syncs[0].startswith(FIRST_SYNC_TEXT), first_syncs
+
+
+@case(fields=[POINTS_FIELD], issues=[issue("TST-1", fields={POINTS: 5})], events=_ghost_history())
 def test_a_source_recorded_under_two_tenants_counts_each_changelog_item_once(scenario: Scenario) -> None:
     """The catalogue record keeps one row per tenant and source, so a source can
     appear under an empty tenant beside its own. The registry reads its own
     tenant's boundary, without multiplying the changelog items."""
-    scenario.seed(fields=[POINTS_FIELD], issues=[issue("TST-1", fields={POINTS: 5})], events=_ghost_history())
-    scenario.build()
     own_boundary = min(_first_syncs(scenario))
     scenario.warehouse.execute(
         "INSERT INTO staging.jira__catalogue_first_seen"
@@ -217,14 +240,14 @@ def test_a_source_recorded_under_two_tenants_counts_each_changelog_item_once(sce
         "        catalogue_first_sync - INTERVAL 1 DAY, recorded_at, _version + 86400000"
         " FROM staging.jira__catalogue_first_seen FINAL"
         " WHERE insight_source_id = {src:String}",
-        {"src": SOURCE_ID},
+        {"src": scenario.source},
     )
 
     rows = scenario.warehouse.rows(
         "SELECT changelog_items, issues_affected, toString(catalogue_first_sync) AS first_sync"
         " FROM staging.jira__task_field_unclassified"
         " WHERE field_id = {field:String} AND insight_source_id = {src:String}",
-        {"field": GHOST, "src": SOURCE_ID},
+        {"field": GHOST, "src": scenario.source},
     )
 
     assert len(rows) == 1, rows
