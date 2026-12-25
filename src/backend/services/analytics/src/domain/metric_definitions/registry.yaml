@@ -494,8 +494,8 @@ metrics:
       - volume
     label: CI runs
     short_label: Runs
-    description: Pipeline runs with a decided outcome
-    explanation: Every CI pipeline run with a decided outcome, dated by the day the run started, whatever its trigger. Runs still in progress are not counted until they decide. History accumulates from when collection started; the source API retains only a bounded window, so earlier runs were never observable.
+    description: Finished pipeline runs, cancelled and skipped runs included
+    explanation: Every CI pipeline run that finished, whatever its trigger or its result, dated by the day the run started. A run still in progress does not count until it finishes. A run that waits for a manual approval can count. A GitLab run that was cancelled or skipped before it started does not count. History starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
     format: integer
     direction: higher_is_better
     entity_type: tenant
@@ -518,7 +518,7 @@ metrics:
     label: Gate pass rate
     short_label: Pass rate
     description: Share of commit-triggered runs that passed
-    explanation: Success share of gate runs — runs triggered by a push, a pull request, or the merge queue that reached a decided outcome (success, failure, or timeout). Cancelled and skipped runs decide nothing and stay out of both sides; runs waiting for a manual approval never executed and stay out as well.
+    explanation: Gate runs that passed, as a share of all gate runs. A gate run is a run that a push, a pull request or the merge queue started, and that passed, failed or timed out. Cancelled and skipped runs do not count. A run that waits for a manual approval does not count, but on Bitbucket a paused run counts as passed.
     format: percent
     direction: higher_is_better
     entity_type: tenant
@@ -541,8 +541,8 @@ metrics:
       - quality
     label: First-try pass rate
     short_label: First try
-    description: Share of gate runs green without a retry
-    explanation: Gate runs that passed on their first attempt, as a share of all gate runs. The gap to the plain pass rate is the retry tax — green that had to be bought with a re-run.
+    description: Share of gate runs that passed on the first attempt
+    explanation: Gate runs that passed on the first attempt, as a share of all gate runs. GitLab does not report a retry as a new attempt, so for GitLab this equals the gate pass rate.
     format: percent
     direction: higher_is_better
     entity_type: tenant
@@ -565,7 +565,7 @@ metrics:
     label: Retried gate runs
     short_label: Retried
     description: Share of gate runs that were re-run
-    explanation: Gate runs whose final state came from a re-run, as a share of all gate runs. A retried run counts once, at its last attempt.
+    explanation: Gate runs whose last attempt was not the first, as a share of all gate runs. A retried run counts once, at its last attempt. GitLab does not report a retry as a new attempt, so its runs never count as retried.
     format: percent
     direction: lower_is_better
     entity_type: tenant
@@ -611,8 +611,8 @@ metrics:
       - distribution
     label: Gate run duration p90
     short_label: Duration p90
-    description: Minutes the slowest tenth of gate runs exceed
-    explanation: The 90th percentile of gate run duration — nine in ten runs finish faster. The gap to the median is the bad-day penalty a developer actually waits for.
+    description: Nine in ten gate runs finish within this time
+    explanation: The 90th percentile of gate run duration, in minutes. One gate run in ten takes longer.
     unit: min
     format: decimal
     direction: lower_is_better
@@ -634,8 +634,8 @@ metrics:
       - distribution
     label: Gate run duration spread
     short_label: Duration spread
-    description: How unevenly gate run durations vary
-    explanation: Sample standard deviation of gate run durations, in minutes. A pipeline whose duration swings wildly is harder to plan around than a slow but steady one.
+    description: How much the gate run time varies, in minutes
+    explanation: Sample standard deviation of gate run durations. A small value means that gate runs take almost the same time.
     unit: min
     format: decimal
     direction: lower_is_better
@@ -655,8 +655,8 @@ metrics:
       - volume
     label: CI hours
     short_label: CI hours
-    description: Wall-clock hours spent running CI
-    explanation: Wall-clock hours all decided runs spent executing, whatever the trigger. Not billable compute minutes — parallel jobs inside one run count as the run's elapsed time, not their sum. Filter by outcome to see hours burned on red runs.
+    description: Hours that finished pipeline runs took
+    explanation: The time that finished runs took, cancelled runs included, whatever the trigger. Jobs that run in parallel count as the elapsed time of the run, not as their sum, so this is not the billed compute time. For a retried run, only the last attempt counts. Filter by outcome to see the hours of failed runs.
     unit: h
     format: decimal
     direction: lower_is_better
@@ -677,8 +677,8 @@ metrics:
       - coverage
     label: Runs matching a collected commit
     short_label: Runs matched
-    description: Decided runs whose head commit was collected
-    explanation: Decided runs whose head commit exists among the collected git commits. PR runs build synthetic merge refs and fork commits the commit stream never sees, so the gap between this and total runs is the honest ceiling for ANY analysis that joins CI to git history — chart it next to runs and collected commits to see how far the two streams can be trusted to join.
+    description: CI runs whose commit Insight collected
+    explanation: The CI runs whose head commit is among the collected git commits. A pull request run can use a temporary merge commit or a fork commit that Insight does not collect. Compare this with CI runs to see how many runs an analysis can link to a commit.
     format: integer
     direction: higher_is_better
     entity_type: tenant
@@ -695,8 +695,8 @@ metrics:
       - coverage
     label: Commits collected
     short_label: Commits
-    description: Git commits collected, by commit date
-    explanation: Commits the git connector collected, dated at their commit time — the other side of the run-to-commit join. Where runs far outnumber matched runs while commits stay high, CI is running on refs the commit stream does not see (PR merge refs, forks), not on missing history.
+    description: Git commits that Insight collected, by commit date
+    explanation: All collected commits, merge commits included, dated at their commit time. To see how many CI runs have a collected commit, compare CI runs with Runs matching a collected commit.
     format: integer
     direction: neutral
     entity_type: tenant
@@ -713,8 +713,8 @@ metrics:
       - delivery
     label: Deployments
     short_label: Deploys
-    description: Deployments created, by outcome
-    explanation: Deployments recorded in the period. The outcome is the latest status the deployment reached; one with no status yet shows as pending rather than being rounded away.
+    description: All deployments, failed and skipped ones included
+    explanation: Every deployment created in the period, dated by its creation. The outcome is the latest status of the deployment, and a deployment without a status is pending. On GitHub a newer deployment can change an older one to inactive, so include inactive when you count successful deployments.
     format: integer
     direction: higher_is_better
     entity_type: tenant
@@ -732,8 +732,8 @@ metrics:
     subject: code
     label: AI-added lines
     short_label: AI lines +
-    description: Accepted added coding output
-    explanation: Accepted AI-generated added lines across coding AI tools.
+    description: Lines that AI coding tools added and people accepted
+    explanation: Lines from Cursor, Claude Code and Codex, as each vendor counts them. Codex does not report acceptance, so its number is all the lines it added.
     unit: lines
     format: integer
     direction: higher_is_better
@@ -750,8 +750,8 @@ metrics:
     subject: code
     label: AI-removed lines
     short_label: AI lines −
-    description: Accepted deleted coding output
-    explanation: Accepted AI-generated removed lines across coding AI tools.
+    description: Lines that Cursor or Claude Code removed and people accepted
+    explanation: Only Cursor and Claude Code on the Enterprise plan report this number. Claude Code on the Team plan and Codex contribute no value.
     unit: lines
     format: integer
     direction: higher_is_better
@@ -785,8 +785,8 @@ metrics:
     subject: cost
     label: AI potential cost
     short_label: Potential cost
-    description: Potential cost of all AI usage at vendor rates, never the actual invoice
-    explanation: Person-attributed AI usage priced at the vendor's token rates — what the consumption would cost if billed purely by usage. It includes usage a seat already covered and excludes seat fees, so it is not the invoiced amount, and only tools that price usage per person contribute. Never add it to actual usage cost, which is the billed part of this same consumption.
+    description: Cost of Cursor and Claude Code usage at vendor rates, not the invoice
+    explanation: 'The cost of the usage as if the vendor billed all of it by use. It includes usage that the seat already covers and leaves out seat fees, so it is not the invoiced amount. Only Cursor and Claude Code on the Team plan report a cost per person. Do not add it to AI extra cost: for Claude Code, the two can cover the same usage.'
     format: currency
     direction: lower_is_better
     entity_type: person
@@ -802,8 +802,8 @@ metrics:
     subject: cost
     label: AI seat cost
     short_label: Seat cost
-    description: What a seat costs before any usage
-    explanation: The invoiced price of one seat for a billing month, from the invoice's per-seat amount. Dated at that month's first day, so a window must hold it to return the fee. The month comes from the read, not from the vendor. A seat whose tier the invoice does not price returns no value.
+    description: Monthly price of the person's Claude Team seat, from the invoice
+    explanation: The price of one seat for a billing month, before any extra usage. Insight reads seat prices only from Claude Team invoices. It is dated at the first day of the month, so a period without that day shows no value. A seat shows no value when it has no spending ceiling, or when the invoice has several prices and none is for its tier.
     format: currency
     direction: lower_is_better
     entity_type: person
@@ -820,8 +820,8 @@ metrics:
     subject: cost
     label: AI extra cost
     short_label: Actual cost
-    description: Monthly cost billed on top of the seat fee, as last read
-    explanation: What the vendor billed on top of the seat fee, once included usage ran out. Exact as of that month's last reading, dated at its first day, so a window missing that day returns nothing — read the per-day distribution. The month comes from the read, not the vendor. Never added to potential usage cost.
+    description: Monthly usage cost on top of the seat fee
+    explanation: For Claude, the amount the vendor billed after the included usage ran out, exact as of the last reading of the month. For Codex, an estimate from the credits used and the price in the Insight configuration. It is dated at the first day of the month, so a period without that day shows no value. Do not add it to AI potential cost.
     format: currency
     direction: lower_is_better
     entity_type: person
@@ -838,8 +838,8 @@ metrics:
     subject: cost
     label: AI extra cost, spread by day
     short_label: Actual cost / day
-    description: The monthly billed cost spread across its days
-    explanation: The billed extra-usage cost placed on the days spent. Only a month-to-date total is reported, so a day is the step between readings — exact in sum against it, approximate in placement. The month comes from the read, so the 1st can cover several days. No reading means no point, and none is negative.
+    description: Usage cost on top of the seat fee, by day
+    explanation: Claude reports only a month-to-date total, so a day is the increase since the last reading and can cover several days. Codex reports each day, and its cost is an estimate from the credits used. The days of a month add up to AI extra cost for that month. A day without a reading shows no value.
     format: currency
     direction: lower_is_better
     entity_type: person
@@ -856,8 +856,8 @@ metrics:
     subject: cost
     label: Extra-usage ceiling used
     short_label: Ceiling used
-    description: Share of the extra-usage ceiling consumed
-    explanation: Extra usage measured against the seat's ceiling. At 100% the vendor stops the seat, so this reads as proximity to being blocked, not waste. A seat with no ceiling returns no value, not zero. Above 100%, the ceiling was lowered below what the seat had spent. Its month comes from the read, not the vendor.
+    description: Extra usage as a share of the seat's spending ceiling
+    explanation: At 100% the vendor stops the seat. The value can go above 100% when one charge crosses the ceiling, or when the ceiling was lowered. A person without any ceiling shows no value, not zero. When a person has a ceiling on one seat, the extra usage of the other seats counts too, Codex included. It is dated at the first day of the month, so a period without that day shows no value.
     format: percent
     direction: lower_is_better
     entity_type: person
@@ -877,8 +877,8 @@ metrics:
     subject: code
     label: Accepted AI edits
     short_label: AI edits
-    description: Accepted tool or edit suggestions
-    explanation: Accepted AI edit or tool suggestions across supported coding AI tools.
+    description: AI suggestions that people accepted in Cursor and Claude Code
+    explanation: Accepted Cursor Tab completions, and accepted tool actions in Claude Code on the Enterprise plan. Claude Code on the Team plan and Codex do not report this number, so they contribute no value.
     unit: actions
     format: integer
     direction: higher_is_better
@@ -897,8 +897,8 @@ metrics:
       - rate
     label: AI tool acceptance
     short_label: AI accept %
-    description: Accepted divided by offered AI edits
-    explanation: Accepted AI edit or tool suggestions divided by offered suggestions.
+    description: Share of AI suggestions that people accepted in Cursor and Claude Code
+    explanation: Accepted suggestions divided by offered suggestions, for Cursor Tab completions and for tool actions in Claude Code on the Enterprise plan. Claude Code on the Team plan and Codex do not report these numbers, so they contribute no value.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -917,8 +917,8 @@ metrics:
     subject: assistant
     label: AI assistant messages
     short_label: AI msgs
-    description: Assistant messages
-    explanation: Person-attributed assistant messages from supported AI assistant tools.
+    description: Messages in AI chat assistants
+    explanation: Messages in ChatGPT and in Claude chat, Cowork, Excel and PowerPoint, as each vendor counts them. Only the Claude Enterprise plan reports Excel and PowerPoint. Messages in coding tools do not count.
     unit: messages
     format: integer
     direction: higher_is_better
@@ -936,8 +936,8 @@ metrics:
     subject: assistant
     label: AI assistant actions
     short_label: AI actions
-    description: Assistant actions
-    explanation: Person-attributed assistant actions from supported AI assistant tools.
+    description: Actions that Claude Cowork did for the person
+    explanation: Only Claude Cowork on the Enterprise plan reports actions. The other AI assistants contribute no value.
     unit: actions
     format: integer
     direction: higher_is_better
@@ -955,8 +955,8 @@ metrics:
     subject: assistant
     label: AI dev conversations
     short_label: AI dev chats
-    description: Coding tool conversations where the source reports them
-    explanation: Person-attributed conversations with coding AI tools, counted as the vendor counts them. For the agent tools this is the session or thread count — a session is the unit of conversation there, and no vendor publishes a separate conversation counter — so the number reads as "times the person started working with the assistant", not as messages exchanged. Tools that report no such unit, inline-completion tools among them, return no value rather than a zero.
+    description: Claude Code sessions and Codex threads
+    explanation: Sessions or threads per day, as each vendor counts them. A Codex thread that continues on another day can count again. Messages in a session do not count. Cursor does not report sessions, so it contributes no value.
     unit: conversations
     format: integer
     direction: higher_is_better
@@ -973,8 +973,8 @@ metrics:
     subject: assistant
     label: AI chat conversations
     short_label: AI chats
-    description: Chat assistant conversations
-    explanation: Person-attributed chat assistant conversations from supported AI chat tools.
+    description: Conversations in Claude chat
+    explanation: Conversations in Claude chat, as the vendor counts them. ChatGPT reports messages but not conversations, so it contributes no value.
     unit: conversations
     format: integer
     direction: higher_is_better
@@ -992,8 +992,8 @@ metrics:
     subject: pull_requests
     label: PRs with AI assistance
     short_label: PRs with AI
-    description: Pull requests the coding assistant touched
-    explanation: Pull requests where the coding assistant was active at least once, as the vendor attributes them. Reported only by sources that connect to the code host themselves, so a person working without that connection returns no value rather than a zero. Counts pull requests, not commits or lines, and says nothing about how much of the change the assistant wrote.
+    description: Pull requests where Claude Code was used
+    explanation: Pull requests where Claude Code was active at least once, as Anthropic attributes them. Only the Claude Team plan reports this number, and it needs the Claude GitHub app. An organization without that app shows 0, not an empty value. The number does not show how much of the change Claude Code wrote.
     unit: PRs
     format: integer
     direction: higher_is_better
@@ -1011,8 +1011,8 @@ metrics:
     subject: pull_requests
     label: PRs seen by the AI vendor
     short_label: PRs seen
-    description: Pull requests the AI vendor counted in the same window
-    explanation: Pull requests the AI vendor observed for the person, served as the context for PRs with AI assistance rather than as a goal of its own. It is the vendor's count over the vendor's own window, which need not be the day it is reported against and need not agree with the git sources — read it next to that measure, not next to git pull-request metrics.
+    description: All pull requests that Anthropic saw for the person
+    explanation: Use it only together with PRs with AI assistance, as the total for that number. Anthropic counts it over its own period and only through the Claude GitHub app, so it can differ from the git metrics. An organization without that app shows 0.
     unit: PRs
     format: integer
     direction: neutral
@@ -1030,8 +1030,8 @@ metrics:
     subject: commits
     label: Commits, any branch
     short_label: Commits (all)
-    description: Authored commits on any branch
-    explanation: Distinct authored commits on any branch across connected git sources, excluding merge commits.
+    description: Commits the person wrote, on any branch
+    explanation: Different commits on any branch across the connected git sources. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
     unit: commits
     format: integer
     direction: higher_is_better
@@ -1051,13 +1051,8 @@ metrics:
     source_key: git
     subject: commits
     label: Commits
-    description: Authored commits that reached the default branch
-    explanation: >-
-      Authored commits reachable from the repository's default branch, or
-      carried onto it by a merged pull request. A commit joins this metric when
-      its branch lands, so a past period's figure rises as work merges. Dated by
-      the commit, so the request that merged it can fall in a later period.
-      Merge commits excluded.
+    description: Commits whose work reached the default branch
+    explanation: A commit joins this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge. Merge commits do not count. After a squash merge the original branch commits count, not the squash commit. The squash commit counts too when Insight does not have all the original commits, or when GitLab also makes a merge commit. A rebased copy or a cherry-pick of a collected commit does not count.
     unit: commits
     format: integer
     direction: higher_is_better
@@ -1077,13 +1072,8 @@ metrics:
     subject: commits
     label: Commits, other branches
     short_label: Commits in flight
-    description: Authored commits that have not reached the default branch
-    explanation: >-
-      Authored commits not reachable from the repository's default branch —
-      work in flight, or abandoned. A commit leaves this metric when its branch
-      lands, so a past period's figure falls as work merges. Dated by the
-      commit, not by the merge. A source reporting no branch membership counts
-      here. Merge commits excluded.
+    description: Commits whose work has not reached the default branch
+    explanation: Work in progress, or abandoned work. A commit leaves this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge. A commit counts here when its source does not report the branch. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
     unit: commits
     format: integer
     direction: neutral
@@ -1183,13 +1173,8 @@ metrics:
     subject: code_changes
     label: Lines added, any branch
     short_label: Lines + (all)
-    description: All lines added on any branch, by file category
-    explanation: >-
-      Lines added, attributed by file category when file changes are
-      available; a commit whose diff was never collected contributes its
-      commit-level size as Unknown. Each change counts once: when the same
-      change content appears in more than one commit, the lines belong to the
-      first such commit.
+    description: Lines added to all files on any branch, not only code
+    explanation: 'Includes data files, documentation, configuration, third-party code and generated code. For code only, use Code lines, any branch. A commit whose diff was never collected counts with its total size, in the category Unknown. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1212,12 +1197,8 @@ metrics:
     subject: code_changes
     label: Lines added
     short_label: Lines +
-    description: All lines added that reached the default branch
-    explanation: >-
-      Lines added whose commit is reachable from the repository's default
-      branch, or was carried onto it by a merged pull request. Lines follow
-      their commit, so this rises as work merges. Dated by the commit, not by
-      the merge.
+    description: Lines added to all files that reached the default branch, not only code
+    explanation: 'Includes data files, documentation, configuration, third-party code and generated code. For code only, use Code lines. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge. A commit whose diff was never collected counts with its total size, in the category Unknown. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1239,11 +1220,8 @@ metrics:
     subject: code_changes
     label: Lines added, other branches
     short_label: Lines added in flight
-    description: All lines added that have not reached the default branch
-    explanation: >-
-      Lines added whose commit has not reached the repository's default branch —
-      work in flight, or abandoned. Lines follow their commit, so this falls as
-      work merges. Dated by the commit, not by the merge.
+    description: Lines added to all files, not yet on the default branch
+    explanation: 'Includes data files, documentation, configuration, third-party code and generated code. For code only, use Code lines, other branches. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge. A commit whose diff was never collected counts with its total size, in the category Unknown. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: neutral
@@ -1291,13 +1269,8 @@ metrics:
     subject: code_changes
     label: Lines removed, any branch
     short_label: Lines − (all)
-    description: All lines removed on any branch, by file category
-    explanation: >-
-      Lines removed, attributed by file category when file changes are
-      available; a commit whose diff was never collected contributes its
-      commit-level size as Unknown. Each change counts once: when the same
-      change content appears in more than one commit, the lines belong to the
-      first such commit.
+    description: Lines removed from all files on any branch, not only code
+    explanation: 'Includes data files, documentation, configuration, third-party code and generated code. A commit whose diff was never collected counts with its total size, in the category Unknown. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: neutral
@@ -1320,12 +1293,8 @@ metrics:
     subject: code_changes
     label: Lines removed
     short_label: Lines −
-    description: All lines removed that reached the default branch
-    explanation: >-
-      Lines removed whose commit is reachable from the repository's default
-      branch, or was carried onto it by a merged pull request. Lines follow
-      their commit, so this rises as work merges. Dated by the commit, not by
-      the merge.
+    description: Lines removed from all files that reached the default branch, not only code
+    explanation: 'Includes data files, documentation, configuration, third-party code and generated code. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge. A commit whose diff was never collected counts with its total size, in the category Unknown. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: neutral
@@ -1347,11 +1316,8 @@ metrics:
     subject: code_changes
     label: Lines removed, other branches
     short_label: Lines removed in flight
-    description: All lines removed that have not reached the default branch
-    explanation: >-
-      Lines removed whose commit has not reached the repository's default
-      branch — work in flight, or abandoned. Lines follow their commit, so this
-      falls as work merges. Dated by the commit, not by the merge.
+    description: Lines removed from all files, not yet on the default branch
+    explanation: 'Includes data files, documentation, configuration, third-party code and generated code. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge. A commit whose diff was never collected counts with its total size, in the category Unknown. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: neutral
@@ -1396,10 +1362,7 @@ metrics:
     label: PRs opened
     short_label: PRs opened
     description: Authored pull requests targeting the default branch
-    explanation: >-
-      Pull requests opened against the repository's default branch, dated by
-      creation. Unlike the commit and line splits this one is settled when the
-      request is opened and does not move afterwards.
+    explanation: Pull requests that the person opened against the default branch, dated by the day they were opened. A later merge does not change this number.
     unit: PRs
     format: integer
     direction: higher_is_better
@@ -1420,11 +1383,7 @@ metrics:
     label: PRs opened, other branches
     short_label: PRs into other branches
     description: Authored pull requests targeting a branch other than the default
-    explanation: >-
-      Pull requests opened against something other than the repository's
-      default branch — a release branch, a stacked request, an integration
-      branch. Dated by creation. A request whose destination the source does
-      not report counts here rather than inventing an answer.
+    explanation: Pull requests that the person opened against another branch, for example a release branch or a feature branch. Dated by the day they were opened. A request counts here when its source does not report the target branch.
     unit: PRs
     format: integer
     direction: neutral
@@ -1445,11 +1404,7 @@ metrics:
     label: PRs merged, any branch
     short_label: PRs merged (all)
     description: Authored pull requests merged into any branch
-    explanation: >-
-      Authored pull requests that merged, dated by the merge in UTC — so a request
-      counts in the period it landed and can carry commits written in earlier
-      ones. Under a branch-scope breakdown the split says where the request was
-      aimed, not where its commits sit.
+    explanation: Pull requests of the person that merged into any branch, dated by the merge in UTC. A request counts in the period it merged, so its commits can be older. The branch split shows the target branch of the request.
     unit: PRs
     format: integer
     direction: higher_is_better
@@ -1471,11 +1426,7 @@ metrics:
     label: PRs merged
     short_label: PRs merged
     description: Authored pull requests merged into the default branch
-    explanation: >-
-      Pull requests that merged into the repository's default branch, dated by
-      the merge. This is the surface that also promotes a branch's commits and
-      lines into their default-branch metrics. A request counts in the period
-      it merged, so it can carry commits written in earlier ones.
+    explanation: Pull requests of the person that merged into the default branch, dated by the merge. After the merge, the commits and lines of the request count in the default-branch metrics. A request counts in the period it merged, so its commits can be older.
     unit: PRs
     format: integer
     direction: higher_is_better
@@ -1496,11 +1447,7 @@ metrics:
     label: PRs merged, other branches
     short_label: PRs merged into other branches
     description: Authored pull requests merged into a branch other than the default
-    explanation: >-
-      Pull requests that merged into something other than the repository's
-      default branch, dated by the merge. Their commits do not count as having
-      reached the default branch on this evidence alone. A request counts in the
-      period it merged, so it can carry commits written in earlier ones.
+    explanation: Pull requests of the person that merged into another branch, for example a release branch, dated by the merge. This merge does not put their commits on the default branch. A request counts here when its source does not report the target branch. A request counts in the period it merged, so its commits can be older.
     unit: PRs
     format: integer
     direction: neutral
@@ -1599,11 +1546,8 @@ metrics:
       - review
     label: Review coverage
     short_label: Reviewed
-    description: Share of created pull requests with at least one acting reviewer
-    explanation: >-
-      Of pull requests created in the period, the share with at least one
-      submitted review or approval. Assigned reviewers who never act do not
-      count. Some sources provide approvals without review timestamps.
+    description: Share of opened pull requests with at least one review
+    explanation: Of the pull requests opened in the period, the share that at least one person reviewed. On GitHub each submitted review counts. On GitLab only an approval or a request for changes counts. On Bitbucket any action of an assigned reviewer counts, a comment included, but Insight knows only the last one. A review by the author or by a bot counts too. A reviewer who is assigned but does not act does not count.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -1627,8 +1571,8 @@ metrics:
       - rate
       - review
     label: Reviewers per PR
-    description: Average number of acting reviewers per created pull request
-    explanation: Distinct reviewers who submitted a review or approval, divided by pull requests created in the period. Pull requests without review contribute zero, so read this with review coverage to separate breadth from coverage.
+    description: Average number of people who reviewed each opened pull request
+    explanation: Different reviewers per pull request, averaged over the pull requests opened in the period. On GitHub each submitted review counts. On GitLab only an approval or a request for changes counts. On Bitbucket any action of an assigned reviewer counts, a comment included, but Insight knows only the last one. A review by the author or by a bot counts too. A pull request without a review counts as zero, so read this with review coverage.
     format: decimal
     direction: neutral
     entity_type: person
@@ -1653,8 +1597,8 @@ metrics:
       - review
     label: Multi-reviewer rate
     short_label: Multi-review
-    description: Share of reviewed pull requests with more than one acting reviewer
-    explanation: Of pull requests with at least one submitted review or approval, the share with two or more distinct acting reviewers. This measures review breadth without conflating it with unreviewed pull requests.
+    description: Share of reviewed pull requests with two or more reviewers
+    explanation: Of the pull requests with at least one review, the share that two or more people reviewed. On GitHub each submitted review counts. On GitLab only an approval or a request for changes counts. On Bitbucket any action of an assigned reviewer counts, a comment included, but Insight knows only the last one. A review by the author or by a bot counts too. A pull request without a review does not count.
     format: percent
     direction: neutral
     entity_type: person
@@ -1702,8 +1646,8 @@ metrics:
     subject: commits
     label: Active commit days, any branch
     short_label: Active days (all)
-    description: Distinct days with at least one authored commit on any branch
-    explanation: Distinct calendar days with authored, non-merge commits. Repository breakdowns count active days independently; the total still counts each calendar day once across repositories.
+    description: Days with at least one commit the person wrote, on any branch
+    explanation: Each calendar day counts once, also when the person has commits in more than one repository. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
     unit: days
     format: integer
     direction: neutral
@@ -1722,8 +1666,8 @@ metrics:
     subject: commits
     label: Active commit days
     short_label: Active days
-    description: Distinct days with at least one authored commit that reached the default branch
-    explanation: Distinct calendar days with authored, non-merge commits that reached the default branch. A commit joins when its branch lands, so a past period's figure rises as work merges. Repository breakdowns count active days independently; the total still counts each calendar day once across repositories.
+    description: Days with at least one commit that reached the default branch
+    explanation: Each calendar day counts once, also when the person has commits in more than one repository. A day joins this metric when the branch of the commit merges, so the number for a past period can rise. Merge commits do not count. A squash commit, a rebased copy or a cherry-pick does not count when Insight already has all the original commits. On GitLab a squash commit still counts when GitLab also makes a merge commit.
     unit: days
     format: integer
     direction: neutral
@@ -1744,7 +1688,7 @@ metrics:
       - rate
     label: Commits per active day, any branch
     short_label: Commits/day (all)
-    description: Cadence of commits on any branch, on days with commits
+    description: Average commits per day, on days with a commit on any branch
     explanation: Commits on any branch divided by the number of days with at least one commit.
     format: decimal
     direction: higher_is_better
@@ -1819,8 +1763,8 @@ metrics:
     tags:
       - distribution
     label: PR size
-    description: Typical diff size per pull request
-    explanation: Median diff size of authored pull requests (lines added plus removed), dated by the day the request was OPENED in UTC and counted whatever state the request reached. Smaller requests are easier to review. A source that never reported line counts contributes no value; a request whose counts were reported as zero — a rename or a mode change — contributes a zero, which is an observed diff of no lines rather than an absence.
+    description: Median lines changed per pull request
+    explanation: Lines added plus lines removed, for all pull requests opened in the period (UTC), merged or not. Smaller requests are easier to review. A request that only renames files counts as zero lines. A source that does not report line counts contributes no value.
     unit: lines
     format: integer
     direction: lower_is_better
@@ -1868,8 +1812,8 @@ metrics:
       - distribution
     label: PR cycle time
     short_label: PR cycle
-    description: Typical hours from open to merge
-    explanation: Median hours from opening a pull request to merging it, dated by the merge in UTC, over requests merged in the period. Mostly waiting — for a reviewer, for a build, for someone to press merge — so it describes the path a change travels rather than the person who opened it. A source that does not report a merge time contributes no duration.
+    description: Median hours from open to merge
+    explanation: Clock time from the opening of a pull request to its merge, for requests merged in the period (UTC). Nights and weekends count. It includes the wait for a review, a build and the merge, so it does not measure the person who opened the request. A source that does not report a merge time contributes no value.
     unit: h
     format: decimal
     direction: neutral
@@ -1893,8 +1837,8 @@ metrics:
       - distribution
     label: PR cycle time (p75)
     short_label: Cycle p75
-    description: Slow-end hours from open to merge
-    explanation: 75th percentile of hours from opening a pull request to merging it, dated by the merge in UTC, over requests merged in the period. Reads the same waiting as the median and describes the same path, so it too is not a statement about the person who opened the request.
+    description: Three in four pull requests merge within this time
+    explanation: The 75th percentile of the clock time from open to merge, for pull requests merged in the period (UTC). Nights and weekends count. It does not measure the person who opened the request.
     unit: h
     format: decimal
     direction: neutral
@@ -1920,8 +1864,8 @@ metrics:
       - review
     label: Time to first review
     short_label: First review
-    description: Typical hours from pull request creation to first review
-    explanation: Median hours from opening a pull request to its first submitted review, over first reviews recorded in the period. Pull requests without a review and sources without review timestamps contribute no duration.
+    description: Median hours from open to the first review
+    explanation: Hours from the opening of a pull request to its first review, for first reviews in the period. On GitHub each submitted review counts. On GitLab only an approval or a request for changes counts. On Bitbucket any action of an assigned reviewer counts, a comment included, but Insight knows only the last one. A review by the author or by a bot counts too. A pull request without a review does not count. A source that does not report review times contributes no value.
     unit: h
     format: decimal
     direction: lower_is_better
@@ -1945,8 +1889,8 @@ metrics:
       - review
     label: Time to first review (p75)
     short_label: First review p75
-    description: Slow-end hours from pull request creation to first review
-    explanation: 75th percentile of hours from opening a pull request to its first submitted review, over first reviews recorded in the period. Pull requests without a review and sources without review timestamps contribute no duration.
+    description: Three in four reviewed pull requests get the first review within this time
+    explanation: The 75th percentile of hours from the opening of a pull request to its first review, for first reviews in the period. On GitHub each submitted review counts. On GitLab only an approval or a request for changes counts. On Bitbucket any action of an assigned reviewer counts, a comment included, but Insight knows only the last one. A review by the author or by a bot counts too. A pull request without a review does not count. A source that does not report review times contributes no value.
     unit: h
     format: decimal
     direction: lower_is_better
@@ -1971,8 +1915,8 @@ metrics:
       - review
     label: Review wait share
     short_label: Review wait
-    description: Typical share of pull request cycle time spent waiting for first review
-    explanation: Median percentage of open-to-merge time elapsed before the first submitted review, over merged pull requests in the period. Sources without review timestamps contribute no value. High values suggest first review is the main cycle-time constraint.
+    description: Share of the open-to-merge time before the first review
+    explanation: Median percentage, for pull requests merged in the period. On GitHub each submitted review counts. On GitLab only an approval or a request for changes counts. On Bitbucket any action of an assigned reviewer counts, a comment included, but Insight knows only the last one. A review by the author or by a bot counts too. A pull request without a review does not count. A source that does not report review times contributes no value. A high value means that the wait for the first review takes most of the time.
     format: percent
     direction: lower_is_better
     entity_type: person
@@ -1995,8 +1939,8 @@ metrics:
       - review
     label: Review-to-merge time
     short_label: Review to merge
-    description: Typical hours from first review to merge
-    explanation: Median hours from first submitted review to merge, over merged pull requests in the period. Sources without review timestamps contribute no value. Read with time to first review to locate delay before or after review starts.
+    description: Median hours from the first review to merge
+    explanation: Hours from the first review to the merge, for pull requests merged in the period. On GitHub each submitted review counts. On GitLab only an approval or a request for changes counts. On Bitbucket any action of an assigned reviewer counts, a comment included, but Insight knows only the last one. A review by the author or by a bot counts too. A pull request without a review does not count. A source that does not report review times contributes no value. Compare it with time to first review to see if the delay is before or after the review starts.
     unit: h
     format: decimal
     direction: lower_is_better
@@ -2020,8 +1964,8 @@ metrics:
       - review
     label: Approval-to-merge time
     short_label: Approval to merge
-    description: Typical hours from latest timestamped approval to merge
-    explanation: Median hours from the latest reported approval with a timestamp to merge, over merged pull requests in the period. Sources that expose approvals without per-approval timestamps contribute no value. High values can identify delay after review gates clear.
+    description: Median hours from the last approval to merge
+    explanation: Hours from the latest approval to the merge, for pull requests merged in the period. A high value means that approved pull requests wait for the merge. A pull request without an approval does not count. A source that does not report approval times contributes no value.
     unit: h
     format: decimal
     direction: lower_is_better
@@ -2043,8 +1987,8 @@ metrics:
       - review
     label: Reviews performed
     short_label: Reviews
-    description: Review verdicts submitted on pull requests
-    explanation: Review verdicts the person submitted on any pull request, dated by submission. This is the reviewer's side of review coverage — it counts the reviews a person performed, not the reviews their own requests received.
+    description: Reviews the person gave on pull requests
+    explanation: Every review the person submitted, dated by the day of the review. On GitHub each submitted review counts. On GitLab and Bitbucket only an approval or a request for changes counts, and a comment does not. On GitLab a withdrawn approval counts as one more review. Reviews on the person's own pull requests count too.
     unit: reviews
     format: integer
     direction: higher_is_better
@@ -2126,8 +2070,8 @@ metrics:
     subject: messaging
     label: Channel messages
     short_label: Channel msgs
-    description: Messages posted to shared channels, including replies
-    explanation: Messages a person posted to shared channels, posts and thread replies together, across messaging tools. Tools that report posts and replies separately are folded so counts stay comparable.
+    description: Messages in shared channels in Slack and Microsoft Teams
+    explanation: Posts and thread replies in shared channels. Zulip reports only one total for all messages, so it contributes no value here. Its messages count in Chat messages sent.
     unit: messages
     format: integer
     direction: neutral
@@ -2207,8 +2151,8 @@ metrics:
     source_key: collab
     subject: activity
     label: Active days
-    description: Days with collaboration activity
-    explanation: Distinct days on which a person took a deliberate collaboration action — sending a message, sending email, engaging or sharing a file, or attending a meeting or call. Passive activity such as receiving or reading email is excluded.
+    description: Days with a message, an email, file work or a meeting
+    explanation: Days on which the person sent a message or an email, opened, edited or shared a file, or attended a meeting or a call. One action is enough. Received and read email does not count.
     unit: days
     format: integer
     direction: higher_is_better
@@ -2243,8 +2187,8 @@ metrics:
     subject: email
     label: Emails received
     short_label: Emails rcvd
-    description: Emails received
-    explanation: Messages delivered to the mailbox, including mailing lists and automated notifications. Measures inbox volume, not work, and is not comparable with read events.
+    description: Emails delivered to the mailbox
+    explanation: Includes mailing lists and automated notifications, so it shows the size of the inbox and not the work. Do not compare it with Email read events.
     unit: emails
     format: integer
     direction: neutral
@@ -2410,8 +2354,8 @@ metrics:
     subject: meetings
     label: Meeting-free days
     short_label: Mtg-free days
-    description: Active days with no meeting or call time
-    explanation: Days on which a person was actively collaborating but spent no time in meetings or calls — a proxy for uninterrupted working days. Only addresses some meeting source reports on count, so a person no meeting tool knows has no value.
+    description: Active days without a meeting or a call
+    explanation: Days with a message, an email or file work, but no time in meetings or calls. Weekend days count. A person whom no meeting tool reports has no value.
     unit: days
     format: integer
     direction: higher_is_better
@@ -2471,9 +2415,8 @@ metrics:
     subject: throughput
     label: Issues closed
     short_label: Issues
-    description: Every issue closed in the tracker
-    explanation: >-
-      All issues a person moved into a closed status during the period. Bugs are part of this number and are listed separately by type.
+    description: Closed issues assigned to the person
+    explanation: Issues closed during the period. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2492,9 +2435,8 @@ metrics:
     subject: quality
     label: Bugs closed
     short_label: Bugs
-    description: Bug-type issues closed
-    explanation: >-
-      Issues of a bug type a person closed during the period. Part of issues closed, not a separate total.
+    description: Closed bugs assigned to the person
+    explanation: Bugs closed during the period. The configuration decides which issue types are bugs. Each issue counts for its current assignee, whoever closed it. Duplicates and won't-fix bugs also count when their status is configured as done.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2511,9 +2453,8 @@ metrics:
     subject: throughput
     label: Tasks closed
     short_label: Tasks
-    description: Closed issues of a known task (non-bug) type
-    explanation: >-
-      Issues of a known task (non-bug) type a person closed during the period. Issues whose type cannot be determined are excluded rather than counted here.
+    description: Closed tasks assigned to the person, without bugs
+    explanation: Tasks closed during the period. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2529,9 +2470,8 @@ metrics:
     subject: throughput
     label: Unclassified issues closed
     short_label: Unclassified
-    description: Closed issues whose type is not mapped to a kind by the operator table
-    explanation: >-
-      Issues a person closed whose type the operator type table maps to no kind, so they count in neither bugs nor tasks. Completes the split of issues closed.
+    description: Closed issues whose type is not yet mapped in Insight
+    explanation: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it.
     unit: issues
     format: integer
     direction: lower_is_better
@@ -2547,9 +2487,8 @@ metrics:
     subject: quality
     label: Closed fixed
     short_label: Fixed
-    description: Closed issues resolved as really done
-    explanation: >-
-      Issues a person closed during the period whose resolution class is fixed — work that was really done rather than dismissed. Part of issues closed, not a separate total.
+    description: Issues closed as fixed
+    explanation: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2565,9 +2504,8 @@ metrics:
     subject: quality
     label: Closed duplicates
     short_label: Duplicates
-    description: Closed issues resolved as duplicates
-    explanation: >-
-      Issues a person closed during the period whose resolution class is duplicate. Part of issues closed, not a separate total.
+    description: Issues closed as duplicates
+    explanation: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: neutral
@@ -2583,9 +2521,8 @@ metrics:
     subject: quality
     label: Closed won't-fix
     short_label: Won't fix
-    description: Closed issues resolved as won't-fix
-    explanation: >-
-      Issues a person closed during the period whose resolution class is wontfix. Part of issues closed, not a separate total.
+    description: Issues closed as won't-fix
+    explanation: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
     unit: issues
     format: integer
     direction: neutral
@@ -2604,8 +2541,8 @@ metrics:
       - distribution
     label: Time to resolution
     short_label: Resolution
-    description: Issue lifetime from creation to close
-    explanation: Median time from issue creation to close.
+    description: Median time from the creation of an issue to its close
+    explanation: Time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed does not count.
     unit: d
     format: decimal
     direction: lower_is_better
@@ -2626,8 +2563,8 @@ metrics:
       - distribution
     label: Pickup time
     short_label: Pickup
-    description: Wait before work starts on an issue
-    explanation: Median time from issue creation to first entering an in-progress status.
+    description: How long closed issues waited before work started
+    explanation: Median time from creation to the first in-progress status, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed, or never had an in-progress status, does not count.
     unit: d
     format: decimal
     direction: lower_is_better
@@ -2647,8 +2584,8 @@ metrics:
       - rate
     label: Flow efficiency
     short_label: Flow %
-    description: Active development share of issue lifetime
-    explanation: Time in active development as a share of total issue lifetime, across closed issues.
+    description: Share of issue lifetime spent in in-progress statuses
+    explanation: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when it is configured as in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The maximum value is 100%.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -2670,8 +2607,8 @@ metrics:
       - rate
     label: Reopen rate
     short_label: Reopen %
-    description: Closed issues reopened shortly after
-    explanation: Share of issue closes followed by a reopen within 14 days.
+    description: Share of issue closes followed by a reopen within 14 days
+    explanation: An issue counts once for each time it closes. A move from a closed status to a status that is not closed, within 14 days, counts as a reopen. A move between two closed statuses does not count.
     format: percent
     direction: lower_is_better
     entity_type: person
@@ -2713,8 +2650,8 @@ metrics:
       - rate
     label: On-time delivery
     short_label: On-time %
-    description: On-time share of all closed issues
-    explanation: Share of all closed issues that were closed on or before their due date.
+    description: Share of all closed issues that met a due date
+    explanation: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -2735,8 +2672,8 @@ metrics:
       - duration
     label: Average slip
     short_label: Avg slip
-    description: How late overdue issues close
-    explanation: Average days past the due date for issues closed late.
+    description: Average days late, for issues closed after their due date
+    explanation: Issues closed on time and issues without a due date do not count.
     unit: d
     format: decimal
     direction: lower_is_better
@@ -2802,8 +2739,8 @@ metrics:
       - rate
     label: Worklog accuracy
     short_label: Worklog %
-    description: Logged time versus tracked development
-    explanation: Logged work time as a share of time issues spent in in-progress statuses.
+    description: Logged hours as a share of the time that issues were in progress
+    explanation: Logged hours divided by the clock hours that the person's issues were in progress. Nights, weekends and parallel issues count in the clock hours, so a low value is normal. Time logged on a day without an issue in progress does not count. The maximum value is 100%.
     format: percent
     direction: higher_is_better
     entity_type: person
@@ -2845,8 +2782,8 @@ metrics:
     subject: throughput
     label: Stale in progress
     short_label: Stale WIP
-    description: In-progress issues idle for over two weeks
-    explanation: Issues in progress with no status change in more than 14 days.
+    description: Issues in progress that last changed status in this period, over 14 days ago
+    explanation: Issues that are in progress now and had no status change for more than 14 days. Each issue is dated by its last status change, so an issue that last changed before the period does not show. Comments and other edits do not count as a change.
     unit: issues
     format: integer
     direction: lower_is_better
@@ -2879,8 +2816,8 @@ metrics:
     subject: authoring
     label: Page edits
     short_label: Edits
-    description: Wiki edit sessions
-    explanation: Logical wiki edits the person made during the period. Consecutive saves of the same page within a short window count as one edit, so autosaves do not inflate the number.
+    description: Times the person edited a wiki page
+    explanation: Saves of the same page at most 30 minutes apart count as one edit, so autosaves do not raise the number. The first save of a new page counts too.
     unit: edits
     format: integer
     direction: higher_is_better
@@ -2896,8 +2833,8 @@ metrics:
     subject: authoring
     label: Pages edited
     short_label: Pages edited
-    description: Distinct wiki pages edited
-    explanation: Distinct wiki pages the person edited during the period, counted per day the page was touched.
+    description: Wiki pages edited, each counted once per day
+    explanation: A page counts once for each day on which the person edited it, so a page edited on five days counts five times.
     unit: pages
     format: integer
     direction: higher_is_better
@@ -2913,8 +2850,8 @@ metrics:
     subject: engagement
     label: Comments received
     short_label: Comments
-    description: Comments on the person's wiki pages
-    explanation: Comments and replies other people left on wiki pages the person authored — a signal of how much their documentation is read and discussed.
+    description: Comments on wiki pages the person created
+    explanation: All comments and replies on these pages, the person's own included, dated by the day of the comment.
     unit: comments
     format: integer
     direction: higher_is_better
