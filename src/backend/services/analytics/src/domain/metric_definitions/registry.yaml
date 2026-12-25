@@ -1104,12 +1104,7 @@ metrics:
     label: Code lines, any branch
     short_label: Code lines (all)
     description: Lines added to code files on any branch
-    explanation: >-
-      Lines added to files classified as code — tests, configuration, and
-      documentation excluded. A commit whose diff was never collected has no
-      classification, so its commit-level size stays out. Each change counts
-      once: when the same change content appears in more than one commit, the
-      lines belong to the first such commit.
+    explanation: 'Lines added to files classified as code. Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. A commit whose diff was never collected does not count. Each change counts once: when more than one commit holds the same change, the lines belong to the first commit.'
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1132,11 +1127,7 @@ metrics:
     label: Code lines
     short_label: Code lines
     description: Lines added to code files that reached the default branch
-    explanation: >-
-      Code lines whose commit is reachable from the repository's default
-      branch, or was carried onto it by a merged pull request. Lines follow
-      their commit, so this rises as work merges. Dated by the commit, not by
-      the merge. Tests, configuration and documentation excluded.
+    explanation: Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. The lines follow their commit and join this metric when its branch merges, so the number for a past period can rise. Dated by the commit, not by the merge.
     unit: lines
     format: integer
     direction: higher_is_better
@@ -1158,11 +1149,7 @@ metrics:
     label: Code lines, other branches
     short_label: Code lines in flight
     description: Lines added to code files that have not reached the default branch
-    explanation: >-
-      Code lines whose commit has not reached the repository's default branch —
-      work in flight, or abandoned. Lines follow their commit, so this falls as
-      work merges. Dated by the commit, not by the merge. Tests, configuration
-      and documentation excluded.
+    explanation: Tests, configuration, data files, documentation, third-party files and generated files do not count. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. The lines follow their commit and leave this metric when its branch merges, so the number for a past period can fall. Dated by the commit, not by the merge.
     unit: lines
     format: integer
     direction: neutral
@@ -1267,8 +1254,8 @@ metrics:
       - rate
     label: Test change share
     short_label: Test share
-    description: Share of implementation and test additions made in test files
-    explanation: Lines added to test files divided by lines added to code and test files. Documentation, configuration, and generated files do not affect the percentage. A result near zero can identify changes where tests are not evolving with implementation, but expected levels vary by repository and change type.
+    description: Share of added code and test lines that are in test files
+    explanation: Lines added to test files, divided by lines added to code and test files. A file is a test when it is in a folder named test or tests, or when its name looks like user.test.ts, test_user.py, user_test.go or UserTest.java. Other test files can count as code. Documentation, third-party files and generated files do not change the percentage. A configuration or data file counts only when it is a test file. The expected level is different for each repository and type of change.
     format: percent
     direction: neutral
     entity_type: person
@@ -2757,8 +2744,8 @@ metrics:
       - rate
     label: Estimation accuracy
     short_label: Estimate %
-    description: How close estimates land to time spent
-    explanation: 100 minus the average deviation between original estimates and time spent, over days whose estimated work stayed within twice the estimate. 100 means estimates matched reality; over- and under-estimation count equally.
+    description: How close the time spent was to the estimate
+    explanation: 100 minus the average difference between the time spent and the original estimate, as a percentage of the estimate. 100 means that the time spent equals the estimate. Too much and too little time count equally. An issue without an estimate or without logged time does not count. The other issues closed on one day are compared together, and a day with more than twice the estimated time does not count.
     format: percent
     direction: higher_is_better
     entity_type: person

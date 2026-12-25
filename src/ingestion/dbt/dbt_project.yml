@@ -119,6 +119,20 @@ vars:
     - '(^|/)mix\\.lock$'
     - '(^|/)flake\\.lock$'
 
+  # INVARIANT: `(?-i:...)` keeps the CamelCase suffix case-sensitive. Without
+  # it `latest.kt` and `contest.cs` match as tests.
+  git_test_path_patterns:
+    - '\\.spec\\.'
+    - '\\.test\\.'
+    - '__tests__/'
+    - '(^|/)tests?/'
+    - '\\.e2e-spec\\.'
+    - '_test\\.(go|[cm]?[jt]sx?)$'
+    - '(^|/)test_[^/]*\\.py$'
+    - '(_test|(^|/)tests)\\.py$'
+    - '(^|[/_])tests?\\.rs$'
+    - '(?-i:Tests?|TestCase)\\.(cs|groovy|java|kt|scala)$'
+
   # Extensions of the GitHub Linguist v9.8.1 programming and markup languages, without .ipynb and .1-.9.
   # Linguist: MIT License, Copyright (c) 2017 GitHub, Inc.
   git_code_path_patterns:

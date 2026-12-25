@@ -185,7 +185,7 @@ estimation_rows AS (
         data_source,
         id_readable,
         title,
-        is_done AND ifNull(time_estimate_seconds, 0) > 0 AND time_spent_seconds IS NOT NULL AS estimated,
+        is_done AND ifNull(time_estimate_seconds, 0) > 0 AND ifNull(time_spent_seconds, 0) > 0 AS estimated,
         time_estimate_seconds,
         time_spent_seconds
     FROM issue_facts
@@ -205,9 +205,9 @@ estimation_issues AS (
         id_readable,
         title,
         estimated,
-        100 * avgIf(time_estimate_seconds, estimated) OVER person_day_window
-            / nullIf(avgIf(time_spent_seconds, estimated) OVER person_day_window, 0)
-            AS estimation_pct,
+        100 * avgIf(time_spent_seconds, estimated) OVER person_day_window
+            / nullIf(avgIf(time_estimate_seconds, estimated) OVER person_day_window, 0)
+            AS spent_pct_of_estimate,
         countIf(estimated) OVER person_day_window AS estimated_issues
     FROM estimation_rows
     WINDOW person_day_window AS (PARTITION BY day_tenant_id, day_entity_id, person_day, day_metric_date)
@@ -284,12 +284,11 @@ issue_measures AS (
         estimation_measure.2 AS contribution
     FROM estimation_issues
     ARRAY JOIN [
-        tuple('estimation_error_pct', abs(100 - estimation_pct) / estimated_issues),
+        tuple('estimation_error_pct', abs(100 - spent_pct_of_estimate) / estimated_issues),
         tuple('estimation_samples', 1 / estimated_issues)
     ] AS estimation_measure
     WHERE estimated
-      AND estimation_pct > 0
-      AND estimation_pct <= 200
+      AND spent_pct_of_estimate <= 200
 
     UNION ALL
 

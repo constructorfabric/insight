@@ -33,7 +33,7 @@ description: >
   split that separates docs from config; the branch-scope, change-type and
   extension splits; and an empty window.
 
-  Fixture — erin only. A landed commit carries nine files:
+  Fixture — erin only. A landed commit carries eleven files:
     * src/app.rs         +11 −2  code, the control
     * src/util.go        +6      code, a second extension
     * src/moved.rs       +4 −1   code, renamed rather than modified
@@ -47,16 +47,18 @@ description: >
     * README.MD          +7      DOCS from an upper-case extension
     * src/app.spec.ts    +9      TEST, although `.ts` under src/ is otherwise
                                  code
+    * src/util_test.go   +8      TEST by its file name, outside a test folder
+    * src/AppTest.kt     +5      TEST by its CamelCase suffix
     * data/sample.json   +13     OTHER: GitHub Linguist calls JSON data, so
                                  no code pattern matches it
   and an in-flight commit on another branch carries one more code file:
     * src/wip.rs         +3      code, modified
 
   So git.code_lines reads 11 + 6 + 4 + 3 = 24 while git.lines_added reads
-  every line, 143. Any rule that stopped firing raises the first number toward
+  every line, 156. Any rule that stopped firing raises the first number toward
   the second, so the 24 is a known fraction of a known total rather than an
-  isolated constant — and the category split names where the other 119 went:
-  test 59, docs 47, other 13, config and vendored nothing at all.
+  isolated constant — and the category split names where the other 132 went:
+  test 72, docs 47, other 13, config and vendored nothing at all.
 
 bronze:
   bronze_bamboohr.employees:
@@ -66,7 +68,7 @@ bronze:
     # Commit-level stats reach no metric asserted here: the fallback that
     # reads them fires only for a commit with NO collected file rows, which
     # git_uncollected_file_changes.test.yaml covers.
-    - {$ref: ../templates/git_activity.yaml#/templates/commit, unique_key: cl-landed, repository: "https://github.com/acme/codelines.git", sha: cl-landed, authored_date: "2026-10-01T09:00:00Z", committed_date: "2026-10-01T09:00:00Z", author_name: erin, author_email: erin@example.com, committer_name: erin, committer_email: erin@example.com, additions: 140, deletions: 3, changed_files: 9, is_in_default_branch: true}
+    - {$ref: ../templates/git_activity.yaml#/templates/commit, unique_key: cl-landed, repository: "https://github.com/acme/codelines.git", sha: cl-landed, authored_date: "2026-10-01T09:00:00Z", committed_date: "2026-10-01T09:00:00Z", author_name: erin, author_email: erin@example.com, committer_name: erin, committer_email: erin@example.com, additions: 153, deletions: 3, changed_files: 11, is_in_default_branch: true}
     - {$ref: ../templates/git_activity.yaml#/templates/commit, unique_key: cl-wip, repository: "https://github.com/acme/codelines.git", sha: cl-wip, authored_date: "2026-10-01T10:00:00Z", committed_date: "2026-10-01T10:00:00Z", author_name: erin, author_email: erin@example.com, committer_name: erin, committer_email: erin@example.com, additions: 3, deletions: 0, changed_files: 1, is_in_default_branch: false}
 
   bronze_github.file_changes:
@@ -78,6 +80,8 @@ bronze:
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: cl-f-single, repository: "https://github.com/acme/codelines.git", sha: cl-landed, filename: test/single.rs, status: added, additions: 20, deletions: 0, post_image_oid: c0de0000000000000000000000000000000000f1}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: cl-f-readme, repository: "https://github.com/acme/codelines.git", sha: cl-landed, filename: README.MD, status: added, additions: 7, deletions: 0, post_image_oid: c0de00000000000000000000000000000000000f}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: cl-f-spec, repository: "https://github.com/acme/codelines.git", sha: cl-landed, filename: src/app.spec.ts, status: added, additions: 9, deletions: 0, post_image_oid: c0de000000000000000000000000000000000101}
+    - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: cl-f-gotest, repository: "https://github.com/acme/codelines.git", sha: cl-landed, filename: src/util_test.go, status: added, additions: 8, deletions: 0, post_image_oid: c0de000000000000000000000000000000000111}
+    - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: cl-f-kttest, repository: "https://github.com/acme/codelines.git", sha: cl-landed, filename: src/AppTest.kt, status: added, additions: 5, deletions: 0, post_image_oid: c0de000000000000000000000000000000000121}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: cl-f-json, repository: "https://github.com/acme/codelines.git", sha: cl-landed, filename: data/sample.json, status: added, additions: 13, deletions: 0, post_image_oid: c0de000000000000000000000000000000000301}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: cl-f-wip, repository: "https://github.com/acme/codelines.git", sha: cl-wip, filename: src/wip.rs, status: modified, additions: 3, deletions: 0, pre_image_oid: c0de000000000000000000000000000000000201, post_image_oid: c0de000000000000000000000000000000000202}
 
