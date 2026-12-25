@@ -230,7 +230,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commit_count
 - Formula: sum(commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: Distinct authored commits on any branch across connected git sources, excluding merge commits.
+- Notes: Commits that the person authored, on any branch. A commit that is in a repository and also in its fork (same hash) counts once. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one.
 
 ## git.default_branch_commits — Commits
 
@@ -238,7 +238,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_commit_count
 - Formula: sum(default_commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: Authored commits reachable from the repository's default branch, or carried onto it by a merged pull request. A commit joins this metric when its branch lands, so a past period's figure rises as work merges. Dated by the commit, so the request that merged it can fall in a later period. Merge commits excluded.
+- Notes: Commits that the person authored and that reached the default branch. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one.
 
 ## git.non_default_branch_commits — Commits, other branches
 
@@ -246,7 +246,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_commit_count
 - Formula: sum(non_default_commit_count)
 - Shape: integer, neutral, unit commits
-- Notes: Authored commits not reachable from the repository's default branch — work in flight, or abandoned. A commit leaves this metric when its branch lands, so a past period's figure falls as work merges. Dated by the commit, not by the merge. A source reporting no branch membership counts here. Merge commits excluded.
+- Notes: Commits that the person authored and that did not reach the default branch. This is work in progress, abandoned work, or work that merged into another branch. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. A commit also counts here when its source does not report the branch. Merge commits, rebased copies and cherry-picks do not count.
 
 ## git.code_lines — Code lines, any branch
 
@@ -278,7 +278,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: lines_added
 - Formula: sum(lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Lines added, attributed by file category when file changes are available; a commit whose diff was never collected contributes its commit-level size as Unknown. Each change counts once: when the same change content appears in more than one commit, the lines belong to the first such commit.
+- Notes: Lines that the person added to all files, on any branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines, any branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.default_branch_lines_added — Lines added
 
@@ -286,7 +286,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_lines_added
 - Formula: sum(default_lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Lines added whose commit is reachable from the repository's default branch, or was carried onto it by a merged pull request. Lines follow their commit, so this rises as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person added to all files and that reached the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.non_default_branch_lines_added — Lines added, other branches
 
@@ -294,7 +294,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_lines_added
 - Formula: sum(non_default_lines_added)
 - Shape: integer, neutral, unit lines
-- Notes: Lines added whose commit has not reached the repository's default branch — work in flight, or abandoned. Lines follow their commit, so this falls as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person added to all files and that did not reach the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines, other branches. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.test_change_share — Test change share
 
@@ -310,7 +310,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: lines_removed
 - Formula: sum(lines_removed)
 - Shape: integer, neutral, unit lines
-- Notes: Lines removed, attributed by file category when file changes are available; a commit whose diff was never collected contributes its commit-level size as Unknown. Each change counts once: when the same change content appears in more than one commit, the lines belong to the first such commit.
+- Notes: Lines that the person removed from all files, on any branch. Tests, data files, documentation, configuration, third-party code and generated code count too. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.default_branch_lines_removed — Lines removed
 
@@ -318,7 +318,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_lines_removed
 - Formula: sum(default_lines_removed)
 - Shape: integer, neutral, unit lines
-- Notes: Lines removed whose commit is reachable from the repository's default branch, or was carried onto it by a merged pull request. Lines follow their commit, so this rises as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person removed from all files, when the change reached the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.non_default_branch_lines_removed — Lines removed, other branches
 
@@ -326,7 +326,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_lines_removed
 - Formula: sum(non_default_lines_removed)
 - Shape: integer, neutral, unit lines
-- Notes: Lines removed whose commit has not reached the repository's default branch — work in flight, or abandoned. Lines follow their commit, so this falls as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person removed from all files, when the change did not reach the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.prs_created — PRs opened, any branch
 
@@ -342,7 +342,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_pr_created
 - Formula: sum(default_pr_created)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Pull requests opened against the repository's default branch, dated by creation. Unlike the commit and line splits this one is settled when the request is opened and does not move afterwards.
+- Notes: Pull requests that the person opened against the default branch. A request that was closed and reopened counts once, on the day on which it was first opened.
 
 ## git.non_default_branch_prs_created — PRs opened, other branches
 
@@ -350,7 +350,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_pr_created
 - Formula: sum(non_default_pr_created)
 - Shape: integer, neutral, unit PRs
-- Notes: Pull requests opened against something other than the repository's default branch — a release branch, a stacked request, an integration branch. Dated by creation. A request whose destination the source does not report counts here rather than inventing an answer.
+- Notes: Pull requests that the person opened against a branch other than the default branch, for example a release branch or a feature branch. A request that was closed and reopened counts once, on the day on which it was first opened. A request also counts here when its source does not report the target branch.
 
 ## git.prs_merged — PRs merged, any branch
 
@@ -358,7 +358,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_merged
 - Formula: sum(pr_merged)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Authored pull requests that merged, dated by the merge in UTC — so a request counts in the period it landed and can carry commits written in earlier ones. Under a branch-scope breakdown the split says where the request was aimed, not where its commits sit.
+- Notes: Pull requests that the person opened and that merged into any branch. The date is the day of the merge, so the commits of a request can be older. The branch split shows the target branch of the request.
 
 ## git.default_branch_prs_merged — PRs merged
 
@@ -366,7 +366,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_pr_merged
 - Formula: sum(default_pr_merged)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Pull requests that merged into the repository's default branch, dated by the merge. This is the surface that also promotes a branch's commits and lines into their default-branch metrics. A request counts in the period it merged, so it can carry commits written in earlier ones.
+- Notes: Pull requests that the person opened and that merged into the default branch. The date is the day of the merge, so the commits of a request can be older. After the merge, the commits and lines of the request count in the default-branch metrics.
 
 ## git.non_default_branch_prs_merged — PRs merged, other branches
 
@@ -374,7 +374,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_pr_merged
 - Formula: sum(non_default_pr_merged)
 - Shape: integer, neutral, unit PRs
-- Notes: Pull requests that merged into something other than the repository's default branch, dated by the merge. Their commits do not count as having reached the default branch on this evidence alone. A request counts in the period it merged, so it can carry commits written in earlier ones.
+- Notes: Pull requests that the person opened and that merged into a branch other than the default branch, for example a release branch. The date is the day of the merge, so the commits of a request can be older. A request also counts here when its source does not report the target branch.
 
 ## git.merge_rate — PR merge rate, any branch
 
@@ -406,7 +406,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_reviewed, pr_created
 - Formula: 100 * (pr_reviewed / pr_created)
 - Shape: percent, higher_is_better
-- Notes: Of pull requests created in the period, the share with at least one submitted review or approval. Assigned reviewers who never act do not count. Some sources provide approvals without review timestamps.
+- Notes: Pull requests with at least one review, divided by all pull requests that the person opened in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.reviewers_per_pr — Reviewers per PR
 
@@ -414,7 +414,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_reviewer_count, pr_created
 - Formula: pr_reviewer_count / pr_created
 - Shape: decimal, neutral
-- Notes: Distinct reviewers who submitted a review or approval, divided by pull requests created in the period. Pull requests without review contribute zero, so read this with review coverage to separate breadth from coverage.
+- Notes: The number of different reviewers of a pull request, as an average over the pull requests that the person opened in the period. A pull request without a review counts as zero, so read this together with Review coverage. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.multi_reviewer_rate — Multi-reviewer rate
 
@@ -422,7 +422,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_multi_reviewed, pr_reviewed
 - Formula: 100 * (pr_multi_reviewed / pr_reviewed)
 - Shape: percent, neutral
-- Notes: Of pull requests with at least one submitted review or approval, the share with two or more distinct acting reviewers. This measures review breadth without conflating it with unreviewed pull requests.
+- Notes: Pull requests with two or more reviewers, divided by pull requests with at least one review. Only pull requests that the person opened in the period count. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.merges_without_approval_rate — Merges without approval
 
@@ -438,7 +438,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commit_day
 - Formula: distinct_count(commit_day)
 - Shape: integer, neutral, unit days
-- Notes: Distinct calendar days with authored, non-merge commits. Repository breakdowns count active days independently; the total still counts each calendar day once across repositories.
+- Notes: Days with at least one commit that the person authored, on any branch. Only commits count, not reviews, comments or other actions on pull requests. A day with only merge commits, rebased copies or cherry-picks does not count.
 
 ## git.default_branch_active_days — Active commit days
 
@@ -446,7 +446,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_commit_day
 - Formula: distinct_count(default_commit_day)
 - Shape: integer, neutral, unit days
-- Notes: Distinct calendar days with authored, non-merge commits that reached the default branch. A commit joins when its branch lands, so a past period's figure rises as work merges. Repository breakdowns count active days independently; the total still counts each calendar day once across repositories.
+- Notes: Days with at least one commit that the person authored and that reached the default branch. Only commits count, not reviews, comments or other actions on pull requests. The number for a past period can rise after a merge. A day with only merge commits, rebased copies or cherry-picks does not count.
 
 ## git.commits_per_active_day — Commits per active day, any branch
 
@@ -478,7 +478,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_change_size
 - Formula: median(pr_change_size)
 - Shape: integer, lower_is_better, unit lines
-- Notes: Median diff size of authored pull requests (lines added plus removed), dated by the day the request was OPENED in UTC and counted whatever state the request reached. Smaller requests are easier to review. A source that never reported line counts contributes no value; a request whose counts were reported as zero — a rename or a mode change — contributes a zero, which is an observed diff of no lines rather than an absence.
+- Notes: Median of lines added plus lines removed in all files, for the pull requests that the person opened in the period, merged or not. Tests, data files, documentation, configuration, third-party code and generated code count too. A changed line counts as two, one removed and one added. A request that only renames files counts as zero lines.
 
 ## git.pr_commits — Commits per PR
 
@@ -494,7 +494,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_cycle_hours
 - Formula: median(pr_cycle_hours)
 - Shape: decimal, neutral, unit h
-- Notes: Median hours from opening a pull request to merging it, dated by the merge in UTC, over requests merged in the period. Mostly waiting — for a reviewer, for a build, for someone to press merge — so it describes the path a change travels rather than the person who opened it. A source that does not report a merge time contributes no duration.
+- Notes: Median hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. The time includes the wait for a review, for a build and for the merge.
 
 ## git.pr_cycle_time_p75_h — PR cycle time (p75)
 
@@ -502,7 +502,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_cycle_hours
 - Formula: p75(pr_cycle_hours)
 - Shape: decimal, neutral, unit h
-- Notes: 75th percentile of hours from opening a pull request to merging it, dated by the merge in UTC, over requests merged in the period. Reads the same waiting as the median and describes the same path, so it too is not a statement about the person who opened the request.
+- Notes: Three in four merged pull requests took this time or less from open to merge. It is the 75th percentile of the hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count.
 
 ## git.first_review_time_h — Time to first review
 
@@ -510,7 +510,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_first_review_hours
 - Formula: median(pr_first_review_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from opening a pull request to its first submitted review, over first reviews recorded in the period. Pull requests without a review and sources without review timestamps contribute no duration.
+- Notes: Median hours from open to the first review, for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.first_review_time_p75_h — Time to first review (p75)
 
@@ -518,7 +518,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_first_review_hours
 - Formula: p75(pr_first_review_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: 75th percentile of hours from opening a pull request to its first submitted review, over first reviews recorded in the period. Pull requests without a review and sources without review timestamps contribute no duration.
+- Notes: Three in four reviewed pull requests get their first review within this time. It is the 75th percentile of the hours from open to the first review. It covers pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.review_wait_share — Review wait share
 
@@ -526,7 +526,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_review_wait_share
 - Formula: median(pr_review_wait_share)
 - Shape: percent, lower_is_better
-- Notes: Median percentage of open-to-merge time elapsed before the first submitted review, over merged pull requests in the period. Sources without review timestamps contribute no value. High values suggest first review is the main cycle-time constraint.
+- Notes: How much of the time from open to merge a pull request waits for its first review. For example, the value is 60% when a pull request merges 10 hours after it was opened and gets its first review after 6 hours. The metric is the median for reviewed pull requests that the person opened and that merged in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.review_to_merge_time_h — Review-to-merge time
 
@@ -534,7 +534,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_review_to_merge_hours
 - Formula: median(pr_review_to_merge_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from first submitted review to merge, over merged pull requests in the period. Sources without review timestamps contribute no value. Read with time to first review to locate delay before or after review starts.
+- Notes: Median hours from the first review to the merge, for pull requests that the person opened and that merged in the period. Compare it with Time to first review to see if the delay is before or after the first review. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.approval_to_merge_time_h — Approval-to-merge time
 
@@ -542,7 +542,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_approval_to_merge_hours
 - Formula: median(pr_approval_to_merge_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from the latest reported approval with a timestamp to merge, over merged pull requests in the period. Sources that expose approvals without per-approval timestamps contribute no value. High values can identify delay after review gates clear.
+- Notes: Median hours from the last approval to the merge, for pull requests that the person opened and that merged in the period. A high value means that approved pull requests wait for the merge.
 
 ## git.reviews_performed — Reviews performed
 
@@ -550,7 +550,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: review_submitted
 - Formula: sum(review_submitted)
 - Shape: integer, higher_is_better, unit reviews
-- Notes: Review verdicts the person submitted on any pull request, dated by submission. This is the reviewer's side of review coverage — it counts the reviews a person performed, not the reviews their own requests received.
+- Notes: Reviews that the person submitted, by the day of the review. It is a review when the person approves a pull request or requests changes. On GitHub, it is also a review when the person leaves comments on the code but does not approve or request changes. Reviews on the person's own pull requests count too.
 
 ## git.pr_comments — PR comments
 
