@@ -1884,8 +1884,8 @@ _reconcile_provision_instance() {
   # the schedule is left as it is (a schedule the cutover suspended stays
   # suspended, one not yet created is not created) and no sync is triggered.
   # A connection created this pass was created from a fresh discover.
-  # INVARIANT: a refreshed catalog starts a sync only after its tag is written.
-  # Without the tag, each pass refreshes the catalog again and adds a sync.
+  # INVARIANT: without its tag, each pass refreshes the catalog again. Such a pass
+  # starts a sync only when it published the definition, which occurs once per version.
   local catalog_tag catalog_have cutover_generation catalog="current"
   catalog_have="$(printf '%s' "${conn_result}" | tail -1 | awk -F'\t' '{print $3}')"
   if ! cutover_generation="$(argo_cutover_generation)"; then
@@ -1944,7 +1944,6 @@ _reconcile_provision_instance() {
           elif reconcile_record_catalog "${name}" "${conn_id}" "${catalog_tag}"; then
             catalog="current"
           else
-            catalog="stale"
             rc=1
           fi
         fi
@@ -1956,7 +1955,7 @@ _reconcile_provision_instance() {
   # Per ADR-0015: bump_kind=major dispatches a one-shot dbt --full-refresh
   # on the auto-triggered sync only. Scoped to this connector's
   # descriptor.dbt_select — no cross-connector cascade.
-  if [[ "${data_changed}" -eq 1 && "${catalog}" =~ ^(current|created)$ && "${opt_no_sync_trigger}" -ne 1 ]]; then
+  if [[ "${data_changed}" -eq 1 && "${catalog}:${def_action}" =~ ^(current:|created:|refreshed:republish$) && "${opt_no_sync_trigger}" -ne 1 ]]; then
     if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
       if [[ "${def_bump_kind}" == "major" ]]; then
         log_line INFO "${name}: would trigger a one-shot sync with dbt --full-refresh (bump_kind=major)"
@@ -1969,8 +1968,6 @@ _reconcile_provision_instance() {
         "${source_id_label}" "${dbt_select}" "${def_bump_kind}" 2>/dev/null)" || trigger_rc=$?
       if [[ "${trigger_rc}" -eq 3 ]]; then
         log_line INFO "${name}: one-shot sync blocked by tenant cutover"
-      elif [[ "${trigger_rc}" -eq 4 && "${def_bump_kind}" == "major" ]]; then
-        log_line WARN "${name}: Workflow ${trigger_out} waits to sync instance ${source_id_label}. This pass submits no one-shot sync with dbt --full-refresh (bump_kind=major)."
       elif [[ "${trigger_rc}" -eq 4 ]]; then
         log_line INFO "${name}: Workflow ${trigger_out} waits to sync instance ${source_id_label}. This pass submits no other one-shot sync."
       elif [[ "${trigger_rc}" -ne 0 ]]; then

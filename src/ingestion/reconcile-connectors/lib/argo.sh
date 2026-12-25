@@ -454,14 +454,17 @@ argo_waiting_sync_trigger() {
 }
 
 # INVARIANT: status 3 means that the cutover blocks the sync. Status 4 means that
-# a triggered sync of the instance already waits, and stdout holds its name.
+# a triggered sync of the instance already waits, and stdout holds its name. A
+# major run is always submitted, because no later pass asks for its full refresh.
 # @cpt-begin:cpt-insightspec-algo-reconcile-render-sync-trigger:p1
 argo_submit_sync_trigger() {
   local connector="$1" connection_name="$2" tenant="$3"
   local insight_source_id="$4" dbt_select="$5"
   local bump_kind="${6:-none}"
-  local waiting rendered create_out create_rc=0
-  waiting="$(argo_waiting_sync_trigger "$connector" "$tenant" "$insight_source_id")" || return 1
+  local waiting="" rendered create_out create_rc=0
+  if [[ "${bump_kind}" != "major" ]]; then
+    waiting="$(argo_waiting_sync_trigger "$connector" "$tenant" "$insight_source_id")" || return 1
+  fi
   if [[ -n "${waiting}" ]]; then
     printf '%s' "${waiting}"
     return 4
