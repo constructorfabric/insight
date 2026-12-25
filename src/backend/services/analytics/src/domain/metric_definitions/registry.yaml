@@ -953,11 +953,11 @@ metrics:
   - metric_key: ai.dev_conversations
     source_key: ai_usage
     subject: assistant
-    label: AI coding sessions
-    short_label: AI sessions
+    label: AI dev conversations
+    short_label: AI dev chats
     description: Claude Code sessions and Codex threads
     explanation: Sessions or threads per day, as each vendor counts them. A Codex thread that continues on another day can count again. Messages in a session do not count. Cursor does not report sessions, so it contributes no value.
-    unit: sessions
+    unit: conversations
     format: integer
     direction: higher_is_better
     entity_type: person
@@ -2737,8 +2737,8 @@ metrics:
     subject: predictability
     tags:
       - rate
-    label: Logged share of in-progress time
-    short_label: Logged %
+    label: Worklog accuracy
+    short_label: Worklog %
     description: Logged hours as a share of the time that issues were in progress
     explanation: Logged hours divided by the clock hours that the person's issues were in progress. Nights, weekends and parallel issues count in the clock hours, so a low value is normal. Time logged on a day without an issue in progress does not count. The value stops at 100%.
     format: percent

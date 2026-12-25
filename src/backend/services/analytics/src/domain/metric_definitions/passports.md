@@ -192,12 +192,12 @@ is an order statistic instead, and always answers with one that did.
 - Shape: integer, higher_is_better, unit actions
 - Notes: Only Claude Cowork on the Enterprise plan reports actions. The other AI assistants contribute no value.
 
-## ai.dev_conversations — AI coding sessions
+## ai.dev_conversations — AI dev conversations
 
 - Source: ai_usage (ai_metric_observations)
 - Reads: dev_conversations
 - Formula: sum(dev_conversations)
-- Shape: integer, higher_is_better, unit sessions
+- Shape: integer, higher_is_better, unit conversations
 - Notes: Sessions or threads per day, as each vendor counts them. A Codex thread that continues on another day can count again. Messages in a session do not count. Cursor does not report sessions, so it contributes no value.
 
 ## ai.chat_assistant_conversations — AI chat conversations
@@ -848,7 +848,7 @@ is an order statistic instead, and always answers with one that did.
 - Shape: decimal, higher_is_better, unit h
 - Notes: All work time logged in the tracker during the period, whatever the issue's status on the day it was logged.
 
-## tasks.worklog_accuracy — Logged share of in-progress time
+## tasks.worklog_accuracy — Worklog accuracy
 
 - Source: task (task_metric_observations)
 - Reads: worklog_seconds, in_progress_seconds
