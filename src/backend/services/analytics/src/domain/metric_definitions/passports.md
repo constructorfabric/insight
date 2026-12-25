@@ -822,7 +822,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: due_date_on_time, tasks_closed
 - Formula: 100 * (due_date_on_time / tasks_closed)
 - Shape: percent, higher_is_better
-- Notes: Issues closed on or before their due date, as a share of all closed issues. An issue without a due date counts as not on time. These issues do not count in Due date compliance.
+- Notes: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower.
 
 ## tasks.avg_slip — Average slip
 

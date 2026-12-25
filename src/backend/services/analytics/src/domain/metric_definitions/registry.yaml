@@ -2651,7 +2651,7 @@ metrics:
     label: On-time delivery
     short_label: On-time %
     description: Share of all closed issues that met a due date
-    explanation: Issues closed on or before their due date, as a share of all closed issues. An issue without a due date counts as not on time. These issues do not count in Due date compliance.
+    explanation: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower.
     format: percent
     direction: higher_is_better
     entity_type: person
