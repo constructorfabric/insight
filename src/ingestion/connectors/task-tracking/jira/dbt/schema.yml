@@ -480,6 +480,35 @@ models:
         description: "The operations in order: (event time, changelog id as a number, add | remove, author account id, changelog id, extraction time)."
       - name: _version
         description: "Model build timestamp in epoch milliseconds."
+  - name: jira__link_stated_phrases
+    description: "Each changelog phrase that a link held between the same two issues states as its own, with the held link it names. Rebuilt on every sync from jira__link_phrase_occurrences and jira__link_held_occurrences; read by jira__link_occurrences."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, the linked issue and the phrase."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue holding the link."
+      - name: relation
+        description: "The phrase the changelog logged and the held link states."
+      - name: target_ident
+        description: "Immutable id of the linked issue; its key when the key resolves to no id."
+      - name: occurrence_key
+        description: "'type:<type id>:<direction>' of the held link the phrase states; the lowest when more than one does."
+      - name: held_before_phrase
+        description: "True when the first operation of the phrase removed the link."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
   - name: jira__issue_read_current
     description: >
       Latest key, creation/update times and read timestamp per issue, materialized once for link
