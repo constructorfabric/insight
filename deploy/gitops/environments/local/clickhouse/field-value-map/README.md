@@ -47,13 +47,15 @@ apart: `cancelled` closes an issue with no finished work (a duplicate, a won't
 fix), `verification` holds work that is handed over and waits for a check, an
 approval or a release. Name each such status: a move from a `verification`
 status to a status with no row and no `done` category counts as a return to
-work. With no row a status reads as `unknown`, and only its lifecycle category
-counts. On a source with at least one `status_kind` row,
-`assert_open_statuses_have_a_kind` reports each open status that an issue
-entered and that has no row, also when a default exists. To keep a status
-unclassified, map it to `unknown`. On GitHub the cancelled statuses are
-`closed:not_planned` and `closed:duplicate`. A close with a `duplicate` or
-`wontfix` resolution needs no `status_kind` row.
+work. With no row a status takes the source default. With no default it reads as
+`unknown`, and only its lifecycle category counts. On GitHub the cancelled
+statuses are `closed:not_planned` and `closed:duplicate`. A close with a
+`duplicate` or `wontfix` resolution needs no `status_kind` row.
+
+`assert_open_statuses_have_a_kind` examines each source with at least one
+`status_kind` decision. It reports each open status that an issue entered and
+that has no decision. A default or a retracted row is not a decision. To keep a
+status unclassified, map it to `unknown`.
 
 A `field` outside the supported set is rejected — the loader names the set in
 the error. A new field needs its domain in `FIELD_DOMAINS` of the loader and in

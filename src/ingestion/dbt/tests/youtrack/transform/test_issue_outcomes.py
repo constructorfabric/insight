@@ -517,7 +517,7 @@ def test_the_latest_valid_decision_names_the_kind_of_a_status(tracker: Warehouse
     ]
 
 
-def test_an_observed_open_status_with_no_kind_is_reported(tracker: Warehouse) -> None:
+def test_an_open_status_with_no_kind_is_reported_per_tenant_and_source(tracker: Warehouse) -> None:
     issue(tracker, (0, PROGRESS, DEV), (60, VERIFY, DEV), (120, DONE, TESTER))
     name_default_status_kind(tracker, "unknown")
     decide(tracker, "status_kind", PROGRESS, "unknown", source="source-other")
