@@ -28,6 +28,7 @@ vi.mock("@/lib/portal/portal-store", () => ({
 }));
 vi.mock("@/queries/identity-me", () => ({
   useIsAdmin: () => ({ isAdmin: mocks.isAdmin, isPending: false }),
+  useVisibilityPolicy: () => ({ policy: "org_chart", isFlat: false, isPending: false }),
 }));
 
 import { useZoneNav } from "./use-zone-nav";

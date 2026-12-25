@@ -16,7 +16,9 @@ import {
   TableHeader,
   TableRow,
 } from "@gears-frontx/ui-kit";
+import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { personName } from "@/lib/identities/person-display";
+import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
 
@@ -51,6 +53,7 @@ export function EmployeesView() {
   const { t } = useTranslation();
   const { isFlat } = useVisibilityPolicy();
   const visibleRoster = useVisibleRoster(true);
+  const orgScope = useOrgScope();
   const [query, setQuery] = useState("");
 
   const unnamed = t("identities.person.unnamed");
@@ -90,6 +93,7 @@ export function EmployeesView() {
           <h1 className="text-lg font-semibold tracking-tight">
             {isFlat ? t("people.roster") : t("people.employees")}
           </h1>
+          <ScopeChip label={orgScope.label} />
           <p className="text-sm text-muted-foreground">
             {filtered.length === employees.length
               ? t("people.people_live", { count: filtered.length })

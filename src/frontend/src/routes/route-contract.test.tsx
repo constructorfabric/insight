@@ -25,6 +25,9 @@ vi.mock("@/components/portal/person-view", () => ({
 vi.mock("@/components/portal/people-view", () => ({
   PeopleView: (props: object) => <output>{JSON.stringify(["people", props])}</output>,
 }));
+vi.mock("@/components/portal/team-page", () => ({
+  TeamPage: (props: object) => <output>{JSON.stringify(["people", props])}</output>,
+}));
 vi.mock("@/components/portal/reports-view", () => ({
   ReportsView: (props: object) => <output>{JSON.stringify(["reports", props])}</output>,
 }));

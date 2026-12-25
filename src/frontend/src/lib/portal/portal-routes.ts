@@ -39,6 +39,7 @@ export const MANAGE_SURFACES: SlugTable = [
 export const TEAM_VIEWS: SlugTable = [
   ["roster", "employees"],
   ["metrics", "metrics"],
+  ["over-time", "over-time"],
   ["score", "scoring"],
 ];
 const TEAM_DEFAULT = "roster";
@@ -132,14 +133,18 @@ export function pathOf(target: NavTarget): NavLink {
           ? { to: "/people/$person/work-profile", params: { person: target.person } }
           : { to: "/people/work-profiles", params: {} };
       }
-      const person = target.person ?? "";
       const slug =
         target.item && target.item !== TEAM_DEFAULT
           ? slugOf(TEAM_VIEWS, target.item)
           : undefined;
+      if (!target.person) {
+        return slug
+          ? { to: "/people/team/$view", params: { view: slug } }
+          : { to: "/people/team", params: {} };
+      }
       return slug
-        ? { to: "/people/$person/team/$view", params: { person, view: slug } }
-        : { to: "/people/$person/team", params: { person } };
+        ? { to: "/people/$person/team/$view", params: { person: target.person, view: slug } }
+        : { to: "/people/$person/team", params: { person: target.person } };
     }
   }
 }

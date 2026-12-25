@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { X } from "lucide-react";
@@ -29,8 +30,9 @@ import {
   metricsViewFilename,
   metricsViewMatrix,
 } from "@/lib/portal/metrics-view-export";
-import { usePortalNavActions } from "@/lib/portal/portal-nav";
+import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import type { IdentityPerson } from "@/types/insight";
 
@@ -69,7 +71,8 @@ export function PeopleBody({
   onCompareTeam: (teamId: string) => void;
 }) {
   const { t } = useTranslation();
-  const { setScope } = usePortalNavActions();
+  const navigate = useNavigate();
+  const { isFlat } = useVisibilityPolicy();
   const { compare: compareParam } = usePortalSearch();
   const setSearch = useSetPortalSearch();
   const comparing = compareParam ? compareParam.split(",") : null;
@@ -189,7 +192,15 @@ export function PeopleBody({
           sort={shownSort}
           onSort={(key) => setSort((current) => nextSort(current, key))}
           onToggle={toggle}
-          onScope={(entityId) => setScope({ root: entityId })}
+          onScope={(entityId) => {
+            void navigate(
+              linkTo({
+                zone: "people",
+                person: isFlat ? undefined : entityId,
+                item: "metrics",
+              }),
+            );
+          }}
         />
       )}
     </section>

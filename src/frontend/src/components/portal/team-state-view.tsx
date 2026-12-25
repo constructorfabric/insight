@@ -7,6 +7,7 @@ import {
   selectedMembers,
   type MemberSelection,
 } from "@/components/portal/member-selection";
+import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { orgScopeGate } from "@/components/portal/org-scope-gate";
 import {
   MembersGrid,
@@ -249,6 +250,7 @@ export function TeamStateView() {
           <h1 className="text-lg font-semibold tracking-tight">
             {teamName ? t("people.team_possessive", { name: teamName }) : t("common.table.team")}
           </h1>
+          <ScopeChip label={orgScope.label} />
           <p className="text-sm text-muted-foreground">
             {t("people.people_state", { count: members.length })}
           </p>

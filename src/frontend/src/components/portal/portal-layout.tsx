@@ -144,7 +144,7 @@ function PaneStateForLayout() {
 }
 
 function ZoneGuard({ children }: { children: ReactNode }) {
-  const { zone, person, item } = useNavLocation();
+  const { zone, person } = useNavLocation();
   const { personId } = useViewer();
   const { canSeeOthers, isPending } = useViewerReach();
   const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
@@ -161,7 +161,7 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     ownPage: zone === "people" && ownPage,
   });
 
-  if (decision.kind === "reset" && zone === "people" && item === "scoring") {
+  if (decision.kind === "reset" && zone === "people") {
     return <NoAccessPage />;
   }
   if (decision.kind === "reset") return <Navigate to="/" search replace />;

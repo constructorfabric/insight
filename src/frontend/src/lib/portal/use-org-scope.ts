@@ -11,6 +11,7 @@ import {
 } from "@/lib/insight/identity-tree";
 import { usePortalScope } from "@/lib/portal/portal-nav";
 import type { OrgScope } from "@/lib/portal/portal-store";
+import { useNavLocation } from "@/lib/portal/use-nav-location";
 import type { PeopleListItem } from "@/api/identity-client";
 import { personDisplayName } from "@/lib/identities/person-display";
 import { useVisibilityPolicy } from "@/queries/identity-me";
@@ -133,8 +134,18 @@ export function useOrgScope(): ResolvedScope & {
   pivotPersonId: string;
 } {
   const { personId } = useViewer();
-  const scope = usePortalScope();
+  const portalScope = usePortalScope();
+  const location = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
+  const onTeamPage = location.zone === "people" && location.item !== "scoring";
+  const teamRoot = isFlat ? null : location.person || personId;
+  const scope = useMemo<OrgScope>(
+    () =>
+      onTeamPage
+        ? { root: teamRoot, directOnly: portalScope.directOnly }
+        : portalScope,
+    [onTeamPage, teamRoot, portalScope],
+  );
   const visibleRoster = useVisibleRoster(true);
   const tree = useMemo(
     () =>
@@ -144,13 +155,30 @@ export function useOrgScope(): ResolvedScope & {
     [visibleRoster.isPending, visibleRoster.roster, personId],
   );
 
-  const resolved = useMemo(
-    () =>
-      isFlat
-        ? flatOrgScope(visibleRoster.isPending ? null : visibleRoster.roster)
-        : resolveScopeRoster(tree, personId, scope),
-    [isFlat, visibleRoster.isPending, visibleRoster.roster, tree, personId, scope],
-  );
+  const resolved = useMemo(() => {
+    if (isFlat) {
+      return flatOrgScope(visibleRoster.isPending ? null : visibleRoster.roster);
+    }
+    if (onTeamPage && tree && scope.root && !findIdentityNode(tree, scope.root)) {
+      return {
+        pivot: null,
+        roster: null,
+        members: [],
+        label: "",
+        managerNodes: [],
+        canDirectOnly: false,
+      };
+    }
+    return resolveScopeRoster(tree, personId, scope);
+  }, [
+    isFlat,
+    visibleRoster.isPending,
+    visibleRoster.roster,
+    tree,
+    personId,
+    scope,
+    onTeamPage,
+  ]);
 
   return {
     ...resolved,

@@ -4,7 +4,6 @@ vi.mock("@tanstack/react-router", async () => {
   return portalRouterMock();
 });
 
-import { resetRouteScopeSyncForTests } from "@/lib/portal/route-scope-sync";
 import { pid } from "@/test/identity";
 import { portalRouter } from "@/test/portal-router";
 
@@ -130,7 +129,6 @@ beforeEach(() => {
   mocks.isPending = false;
   mocks.topBar = null;
   mocks.personId = pid("boss");
-  resetRouteScopeSyncForTests();
   act(() => {
     portalRouter.reset("/home");
     setPortalShowPlanned(true);
@@ -202,14 +200,10 @@ describe("PeopleView", () => {
     expect(screen.getByText(/Medians by role/)).toBeInTheDocument();
   });
 
-  it("syncs the route person into the org scope ONCE, then defers to the user", () => {
+  it("does not copy the route person into the org scope", () => {
     const scope = renderHook(() => usePortalScope());
-    const first = render(<PeopleView person={pid("p2")} item={null} />);
-    expect(scope.result.current.root).toBe(pid("p2"));
-    act(() => portalRouter.set({ scope: pid("other") }));
-    first.unmount();
     render(<PeopleView person={pid("p2")} item={null} />);
-    expect(scope.result.current.root).toBe(pid("other"));
+    expect(scope.result.current.root).toBeNull();
   });
 });
 
@@ -253,12 +247,13 @@ describe("PortalLayout zone guard", () => {
     expect(sentHome()).toBe(false);
   });
 
-  it("sends an IC off another person's Metrics view", () => {
+  it("shows the no-access page when an IC opens another person's Metrics view", () => {
     mocks.isManager = false;
     mocks.personId = pid("ada");
     act(() => portalRouter.go(`/people/${pid("boss")}/team/metrics`));
     render(<PortalLayout />);
-    expect(sentHome()).toBe(true);
+    expect(sentHome()).toBe(false);
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
   });
 
   it.each(["", "/roster", "/score"])("keeps an IC on their own team page %s", (view) => {

@@ -1,9 +1,10 @@
 import { isPersonId, normalizePersonId } from "@/lib/metrics/entity";
-import { filledPath } from "@/lib/portal/portal-routes";
+import { filledPath, teamItem } from "@/lib/portal/portal-routes";
 
 export interface LegacyViewer {
   personId: string;
   hasReports: boolean;
+  isFlat?: boolean;
 }
 
 export interface LegacyTarget {
@@ -13,15 +14,52 @@ export interface LegacyTarget {
 }
 
 const WORK_PROFILE_LIST = /^\/people\/([^/]+)\/team\/score\/?$/;
+const TEAM_PAGE = /^\/people\/([^/]+)\/team(?:\/([^/]+))?\/?$/;
 
 export function legacyRedirect(
   path: string,
   search: Record<string, unknown>,
   viewer: LegacyViewer,
 ): LegacyTarget | null {
-  const match = WORK_PROFILE_LIST.exec(path);
-  if (!match) return null;
+  const score = WORK_PROFILE_LIST.exec(path);
+  if (score) return workProfileRedirect(score[1] ?? "", search, viewer);
 
+  const team = TEAM_PAGE.exec(path);
+  if (!team) return null;
+
+  const owner = normalizePersonId(team[1] ?? "");
+  if (!isPersonId(owner)) return null;
+
+  const view = team[2];
+  const overTime = personKey(search.team);
+  if (view === "metrics" && overTime) {
+    return {
+      pathname: filledPath({
+        zone: "people",
+        person: viewer.isFlat ? undefined : overTime,
+        item: "over-time",
+      }),
+      search: keptSearch(search, ["team"]),
+      replace: true,
+    };
+  }
+
+  if (!viewer.isFlat) return null;
+
+  const item = view ? teamItem(view) : "roster";
+  if (view && !item) return null;
+  return {
+    pathname: filledPath({ zone: "people", item: item ?? "roster" }),
+    search: keptSearch(search),
+    replace: true,
+  };
+}
+
+function workProfileRedirect(
+  ownerRaw: string,
+  search: Record<string, unknown>,
+  viewer: LegacyViewer,
+): LegacyTarget {
   const kept = keptSearch(search);
   const focus = personKey(search.focus);
   if (focus) {
@@ -32,7 +70,7 @@ export function legacyRedirect(
     };
   }
 
-  const owner = normalizePersonId(match[1] ?? "");
+  const owner = normalizePersonId(ownerRaw);
   const reader = normalizePersonId(viewer.personId);
   if (!viewer.hasReports && owner === reader) {
     return {
@@ -49,11 +87,14 @@ export function legacyRedirect(
   };
 }
 
-function keptSearch(search: Record<string, unknown>): Record<string, unknown> {
+function keptSearch(
+  search: Record<string, unknown>,
+  extra: readonly string[] = [],
+): Record<string, unknown> {
+  const drop = new Set(["scope", "focus", "direct", ...extra]);
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(search)) {
-    if (key === "scope" || key === "focus" || key === "direct") continue;
-    if (value === undefined) continue;
+    if (drop.has(key) || value === undefined) continue;
     next[key] = value;
   }
   return next;
@@ -63,6 +104,15 @@ function personKey(value: unknown): string | undefined {
   if (typeof value !== "string" || value === "") return undefined;
   const id = normalizePersonId(value);
   return isPersonId(id) ? id : undefined;
+}
+
+export function teamLegacyHref(
+  pathname: string,
+  search: Record<string, unknown>,
+  viewer: LegacyViewer,
+): string | null {
+  const next = legacyRedirect(pathname, search, viewer);
+  return next ? hrefOf(next.pathname, next.search) : null;
 }
 
 export function hrefOf(pathname: string, search: Record<string, unknown>): string {

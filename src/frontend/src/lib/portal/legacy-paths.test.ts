@@ -46,6 +46,34 @@ describe("legacyRedirect", () => {
     });
   });
 
+  it("sends an old Team over time link to the team in the query", () => {
+    expect(
+      legacyRedirect(
+        `/people/${ANN}/team/metrics`,
+        { scope: ANN, team: DEV, weeks: 2, change: "2026-10-15", metrics: "git.commits" },
+        { personId: ANN, hasReports: true },
+      ),
+    ).toEqual({
+      pathname: `/people/${DEV}/team/over-time`,
+      search: { weeks: 2, change: "2026-10-15", metrics: "git.commits" },
+      replace: true,
+    });
+  });
+
+  it("sends an old team link of a flat install to a path with no person", () => {
+    expect(
+      legacyRedirect(
+        `/people/${ANN}/team/roster`,
+        { scope: ANN, period: "quarter" },
+        { personId: ANN, hasReports: true, isFlat: true },
+      ),
+    ).toEqual({
+      pathname: "/people/team/roster",
+      search: { period: "quarter" },
+      replace: true,
+    });
+  });
+
   it("leaves a path that is already a target", () => {
     expect(
       legacyRedirect("/people/work-profiles", { period: "month" }, { personId: ANN, hasReports: true }),

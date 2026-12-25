@@ -10,7 +10,7 @@ import {
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
 import { personName } from "@/lib/identities/person-display";
-import { usePortalNavActions } from "@/lib/portal/portal-nav";
+import { linkTo } from "@/lib/portal/portal-routes";
 import {
   filterOrgTree,
   type OrgTreeFilter,
@@ -48,7 +48,6 @@ function PersonNode({
   expansionOverrides: ReadonlyMap<string, boolean>;
   onExpandedChange: (personId: string, expanded: boolean) => void;
 }) {
-  const { setScope } = usePortalNavActions();
   if (filter && !filter.visible.has(node.person_id)) return null;
   const hasReports = node.subordinates.length > 0;
   const isActive = activePersonId
@@ -63,16 +62,11 @@ function PersonNode({
     ? true
     : (expansionOverrides.get(node.person_id) ?? defaultOpen);
   const label = personName(node) ?? UNNAMED_PERSON;
-  // WORKAROUND: two literal `to`s, since the typed router rejects a computed path.
   const link =
     hasReports && leadsToTeam ? (
-      <Link
-        to="/people/$person/team"
-        params={{ person: node.person_id }}
-        onClick={() => setScope({ root: node.person_id })}
-      />
+      <Link {...linkTo({ zone: "people", person: node.person_id, item: "roster" })} />
     ) : (
-      <Link to="/people/$person" params={{ person: node.person_id }} />
+      <Link {...linkTo({ zone: "person", person: node.person_id })} />
     );
   return (
     <>

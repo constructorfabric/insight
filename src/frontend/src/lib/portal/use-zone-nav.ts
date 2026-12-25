@@ -10,7 +10,7 @@ import { useGo } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
-import { useIsAdmin } from "@/queries/identity-me";
+import { useIsAdmin, useVisibilityPolicy } from "@/queries/identity-me";
 
 export interface ZoneNav {
   zones: Zone[];
@@ -28,6 +28,7 @@ export function useZoneNav(): ZoneNav {
   const showPlanned = usePortalShowPlanned();
   const orgZonesVisible = canSeeOthers || reachPending;
   const { isAdmin } = useIsAdmin();
+  const { isFlat } = useVisibilityPolicy();
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;
@@ -48,7 +49,8 @@ export function useZoneNav(): ZoneNav {
           else if (me) go({ zone: "people", person: me, item: "scoring" });
           return;
         }
-        if (me) go({ zone: "people", person: me, item });
+        if (isFlat) go({ zone: "people", item });
+        else if (me) go({ zone: "people", person: me, item });
         return;
       case "directions":
         go({ zone: "directions" });

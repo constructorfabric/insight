@@ -66,6 +66,32 @@ describe("every pane item has a path that reads back as that item", () => {
     );
   });
 
+  it("opens Team over time at the team in the path", () => {
+    expect(pathOf({ zone: "people", person: PERSON, item: "over-time" })).toEqual({
+      to: "/people/$person/team/$view",
+      params: { person: PERSON, view: "over-time" },
+    });
+    expect(locationOf("people", undefined, { person: PERSON, view: "over-time" })).toMatchObject({
+      item: "over-time",
+      person: PERSON,
+    });
+  });
+
+  it("opens a flat team page with no person in the path", () => {
+    expect(pathOf({ zone: "people", item: "roster" })).toEqual({
+      to: "/people/team",
+      params: {},
+    });
+    expect(pathOf({ zone: "people", item: "employees" })).toEqual({
+      to: "/people/team/$view",
+      params: { view: "roster" },
+    });
+    expect(locationOf("people", undefined, { view: "metrics" })).toMatchObject({
+      item: "metrics",
+      person: null,
+    });
+  });
+
   it("opens one Work profile at the person on the page", () => {
     expect(pathOf({ zone: "people", person: PERSON, item: "scoring" })).toEqual({
       to: "/people/$person/work-profile",
@@ -98,6 +124,11 @@ describe("paths use short names", () => {
     [{ zone: "aicost", item: "overview" }, "/explore/ai"],
     [{ zone: "manage", item: "identities" }, "/manage/identities"],
     [{ zone: "people", person: PERSON, item: "roster" }, "/people/$person/team"],
+    [{ zone: "people", person: PERSON, item: "metrics" }, "/people/$person/team/$view"],
+    [{ zone: "people", person: PERSON, item: "over-time" }, "/people/$person/team/$view"],
+    [{ zone: "people", item: "roster" }, "/people/team"],
+    [{ zone: "people", item: "employees" }, "/people/team/$view"],
+    [{ zone: "people", item: "metrics" }, "/people/team/$view"],
     [{ zone: "people", item: "scoring" }, "/people/work-profiles"],
     [{ zone: "people", person: PERSON, item: "scoring" }, "/people/$person/work-profile"],
     [{ zone: "custom" }, "/dashboards"],

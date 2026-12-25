@@ -6,6 +6,7 @@ import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
+import { useVisibilityPolicy } from "@/queries/identity-me";
 import { recordUsageEvent, scopeLabel } from "@/telemetry";
 
 export function usePortalSlice(): string {
@@ -39,13 +40,13 @@ export interface PortalNavActions {
   openRepository: (repo: string) => void;
   setSlice: (slice: string) => void;
   setScope: (patch: Partial<OrgScope>) => void;
-  replaceScope: (patch: Partial<OrgScope>) => void;
 }
 
 export function usePortalNavActions(): PortalNavActions {
   const setSearch = useSetPortalSearch();
   const go = useGo();
   const { zone, person } = useNavLocation();
+  const { isFlat } = useVisibilityPolicy();
 
   return useMemo(
     () => ({
@@ -57,7 +58,8 @@ export function usePortalNavActions(): PortalNavActions {
             go({ zone: "people", item: "scoring" });
             return;
           }
-          if (person) go({ zone, person, item: picked });
+          if (isFlat) go({ zone, item: picked });
+          else if (person) go({ zone, person, item: picked });
         }
         else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
           go({ zone, item: picked });
@@ -71,11 +73,6 @@ export function usePortalNavActions(): PortalNavActions {
         recordUsageEvent("cohort", slice || "none");
         setSearch({ slice: slice || undefined });
       },
-      replaceScope: (patch) =>
-        setSearch(
-          { ...("root" in patch ? { scope: patch.root ?? undefined } : {}) },
-          { replace: true },
-        ),
       setScope: (patch) => {
         recordUsageEvent(
           "scope",
@@ -96,6 +93,6 @@ export function usePortalNavActions(): PortalNavActions {
         }));
       },
     }),
-    [setSearch, go, zone, person],
+    [setSearch, go, zone, person, isFlat],
   );
 }
