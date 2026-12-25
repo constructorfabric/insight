@@ -373,6 +373,9 @@ COMPONENTS = [
         # connectors with suites (hubspot, bamboohr, …) are covered by
         # their own components instead.
         "paths": [
+            "src/ingestion/connectors/ai/chatgpt-team",
+            "src/ingestion/connectors/ai/claude-team",
+            "src/ingestion/connectors/ai/cursor",
             "src/ingestion/connectors/task-tracking/jira",
             "src/ingestion/connectors/task-tracking/youtrack",
             "src/ingestion/connectors/git/github",
@@ -380,10 +383,12 @@ COMPONENTS = [
             "src/ingestion/connectors/git/gitlab",
             "src/ingestion/connectors/git/github-directory",
             "src/ingestion/connectors/collaboration/zoom",
+            "src/ingestion/connectors/collaboration/zoom-joined",
             "src/ingestion/connectors/dev-portal/compass",
             "src/ingestion/connectors/quality/allure",
             "src/ingestion/connectors/support/zendesk",
             "src/ingestion/connectors/testing/mock",
+            "src/ingestion/connectors/wiki/confluence",
             "src/ingestion/connectors/wiki/outline",
         ],
     },

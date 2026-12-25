@@ -2955,8 +2955,8 @@ streams:
               incremental_sync:
                 # Per project, "authors who committed since": after one
                 # completed pass a sync asks each project only for authors
-                # with newer commits, and the vendor lookups below run for
-                # those alone.
+                # with commits inside the lookback window, and the vendor
+                # lookups below run for those alone.
                 type: DatetimeBasedCursor
                 cursor_field: last_committed_date
                 datetime_format: "%Y-%m-%dT%H:%M:%S%z"

@@ -27,8 +27,6 @@ source-slack = "source_slack.source:main"
 # Do not resolve a version published in the last week: a freshly pushed release is
 # where a compromised maintainer account shows up first.
 exclude-newer = "7 days"
-# airbyte-cdk pins nltk==3.9.4, which OSV flags. The image installs uv.lock, so this override reaches it.
-override-dependencies = ["nltk>=3.10.4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -2810,10 +2810,10 @@ streams:
 # instant to roll on, and the only one Bitbucket offers cannot supply it.
 #
 # x-ratelimit-reset carries SECONDS REMAINING, while the CDK reads that header
-# with fromtimestamp(), which would place the reset in 1970. It is deliberately
-# not named here — pointing the setting at a header Bitbucket never sends keeps
-# the value unread. x-ratelimit-remaining is a plain count and is read: the
-# moving window syncs its bucket to it once the vendor reports nothing left.
+# with fromtimestamp(), which would place the reset in 1970. On a zero in
+# x-ratelimit-remaining the CDK fills the window and holds every call for up to
+# one hour, although Retry-After asks for less. Pointing both settings at a
+# header Bitbucket never sends keeps the values unread.
 #
 # The limit is what the vendor grants the token, not what the connector wants.
 # Bitbucket scales it per endpoint and per plan and publishes no way to read the
@@ -2827,8 +2827,10 @@ streams:
 api_budget:
   type: HTTPAPIBudget
   ratelimit_reset_header: x-ratelimit-reset-unreadable-see-comment
-  ratelimit_remaining_header: x-ratelimit-remaining
-  status_codes_for_ratelimit_hit: [429]
+  ratelimit_remaining_header: x-ratelimit-remaining-unread-see-comment
+  # INVARIANT: not 429. The budget would hold every Bitbucket call for up to one
+  # hour. The CDK reads an empty list as [429].
+  status_codes_for_ratelimit_hit: [599]
   policies:
     - type: MovingWindowCallRatePolicy
       rates:

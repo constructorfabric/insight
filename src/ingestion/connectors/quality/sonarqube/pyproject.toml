@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Airbyte source connector for SonarQube (CDK)"
 requires-python = ">=3.12"
 dependencies = [
-    "airbyte-cdk>=7.16.0",
+    "airbyte-cdk>=7.51.3",
     "pydantic>=2,<3",
     "requests>=2.31.0",
 ]
@@ -25,7 +25,6 @@ source-sonarqube = "source_sonarqube.source:main"
 
 [tool.uv]
 exclude-newer = "7 days"
-override-dependencies = ["nltk>=3.10.4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

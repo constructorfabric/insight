@@ -563,7 +563,6 @@ definitions:
       cursor_datetime_formats:
         - "%Y-%m-%dT%H:%M:%SZ"
       is_client_side_incremental: true
-      lookback_window: P1D
       start_datetime:
         type: MinMaxDatetime
         datetime: "{{ config['github_start_date'] }}"
@@ -1156,8 +1155,9 @@ streams:
                 # window each sync recovers them; bronze dedups the re-read rows.
                 lookback_window: "P1M"
                 # An author already resolved keeps their claim, so a later sync
-                # only needs the ones who have committed since — which is what
-                # keeps this O(active authors) rather than O(authors).
+                # only needs the ones with commits inside the lookback window —
+                # which is what keeps this O(active authors) rather than
+                # O(authors).
                 start_datetime:
                   type: MinMaxDatetime
                   datetime: "{{ config['github_start_date'] }}"

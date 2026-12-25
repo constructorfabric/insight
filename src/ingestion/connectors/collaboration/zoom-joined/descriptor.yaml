@@ -1,6 +1,6 @@
 name: zoom-joined
 title: "Zoom Joined Meetings"
-version: "1.1.1"
+version: "1.1.2"
 schedule: 0 * * * *
 dbt_select: tag:zoom-joined+
 workflow: sync

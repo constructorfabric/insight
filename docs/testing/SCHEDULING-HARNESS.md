@@ -720,7 +720,7 @@ change any non-local deployment.
 
 Pin provenance is public image metadata: [5.17.0 base-image reference](https://hub.docker.com/layers/airbyte/source-square/1.7.3/images/sha256-6867c9d7a307044ea63caf39a7cc424c4d1c00e5404fcebb2ce837295981244b),
 [6.61.6 upstream metadata](https://github.com/airbytehq/airbyte/blob/master/airbyte-integrations/connectors/source-plausible/metadata.yaml),
-and [7.27.0 index digest](https://hub.docker.com/layers/airbyte/source-declarative-manifest/7.27.0/images/sha256-71b1ef326346f68a77ea84e3b053eb30b2c3c696a5d8f7d5a51836c4ce856f1e).
+and [7.51.3 index digest](https://hub.docker.com/layers/airbyte/source-declarative-manifest/7.51.3/images/sha256-f95f7e688eb84fe123f55b8af9e370d91c6ef0e362752fa52a42e0da08481fe4).
 To refresh, choose a released tag for each supported major and inspect the public
 registry with `docker buildx imagetools inspect airbyte/source-declarative-manifest:<tag>`.
 Use the top-level multi-platform digest, confirm both required architectures,
