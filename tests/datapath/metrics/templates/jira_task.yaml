@@ -268,7 +268,7 @@ templates:
   # detect "done" by statusCategory instead of by the display name. Jira's
   # statusCategory ids are fixed: new=2, indeterminate=4, done=3. The status
   # transitions in the fixtures use ids 6 (Closed), 3 (In Progress), 1 (Open),
-  # so these three rows let close-detection resolve every seeded transition.
+  # 7 (Rejected) and 8 (In Review); a spec seeds the row of each id it uses.
   jira_status:
     unique_key: null
     insight_source_id: jira-test
@@ -310,6 +310,24 @@ templates:
     category_id: 3
     category_name: Done
     category_key: done
+
+  status_rejected:
+    $ref: "#/templates/jira_status"
+    unique_key: jira-test-status-7
+    status_id: "7"
+    name: Rejected
+    category_id: 3
+    category_name: Done
+    category_key: done
+
+  status_in_review:
+    $ref: "#/templates/jira_status"
+    unique_key: jira-test-status-8
+    status_id: "8"
+    name: In Review
+    category_id: 4
+    category_name: "In Progress"
+    category_key: indeterminate
 
   # ── Issue-type lookup (bronze_jira.jira_issuetypes) ──────────────────────
   # Drives jira__task_issuetypes → silver.class_task_issuetypes. Each seeded
@@ -517,6 +535,26 @@ templates:
     unique_key: jira-resolution-3
     target_value: duplicate
     display_name: Duplicate
+
+  # ── Operator status decisions (config.field_value_map) ────────────────────
+  # Binds a status id to a status kind under field=status_kind.
+  jira_status_kind_map:
+    $ref: "#/templates/jira_issue_type"
+    field: status_kind
+
+  value_status_rejected:
+    $ref: "#/templates/jira_status_kind_map"
+    source_key: "7"
+    unique_key: jira-status-kind-7
+    target_value: cancelled
+    display_name: Rejected
+
+  value_status_in_review:
+    $ref: "#/templates/jira_status_kind_map"
+    source_key: "8"
+    unique_key: jira-status-kind-8
+    target_value: verification
+    display_name: In Review
 
   # Per-tenant fallback for resolution ids with no decision.
   jira_resolution_default:
