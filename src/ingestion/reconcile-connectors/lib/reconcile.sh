@@ -51,9 +51,10 @@ _RECONCILE_FAILED=0
 _RECONCILE_SKIPPED=0
 _RECONCILE_CHECK_SECS=0
 
-# INVARIANT: shorter than the lock wait of schedule_lock.py (60 s), so that the
-# cleanup alone does not make a run that waits for the tags give up.
-RECONCILE_TAG_CLEANUP_BUDGET_SECS=30
+# INVARIANT: a tag write has two cleanups. The deletes of both together take less
+# time than the lock wait of schedule_lock.py (60 s).
+RECONCILE_TAG_CLEANUP_BUDGET_SECS=15
+RECONCILE_TAG_DELETE_TIMEOUT_SECS=5
 
 # Connectors this tick refuses to touch, as `|name|` entries. Set by
 # _reconcile_mark_colliding_connectors before the plan is walked.
@@ -1234,16 +1235,15 @@ reconcile_set_connection_tags() {
 
 _reconcile_write_tags() {
   local workspace_id="$1" connection_id="$2" names_json="$3" tags_json
-  local deadline=$((SECONDS + RECONCILE_TAG_CLEANUP_BUDGET_SECS))
   # INVARIANT: the first delete makes room in a workspace at the tag limit of Airbyte.
-  _reconcile_delete_unused_tags "${workspace_id}" "${deadline}"
+  _reconcile_delete_unused_tags "${workspace_id}"
   tags_json="$(ab_resolve_tags "${workspace_id}" "${names_json}")" || return 1
   ab_patch_connection_tags "${connection_id}" "${tags_json}" >/dev/null || return 1
-  (( SECONDS >= deadline )) || _reconcile_delete_unused_tags "${workspace_id}" "${deadline}"
+  _reconcile_delete_unused_tags "${workspace_id}"
 }
 
 _reconcile_delete_unused_tags() {
-  local workspace_id="$1" deadline="$2" unused tag_id remaining
+  local workspace_id="$1" unused tag_id deadline remaining refused=0 skipped=0
   # INVARIANT: an empty session means that no lock is held. A delete can then
   # remove a tag that another run did not attach yet.
   [[ -n "${_RECONCILE_LOCK_SESSION:-}" ]] || return 0
@@ -1251,16 +1251,24 @@ _reconcile_delete_unused_tags() {
     reconcile__log WARN "tags" "The read of the unused Airbyte tags failed. The next tag write tries again."
     return 0
   fi
+
+  deadline=$((SECONDS + RECONCILE_TAG_CLEANUP_BUDGET_SECS))
   while IFS= read -r tag_id; do
     [[ -n "${tag_id}" ]] || continue
     remaining=$((deadline - SECONDS))
     if (( remaining <= 0 )); then
-      reconcile__log WARN "tags" "The cleanup of the unused Airbyte tags stopped at its time limit. The next tag write continues it."
-      return 0
+      skipped=$((skipped + 1))
+      continue
     fi
-    ab_delete_tag "${workspace_id}" "${tag_id}" "${remaining}" >/dev/null \
-      || reconcile__log WARN "tags" "Delete of the unused Airbyte tag ${tag_id} failed. The next tag write tries again."
+    ab_delete_tag "${workspace_id}" "${tag_id}" \
+      "$((remaining < RECONCILE_TAG_DELETE_TIMEOUT_SECS ? remaining : RECONCILE_TAG_DELETE_TIMEOUT_SECS))" >/dev/null \
+      || refused=$((refused + 1))
   done <<<"${unused}"
+
+  if (( refused + skipped > 0 )); then
+    _log_json WARN "" "tags: The cleanup did not delete each unused Airbyte tag. The next tag write tries again." \
+      "{\"refused_deletes\": ${refused}, \"skipped_deletes\": ${skipped}}" >&2
+  fi
 }
 
 # Replaces the connection's `catalog:` tag with <catalog_tag>, keeping every
