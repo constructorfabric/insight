@@ -102,7 +102,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: accepted_lines
 - Formula: sum(accepted_lines)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Accepted AI-generated added lines across coding AI tools.
+- Notes: Lines that Cursor, Claude Code and Codex added, as each vendor counts them. Codex does not report if the person accepted the lines, so all lines that it added count. On the Claude Team plan, lines that Claude Code removed count here too, because the vendor gives only one total.
 
 ## ai.removed_lines — AI-removed lines
 
@@ -110,7 +110,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: removed_lines
 - Formula: sum(removed_lines)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Accepted AI-generated removed lines across coding AI tools.
+- Notes: Lines that Cursor and Claude Code removed and the person accepted. For Claude Code, Insight gets this number only from the Enterprise plan.
 
 ## ai.active_days — AI active days
 
@@ -126,7 +126,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: cost_usd
 - Formula: sum(cost_usd)
 - Shape: currency, lower_is_better
-- Notes: Person-attributed AI usage priced at the vendor's token rates — what the consumption would cost if billed purely by usage. It includes usage a seat already covered and excludes seat fees, so it is not the invoiced amount, and only tools that price usage per person contribute. Never add it to actual usage cost, which is the billed part of this same consumption.
+- Notes: The cost of all Cursor and Claude Code usage at vendor rates, as if the vendor billed each use. It includes the usage that the seat covers and the extra usage, but not the seat fee, so it is not the invoiced amount. For Claude Code, Insight gets this cost only from the Team plan. Do not add it to AI extra cost, because the extra usage of Claude Code is already in this number.
 
 ## ai.seat_cost — AI seat cost
 
@@ -134,7 +134,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: seat_cost_usd
 - Formula: sum(seat_cost_usd)
 - Shape: currency, lower_is_better
-- Notes: The invoiced price of one seat for a billing month, from the invoice's per-seat amount. Dated at that month's first day, so a window must hold it to return the fee. The month comes from the read, not from the vendor. A seat whose tier the invoice does not price returns no value.
+- Notes: The price of the person's Claude Team seat for one month, before any extra usage. Insight reads the price from the invoice. The cost has the date of the first day of the month, so a period without that day shows no value. A seat also shows no value when it has no spending ceiling, or when the invoice has several prices and none is for its tier.
 
 ## ai.extra_usage_cost — AI extra cost
 
@@ -142,7 +142,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: extra_usage_usd
 - Formula: sum(extra_usage_usd)
 - Shape: currency, lower_is_better
-- Notes: What the vendor billed on top of the seat fee, once included usage ran out. Exact as of that month's last reading, dated at its first day, so a window missing that day returns nothing — read the per-day distribution. The month comes from the read, not the vendor. Never added to potential usage cost.
+- Notes: The usage cost of one month on top of the seat fee. For Claude, it is the amount that the vendor billed after the included usage ran out, at the last reading of the month. For Codex, it is an estimate from the credits used and the price in the Insight configuration. The cost has the date of the first day of the month, so a period without that day shows no value. Do not add it to AI potential cost.
 
 ## ai.daily_approximate_extra_usage_cost — AI extra cost, spread by day
 
@@ -150,7 +150,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: daily_extra_usage_usd
 - Formula: sum(daily_extra_usage_usd)
 - Shape: currency, lower_is_better
-- Notes: The billed extra-usage cost placed on the days spent. Only a month-to-date total is reported, so a day is the step between readings — exact in sum against it, approximate in placement. The month comes from the read, so the 1st can cover several days. No reading means no point, and none is negative.
+- Notes: The usage cost on top of the seat fee, for each day. Claude reports only the total of the month up to now. The cost of a day is the increase since the last reading, so it can cover several days. Codex reports each day, and its cost is an estimate from the credits used. The days of a month add up to AI extra cost for that month. A day without a reading shows no value.
 
 ## ai.extra_usage_utilisation — Extra-usage ceiling used
 
@@ -158,7 +158,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: extra_usage_usd, extra_usage_limit_usd
 - Formula: 100 * (extra_usage_usd / extra_usage_limit_usd)
 - Shape: percent, lower_is_better
-- Notes: Extra usage measured against the seat's ceiling. At 100% the vendor stops the seat, so this reads as proximity to being blocked, not waste. A seat with no ceiling returns no value, not zero. Above 100%, the ceiling was lowered below what the seat had spent. Its month comes from the read, not the vendor.
+- Notes: The extra usage cost of the month, as a percentage of the spending ceiling of the seat. At 100% the vendor stops the seat. The value can go above 100% when one charge crosses the ceiling, or when the ceiling was lowered. A person without any ceiling shows no value, not zero. When a person has a ceiling on one seat, the extra usage of the other seats counts too, Codex included. The value has the date of the first day of the month, so a period without that day shows no value.
 
 ## ai.accepted_edit_actions — Accepted AI edits
 
@@ -166,7 +166,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: accepted_edit_actions
 - Formula: sum(accepted_edit_actions)
 - Shape: integer, higher_is_better, unit actions
-- Notes: Accepted AI edit or tool suggestions across supported coding AI tools.
+- Notes: AI suggestions that the person accepted in Cursor and Claude Code. For Cursor, these are Tab completions. For Claude Code, these are tool actions, and Insight gets them only from the Enterprise plan.
 
 ## ai.tool_acceptance_rate — AI tool acceptance
 
@@ -174,7 +174,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: accepted_edit_actions, tool_use_offered
 - Formula: 100 * (accepted_edit_actions / tool_use_offered)
 - Shape: percent, higher_is_better
-- Notes: Accepted AI edit or tool suggestions divided by offered suggestions.
+- Notes: AI suggestions that the person accepted in Cursor and Claude Code, divided by all suggestions offered. For Cursor, these are Tab completions. For Claude Code, these are tool actions, and Insight gets them only from the Enterprise plan.
 
 ## ai.assistant_messages — AI assistant messages
 
@@ -182,7 +182,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: assistant_messages
 - Formula: sum(assistant_messages)
 - Shape: integer, higher_is_better, unit messages
-- Notes: Person-attributed assistant messages from supported AI assistant tools.
+- Notes: Messages in ChatGPT and in Claude chat, Cowork, Excel and PowerPoint, as each vendor counts them. Insight gets the Excel and PowerPoint messages only from the Claude Enterprise plan. Messages in coding tools do not count.
 
 ## ai.assistant_actions — AI assistant actions
 
@@ -190,7 +190,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: assistant_actions
 - Formula: sum(assistant_actions)
 - Shape: integer, higher_is_better, unit actions
-- Notes: Person-attributed assistant actions from supported AI assistant tools.
+- Notes: Actions that Claude Cowork did for the person. Insight gets this number only from the Enterprise plan.
 
 ## ai.dev_conversations — AI dev conversations
 
@@ -198,7 +198,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: dev_conversations
 - Formula: sum(dev_conversations)
 - Shape: integer, higher_is_better, unit conversations
-- Notes: Person-attributed conversations with coding AI tools, counted as the vendor counts them. For the agent tools this is the session or thread count — a session is the unit of conversation there, and no vendor publishes a separate conversation counter — so the number reads as "times the person started working with the assistant", not as messages exchanged. Tools that report no such unit, inline-completion tools among them, return no value rather than a zero.
+- Notes: Claude Code sessions and Codex threads, as each vendor counts them. A Codex thread that continues on another day can count again. Cursor does not report sessions, so it gives no value.
 
 ## ai.chat_assistant_conversations — AI chat conversations
 
@@ -206,7 +206,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: chat_assistant_conversations
 - Formula: sum(chat_assistant_conversations)
 - Shape: integer, higher_is_better, unit conversations
-- Notes: Person-attributed chat assistant conversations from supported AI chat tools.
+- Notes: Conversations in Claude chat, as the vendor counts them. ChatGPT reports messages but not conversations, so it gives no value.
 
 ## ai.prs_with_assistant — PRs with AI assistance
 
@@ -214,7 +214,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: prs_with_assistant
 - Formula: sum(prs_with_assistant)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Pull requests where the coding assistant was active at least once, as the vendor attributes them. Reported only by sources that connect to the code host themselves, so a person working without that connection returns no value rather than a zero. Counts pull requests, not commits or lines, and says nothing about how much of the change the assistant wrote.
+- Notes: Merged pull requests with at least one line that Claude Code wrote, as Anthropic counts them. The number does not show how much of the change Claude Code wrote. Insight gets it only from the Claude Team plan, and it needs the Claude GitHub app. Without that app, the value is 0.
 
 ## ai.prs_total — PRs seen by the AI vendor
 
@@ -222,7 +222,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: prs_total
 - Formula: sum(prs_total)
 - Shape: integer, neutral, unit PRs
-- Notes: Pull requests the AI vendor observed for the person, served as the context for PRs with AI assistance rather than as a goal of its own. It is the vendor's count over the vendor's own window, which need not be the day it is reported against and need not agree with the git sources — read it next to that measure, not next to git pull-request metrics.
+- Notes: All merged pull requests that Anthropic saw for the person through the Claude GitHub app. Use it only as the total for PRs with AI assistance. Anthropic counts it over its own period, so it can differ from the git metrics. Without that app, the value is 0.
 
 ## git.commits — Commits, any branch
 
