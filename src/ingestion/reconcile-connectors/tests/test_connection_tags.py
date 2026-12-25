@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 from reconcile_inputs import PROVISION_ONLY, sync_user
+from schedule_lock import MAX_LOCK_TIMEOUT_SECS
 from test_shared_object_locks import FAKE_LEASE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -378,6 +379,69 @@ def test_an_unreadable_connection_listing_deletes_no_tag_and_fails_no_instance(t
     assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
     assert set(workspace_tags(tmp_path)) == {*carried, "catalog:bbbbbbbbbbbb", CATALOG}
     assert '"level":"warn"' in result.stdout, result.stdout
+
+
+def refuses_to_delete(*names: str) -> str:
+    """An Airbyte that refuses the delete of each tag of <names>."""
+    refused = " ".join(f"id-{name}" for name in names)
+    return f"""
+    ab__curl() {{
+      if [[ "$2" == /api/v1/tags/delete && " {refused} " == *" $(jq -r .tagId <<<"$3") "* ]]; then return 22; fi
+      python3 "$FAKE_AIRBYTE" "$STORE" "$1" "$2" "${{3:-}}" "${{6:-}}"
+    }}
+    """
+
+
+def test_a_tag_that_airbyte_does_not_delete_keeps_no_other_unused_tag(tmp_path: Path) -> None:
+    carried = ["insight", CFG_HASH, OLD_CATALOG]
+    seed(tmp_path, [*carried, "catalog:aaaaaaaaaaaa", "catalog:bbbbbbbbbbbb", "catalog:cccccccccccc"], {"1": carried})
+
+    result, syncs = tick(tmp_path, refuses_to_delete("catalog:bbbbbbbbbbbb"))
+
+    assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
+    assert set(workspace_tags(tmp_path)) == {"insight", CFG_HASH, CATALOG, "catalog:bbbbbbbbbbbb"}
+    assert "Delete of the unused Airbyte tag id-catalog:bbbbbbbbbbbb failed." in result.stderr, result.stderr
+
+
+def test_a_full_workspace_that_keeps_its_unused_tags_is_not_reported_as_one_without_them(tmp_path: Path) -> None:
+    carried = ["insight", CFG_HASH, OLD_CATALOG]
+    unused = [f"catalog:{index:012d}" for index in range(1, TAG_LIMIT - len(carried) + 1)]
+    seed(tmp_path, carried + unused, {"1": carried})
+
+    result, syncs = tick(tmp_path, refuses_to_delete(*unused))
+
+    output = result.stdout + result.stderr
+    assert (result.returncode, syncs) == (1, 0), output
+    assert output.count(LIMIT_REASON) == 1, output
+    assert "no tag that it can delete" not in output, output
+
+
+def test_the_cleanup_stops_at_its_time_limit_and_the_tag_is_written(tmp_path: Path) -> None:
+    carried = ["insight", CFG_HASH, OLD_CATALOG]
+    unused = [f"catalog:{index:012d}" for index in range(1, 7)]
+    seed(tmp_path, [*carried, *unused], {"1": carried})
+    slow = """
+    RECONCILE_TAG_CLEANUP_BUDGET_SECS=30
+    eval "$(declare -f ab_delete_tag | sed '1s/^/real_/')"
+    ab_delete_tag() { SECONDS=$((SECONDS + 10)); real_ab_delete_tag "$@"; }
+    """
+
+    result, syncs = tick(tmp_path, slow)
+
+    assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
+    assert connection_tags(tmp_path, "1") == {"insight", CFG_HASH, CATALOG}
+    assert set(workspace_tags(tmp_path)) == {*carried, CATALOG, *unused[3:]}, "three deletes of 10 s fit in 30 s"
+    assert result.stderr.count("stopped at its time limit") == 1, result.stderr
+
+    calls = json.loads((tmp_path / "airbyte.json").read_text(encoding="utf-8"))["calls"]
+    limits = [int(call["limit"]) for call in calls if call["path"].endswith("/tags/delete")]
+    assert all(limit <= 30 - 10 * spent for spent, limit in enumerate(limits)), f"a call outlives the limit: {limits}"
+
+
+def test_the_cleanup_ends_before_a_run_that_waits_for_the_tags_gives_up(tmp_path: Path) -> None:
+    result = bash(tmp_path, 'printf "%s" "$RECONCILE_TAG_CLEANUP_BUDGET_SECS"')
+
+    assert int(result.stdout) < MAX_LOCK_TIMEOUT_SECS
 
 
 def test_a_run_never_deletes_a_tag_that_another_run_is_about_to_attach(tmp_path: Path) -> None:
