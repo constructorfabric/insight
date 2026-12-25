@@ -14,7 +14,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs
 - Formula: sum(runs)
 - Shape: integer, higher_is_better
-- Notes: CI pipeline runs that finished, with any trigger and any result, dated by the day on which the run started. A retried run counts once. On GitHub, a run that waits for approval to start also counts. On Bitbucket, a run that is paused at a manual step also counts. On GitLab, a run does not count while a manual job blocks it, or if it ended before any job started. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
+- Notes: CI pipeline runs that finished, with any trigger and any result, dated by the day on which the run started. A retried run counts once. A GitHub run that waits for approval to start also counts, and so does a Bitbucket run that is paused at a manual step. On GitLab, a run does not count while a manual job blocks it, or if it ended before any job started. On GitLab, a child pipeline does not count as a separate run. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
 
 ## ci.gate_pass_rate — Gate pass rate
 
@@ -22,7 +22,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_passed, gate_runs
 - Formula: 100 * (gate_passed / gate_runs)
 - Shape: percent, higher_is_better
-- Notes: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count.
+- Notes: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. Cancelled and skipped runs, and GitHub runs that wait for an approval, do not count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run does not count while a manual job blocks it, or if it failed before any job started.
 
 ## ci.gate_first_try_pass_rate — First-try pass rate
 
@@ -38,7 +38,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_retried, gate_runs
 - Formula: 100 * (gate_retried / gate_runs)
 - Shape: percent, lower_is_better
-- Notes: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at its last attempt. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so GitLab runs never count as retried.
+- Notes: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at the last attempt that Insight read. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so GitLab runs never count as retried.
 
 ## ci.run_duration_min — Gate run duration
 
@@ -70,7 +70,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_hours
 - Formula: sum(run_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. For a retried run, only the last attempt counts. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause. Filter by outcome to see the hours of failed runs.
+- Notes: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. A retried run counts with the last attempt that Insight read. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause. Filter by outcome to see the hours of failed runs.
 
 ## ci.runs_matched_commit — Runs matching a collected commit
 
@@ -94,7 +94,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: deployments
 - Formula: sum(deployments)
 - Shape: integer, higher_is_better
-- Notes: Deployments created in the period, with any result. On Bitbucket, a deployment that waits for a manual step does not count until that step runs. The outcome is the latest status of the deployment, and a deployment without a status is pending.
+- Notes: Deployments created in the period, finished or not, with any result. On Bitbucket, a deployment that waits for a manual step does not count until that step runs. The outcome is the latest status of the deployment, and a deployment without a status is pending.
 
 ## ai.accepted_lines — AI-added lines
 
