@@ -1309,7 +1309,7 @@
     "label": "Comments received",
     "short_label": "Comments",
     "description": "Comments on wiki pages the person created",
-    "explanation": "Comments and replies on the wiki pages that the person created, by the day of the comment. The person's own comments count too. On Confluence, a reply to a reply does not count, and an edited comment counts on the day of its last edit.",
+    "explanation": "Comments and replies on the wiki pages that the person created, by the day of the comment. The person's own comments count too. On Confluence, a reply to a reply does not count. An edited Confluence comment counts on the day of its last edit, and sometimes also on the earlier day.",
     "unit": "comments",
     "format": "integer",
     "direction": "higher_is_better",

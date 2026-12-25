@@ -910,4 +910,4 @@ is an order statistic instead, and always answers with one that did.
 - Reads: comments
 - Formula: sum(comments)
 - Shape: integer, higher_is_better, unit comments
-- Notes: Comments and replies on the wiki pages that the person created, by the day of the comment. The person's own comments count too. On Confluence, a reply to a reply does not count, and an edited comment counts on the day of its last edit.
+- Notes: Comments and replies on the wiki pages that the person created, by the day of the comment. The person's own comments count too. On Confluence, a reply to a reply does not count. An edited Confluence comment counts on the day of its last edit, and sometimes also on the earlier day.
