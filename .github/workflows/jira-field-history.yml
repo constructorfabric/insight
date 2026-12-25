@@ -24,9 +24,11 @@ on:
       - src/ingestion/dbt/macros/silver_incremental_watermark.sql
       - src/ingestion/dbt/macros/require_tenant_key.sql
       - src/ingestion/dbt/macros/union_by_tag.sql
+      - src/ingestion/dbt/macros/field_value_decisions.sql
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/silver/task-tracking/class_task_field_history.sql
+      - src/ingestion/gold/task_*.sql
       - src/ingestion/dbt/tests/jira/**
       # The post-sync checks test_post_sync_checks.py plants defects for.
       - src/ingestion/dbt/tests/task/**
@@ -48,9 +50,11 @@ on:
       - src/ingestion/dbt/macros/silver_incremental_watermark.sql
       - src/ingestion/dbt/macros/require_tenant_key.sql
       - src/ingestion/dbt/macros/union_by_tag.sql
+      - src/ingestion/dbt/macros/field_value_decisions.sql
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/silver/task-tracking/class_task_field_history.sql
+      - src/ingestion/gold/task_*.sql
       - src/ingestion/dbt/tests/jira/**
       # The post-sync checks test_post_sync_checks.py plants defects for.
       - src/ingestion/dbt/tests/task/**
