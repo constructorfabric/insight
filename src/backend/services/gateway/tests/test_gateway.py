@@ -9,6 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from conftest import API_TOKEN_STUB, AUTHENTICATOR, AUTHZ_CACHE_MAX_AGE, GW
 
+API_TOKEN_MISS_RPS = 10
+API_TOKEN_MISS_BURST = 20
+
 ROUTES = ["/api/analytics", "/api/identity", "/api/authenticator/v1"]
 UUID_V7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
@@ -418,6 +421,7 @@ def test_unknown_token_flood_is_429_and_auth_stays_open(client):
     assert headers["cache-control"] == "no-store"
     assert json.loads(body)["status"] == 429
     assert client.request(f"{GW}/auth/csrf", headers={"Cookie": f"__Host-sid={sid}"})[0] == 200
+    time.sleep((API_TOKEN_MISS_BURST + 1) / API_TOKEN_MISS_RPS)
 
 
 BATCH_BODY_CAP_BYTES = 9437184
