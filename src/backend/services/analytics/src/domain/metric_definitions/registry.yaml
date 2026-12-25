@@ -1073,7 +1073,7 @@ metrics:
     label: Commits, other branches
     short_label: Commits in flight
     description: Authored commits that have not reached the default branch
-    explanation: Commits that the person authored and that did not reach the default branch. This is work in progress, abandoned work, or work that merged into another branch. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. A commit also counts here when its source does not report the branch. Merge commits, rebased copies and cherry-picks do not count.
+    explanation: Commits that the person authored and that did not reach the default branch. This is usually work in progress, abandoned work, or work that merged into another branch. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. A commit also counts here when its source does not report the branch. Merge commits, rebased copies and cherry-picks do not count.
     unit: commits
     format: integer
     direction: neutral
@@ -1383,7 +1383,7 @@ metrics:
     label: PRs opened, other branches
     short_label: PRs into other branches
     description: Authored pull requests targeting a branch other than the default
-    explanation: Pull requests that the person opened against a branch other than the default branch, for example a release branch or a feature branch. A request that was closed and reopened counts once, on the day on which it was first opened. A request also counts here when its source does not report the target branch.
+    explanation: Pull requests that the person opened against a branch other than the default branch, for example a release branch or a feature branch. A request that was closed and reopened counts once, on the day on which it was first opened. A request also counts here when its source does not report the target branch or the default branch.
     unit: PRs
     format: integer
     direction: neutral
@@ -1447,7 +1447,7 @@ metrics:
     label: PRs merged, other branches
     short_label: PRs merged into other branches
     description: Authored pull requests merged into a branch other than the default
-    explanation: Pull requests that the person opened and that merged into a branch other than the default branch, for example a release branch. The date is the day of the merge, so the commits of a request can be older. A request also counts here when its source does not report the target branch.
+    explanation: Pull requests that the person opened and that merged into a branch other than the default branch, for example a release branch. The date is the day of the merge, so the commits of a request can be older. A request also counts here when its source does not report the target branch or the default branch.
     unit: PRs
     format: integer
     direction: neutral
