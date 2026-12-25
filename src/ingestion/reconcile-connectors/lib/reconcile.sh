@@ -1239,6 +1239,9 @@ _reconcile_write_tags() {
 
 _reconcile_delete_unused_tags() {
   local workspace_id="$1" unused tag_id
+  # INVARIANT: an empty session means that no lock is held. A delete can then
+  # remove a tag that another run did not attach yet.
+  [[ -n "${_RECONCILE_LOCK_SESSION:-}" ]] || return 0
   if ! unused="$(ab_unused_tag_ids "${workspace_id}")"; then
     reconcile__log WARN "tags" "The read of the unused Airbyte tags failed. The next tag write tries again."
     return 0
@@ -1440,8 +1443,11 @@ reconcile_recreate_with_state() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-tag
   if [[ -n "${new_connection_id}" ]]; then
     # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-    adopt_tag_connection "${new_connection_id}" "${cfg_hash}" \
-      || reconcile__log WARN "${source_name}" "Tag write on connection ${new_connection_id} failed. The connection step of this pass writes the tags."
+    local tag_rc=0
+    adopt_tag_connection "${new_connection_id}" "${cfg_hash}" || tag_rc=$?
+    if [[ "${tag_rc}" -ne 0 && "${tag_rc}" -ne 3 ]]; then
+      reconcile__log WARN "${source_name}" "Tag write on connection ${new_connection_id} failed. The connection step of this pass writes the tags."
+    fi
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-tag
 
@@ -1991,7 +1997,7 @@ _reconcile_provision_instance() {
         log_line INFO "${name}: Workflow $(tail -1 <<<"${trigger_out}") waits to sync instance ${source_id_label}. This pass submits no other one-shot sync."
       elif [[ "${trigger_rc}" -ne 0 ]]; then
         trigger_out="$(argo_error_reason "${trigger_out}")"
-        log_line ERROR "${name}: failed to trigger sync${trigger_out:+: ${trigger_out}}"
+        log_line ERROR "${name}: Submit of the one-shot sync for instance ${source_id_label} failed. This pass starts no sync.${trigger_out:+ Reason: ${trigger_out}}"
         rc=1
       elif [[ "${def_bump_kind}" == "major" ]]; then
         log_line INFO "${name}: triggered a one-shot sync with dbt --full-refresh (bump_kind=major)"
