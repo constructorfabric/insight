@@ -19,16 +19,15 @@
 ) }}
 
 WITH changes AS (
-    SELECT a.insight_tenant_id AS insight_tenant_id, a.insight_source_id AS insight_source_id, a.issue_id AS issue_id,
-        i.id_readable AS id_readable, a.event_id AS event_id, a.event_at AS event_at,
-        'changelog' AS event_kind, r.entry_rank AS _seq, a.author_id AS author_id,
-        a.field_id AS field_id, a.field_name AS field_name, a.field_cardinality AS field_cardinality,
-        fs.pairs AS pairs, a.collected_at AS collected_at, 'set' AS delta_action
+    SELECT fs.insight_tenant_id AS insight_tenant_id, fs.insight_source_id AS insight_source_id, fs.issue_id AS issue_id,
+        i.id_readable AS id_readable, fs.event_id AS event_id, assumeNotNull(fs.event_at) AS event_at,
+        'changelog' AS event_kind, assumeNotNull(fs.entry_rank) AS _seq, fs.author_id AS author_id,
+        fs.field_id AS field_id, fs.field_name AS field_name, fs.field_cardinality AS field_cardinality,
+        fs.pairs AS pairs, assumeNotNull(fs.collected_at) AS collected_at, 'set' AS delta_action
     -- INVARIANT: field_states stays on the left; a hash join holds its right side, and pairs in memory.
     FROM {{ ref('youtrack__field_states') }} AS fs
-    INNER JOIN {{ ref('youtrack__activities') }} AS a USING (insight_tenant_id, insight_source_id, issue_id, field_id, event_id)
     INNER JOIN {{ ref('youtrack__issues') }} AS i USING (insight_tenant_id, insight_source_id, issue_id)
-    INNER JOIN {{ ref('youtrack__activity_order') }} AS r USING (insight_tenant_id, insight_source_id, issue_id, event_id)
+    WHERE NOT startsWith(fs.event_id, 'initial:')
 ), field_events AS (
     SELECT insight_tenant_id, insight_source_id, issue_id, field_id, event_at FROM {{ ref('youtrack__activities') }}
 ), snapshots AS (
@@ -88,12 +87,8 @@ WITH changes AS (
 ), feed_starts AS (
     SELECT insight_tenant_id, insight_source_id, min(event_at) AS feed_start_at
     FROM {{ ref('youtrack__activities') }} GROUP BY insight_tenant_id, insight_source_id
-), first_changes AS (
-    SELECT insight_tenant_id, insight_source_id, issue_id, field_id,
-        argMin(field_name, event_at) AS field_name, argMin(field_cardinality, event_at) AS field_cardinality
-    FROM {{ ref('youtrack__activities') }} GROUP BY insight_tenant_id, insight_source_id, issue_id, field_id
 ), initial_states AS (
-    SELECT insight_tenant_id, insight_source_id, issue_id, field_id, event_id, pairs
+    SELECT insight_tenant_id, insight_source_id, issue_id, field_id, event_id, pairs, field_name, field_cardinality
     FROM {{ ref('youtrack__field_states') }} FINAL WHERE startsWith(event_id, 'initial:')
 ), initials AS (
     -- INVARIANT: only an issue created inside the activity feed has every change since
@@ -101,11 +96,8 @@ WITH changes AS (
     SELECT s.insight_tenant_id, s.insight_source_id, s.issue_id, i.id_readable, s.event_id, i.created_at AS event_at,
         'synthetic_initial' AS event_kind,
         toUInt32(row_number() OVER (PARTITION BY s.insight_tenant_id, s.insight_source_id, s.issue_id ORDER BY s.field_id)) AS _seq, CAST(NULL AS Nullable(String)) AS author_id,
-        s.field_id, c.field_name, c.field_cardinality, s.pairs, i.observed_at AS collected_at, 'set' AS delta_action
+        s.field_id, s.field_name, s.field_cardinality, s.pairs, i.observed_at AS collected_at, 'set' AS delta_action
     FROM initial_states AS s
-    INNER JOIN first_changes AS c
-        ON c.insight_tenant_id = s.insight_tenant_id AND c.insight_source_id = s.insight_source_id
-        AND c.issue_id = s.issue_id AND c.field_id = s.field_id
     INNER JOIN {{ ref('youtrack__issues') }} AS i
         ON i.insight_tenant_id = s.insight_tenant_id AND i.insight_source_id = s.insight_source_id AND i.issue_id = s.issue_id
     INNER JOIN feed_starts AS f ON f.insight_tenant_id = s.insight_tenant_id AND f.insight_source_id = s.insight_source_id

@@ -1,4 +1,4 @@
-{{ config(materialized='table', engine=insight_engine('ReplacingMergeTree', '_version'), order_by=['unique_key'], settings={'allow_nullable_key': 1}, schema='staging', tags=['youtrack', 'staging', 'silver:class_task_statuses']) }}
+{{ config(materialized='table', engine=insight_engine('ReplacingMergeTree', '_version'), order_by=['unique_key'], settings={'allow_nullable_key': 1}, query_settings={'join_algorithm': 'hash'}, schema='staging', tags=['youtrack', 'staging', 'silver:class_task_statuses']) }}
 
 -- The status dimension: every value of a field bound to the `status` role that
 -- a bundle lists, an operator decided, or the history shows. A value only the
