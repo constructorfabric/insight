@@ -14,7 +14,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs
 - Formula: sum(runs)
 - Shape: integer, higher_is_better
-- Notes: Every CI pipeline run with a decided outcome, dated by the day the run started, whatever its trigger. Runs still in progress are not counted until they decide. History accumulates from when collection started; the source API retains only a bounded window, so earlier runs were never observable.
+- Notes: CI pipeline runs that finished, with any trigger and any result. The date is the day on which the run started. A retried run counts once. On GitHub, a run that waits for approval to start also counts. On Bitbucket, a run that is paused at a manual step also counts. On GitLab, a run that waits for a manual step does not count, and a run that was cancelled or skipped before it started does not count. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
 
 ## ci.gate_pass_rate — Gate pass rate
 
@@ -22,7 +22,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_passed, gate_runs
 - Formula: 100 * (gate_passed / gate_runs)
 - Shape: percent, higher_is_better
-- Notes: Success share of gate runs — runs triggered by a push, a pull request, or the merge queue that reached a decided outcome (success, failure, or timeout). Cancelled and skipped runs decide nothing and stay out of both sides; runs waiting for a manual approval never executed and stay out as well.
+- Notes: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed.
 
 ## ci.gate_first_try_pass_rate — First-try pass rate
 
@@ -30,7 +30,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_first_try_passed, gate_runs
 - Formula: 100 * (gate_first_try_passed / gate_runs)
 - Shape: percent, higher_is_better
-- Notes: Gate runs that passed on their first attempt, as a share of all gate runs. The gap to the plain pass rate is the retry tax — green that had to be bought with a re-run.
+- Notes: CI runs that passed without a retry, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. This metric does not read GitLab retries, so a GitLab run that passed after a retry also counts.
 
 ## ci.gate_retry_share — Retried gate runs
 
@@ -38,7 +38,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_retried, gate_runs
 - Formula: 100 * (gate_retried / gate_runs)
 - Shape: percent, lower_is_better
-- Notes: Gate runs whose final state came from a re-run, as a share of all gate runs. A retried run counts once, at its last attempt.
+- Notes: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at its last attempt. This metric does not read GitLab retries, so GitLab runs never count as retried.
 
 ## ci.run_duration_min — Gate run duration
 
@@ -46,7 +46,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: median(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: Median wall-clock minutes from a gate run's start to its decision, over decided runs dated by the day they started. Wall clock, not billable compute. Instant failures that never really ran are excluded from durations while still counting toward rates.
+- Notes: Median time that a CI run takes, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. Parallel jobs count as the elapsed time of the run, not as their sum. A run that took 0 seconds does not count.
 
 ## ci.run_duration_min_p90 — Gate run duration p90
 
@@ -54,7 +54,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: p90(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: The 90th percentile of gate run duration — nine in ten runs finish faster. The gap to the median is the bad-day penalty a developer actually waits for.
+- Notes: Nine in ten CI runs finish within this time. It is the 90th percentile of the run time, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count.
 
 ## ci.run_duration_min_stddev — Gate run duration spread
 
@@ -62,7 +62,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: stddev(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: Sample standard deviation of gate run durations, in minutes. A pipeline whose duration swings wildly is harder to plan around than a slow but steady one.
+- Notes: How much the CI run time changes from run to run, in minutes. It is the sample standard deviation. A small value means that the runs take almost the same time. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count.
 
 ## ci.run_hours — CI hours
 
@@ -70,7 +70,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_hours
 - Formula: sum(run_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Wall-clock hours all decided runs spent executing, whatever the trigger. Not billable compute minutes — parallel jobs inside one run count as the run's elapsed time, not their sum. Filter by outcome to see hours burned on red runs.
+- Notes: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. For a retried run, only the last attempt counts. Filter by outcome to see the hours of failed runs.
 
 ## ci.runs_matched_commit — Runs matching a collected commit
 
@@ -78,7 +78,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs_matched_commit
 - Formula: sum(runs_matched_commit)
 - Shape: integer, higher_is_better
-- Notes: Decided runs whose head commit exists among the collected git commits. PR runs build synthetic merge refs and fork commits the commit stream never sees, so the gap between this and total runs is the honest ceiling for ANY analysis that joins CI to git history — chart it next to runs and collected commits to see how far the two streams can be trusted to join.
+- Notes: CI runs that Insight can link to a git commit. Each CI run is for one commit, but Insight does not have all commits. This number shows how complete the data is.
 
 ## ci.commits_observed — Commits collected
 
@@ -86,7 +86,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commits_observed
 - Formula: sum(commits_observed)
 - Shape: integer, neutral
-- Notes: Commits the git connector collected, dated at their commit time — the other side of the run-to-commit join. Where runs far outnumber matched runs while commits stay high, CI is running on refs the commit stream does not see (PR merge refs, forks), not on missing history.
+- Notes: All git commits that Insight collected, merge commits included, by the date of the commit.
 
 ## ci.deployments — Deployments
 
@@ -94,7 +94,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: deployments
 - Formula: sum(deployments)
 - Shape: integer, higher_is_better
-- Notes: Deployments recorded in the period. The outcome is the latest status the deployment reached; one with no status yet shows as pending rather than being rounded away.
+- Notes: Deployments created in the period, with any result. The outcome is the latest status of the deployment, and a deployment without a status is pending.
 
 ## ai.accepted_lines — AI-added lines
 
