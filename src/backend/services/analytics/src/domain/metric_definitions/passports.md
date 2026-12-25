@@ -798,7 +798,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: flow_dev_seconds, flow_lead_seconds
 - Formula: 100 * (flow_dev_seconds / flow_lead_seconds) -> x, clamped to <= 100
 - Shape: percent, higher_is_better
-- Notes: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when it is configured as in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The value stops at 100%.
+- Notes: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when it is configured as in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The maximum value is 100%.
 
 ## tasks.reopen_rate — Reopen rate
 
@@ -854,7 +854,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: worklog_seconds, in_progress_seconds
 - Formula: 100 * (worklog_seconds / in_progress_seconds) -> x, clamped to <= 100
 - Shape: percent, higher_is_better
-- Notes: Logged hours divided by the clock hours that the person's issues were in progress. Nights, weekends and parallel issues count in the clock hours, so a low value is normal. Time logged on a day without an issue in progress does not count. The value stops at 100%.
+- Notes: Logged hours divided by the clock hours that the person's issues were in progress. Nights, weekends and parallel issues count in the clock hours, so a low value is normal. Time logged on a day without an issue in progress does not count. The maximum value is 100%.
 
 ## tasks.bugs_ratio — Bug share
 
