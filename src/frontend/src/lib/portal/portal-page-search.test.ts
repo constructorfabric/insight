@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+
+import { searchKeptOnPath } from "./portal-page-search";
+
+const ANN = "aaaaaaaa-1111-4111-8111-111111111111";
+const BOB = "bbbbbbbb-2222-4222-8222-222222222222";
+
+describe("searchKeptOnPath", () => {
+  it.each([
+    ["/explore/dev/git-output", { scope: BOB, period: "quarter" }, { scope: BOB, period: "quarter" }],
+    ["/explore/ai", { scope: BOB, direct: true, slice: "division" }, { scope: BOB, direct: true, slice: "division" }],
+    ["/reports/builder", { scope: BOB, period: "week" }, { scope: BOB, period: "week" }],
+    ["/home", { period: "quarter", scope: BOB, metrics: "git.commits" }, { period: "quarter" }],
+    [`/people/${ANN}`, { period: "month", scope: BOB }, { period: "month" }],
+    [`/people/${ANN}/team`, { period: "week", direct: true, scope: ANN, metrics: "git.commits" }, { period: "week", direct: true }],
+    [`/people/${ANN}/team/metrics`, { metrics: "git.commits", compare: BOB, period: "month", role: "x" }, { metrics: "git.commits", compare: BOB, period: "month" }],
+    [`/people/${ANN}/team/over-time`, { weeks: 2, change: "2026-10-15", metrics: "git.commits" }, { weeks: 2, change: "2026-10-15", metrics: "git.commits" }],
+    ["/people/work-profiles", { role: "00000000-0000-4000-8000-0000000000a1", period: "quarter", scope: ANN }, { role: "00000000-0000-4000-8000-0000000000a1" }],
+    [`/people/${BOB}/work-profile`, { role: "00000000-0000-4000-8000-0000000000a1", period: "month" }, { role: "00000000-0000-4000-8000-0000000000a1" }],
+    ["/manage/news", { period: "quarter", scope: BOB }, {}],
+    ["/manage/identities/find", { src: "github", find: "dev", period: "month", acct: "github:1:dev" }, { src: "github", find: "dev", acct: "github:1:dev" }],
+    ["/manage/identities", { kind: "no_match", src: "gitlab", acct: "github:1:dev" }, { kind: "no_match", src: "gitlab", acct: "github:1:dev" }],
+    ["/dashboards", { tag: ["Ops"], owned: "me", folder: "f1", period: "month" }, { tag: ["Ops"], owned: "me", folder: "f1" }],
+    ["/dashboards/folders/f1", { tag: ["Ops"], owned: "shared", period: "week" }, { tag: ["Ops"], owned: "shared" }],
+    ["/dashboards/board-1", { range: "P30D", tag: ["Ops"], period: "month" }, { range: "P30D" }],
+  ] as const)("keeps only the keys that %s reads", (path, raw, kept) => {
+    expect(searchKeptOnPath(path, raw, ANN)).toEqual(kept);
+  });
+
+  it("drops scope when it names the reader on Explore", () => {
+    expect(searchKeptOnPath("/explore/dev/git-output", { scope: ANN, direct: true }, ANN)).toEqual({
+      direct: true,
+    });
+  });
+
+  it("drops a date range that is not valid", () => {
+    expect(
+      searchKeptOnPath("/explore/dev/git-output", { from: "2026-07-30", to: "2026-01-01" }, ANN),
+    ).toEqual({});
+  });
+
+  it("keeps an old repository key on the lens path so the redirect can read it", () => {
+    expect(
+      searchKeptOnPath("/explore/dev/repositories", { repo: "acme/web.api", period: "quarter" }, ANN),
+    ).toEqual({ repo: "acme/web.api", period: "quarter" });
+  });
+
+  it("keeps weeks and change on an old Team over time link until the redirect", () => {
+    expect(
+      searchKeptOnPath(
+        `/people/${ANN}/team/metrics`,
+        { team: BOB, weeks: 2, change: "2026-10-15", scope: ANN },
+        ANN,
+      ),
+    ).toEqual({ team: BOB, weeks: 2, change: "2026-10-15" });
+  });
+});

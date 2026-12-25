@@ -106,15 +106,6 @@ export function validateGlobalSearch(raw: Record<string, unknown>): GlobalSearch
   };
 }
 
-export const GLOBAL_SEARCH_KEYS = [
-  "scope",
-  "direct",
-  "slice",
-  "period",
-  "from",
-  "to",
-] satisfies Array<keyof GlobalSearch>;
-
 export function validateExploreSearch(raw: Record<string, unknown>): ExploreSearch {
   return { repo: str(raw.repo) };
 }
@@ -168,6 +159,17 @@ export function validateDashboardSearch(raw: Record<string, unknown>): Dashboard
   };
 }
 
+export function validatePortalSearch(raw: Record<string, unknown>): PortalSearch {
+  return {
+    ...validateGlobalSearch(raw),
+    ...validateExploreSearch(raw),
+    ...validateIdentitiesSearch(raw),
+    ...validateMetricsViewSearch(raw),
+    ...validateDashboardListSearch(raw),
+    ...validateDashboardSearch(raw),
+  };
+}
+
 export function usePortalSearch(): PortalSearch {
   return useSearch({ strict: false }) as PortalSearch;
 }
@@ -176,15 +178,14 @@ export type PortalSearchPatch =
   | Partial<PortalSearch>
   | ((prev: PortalSearch) => Partial<PortalSearch>);
 
-// WORKAROUND: `retainSearchParams` restores any listed key absent from the result, so a cleared
-// key is set to `undefined`, never deleted.
 export function applySearchPatch(
   prev: Record<string, unknown>,
   patch: Partial<PortalSearch>,
 ): Record<string, unknown> {
   const next = { ...prev };
   for (const [key, value] of Object.entries(patch)) {
-    next[key] = value === "" || value === false ? undefined : value;
+    if (value === "" || value === false || value === undefined) delete next[key];
+    else next[key] = value;
   }
   return next;
 }

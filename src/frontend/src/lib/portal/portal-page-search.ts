@@ -1,0 +1,156 @@
+import { normalizePersonId } from "@/lib/metrics/entity";
+import {
+  validatePortalSearch,
+  type PortalSearch,
+} from "@/lib/portal/portal-search";
+
+const PERIOD_KEYS = ["slice", "period", "from", "to"] as const;
+const SCOPE_KEYS = ["scope", "direct"] as const;
+const IDENTITY_KEYS = ["src", "find", "kind"] as const;
+const DASHBOARD_LIST_KEYS = ["tag", "owned"] as const;
+const METRICS_KEYS = ["metrics", "compare"] as const;
+const RESERVED_DASHBOARD = new Set([
+  "folders",
+  "widgets",
+  "metrics",
+  "datasets",
+  "alerts",
+  "new",
+  "edit",
+]);
+
+function trimPath(pathname: string): string {
+  return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+}
+
+function isTeamPage(path: string): boolean {
+  return /^\/people\/(?:team|[^/]+\/team)(?:\/(?:roster|metrics|over-time))?$/.test(path);
+}
+
+function isPersonPage(path: string): boolean {
+  return /^\/people\/(?!work-profiles$)(?!team(?:\/|$))[^/]+(?:\/(?!team(?:\/|$)|work-profile$)[^/]+)?$/.test(
+    path,
+  );
+}
+
+function isWorkProfilePage(path: string): boolean {
+  return path === "/people/work-profiles" || /^\/people\/[^/]+\/work-profile$/.test(path);
+}
+
+function isDashboardPage(path: string): boolean {
+  const match = /^\/dashboards\/([^/]+)$/.exec(path);
+  return match != null && !RESERVED_DASHBOARD.has(match[1] ?? "");
+}
+
+export function keysReadByPath(pathname: string): string[] {
+  const path = trimPath(pathname);
+  const keys = new Set<string>();
+
+  if (
+    path === "/home" ||
+    path.startsWith("/home/") ||
+    path === "/explore" ||
+    path.startsWith("/explore/") ||
+    path === "/reports" ||
+    path.startsWith("/reports/") ||
+    isPersonPage(path) ||
+    isTeamPage(path)
+  ) {
+    for (const key of PERIOD_KEYS) keys.add(key);
+  }
+
+  if (
+    path === "/explore" ||
+    path.startsWith("/explore/") ||
+    path === "/reports" ||
+    path.startsWith("/reports/")
+  ) {
+    for (const key of SCOPE_KEYS) keys.add(key);
+  }
+
+  if (isTeamPage(path)) keys.add("direct");
+
+  if (isWorkProfilePage(path)) keys.add("role");
+
+  if (/\/team\/(?:metrics|over-time)$/.test(path)) {
+    for (const key of METRICS_KEYS) keys.add(key);
+  }
+
+  if (/\/team\/over-time$/.test(path)) {
+    keys.add("weeks");
+    keys.add("change");
+  }
+
+  if (path === "/manage/identities" || path.startsWith("/manage/identities/")) {
+    for (const key of IDENTITY_KEYS) keys.add(key);
+  }
+
+  if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) {
+    for (const key of DASHBOARD_LIST_KEYS) keys.add(key);
+  }
+
+  if (isDashboardPage(path)) keys.add("range");
+
+  if (/^\/explore\/[^/]+\/[^/]+$/.test(path) && !path.startsWith("/explore/ai")) {
+    keys.add("repo");
+  }
+  if (path === "/manage/identities/find") {
+    keys.add("acct");
+    keys.add("person");
+  }
+  if (path === "/manage/identities") keys.add("acct");
+  if (path === "/dashboards") keys.add("folder");
+  if (/^\/people\/[^/]+\/team\/score$/.test(path)) {
+    keys.add("focus");
+    keys.add("role");
+  }
+  if (/^\/people\/[^/]+\/team\/metrics$/.test(path)) keys.add("team");
+
+  return [...keys];
+}
+
+export function searchKeptOnPath(
+  pathname: string,
+  raw: Record<string, unknown>,
+  viewerId: string | null,
+): Record<string, unknown> {
+  const parsed = validatePortalSearch(raw);
+  const allowed = new Set(keysReadByPath(pathname));
+  const path = trimPath(pathname);
+  if (/^\/people\/[^/]+\/team\/metrics$/.test(path) && parsed.team) {
+    allowed.add("weeks");
+    allowed.add("change");
+    allowed.add("metrics");
+  }
+  const next: Record<string, unknown> = {};
+  const reader = viewerId ? normalizePersonId(viewerId) : "";
+
+  for (const key of allowed) {
+    const value = parsed[key as keyof PortalSearch];
+    if (value === undefined) continue;
+    if (
+      key === "scope" &&
+      reader !== "" &&
+      typeof value === "string" &&
+      normalizePersonId(value) === reader &&
+      (trimPath(pathname) === "/explore" ||
+        trimPath(pathname).startsWith("/explore/") ||
+        trimPath(pathname) === "/reports" ||
+        trimPath(pathname).startsWith("/reports/"))
+    ) {
+      continue;
+    }
+    next[key] = value;
+  }
+
+  return next;
+}
+
+export function definedSearch(raw: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined || value === false || value === "") continue;
+    next[key] = value;
+  }
+  return next;
+}

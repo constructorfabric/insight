@@ -6,7 +6,7 @@ import { manageItem } from "@/lib/portal/portal-routes";
 
 export const Route = createFileRoute("/_shell/manage/$surface")({
   beforeLoad: ({ params }) => {
-    if (!manageItem(params.surface)) throw redirect({ to: "/manage", replace: true });
+    if (!manageItem(params.surface)) throw redirect({ to: "/manage", search: true, replace: true });
   },
   staticData: { zone: "manage" },
   component: ManagePage,

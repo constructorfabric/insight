@@ -1,5 +1,6 @@
 import { isPersonId, normalizePersonId } from "@/lib/metrics/entity";
 import { encodePathValue } from "@/lib/portal/path-value";
+import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, teamItem } from "@/lib/portal/portal-routes";
 
 export interface LegacyViewer {
@@ -25,7 +26,7 @@ export function legacyRedirect(
   const score = WORK_PROFILE_LIST.exec(path);
   if (score) return workProfileRedirect(score[1] ?? "", search, viewer);
 
-  const named = namedThingRedirect(path, search);
+  const named = namedThingRedirect(path, search, viewer);
   if (named) return named;
 
   const team = TEAM_PAGE.exec(path);
@@ -37,13 +38,14 @@ export function legacyRedirect(
   const view = team[2];
   const overTime = personKey(search.team);
   if (view === "metrics" && overTime) {
+    const pathname = filledPath({
+      zone: "people",
+      person: viewer.isFlat ? undefined : overTime,
+      item: "over-time",
+    });
     return {
-      pathname: filledPath({
-        zone: "people",
-        person: viewer.isFlat ? undefined : overTime,
-        item: "over-time",
-      }),
-      search: keptSearch(search, ["team"]),
+      pathname,
+      search: searchKeptOnPath(pathname, keptSearch(search, ["team"]), viewer.personId),
       replace: true,
     };
   }
@@ -52,9 +54,10 @@ export function legacyRedirect(
 
   const item = view ? teamItem(view) : "roster";
   if (view && !item) return null;
+  const pathname = filledPath({ zone: "people", item: item ?? "roster" });
   return {
-    pathname: filledPath({ zone: "people", item: item ?? "roster" }),
-    search: keptSearch(search),
+    pathname,
+    search: searchKeptOnPath(pathname, keptSearch(search), viewer.personId),
     replace: true,
   };
 }
@@ -62,13 +65,15 @@ export function legacyRedirect(
 function namedThingRedirect(
   path: string,
   search: Record<string, unknown>,
+  viewer: LegacyViewer,
 ): LegacyTarget | null {
   const repo = textKey(search.repo);
   const repoPage = /^\/explore\/([^/]+)\/([^/]+)\/?$/.exec(path);
   if (repo && repoPage) {
+    const pathname = `/explore/${repoPage[1]}/${repoPage[2]}/${encodePathValue(repo)}`;
     return {
-      pathname: `/explore/${repoPage[1]}/${repoPage[2]}/${encodePathValue(repo)}`,
-      search: keptSearch(search, ["repo"]),
+      pathname,
+      search: searchKeptOnPath(pathname, keptSearch(search, ["repo"]), viewer.personId),
       replace: true,
     };
   }
@@ -77,33 +82,37 @@ function namedThingRedirect(
   const person = personKey(search.person);
   if (path === "/manage/identities/find" || path === "/manage/identities/find/") {
     if (person) {
+      const pathname = `/manage/identities/people/${person}`;
       return {
-        pathname: `/manage/identities/people/${person}`,
-        search: keptSearch(search, ["acct", "person"]),
+        pathname,
+        search: searchKeptOnPath(pathname, keptSearch(search, ["acct", "person"]), viewer.personId),
         replace: true,
       };
     }
     if (acct) {
+      const pathname = `/manage/identities/accounts/${encodePathValue(acct)}`;
       return {
-        pathname: `/manage/identities/accounts/${encodePathValue(acct)}`,
-        search: keptSearch(search, ["acct", "person"]),
+        pathname,
+        search: searchKeptOnPath(pathname, keptSearch(search, ["acct", "person"]), viewer.personId),
         replace: true,
       };
     }
   }
   if ((path === "/manage/identities" || path === "/manage/identities/") && acct) {
+    const pathname = `/manage/identities/review/${encodePathValue(acct)}`;
     return {
-      pathname: `/manage/identities/review/${encodePathValue(acct)}`,
-      search: keptSearch(search, ["acct", "person"]),
+      pathname,
+      search: searchKeptOnPath(pathname, keptSearch(search, ["acct", "person"]), viewer.personId),
       replace: true,
     };
   }
 
   const folder = textKey(search.folder);
   if ((path === "/dashboards" || path === "/dashboards/") && folder) {
+    const pathname = `/dashboards/folders/${encodePathValue(folder)}`;
     return {
-      pathname: `/dashboards/folders/${encodePathValue(folder)}`,
-      search: keptSearch(search, ["folder"]),
+      pathname,
+      search: searchKeptOnPath(pathname, keptSearch(search, ["folder"]), viewer.personId),
       replace: true,
     };
   }
@@ -123,9 +132,10 @@ function workProfileRedirect(
   const kept = keptSearch(search);
   const focus = personKey(search.focus);
   if (focus) {
+    const pathname = filledPath({ zone: "people", person: focus, item: "scoring" });
     return {
-      pathname: filledPath({ zone: "people", person: focus, item: "scoring" }),
-      search: kept,
+      pathname,
+      search: searchKeptOnPath(pathname, kept, viewer.personId),
       replace: true,
     };
   }
@@ -133,16 +143,18 @@ function workProfileRedirect(
   const owner = normalizePersonId(ownerRaw);
   const reader = normalizePersonId(viewer.personId);
   if (!viewer.hasReports && owner === reader) {
+    const pathname = filledPath({ zone: "people", person: reader, item: "scoring" });
     return {
-      pathname: filledPath({ zone: "people", person: reader, item: "scoring" }),
-      search: kept,
+      pathname,
+      search: searchKeptOnPath(pathname, kept, viewer.personId),
       replace: true,
     };
   }
 
+  const pathname = filledPath({ zone: "people", item: "scoring" });
   return {
-    pathname: filledPath({ zone: "people", item: "scoring" }),
-    search: kept,
+    pathname,
+    search: searchKeptOnPath(pathname, kept, viewer.personId),
     replace: true,
   };
 }
@@ -179,6 +191,10 @@ export function hrefOf(pathname: string, search: Record<string, unknown>): strin
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(search)) {
     if (value === undefined || value === false || value === "") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) params.append(key, String(item));
+      continue;
+    }
     params.set(key, String(value));
   }
   const query = params.toString();

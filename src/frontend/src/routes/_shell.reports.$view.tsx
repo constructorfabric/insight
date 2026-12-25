@@ -6,7 +6,7 @@ import { reportItem } from "@/lib/portal/portal-routes";
 
 export const Route = createFileRoute("/_shell/reports/$view")({
   beforeLoad: ({ params }) => {
-    if (!reportItem(params.view)) throw redirect({ to: "/reports", replace: true });
+    if (!reportItem(params.view)) throw redirect({ to: "/reports", search: true, replace: true });
   },
   staticData: { zone: "reports" },
   component: ReportPage,

@@ -10,7 +10,7 @@ export const Route = createFileRoute("/_shell/people/team/$view")({
   validateSearch: validateMetricsViewSearch,
   beforeLoad: ({ params }) => {
     if (!teamItem(params.view) || params.view === "score") {
-      throw redirect({ to: "/people/team", replace: true });
+      throw redirect({ to: "/people/team", search: true, replace: true });
     }
   },
   staticData: { zone: "people" },

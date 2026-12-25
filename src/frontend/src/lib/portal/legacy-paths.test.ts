@@ -14,15 +14,15 @@ describe("legacyRedirect", () => {
       search: { scope: ANN, period: "quarter" },
       viewer: { personId: ANN, hasReports: true },
       to: "/people/work-profiles",
-      searchOut: { period: "quarter" },
+      searchOut: {},
     },
     {
       name: "a Work profile of one person",
       path: `/people/${ANN}/team/score`,
-      search: { scope: ANN, focus: DEV, role: "role-1" },
+      search: { scope: ANN, focus: DEV, role: "00000000-0000-4000-8000-0000000000a1" },
       viewer: { personId: ANN, hasReports: true },
       to: `/people/${DEV}/work-profile`,
-      searchOut: { role: "role-1" },
+      searchOut: { role: "00000000-0000-4000-8000-0000000000a1" },
     },
     {
       name: "a list link of a reader with no reports",

@@ -1,14 +1,10 @@
-import {
-  defaultParseSearch,
-  defaultStringifySearch,
-  retainSearchParams,
-} from "@tanstack/react-router";
+import { defaultParseSearch, defaultStringifySearch } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
 
 import { toISODate } from "@/api/period-to-date-range";
 
+import { keysReadByPath } from "./portal-page-search";
 import {
-  GLOBAL_SEARCH_KEYS,
   applySearchPatch,
   validateDashboardListSearch,
   validateDashboardSearch,
@@ -52,7 +48,8 @@ describe("the identities console keys", () => {
 
   it("lowercases the person and stays on the console", () => {
     expect(validateIdentitiesSearch({ person: "AB12" }).person).toBe("ab12");
-    expect(GLOBAL_SEARCH_KEYS).not.toContain("person");
+    expect(keysReadByPath("/manage/identities/find")).toContain("person");
+    expect(keysReadByPath("/home")).not.toContain("person");
   });
 
   it.each([
@@ -73,7 +70,8 @@ describe("the repository under inspection", () => {
   });
 
   it("stays on the lens it was opened on", () => {
-    expect(GLOBAL_SEARCH_KEYS).not.toContain("repo");
+    expect(keysReadByPath("/explore/dev/repositories")).toContain("repo");
+    expect(keysReadByPath("/home")).not.toContain("repo");
   });
 });
 
@@ -89,10 +87,12 @@ describe("the settings every page shares", () => {
     expect(out.period).toBeUndefined();
   });
 
-  it("are carried across every navigation", () => {
-    expect([...GLOBAL_SEARCH_KEYS].sort()).toEqual(
-      ["direct", "from", "period", "scope", "slice", "to"].sort(),
+  it("stay on a page only when that page reads them", () => {
+    expect(keysReadByPath("/explore/dev/git-output")).toEqual(
+      expect.arrayContaining(["scope", "direct", "slice", "period", "from", "to"]),
     );
+    expect(keysReadByPath("/manage/news")).toEqual([]);
+    expect(keysReadByPath("/home")).not.toContain("scope");
   });
 
   it("omits `direct` unless it is truthy — no defaults in a shared URL", () => {
@@ -177,18 +177,7 @@ describe("Metrics view links", () => {
 });
 
 describe("applySearchPatch", () => {
-  function afterRetain(
-    prev: Record<string, unknown>,
-    patched: Record<string, unknown>
-  ): Record<string, unknown> {
-    const middleware = retainSearchParams(GLOBAL_SEARCH_KEYS);
-    return middleware({
-      search: prev as never,
-      next: (() => ({ search: patched, meta: {} })) as never,
-    }) as unknown as Record<string, unknown>;
-  }
-
-  it("survives retention when a key is cleared", () => {
+  it("drops a key that the patch clears", () => {
     const prev = { period: "month", from: "2026-05-01", to: "2026-05-08" };
     const patched = applySearchPatch(prev, {
       period: "quarter",
@@ -196,12 +185,8 @@ describe("applySearchPatch", () => {
       to: undefined,
     });
 
-    expect("from" in patched).toBe(true);
-    const kept = afterRetain(prev, patched);
-    expect(kept.period).toBe("quarter");
-    expect(kept.from).toBeUndefined();
-    expect(kept.to).toBeUndefined();
-    expect(validateGlobalSearch(kept)).toEqual({ period: "quarter" });
+    expect(patched).toEqual({ period: "quarter" });
+    expect(validateGlobalSearch(patched)).toMatchObject({ period: "quarter" });
   });
 
   it("clears a key given an empty string or false, and leaves omitted keys alone", () => {
@@ -236,7 +221,8 @@ describe("the picked time range", () => {
   });
 
   it("stays on the dashboard it was picked on", () => {
-    expect(GLOBAL_SEARCH_KEYS).not.toContain("range");
+    expect(keysReadByPath("/dashboards/board-1")).toContain("range");
+    expect(keysReadByPath("/home")).not.toContain("range");
   });
 });
 
@@ -247,7 +233,8 @@ describe("the dashboard folder param", () => {
   });
 
   it("rides only on the link that names it, never into another zone", () => {
-    expect(GLOBAL_SEARCH_KEYS).not.toContain("folder");
+    expect(keysReadByPath("/dashboards")).toContain("folder");
+    expect(keysReadByPath("/dashboards/folders/f1")).not.toContain("folder");
   });
 });
 
@@ -280,7 +267,8 @@ describe("the dashboard tag param", () => {
   });
 
   it("rides only on the link that names it, never into another zone", () => {
-    expect(GLOBAL_SEARCH_KEYS).not.toContain("tag");
+    expect(keysReadByPath("/dashboards")).toContain("tag");
+    expect(keysReadByPath("/home")).not.toContain("tag");
   });
 });
 
@@ -298,6 +286,7 @@ describe("the dashboard ownership param", () => {
   });
 
   it("rides only on the link that names it, never into another zone", () => {
-    expect(GLOBAL_SEARCH_KEYS).not.toContain("owned");
+    expect(keysReadByPath("/dashboards")).toContain("owned");
+    expect(keysReadByPath("/home")).not.toContain("owned");
   });
 });

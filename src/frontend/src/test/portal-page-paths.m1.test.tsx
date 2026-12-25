@@ -285,7 +285,7 @@ describe("Work profile paths", () => {
       expect(router.state.location.pathname).toBe("/people/work-profiles");
       expect(router.state.location.search).not.toHaveProperty("scope");
     });
-    expect(router.state.location.search).toMatchObject({ period: "quarter" });
+    expect(router.state.location.search).not.toHaveProperty("period");
     expect(history.length).toBe(1);
   });
 

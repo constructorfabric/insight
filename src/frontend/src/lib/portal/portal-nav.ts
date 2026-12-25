@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 
+import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { linkTo, type NavTarget } from "@/lib/portal/portal-routes";
@@ -47,6 +48,7 @@ export function usePortalNavActions(): PortalNavActions {
   const go = useGo();
   const { zone, person, dir, lens } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
+  const { personId } = useViewer();
 
   return useMemo(
     () => ({
@@ -88,8 +90,11 @@ export function usePortalNavActions(): PortalNavActions {
             attrFilter: patch.attrFilter,
           }),
         );
+        const ownTeam =
+          "root" in patch &&
+          normalizePersonId(patch.root ?? "") === normalizePersonId(personId ?? "");
         return setSearch((prev) => ({
-          ...("root" in patch ? { scope: patch.root ?? undefined } : {}),
+          ...("root" in patch ? { scope: ownTeam ? undefined : (patch.root ?? undefined) } : {}),
           ...("directOnly" in patch ? { direct: patch.directOnly } : {}),
           ...("root" in patch &&
           !("directOnly" in patch) &&
@@ -99,6 +104,6 @@ export function usePortalNavActions(): PortalNavActions {
         }));
       },
     }),
-    [setSearch, go, zone, person, dir, lens, isFlat],
+    [setSearch, go, zone, person, dir, lens, isFlat, personId],
   );
 }

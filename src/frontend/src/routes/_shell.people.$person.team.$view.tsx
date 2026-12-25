@@ -17,7 +17,12 @@ export const Route = createFileRoute("/_shell/people/$person/team/$view")({
     });
     if (href) throw redirect({ href, replace: true });
     if (!teamItem(params.view)) {
-      throw redirect({ to: "/people/$person/team", params: { person: params.person }, replace: true });
+      throw redirect({
+        to: "/people/$person/team",
+        params: { person: params.person },
+        search: true,
+        replace: true,
+      });
     }
   },
   staticData: { zone: "people" },

@@ -10,7 +10,7 @@ export const Route = createFileRoute("/_shell/explore/$dir/$lens/$")({
   validateSearch: validateExploreSearch,
   beforeLoad: ({ params, search, location }) => {
     if (!directionLens(params.dir, params.lens)) {
-      throw redirect({ to: "/explore/$dir", params: { dir: params.dir }, replace: true });
+      throw redirect({ to: "/explore/$dir", params: { dir: params.dir }, search: true, replace: true });
     }
     const next = legacyRedirect(location.pathname, search as Record<string, unknown>, {
       personId: getViewerPersonId() ?? "",
