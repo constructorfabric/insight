@@ -726,7 +726,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: tasks_closed
 - Formula: sum(tasks_closed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues closed during the period. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
+- Notes: Issues closed during the period. An issue that is open again does not count. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
 
 ## tasks.bugs_fixed — Bugs closed
 
@@ -734,7 +734,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: bugs_fixed
 - Formula: sum(bugs_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Bugs closed during the period. The configuration decides which issue types are bugs. Each issue counts for its current assignee, whoever closed it. Duplicates and won't-fix bugs also count when their status is configured as done.
+- Notes: Bugs closed during the period. An issue that is open again does not count. The configuration decides which issue types are bugs. Each issue counts for its current assignee, whoever closed it. Duplicates and won't-fix bugs also count when their status is configured as done.
 
 ## tasks.closed_task — Tasks closed
 
@@ -742,7 +742,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_task
 - Formula: sum(closed_task)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Tasks closed during the period. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
+- Notes: Tasks closed during the period. An issue that is open again does not count. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
 
 ## tasks.closed_unknown — Unclassified issues closed
 
@@ -750,7 +750,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_unknown_type
 - Formula: sum(closed_unknown_type)
 - Shape: integer, lower_is_better, unit issues
-- Notes: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it.
+- Notes: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it. An issue that is open again does not count.
 
 ## tasks.closed_fixed — Closed fixed
 
@@ -758,7 +758,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_fixed
 - Formula: sum(closed_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
+- Notes: Issues closed during the period with a resolution that is configured as fixed. An issue that is open again does not count. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.closed_duplicate — Closed duplicates
 
@@ -766,7 +766,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_duplicate
 - Formula: sum(closed_duplicate)
 - Shape: integer, neutral, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
+- Notes: Issues closed during the period with a resolution that is configured as duplicate. An issue that is open again does not count. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.closed_wontfix — Closed won't-fix
 
@@ -774,7 +774,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_wontfix
 - Formula: sum(closed_wontfix)
 - Shape: integer, neutral, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
+- Notes: Issues closed during the period with a resolution that is configured as won't-fix. An issue that is open again does not count. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.resolution_time — Time to resolution
 
@@ -822,7 +822,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: due_date_on_time, tasks_closed
 - Formula: 100 * (due_date_on_time / tasks_closed)
 - Shape: percent, higher_is_better
-- Notes: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower.
+- Notes: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower. An issue that is open again does not count.
 
 ## tasks.avg_slip — Average slip
 
@@ -830,7 +830,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: slip_days_total, late_count
 - Formula: slip_days_total / late_count
 - Shape: decimal, lower_is_better, unit d
-- Notes: Issues closed on time and issues without a due date do not count.
+- Notes: Average days past the due date, for issues closed late. Issues closed on time and issues without a due date do not count.
 
 ## tasks.estimation_accuracy — Estimation accuracy
 
