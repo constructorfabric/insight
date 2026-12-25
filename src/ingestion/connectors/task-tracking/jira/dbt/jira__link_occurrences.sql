@@ -12,7 +12,7 @@
     tags=['jira', 'staging']
 ) }}
 
--- WORKAROUND: inlined CTEs make this statement about thirty joins; `parallel_hash`
+-- WORKAROUND: inlined CTEs make this statement about twenty joins; `parallel_hash`
 -- preallocates a table per thread for each, GiBs on empty input, so `hash` it is.
 
 -- Every Jira link occurrence an issue has had, with the changelog operations
@@ -44,26 +44,9 @@ held_occurrences AS (
     FROM {{ ref('jira__link_held_occurrences') }} FINAL
 ),
 
--- A phrase the link held between the same two issues states as its own.
 stated AS (
-    SELECT
-        p.insight_tenant_id                                                   AS insight_tenant_id,
-        p.insight_source_id                                           AS insight_source_id,
-        p.issue_id                                                    AS issue_id,
-        p.relation                                                    AS relation,
-        p.target_ident                                                AS target_ident,
-        min(h.occurrence_key)                                         AS occurrence_key,
-        any(p.phrase_ops[1].3 = 'remove')                             AS held_before_phrase
-    FROM phrase_occurrences AS p
-    INNER JOIN held_occurrences AS h
-        ON h.insight_tenant_id = p.insight_tenant_id
-       AND h.insight_source_id = p.insight_source_id
-       AND h.issue_id = p.issue_id
-       AND h.kind = p.kind
-       AND h.target_ident = p.target_ident
-       AND h.relation = p.relation
-    WHERE p.kind = 'issuelink'
-    GROUP BY p.insight_tenant_id, p.insight_source_id, p.issue_id, p.relation, p.target_ident
+    SELECT insight_tenant_id, insight_source_id, issue_id, relation, target_ident, occurrence_key, held_before_phrase
+    FROM {{ ref('jira__link_stated_phrases') }} FINAL
 ),
 
 -- Between two issues, the phrases still added at their last event that no held
