@@ -100,7 +100,10 @@ function PeopleViews({ nav }: { nav: ZoneNav }) {
                 <ItemButton
                   key={view.id}
                   item={view}
-                  active={activeZone === "people" && item === view.id}
+                  active={
+                    activeZone === "people" &&
+                    (item === view.id || (view.id === "metrics" && item === "over-time"))
+                  }
                   onPick={() =>
                     activeZone === "people"
                       ? setItem(view.id)

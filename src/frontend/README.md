@@ -229,21 +229,28 @@ minified bundle rather than your code.
 ## Routes
 
 Every page sits under one shell route (`routes/_shell.tsx`), so the rail, the
-pane and the top bar stay mounted while the page changes. The path says where
-the reader is; the query string carries only that page's own settings, plus
-`scope`, `direct`, `slice`, `period`, `from` and `to`, which every page shares.
+pane and the top bar stay mounted while the page changes. The path names the
+page and the thing on it. The query holds only the keys that the page reads.
+`scope` stays on Explore, AI & Cost and Reports. It names a team that is not
+the team of the reader. The menu and `/` read the stored choices. They put
+those choices into the URL.
 
 | Path | Screen |
 |---|---|
 | `/` | Redirects to `/home`, or to the viewer's own page where the install hides Home |
 | `/home`, `/home/directions`, `/home/attention` | Home |
-| `/explore`, `/explore/$dir/$lens` | Directions and their lenses (`?repo=` on a lens) |
+| `/explore`, `/explore/$dir/$lens`, `/explore/$dir/$lens/$repo` | Directions, their lenses, and one repository |
 | `/explore/ai`, `/explore/ai/$view` | AI & Cost |
 | `/people` | Redirects to the viewer's own page |
+| `/people/work-profiles` | The list of Work profiles |
+| `/people/$person/work-profile` | One Work profile |
 | `/people/$person`, `/people/$person/$section` | One person, and one of their sections |
-| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics` | That person's team (`?metrics=&compare=` on the metrics view) |
+| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics`, `/people/$person/team/over-time` | That person's team (`?metrics=&compare=` on the metrics view) |
+| `/people/team`, `/people/team/roster`, `/people/team/metrics` | Team pages with the `flat` policy |
 | `/reports/$view` | Reports |
 | `/manage/$surface`, `/manage/identities/$mode` | Manage |
+| `/manage/identities/accounts/$key`, `/manage/identities/people/$person`, `/manage/identities/review/$key` | One identity account, person, or review row |
+| `/dashboards/folders/$folder` | One dashboard folder |
 | `/dashboards/...` | Dashboards, metrics, widgets, datasets and alerts |
 
 Paths use short names; the zone and item ids the install's `frontend.nav`

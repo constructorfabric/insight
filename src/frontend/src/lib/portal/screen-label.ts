@@ -28,6 +28,7 @@ function scopeLabel(raw: string): string {
 
 const DASHBOARD_PAGES: Record<string, DisplayText> = {
   dashboards: { key: "nav.rail.dashboards" },
+  folders: { key: "nav.items.folder" },
   metrics: { key: "nav.items.metrics" },
   widgets: { key: "nav.items.widgets" },
   datasets: { key: "nav.items.datasets" },
@@ -61,10 +62,12 @@ function sectionLabel(section: string): string {
 }
 
 function customLabel(detail: string[]): string {
+  if (detail[0] === "folders") return resolveText(i18n.t, { key: "nav.items.folder" });
   return detail
     .filter(Boolean)
     .map((segment, i, segments) => {
       if (segment === ":id") {
+        if (segments[i - 1] === "folders") return "Folder";
         const masked = MASKED_ITEMS[segments[i - 1]];
         return masked ? resolveText(i18n.t, masked) : resolveText(i18n.t, { key: "nav.items.dashboard" });
       }
@@ -112,7 +115,19 @@ export function screenLabel(path: string): string {
       return under(resolveText(i18n.t, direction.name), third && (lensBySlug(direction, third) ?? third));
     }
     case "people":
+      if (second === "work-profiles" || third === "work-profile") {
+        return under(zone("people"), itemLabel("people", "scoring"));
+      }
+      if (second === "team") {
+        return under(
+          zone("people"),
+          itemLabel("people", third ? (teamItem(third) ?? third) : "roster"),
+        );
+      }
       if (third === "team") {
+        if (fourth === "over-time") {
+          return under(zone("people"), resolveText(i18n.t, { key: "metrics_view.mode_team_time" }));
+        }
         return under(zone("people"), fourth && itemLabel("people", teamItem(fourth) ?? fourth));
       }
       return under(resolveText(i18n.t, { key: "nav.zones.person" }), third && sectionLabel(sectionOf(third)));

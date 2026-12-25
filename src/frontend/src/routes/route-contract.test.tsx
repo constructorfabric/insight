@@ -34,6 +34,15 @@ vi.mock("@/components/portal/reports-view", () => ({
 vi.mock("@/components/portal/manage-view", () => ({
   ManageView: (props: object) => <output>{JSON.stringify(["manage", props])}</output>,
 }));
+vi.mock("@/components/portal/work-profiles-page", () => ({
+  WorkProfilesPage: () => <output>{JSON.stringify(["people", { item: "scoring" }])}</output>,
+}));
+vi.mock("@/components/portal/work-profile-page", () => ({
+  WorkProfilePage: (props: object) => <output>{JSON.stringify(["people", props])}</output>,
+}));
+vi.mock("@/components/custom/dashboards-index", () => ({
+  DashboardsIndex: () => <output>{JSON.stringify(["custom", { folder: true }])}</output>,
+}));
 
 import { act, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -51,7 +60,7 @@ const routeSources = Object.entries(sources).filter(
 );
 
 const routes = import.meta.glob(
-  ["./_shell.{home,explore,people,reports,manage}.*.tsx", "!./*.test.tsx"],
+  ["./_shell.{home,explore,people,reports,manage,dashboards}.*.tsx", "!./*.test.tsx"],
   { import: "Route", eager: true },
 ) as Record<
   string,
@@ -103,6 +112,40 @@ describe.each([
     "./_shell.manage.identities.$mode.tsx",
     ["manage", { item: "identities", mode: "find" }],
   ],
+  ["/people/work-profiles", "./_shell.people.work-profiles.tsx", ["people", { item: "scoring" }]],
+  [
+    `/people/${PERSON}/work-profile`,
+    "./_shell.people.$person.work-profile.tsx",
+    ["people", { person: PERSON }],
+  ],
+  [
+    `/people/${PERSON}/team/over-time`,
+    "./_shell.people.$person.team.$view.tsx",
+    ["people", { person: PERSON, item: "over-time" }],
+  ],
+  ["/people/team", "./_shell.people.team.index.tsx", ["people", { item: "roster" }]],
+  ["/people/team/roster", "./_shell.people.team.$view.tsx", ["people", { item: "employees" }]],
+  [
+    "/explore/dev/repositories/acme/web.api",
+    "./_shell.explore.$dir.$lens.$.tsx",
+    ["directions", { dir: "dev", lens: "Repositories" }],
+  ],
+  [
+    "/manage/identities/accounts/github:1:dev",
+    "./_shell.manage.identities.accounts.$.tsx",
+    ["manage", { item: "identities", mode: "find" }],
+  ],
+  [
+    `/manage/identities/people/${PERSON}`,
+    "./_shell.manage.identities.people.$person.tsx",
+    ["manage", { item: "identities", mode: "find" }],
+  ],
+  [
+    "/manage/identities/review/github:1:dev",
+    "./_shell.manage.identities.review.$.tsx",
+    ["manage", { item: "identities" }],
+  ],
+  ["/dashboards/folders/f1", "./_shell.dashboards.folders.$folder.tsx", ["custom", { folder: true }]],
 ])("%s", (path, file, expected) => {
   it("renders the page its path names", () => {
     act(() => portalRouter.reset(path));

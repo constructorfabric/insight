@@ -98,7 +98,7 @@ def test_the_list_opens_a_profile_and_the_records_dialog(
 
 
 def _walk_the_list_to_a_profile_and_its_records(page: Page, lead: PersonaSession) -> None:
-    PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
+    PortalShell(page).go("/people/work-profiles")
 
     expect(page.get_by_role("heading", name="Work profiles")).to_be_visible()
     expect(page.get_by_role("tab", name="All")).to_be_visible()
@@ -176,7 +176,7 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
         )
 
         page = browser_page_for("dev_lead")
-        PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
+        PortalShell(page).go("/people/work-profiles")
         page.get_by_role("tab", name="Manager").click()
         filtered = lead.client.get(v3_path("/v1/scoring"), params={"role": manager})
         assert filtered.status_code == 200, filtered.text[:400]
@@ -310,7 +310,7 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
         expect(
             page.get_by_role("button", name="Open the Manager role profile. No data")
         ).to_contain_text("Manager · No data")
-        PortalShell(page).go(f"/people/{viewer.person.uuid}/team/score?role={ic}")
+        PortalShell(page).go(f"/people/work-profiles?role={ic}")
         row = page.get_by_role("row").filter(has_text=person["name"])
         expect(row.get_by_role("cell", name="No data")).to_be_visible()
         expect(row.get_by_role("cell", name="n/a", exact=True)).to_be_visible()
@@ -404,7 +404,7 @@ def _builtin(person: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _open_profile(page: Page, lead: PersonaSession, name: str) -> None:
-    PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
+    PortalShell(page).go("/people/work-profiles")
     heading = page.get_by_role("heading", name=re.compile(rf"Work profile · {re.escape(name)}"))
     ready = heading.or_(page.get_by_role("button", name=name))
     expect(ready.first).to_be_visible()
