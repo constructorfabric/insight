@@ -230,7 +230,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commit_count
 - Formula: sum(commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: Commits that the person authored, on any branch. A commit that is in a repository and also in its fork (same hash) counts once. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one.
+- Notes: Commits that the person authored, on any branch. A commit that is in a repository and also in its fork (same hash) counts once. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one. If the branch contains a merge commit, or Insight read only a part of the branch, the new commit counts too.
 
 ## git.default_branch_commits — Commits
 
@@ -238,7 +238,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_commit_count
 - Formula: sum(default_commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: Commits that the person authored and that reached the default branch. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one.
+- Notes: Commits that the person authored and that reached the default branch. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. Merge commits, rebased copies and cherry-picks do not count. When the squash merge of a pull request makes one commit from 5 commits, Insight counts the 5 original commits, not the new one. If Insight did not read the branch, because it was deleted or is in a fork, Insight counts only the new one. If the branch contains a merge commit, or Insight read only a part of the branch, the new commit counts too.
 
 ## git.non_default_branch_commits — Commits, other branches
 
@@ -406,7 +406,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_reviewed, pr_created
 - Formula: 100 * (pr_reviewed / pr_created)
 - Shape: percent, higher_is_better
-- Notes: Pull requests with at least one review, divided by all pull requests that the person opened in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+- Notes: Pull requests with at least one review, divided by all pull requests that the person opened in the period. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.reviewers_per_pr — Reviewers per PR
 
@@ -414,7 +414,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_reviewer_count, pr_created
 - Formula: pr_reviewer_count / pr_created
 - Shape: decimal, neutral
-- Notes: The number of different reviewers of a pull request, as an average over the pull requests that the person opened in the period. A pull request without a review counts as zero, so read this together with Review coverage. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+- Notes: The number of different reviewers of a pull request, as an average over the pull requests that the person opened in the period. A pull request without a review counts as zero, so read this together with Review coverage. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.multi_reviewer_rate — Multi-reviewer rate
 
@@ -422,7 +422,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_multi_reviewed, pr_reviewed
 - Formula: 100 * (pr_multi_reviewed / pr_reviewed)
 - Shape: percent, neutral
-- Notes: Pull requests with two or more reviewers, divided by pull requests with at least one review. Only pull requests that the person opened in the period count. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+- Notes: Pull requests with two or more reviewers, divided by pull requests with at least one review. Only pull requests that the person opened in the period count. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.merges_without_approval_rate — Merges without approval
 
@@ -510,7 +510,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_first_review_hours
 - Formula: median(pr_first_review_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from open to the first review, for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+- Notes: Median hours from open to the first review, for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.first_review_time_p75_h — Time to first review (p75)
 
@@ -518,7 +518,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_first_review_hours
 - Formula: p75(pr_first_review_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Three in four reviewed pull requests get their first review within this time. It is the 75th percentile of the hours from open to the first review. It covers pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+- Notes: Three in four reviewed pull requests get their first review within this time after the opening. It is the 75th percentile for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.review_wait_share — Review wait share
 
@@ -526,7 +526,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_review_wait_share
 - Formula: median(pr_review_wait_share)
 - Shape: percent, lower_is_better
-- Notes: How much of the time from open to merge a pull request waits for its first review. For example, the value is 60% when a pull request merges 10 hours after it was opened and gets its first review after 6 hours. The metric is the median for reviewed pull requests that the person opened and that merged in the period. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+- Notes: How much of its open time a pull request waits for the first review, for example 60% when it waits 6 of 10 hours. The metric is the median for reviewed pull requests that the person opened and that merged in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.review_to_merge_time_h — Review-to-merge time
 
@@ -534,7 +534,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_review_to_merge_hours
 - Formula: median(pr_review_to_merge_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from the first review to the merge, for pull requests that the person opened and that merged in the period. Compare it with Time to first review to see if the delay is before or after the first review. It is a review when someone approves the pull request or requests changes. On GitHub and Bitbucket, it is also a review when someone leaves comments on the code but does not approve or request changes. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+- Notes: Median hours from the first review to the merge, for pull requests that the person opened and that merged in the period. Compare it with Time to first review to see if the delay is before or after the first review. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.approval_to_merge_time_h — Approval-to-merge time
 
@@ -550,7 +550,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: review_submitted
 - Formula: sum(review_submitted)
 - Shape: integer, higher_is_better, unit reviews
-- Notes: Reviews that the person submitted, by the day of the review. It is a review when the person approves a pull request or requests changes. On GitHub, it is also a review when the person leaves comments on the code but does not approve or request changes. Reviews on the person's own pull requests count too.
+- Notes: Reviews that the person submitted, by the day of the review. It is a review when the person approves a pull request or requests changes. On GitHub, it is also a review when the person leaves comments on the code but does not approve or request changes. On GitLab, a withdrawn approval counts as one more review. Reviews on the person's own pull requests count too.
 
 ## git.pr_comments — PR comments
 
