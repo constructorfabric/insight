@@ -23,7 +23,6 @@ source "${_ADOPT_LIB_DIR}/airbyte.sh"
 # shellcheck source=./discover.sh
 source "${_ADOPT_LIB_DIR}/discover.sh"
 # shellcheck source=./connector-naming.sh
-# Provides reconcile_compute_{connection_name,schedule,tenant}.
 # INVARIANT: the caller loads reconcile.sh too. adopt_tag_connection writes tags
 # with reconcile_set_connection_tags, which holds the tag lock of reconcile.sh.
 source "${_ADOPT_LIB_DIR}/connector-naming.sh"

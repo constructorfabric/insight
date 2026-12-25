@@ -1091,7 +1091,11 @@ print("\n".join(sorted(i for i in ids if i)))')"
        && ! reconcile_restore_state_backup "${connector_name}" "${source_name}" "${new_conn_id}"; then
       return 1
     fi
-    if ! adopt_tag_connection "${new_conn_id}" "${secret_cfg_hash}"; then
+    local tag_rc=0
+    adopt_tag_connection "${new_conn_id}" "${secret_cfg_hash}" || tag_rc=$?
+    if [[ "${tag_rc}" -eq 3 ]]; then
+      return 3
+    elif [[ "${tag_rc}" -ne 0 ]]; then
       reconcile__log ERROR "${connector_name}" "Tag write on connection ${new_conn_id} failed. The next pass writes the tags."
       return 1
     fi
@@ -1148,7 +1152,11 @@ print("\n".join(sorted(i for i in ids if i)))')"
           reconcile__log INFO "${connector_name}" "rotated source ${source_id} credentials (cfg-hash drift)"
           rotated=1
         fi
-        if ! adopt_tag_connection "${connection_id}" "${secret_cfg_hash}" "${existing_tags_json}"; then
+        local tag_rc=0
+        adopt_tag_connection "${connection_id}" "${secret_cfg_hash}" "${existing_tags_json}" || tag_rc=$?
+        if [[ "${tag_rc}" -eq 3 ]]; then
+          return 3
+        elif [[ "${tag_rc}" -ne 0 ]]; then
           reconcile__log ERROR "${connector_name}" "Tag write on connection ${connection_id} failed. The next pass writes the tags."
           return 1
         fi
@@ -1210,9 +1218,14 @@ for t in json.loads(sys.argv[1] or "[]"):
 # INVARIANT: a run creates and attaches a tag only under this lock. Without it,
 # another run deletes the tag before the attach.
 reconcile_set_connection_tags() {
-  local workspace_id
+  local connection_id="$1" names_json="$2" workspace_id rc=0
   workspace_id="$(ab_workspace_id)" || return 1
-  reconcile_with_object_lock "tags/${workspace_id}" _reconcile_write_tags "${workspace_id}" "$@"
+  reconcile_with_object_lock "tags/${workspace_id}" \
+    _reconcile_write_tags "${workspace_id}" "${connection_id}" "${names_json}" || rc=$?
+  if [[ "${rc}" -eq 3 ]]; then
+    reconcile__log INFO "tags" "The lock of the Airbyte tags is busy. The next tick writes the tags of connection ${connection_id}."
+  fi
+  return "${rc}"
 }
 
 _reconcile_write_tags() {
@@ -1244,7 +1257,7 @@ _reconcile_delete_unused_tags() {
 # released, so a pass cut off before then is redone by the next one.
 reconcile_record_catalog() {
   local connector_name="$1" connection_id="$2" catalog_tag="$3"
-  local conn_json names_json
+  local conn_json names_json rc=0
   if ! conn_json="$(ab_get_connection "${connection_id}")" \
       || ! names_json="$(python3 -c 'import json, sys
 names = []
@@ -1252,8 +1265,14 @@ for t in json.load(sys.stdin).get("tags") or []:
     n = t.get("name") if isinstance(t, dict) else t
     if isinstance(n, str) and not n.startswith("catalog:") and n not in names:
         names.append(n)
-print(json.dumps(names + [sys.argv[1]]))' "${catalog_tag}" <<<"${conn_json}")" \
-      || ! reconcile_set_connection_tags "${connection_id}" "${names_json}"; then
+print(json.dumps(names + [sys.argv[1]]))' "${catalog_tag}" <<<"${conn_json}")"; then
+    rc=1
+  else
+    reconcile_set_connection_tags "${connection_id}" "${names_json}" || rc=$?
+  fi
+  if [[ "${rc}" -eq 3 ]]; then
+    return 3
+  elif [[ "${rc}" -ne 0 ]]; then
     reconcile__log ERROR "${connector_name}" \
       "failed to tag connection ${connection_id} with ${catalog_tag}; the next pass refreshes its catalog again"
     return 1
@@ -1944,7 +1963,7 @@ _reconcile_provision_instance() {
           elif reconcile_record_catalog "${name}" "${conn_id}" "${catalog_tag}"; then
             catalog="current"
           else
-            rc=1
+            rc=$?
           fi
         fi
       fi
@@ -1965,13 +1984,14 @@ _reconcile_provision_instance() {
     else
       local trigger_rc=0 trigger_out
       trigger_out="$(argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
-        "${source_id_label}" "${dbt_select}" "${def_bump_kind}" 2>/dev/null)" || trigger_rc=$?
+        "${source_id_label}" "${dbt_select}" "${def_bump_kind}" 2>&1)" || trigger_rc=$?
       if [[ "${trigger_rc}" -eq 3 ]]; then
         log_line INFO "${name}: one-shot sync blocked by tenant cutover"
       elif [[ "${trigger_rc}" -eq 4 ]]; then
-        log_line INFO "${name}: Workflow ${trigger_out} waits to sync instance ${source_id_label}. This pass submits no other one-shot sync."
+        log_line INFO "${name}: Workflow $(tail -1 <<<"${trigger_out}") waits to sync instance ${source_id_label}. This pass submits no other one-shot sync."
       elif [[ "${trigger_rc}" -ne 0 ]]; then
-        log_line ERROR "${name}: failed to trigger sync"
+        trigger_out="$(argo_error_reason "${trigger_out}")"
+        log_line ERROR "${name}: failed to trigger sync${trigger_out:+: ${trigger_out}}"
         rc=1
       elif [[ "${def_bump_kind}" == "major" ]]; then
         log_line INFO "${name}: triggered a one-shot sync with dbt --full-refresh (bump_kind=major)"

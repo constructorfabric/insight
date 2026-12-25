@@ -453,9 +453,8 @@ argo_waiting_sync_trigger() {
       | .metadata.name)' <<<"${listed}"
 }
 
-# INVARIANT: status 3 means that the cutover blocks the sync. Status 4 means that
-# a triggered sync of the instance already waits, and stdout holds its name. A
-# major run is always submitted, because no later pass asks for its full refresh.
+# INVARIANT: status 3 is a cutover. Status 4 is a run that waits already, and stdout names it.
+# A major run never gets status 4, because no later pass submits its full refresh.
 # @cpt-begin:cpt-insightspec-algo-reconcile-render-sync-trigger:p1
 argo_submit_sync_trigger() {
   local connector="$1" connection_name="$2" tenant="$3"

@@ -1,4 +1,4 @@
-"""Print the id of each `cfg-hash:` and `catalog:` tag that no connection carries.
+"""Print the id of each `cfg-hash:<hex>` and `catalog:<hex>` tag that no connection carries.
 
 CLI:    unused_tags.py <tags_path> <connections_path>
         <connections_path> holds the answer of `POST /api/v1/connections/list`.
@@ -7,12 +7,13 @@ Exit:   0 on success; 1 when an input has another shape, and then it prints no i
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
-OWNED_PREFIXES = ("cfg-hash:", "catalog:")
+OWNED = re.compile(r"(cfg-hash|catalog):[0-9a-f]+")
 
 
 class Tag(BaseModel):
@@ -37,7 +38,7 @@ class ConnectionList(BaseModel):
 
 def unused_tag_ids(tags: tuple[Tag, ...], connections: tuple[Connection, ...]) -> list[str]:
     used = {tag.tagId for connection in connections for tag in connection.tags}
-    return [tag.tagId for tag in tags if tag.name.startswith(OWNED_PREFIXES) and tag.tagId not in used]
+    return [tag.tagId for tag in tags if OWNED.fullmatch(tag.name) and tag.tagId not in used]
 
 
 def main() -> int:

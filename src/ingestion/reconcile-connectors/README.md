@@ -243,12 +243,16 @@ destination. A run that finds no definition takes the lock
 of a definition deletes and creates it under the same lock. The run resolves
 the destination under the lock `#destination/<name>`, and each call under this
 lock stops after 60 seconds. A run writes the tags of a connection under the
-lock `#tags/<workspace>`. Under this lock it also deletes each `cfg-hash:` and
-`catalog:` tag that no connection carries, because an Airbyte workspace holds at
-most 100 tags. These locks use the lease of the instance lock, with a key that
-names no tenant. A run takes such a lock under no lock or under the instance
-lock, and takes no other lock while it holds it. When the lock of the
-destination is busy, the run ends without a result, as for a busy instance lock.
+lock `#tags/<workspace>`. Under this lock it also deletes each `cfg-hash:<hex>`
+and `catalog:<hex>` tag that no connection carries, because an Airbyte workspace
+holds at most 100 tags. Reconcile deletes no other tag. When no tag is
+free, the run logs an ERROR and fails until a person deletes a tag in Airbyte.
+These locks use the lease of the instance lock, with a key that names no tenant.
+A run takes such a lock under no lock or under the instance lock, and takes no
+other lock while it holds it. When the lock of the destination or of the tags is
+busy, the run ends without a result, as for a busy instance lock. The next tick
+writes the tags. A run that published the definition and refreshed the catalog
+submits its sync before it ends.
 
 Under the lock, the run reads the Secret again. When the `resourceVersion`
 changed, the run stops without a result. A run that does not get the lock in
