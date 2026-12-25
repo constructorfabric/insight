@@ -36,6 +36,7 @@ import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import { useZoneNav } from "@/lib/portal/use-zone-nav";
 import { TOOLTIP_DELAY_MS } from "@/lib/tooltip-delay";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { useIsAdmin } from "@/queries/identity-me";
 
 export function PortalLayout() {
@@ -143,7 +144,7 @@ function PaneStateForLayout() {
 }
 
 function ZoneGuard({ children }: { children: ReactNode }) {
-  const { zone, person } = useNavLocation();
+  const { zone, person, item } = useNavLocation();
   const { personId } = useViewer();
   const { canSeeOthers, isPending } = useViewerReach();
   const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
@@ -160,6 +161,9 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     ownPage: zone === "people" && ownPage,
   });
 
+  if (decision.kind === "reset" && zone === "people" && item === "scoring") {
+    return <NoAccessPage />;
+  }
   if (decision.kind === "reset") return <Navigate to="/" search replace />;
   return children;
 }

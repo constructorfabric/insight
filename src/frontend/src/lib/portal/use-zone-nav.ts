@@ -43,6 +43,11 @@ export function useZoneNav(): ZoneNav {
         if (me) go({ zone: "person", person: me, section: item });
         return;
       case "people":
+        if (item === "scoring") {
+          if (canSeeOthers) go({ zone: "people", item: "scoring" });
+          else if (me) go({ zone: "people", person: me, item: "scoring" });
+          return;
+        }
         if (me) go({ zone: "people", person: me, item });
         return;
       case "directions":

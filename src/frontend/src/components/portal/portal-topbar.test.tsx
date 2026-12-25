@@ -156,7 +156,7 @@ describe("PortalTopBar · zones that filter nothing", () => {
   });
 
   it("drops the whole filter group on Scoring, which shows one saved run", () => {
-    portalRouter.go(`/people/${pid("boss")}/team/score`);
+    portalRouter.go("/people/work-profiles");
     bar();
 
     expect(screen.queryByTestId("period-bar")).toBeNull();

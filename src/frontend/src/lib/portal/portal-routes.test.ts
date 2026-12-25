@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { GROUPS } from "@/lib/insight/groups";
 import { DIRECTIONS, MANAGE_ITEMS, PEOPLE_ITEMS, ZONE_SECTIONS, lensSlug } from "@/lib/portal/nav-model";
 
-import { locationOf, pathOf, type NavTarget } from "./portal-routes";
+import { filledPath, locationOf, pathOf, type NavTarget } from "./portal-routes";
 
 function roundTrip(target: NavTarget) {
   const { to, params } = pathOf(target);
@@ -40,9 +40,41 @@ describe("every pane item has a path that reads back as that item", () => {
     expect(roundTrip({ zone: "manage", item }).item).toBe(item);
   });
 
-  it.each(PEOPLE_ITEMS.map((item) => item.id))("a team › %s", (item) => {
-    const location = roundTrip({ zone: "people", person: PERSON, item });
-    expect(location).toMatchObject({ item, person: PERSON });
+  it.each(PEOPLE_ITEMS.map((item) => item.id).filter((item) => item !== "scoring"))(
+    "a team › %s",
+    (item) => {
+      const location = roundTrip({ zone: "people", person: PERSON, item });
+      expect(location).toMatchObject({ item, person: PERSON });
+    },
+  );
+
+  it("opens the Work profile list with no person in the path", () => {
+    expect(pathOf({ zone: "people", item: "scoring" })).toEqual({
+      to: "/people/work-profiles",
+      params: {},
+    });
+    expect(locationOf("people", "scoring", {})).toMatchObject({
+      item: "scoring",
+      person: null,
+    });
+  });
+
+  it("fills a Work profile path with the person on the page", () => {
+    expect(filledPath({ zone: "people", item: "scoring" })).toBe("/people/work-profiles");
+    expect(filledPath({ zone: "people", person: PERSON, item: "scoring" })).toBe(
+      `/people/${PERSON}/work-profile`,
+    );
+  });
+
+  it("opens one Work profile at the person on the page", () => {
+    expect(pathOf({ zone: "people", person: PERSON, item: "scoring" })).toEqual({
+      to: "/people/$person/work-profile",
+      params: { person: PERSON },
+    });
+    expect(locationOf("people", "scoring", { person: PERSON })).toMatchObject({
+      item: "scoring",
+      person: PERSON,
+    });
   });
 
   it.each(GROUPS.map((group) => group.id))("a person › %s", (section) => {
@@ -66,6 +98,8 @@ describe("paths use short names", () => {
     [{ zone: "aicost", item: "overview" }, "/explore/ai"],
     [{ zone: "manage", item: "identities" }, "/manage/identities"],
     [{ zone: "people", person: PERSON, item: "roster" }, "/people/$person/team"],
+    [{ zone: "people", item: "scoring" }, "/people/work-profiles"],
+    [{ zone: "people", person: PERSON, item: "scoring" }, "/people/$person/work-profile"],
     [{ zone: "custom" }, "/dashboards"],
   ] as const)("%j lives at %s", (target, to) => {
     expect(pathOf(target as NavTarget).to).toBe(to);

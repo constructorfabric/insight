@@ -916,6 +916,10 @@
     "overview_title": "Overview · Worth a look",
     "nothing_stands_out": "Nothing stands out this period."
   },
+  "portal": {
+    "no_access": "You cannot open this page.",
+    "no_access_help": "Go to Home to open a page you can see."
+  },
   "nav": {
     "home": "Home",
     "portal": "Portal",

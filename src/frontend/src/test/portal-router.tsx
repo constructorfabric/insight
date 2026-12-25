@@ -60,6 +60,8 @@ export function matchesFor(pathname: string): MockMatch[] {
         : at("directions", { dir: second, lens: third });
     case "people":
       if (!second) return [];
+      if (second === "work-profiles") return at("people", {}, "scoring");
+      if (third === "work-profile") return at("people", { person: second }, "scoring");
       if (third === "team") return at("people", { person: second, view: fourth });
       return at("person", { person: second, section: third });
     case "reports":

@@ -52,7 +52,13 @@ export function usePortalNavActions(): PortalNavActions {
       setItem: (item) => {
         const picked = item ?? undefined;
         if (zone === "person") go({ zone, person, section: picked });
-        else if (zone === "people") go({ zone, person, item: picked });
+        else if (zone === "people") {
+          if (picked === "scoring") {
+            go({ zone: "people", item: "scoring" });
+            return;
+          }
+          if (person) go({ zone, person, item: picked });
+        }
         else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
           go({ zone, item: picked });
         }

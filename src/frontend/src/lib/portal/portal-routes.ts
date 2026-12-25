@@ -75,7 +75,7 @@ export type NavTarget =
   | { zone: "directions"; dir?: string; lens?: string }
   | { zone: "aicost"; item?: string }
   | { zone: "person"; person: string; section?: string }
-  | { zone: "people"; person: string; item?: string }
+  | { zone: "people"; person?: string; item?: string }
   | { zone: "reports"; item?: string }
   | { zone: "manage"; item?: string }
   | { zone: "custom" };
@@ -95,6 +95,14 @@ function withView(base: string, table: SlugTable, item?: string, bare?: string):
 export function linkTo(target: NavTarget): ToOptions {
   // WORKAROUND: the router's literal route types cannot follow a path built at runtime.
   return pathOf(target) as ToOptions;
+}
+
+export function filledPath(target: NavTarget): string {
+  const { to, params } = pathOf(target);
+  return Object.entries(params).reduce(
+    (path, [key, value]) => path.replace(`$${key}`, value),
+    to,
+  );
 }
 
 export function pathOf(target: NavTarget): NavLink {
@@ -119,13 +127,19 @@ export function pathOf(target: NavTarget): NavLink {
           }
         : { to: "/people/$person", params: { person: target.person } };
     case "people": {
+      if (target.item === "scoring") {
+        return target.person
+          ? { to: "/people/$person/work-profile", params: { person: target.person } }
+          : { to: "/people/work-profiles", params: {} };
+      }
+      const person = target.person ?? "";
       const slug =
         target.item && target.item !== TEAM_DEFAULT
           ? slugOf(TEAM_VIEWS, target.item)
           : undefined;
       return slug
-        ? { to: "/people/$person/team/$view", params: { person: target.person, view: slug } }
-        : { to: "/people/$person/team", params: { person: target.person } };
+        ? { to: "/people/$person/team/$view", params: { person, view: slug } }
+        : { to: "/people/$person/team", params: { person } };
     }
   }
 }
@@ -164,6 +178,9 @@ export function locationOf(
     case "person":
       return { ...base, person: person ?? null, item: section ? sectionOf(section) : null };
     case "people":
+      if (fixedItem === "scoring") {
+        return { ...base, person: person ?? null, item: "scoring" };
+      }
       return {
         ...base,
         person: person ?? null,

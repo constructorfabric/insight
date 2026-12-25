@@ -26,6 +26,7 @@ import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
 import { personalKey, type PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
+import { linkTo } from "@/lib/portal/portal-routes";
 import { roleChoices } from "@/lib/portal/score-role-choices";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -34,29 +35,43 @@ const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-7
 
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 
-export function ScoringScreen({ person }: { person: string }) {
-  const search = useSearch({ strict: false }) as { focus?: string; role?: string };
+export function ScoringScreen({ person }: { person?: string }) {
+  const search = useSearch({ strict: false }) as { role?: string };
   const navigate = useNavigate();
   const list = useScoreList(search.role);
   const roster = useScoreList(undefined);
-  const focus = search.focus;
-  const ownProfile = Boolean(list.data && !list.data.has_reports && !focus);
-  const detail = useScoreDetail(ownProfile ? person : focus, search.role);
-  const listShown = !focus && !ownProfile;
+  const detail = useScoreDetail(person, search.role);
+  const listShown = !person;
   const filterMatchesNobody = Boolean(search.role) && list.data?.people.length === 0;
   const filterEmpty = listShown && filterMatchesNobody;
 
   const changeSearch = useCallback(
     (change: Partial<ScoreSearch>, replace = false) => {
       void navigate({
-        to: "/people/$person/team/$view",
-        params: { person, view: "score" },
+        to: ".",
         search: (prev) => ({ ...prev, ...change }),
         replace,
       });
     },
-    [navigate, person],
+    [navigate],
   );
+
+  const openProfile = useCallback(
+    (id: string) => {
+      void navigate({
+        ...linkTo({ zone: "people", person: id, item: "scoring" }),
+        search: (prev) => ({ ...prev, role: search.role }),
+      });
+    },
+    [navigate, search.role],
+  );
+
+  const openList = useCallback(() => {
+    void navigate({
+      ...linkTo({ zone: "people", item: "scoring" }),
+      search: (prev) => ({ ...prev, role: search.role }),
+    });
+  }, [navigate, search.role]);
 
   useEffect(() => {
     if (filterEmpty) changeSearch({ role: undefined }, true);
@@ -69,15 +84,15 @@ export function ScoringScreen({ person }: { person: string }) {
   if (list.isError) return <Status labelKey="scoring.load_failed" />;
   if (!list.data) return <Status labelKey="scoring.empty" />;
 
-  if (focus || ownProfile) {
+  if (person) {
     return (
       <ScoreDetailView
         detail={detail.data}
         pending={detail.isPending}
         error={detail.error}
-        hideRank={ownProfile || detail.data?.has_reports === false}
+        hideRank={detail.data?.has_reports === false}
         onOpenRole={(role) => changeSearch({ role })}
-        onBack={ownProfile ? undefined : () => changeSearch({ focus: undefined })}
+        onBack={list.data?.has_reports ? openList : undefined}
       />
     );
   }
@@ -91,14 +106,13 @@ export function ScoringScreen({ person }: { person: string }) {
     <ScoreListView
       list={shown}
       roleChoices={roleChoices(shown, visibleSet)}
-      onOpen={(id) => changeSearch({ focus: id })}
-      onRole={(role) => changeSearch({ role, focus: undefined })}
+      onOpen={openProfile}
+      onRole={(role) => changeSearch({ role })}
     />
   );
 }
 
 interface ScoreSearch {
-  focus: string | undefined;
   role: string | undefined;
 }
 

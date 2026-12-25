@@ -376,7 +376,7 @@ describe("People pane", () => {
 
     await userEvent.click(screen.getByText("Work profile"));
 
-    expect(portalRouter.pathname).toBe("/people/me%40x/team/score");
+    expect(portalRouter.pathname).toBe("/people/me%40x/work-profile");
   });
 
   it("keeps the cohort views while the reach answer is in flight", () => {
@@ -521,7 +521,7 @@ describe("People pane on Metrics view", () => {
   });
 
   it("lists the views without the work chart on the scoring page", () => {
-    act(() => portalRouter.go("/people/boss@x/team/score"));
+    act(() => portalRouter.go("/people/work-profiles"));
     pane();
 
     expect(screen.getByText("Work profiles")).toBeInTheDocument();
