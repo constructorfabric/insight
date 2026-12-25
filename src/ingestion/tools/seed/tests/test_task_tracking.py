@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -101,12 +102,12 @@ def issues(rows: Rows) -> dict[str, dict[str, Any]]:
 
 @pytest.fixture(scope="module")
 def closes(rows: Rows) -> dict[str, list[dict[str, Any]]]:
-    """The changelog entries that close an issue, by Jira id."""
+    """The status changes of each closed issue, by Jira id, oldest first."""
     grouped: dict[str, list[dict[str, Any]]] = {}
-    for row in rows["bronze_jira.jira_issue_history"]:
+    for row in sorted(rows["bronze_jira.jira_issue_history"], key=lambda row: row["created_at"]):
         for item in json.loads(row["items"]):
             if item["field"] == "status":
-                grouped.setdefault(row["jira_id"], []).append(item)
+                grouped.setdefault(row["jira_id"], []).append({**item, "at": row["created_at"]})
     return grouped
 
 
@@ -152,9 +153,15 @@ def test_a_closed_issue_snapshots_the_status_it_closed_into(
     changelog back from the snapshot. A snapshot pinned to the opening status
     contradicts the close entry, and the issue never reaches a done category."""
     for issue_id, items in closes.items():
-        assert len(items) == 1, f"issue {issue_id} has {len(items)} status changes"
-        item = items[0]
-        assert item["fromString"] == "To Do", f"issue {issue_id} does not open To Do"
+        assert items[0]["fromString"] == "To Do", f"issue {issue_id} does not open To Do"
+        assert items[0]["at"] > issues[issue_id]["created"], (
+            f"issue {issue_id} moves before it exists"
+        )
+        for before, after in pairwise(items):
+            assert before["to"] == after["from"], f"issue {issue_id} skips a status change"
+            assert before["at"] < after["at"], f"issue {issue_id} changes twice at one time"
+
+        item = items[-1]
         assert item["toString"] in task._CLOSE_STATUSES, (
             f"issue {issue_id} closes to {item['toString']!r}"
         )
@@ -252,6 +259,40 @@ def test_the_value_map_carries_a_bug_decision_for_the_snapshot_id(rows: Rows) ->
         "no issue_type decision for the bug type id"
     )
     assert decisions[(task.JIRA_SOURCE_ID, "issue_type", _BUG_TYPE_ID)] == "bug"
+
+
+def test_every_changelog_entry_has_its_own_key(rows: Rows) -> None:
+    keys = [row["unique_key"] for row in rows["bronze_jira.jira_issue_history"]]
+
+    assert len(set(keys)) == len(keys), "two changelog entries share a unique_key"
+
+
+def test_reviews_pass_some_issues_and_send_some_back(
+    rows: Rows, closes: dict[str, list[dict[str, Any]]]
+) -> None:
+    verification = {
+        row["source_key"]
+        for row in rows["config.field_value_map"]
+        if row["field"] == "status_kind" and row["target_value"] == "verification"
+    }
+    results = [item for items in closes.values() for item in items if item["from"] in verification]
+    passed = [item for item in results if item["toString"] in task._CLOSE_STATUSES]
+
+    assert len(passed) >= 10, f"only {len(passed)} reviews pass"
+    assert len(results) - len(passed) >= 10, f"only {len(results) - len(passed)} reviews send back"
+
+
+def test_every_open_status_carries_a_kind_decision(rows: Rows) -> None:
+    open_statuses = {
+        row["status_id"]
+        for row in rows["bronze_jira.jira_statuses"]
+        if row["category_key"] != "done"
+    }
+    decided = {
+        row["source_key"] for row in rows["config.field_value_map"] if row["field"] == "status_kind"
+    }
+
+    assert open_statuses <= decided, f"undecided: {sorted(open_statuses - decided)}"
 
 
 def test_the_source_carries_a_default_decision_for_each_classified_field(rows: Rows) -> None:

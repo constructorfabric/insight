@@ -14,9 +14,11 @@ on:
       - src/ingestion/dbt/macros/task_event_order.sql
       - src/ingestion/dbt/macros/task_same_instant_order.sql
       - src/ingestion/dbt/macros/create_task_config_tables.sql
+      - src/ingestion/dbt/macros/field_value_decisions.sql
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/silver/task-tracking/**
+      - src/ingestion/gold/task_*.sql
       - src/ingestion/dbt/tests/youtrack/**
       - src/ingestion/dbt/tests/bronze.py
       - src/ingestion/dbt/tests/removals.py
@@ -38,9 +40,11 @@ on:
       - src/ingestion/dbt/macros/task_event_order.sql
       - src/ingestion/dbt/macros/task_same_instant_order.sql
       - src/ingestion/dbt/macros/create_task_config_tables.sql
+      - src/ingestion/dbt/macros/field_value_decisions.sql
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/silver/task-tracking/**
+      - src/ingestion/gold/task_*.sql
       - src/ingestion/dbt/tests/youtrack/**
       - src/ingestion/dbt/tests/bronze.py
       - src/ingestion/dbt/tests/removals.py
@@ -65,7 +69,7 @@ jobs:
   transformations:
     name: transformations
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CLICKHOUSE_CONTAINER: youtrack-transform-clickhouse
       CLICKHOUSE_USER: insight

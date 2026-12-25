@@ -183,7 +183,15 @@ def built(warehouse: Warehouse) -> Warehouse:
     # The role view is a parent gold reads by name, and `+task_issue_state` would
     # drag in the silver unions, whose other arms this warehouse does not have.
     warehouse.dbt(
-        "run", "--select", "task_field_roles_current", "task_issue_state", "task_status_spans", "--full-refresh"
+        "run",
+        "--select",
+        "task_field_roles_current",
+        "task_issue_state",
+        "task_status_spans",
+        "account_assignment",
+        "task_status_entries",
+        "task_issue_outcomes",
+        "--full-refresh",
     )
     return warehouse
 
@@ -197,6 +205,18 @@ def test_an_issue_closes_at_its_last_entry_into_done(built: Warehouse, lifecycle
     )
 
     assert [r["final_close_at"] for r in rows] == [lifecycle.closes_at], f"wrong close for {lifecycle.issue}"
+
+
+def test_the_last_close_of_finished_work_is_that_entry(built: Warehouse) -> None:
+    rows = built.rows(
+        "SELECT issue_id, max(outcome_at) AS closed_at FROM insight.task_issue_outcomes"
+        " WHERE insight_source_id = {src:String} AND stage = 'close' GROUP BY issue_id",
+        {"src": SOURCE},
+    )
+
+    assert {r["issue_id"]: r["closed_at"] for r in rows} == {
+        lc.issue: lc.closes_at for lc in LIFECYCLES if lc.closes_at
+    }
 
 
 def test_a_move_between_done_statuses_keeps_its_span(built: Warehouse) -> None:

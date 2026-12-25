@@ -43,18 +43,19 @@ def state_change(
 def status_values(
     case: Warehouse,
     status_field: str,
-    values: tuple[dict[str, str], ...] = (OPEN, PROGRESS, MERGED),
+    values: tuple[dict[str, str | bool], ...] = (OPEN, PROGRESS, MERGED),
+    is_resolved: bool = False,
 ) -> None:
     for value in values:
         case.insert(
             "youtrack_field_values",
             {
-                "unique_key": "synthetic-" + status_field + "-" + value["id"],
+                "unique_key": f"synthetic-{status_field}-{value['id']}",
                 "project_id": "project-1",
                 "field_id": status_field,
                 "field_type_id": "state[1]",
                 "bundle_id": "bundle-" + status_field,
-                "values_json": json.dumps({"collection": "values", "value": {**value, "isResolved": False}}),
+                "values_json": json.dumps({"collection": "values", "value": {**value, "isResolved": is_resolved}}),
             },
         )
 

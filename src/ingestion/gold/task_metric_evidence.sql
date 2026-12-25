@@ -212,60 +212,6 @@ estimation_issues AS (
     FROM estimation_rows
     WINDOW person_day_window AS (PARTITION BY day_tenant_id, day_entity_id, person_day, day_metric_date)
 ),
-transitions AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        issue_id,
-        interval_start AS event_at,
-        status_category,
-        lagInFrame(status_category) OVER (
-            PARTITION BY insight_tenant_id, insight_source_id, issue_id ORDER BY interval_start
-        ) AS prev_category
-    FROM status_intervals
-),
-closes AS (
-    SELECT insight_tenant_id, insight_source_id, issue_id, event_at AS close_at
-    FROM transitions
-    WHERE status_category = 'done' AND (prev_category IS NULL OR prev_category != 'done')
-),
-reopens AS (
-    SELECT insight_tenant_id, insight_source_id, issue_id, event_at AS reopen_at
-    FROM transitions
-    WHERE prev_category = 'done' AND (status_category != 'done' OR status_category IS NULL)
-),
-close_reopen AS (
-    SELECT
-        s.insight_tenant_id                                                          AS insight_tenant_id,
-        s.entity_id                                                          AS entity_id,
-        s.account_source_type                                                AS account_source_type,
-        s.account_source_id                                                  AS account_source_id,
-        s.account_id                                                         AS account_id,
-        c.insight_source_id                                                  AS insight_source_id,
-        c.issue_id                                                           AS issue_id,
-        any(s.data_source)                                                   AS data_source,
-        any(s.id_readable)                                                   AS id_readable,
-        any(s.title)                                                         AS title,
-        c.close_at                                                           AS close_at,
-        -- OrNull, not minIf: over a non-Nullable column with nothing matching,
-        -- `minIf` returns the type's default — 1970-01-01, which IS NOT NULL —
-        -- so every close of every issue read as reopened. Only a fixture with a
-        -- reopened close AND a clean one alongside it shows the difference.
-        if(minIfOrNull(r.reopen_at, r.reopen_at > c.close_at) IS NOT NULL
-           AND minIfOrNull(r.reopen_at, r.reopen_at > c.close_at) <= c.close_at + INTERVAL 14 DAY,
-           toFloat64(1), toFloat64(0))                                       AS reopened_14d
-    FROM closes AS c
-    INNER JOIN issue_state AS s
-        ON s.insight_tenant_id = c.insight_tenant_id
-        AND s.insight_source_id = c.insight_source_id
-        AND s.issue_id = c.issue_id
-    LEFT JOIN reopens AS r
-        ON r.insight_tenant_id = c.insight_tenant_id
-        AND r.insight_source_id = c.insight_source_id
-        AND r.issue_id = c.issue_id
-    GROUP BY s.insight_tenant_id, s.entity_id, s.account_source_type, s.account_source_id, s.account_id,
-             c.insight_source_id, c.issue_id, c.close_at
-),
 issue_measures AS (
     SELECT
         insight_tenant_id,
@@ -294,27 +240,27 @@ issue_measures AS (
     UNION ALL
 
     SELECT
-        c.insight_tenant_id AS insight_tenant_id,
-        c.entity_id AS entity_id,
-        c.account_source_type AS account_source_type,
-        c.account_source_id AS account_source_id,
-        c.account_id AS account_id,
-        toDate(c.close_at) AS metric_date,
-        toNullable(toDateTime64(max(c.close_at), 3)) AS observed_at,
-        c.insight_source_id AS insight_source_id,
-        c.issue_id AS issue_id,
-        any(c.data_source) AS data_source,
-        any(c.id_readable) AS id_readable,
-        any(c.title) AS title,
-        close_measure.1 AS measure_key,
-        sum(close_measure.2) AS contribution
-    FROM close_reopen AS c
+        insight_tenant_id,
+        entity_id,
+        account_source_type,
+        account_source_id,
+        account_id,
+        toDate(outcome_at) AS metric_date,
+        toNullable(toDateTime64(max(outcome_at), 3)) AS observed_at,
+        insight_source_id,
+        issue_id,
+        any(data_source) AS data_source,
+        any(id_readable) AS id_readable,
+        any(title) AS title,
+        outcome_measure AS measure_key,
+        toFloat64(count()) AS contribution
+    FROM {{ ref('task_issue_outcomes') }}
     ARRAY JOIN arrayConcat(
-        [tuple('close_events', toFloat64(1))],
-        if(c.reopened_14d > 0, [tuple('reopened_within_14d', c.reopened_14d)], [])
-    ) AS close_measure
-    GROUP BY c.insight_tenant_id, c.entity_id, c.account_source_type, c.account_source_id, c.account_id,
-             c.insight_source_id, c.issue_id, toDate(c.close_at), close_measure.1
+        [if(stage = 'close', 'close_events', 'verification_results')],
+        if(is_returned = 1, [if(stage = 'close', 'reopened_within_14d', 'verification_returns')], [])
+    ) AS outcome_measure
+    GROUP BY insight_tenant_id, entity_id, account_source_type, account_source_id, account_id,
+             insight_source_id, issue_id, toDate(outcome_at), outcome_measure
 
     UNION ALL
 

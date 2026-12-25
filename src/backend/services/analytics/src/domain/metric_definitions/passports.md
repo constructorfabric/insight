@@ -806,7 +806,15 @@ is an order statistic instead, and always answers with one that did.
 - Reads: reopened_within_14d, close_events
 - Formula: 100 * (reopened_within_14d / close_events), missing numerator = 0
 - Shape: percent, lower_is_better
-- Notes: Share of issue closes followed by a reopen within 14 days.
+- Notes: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, duplicate or won't fix does not count, and neither does a close undone in less than 5 minutes. A return by an excluded account or in a bulk move does not count. A close that moves on to verification within 14 days does not count here. The verification return rate counts its result. The field value map names the cancelled and the verification statuses.
+
+## tasks.verification_return_rate — Verification return rate
+
+- Source: task (task_metric_observations)
+- Reads: verification_returns, verification_results
+- Formula: 100 * (verification_returns / verification_results), missing numerator = 0
+- Shape: percent, lower_is_better
+- Notes: Share of verification results where a person sent the issue back to work instead of closing it. Verification is each status where the work waits for a check, an approval or a release. The field value map names these statuses. A verification shorter than 5 minutes does not count. With no such status the metric has no value.
 
 ## tasks.due_date_compliance — Due date compliance
 
