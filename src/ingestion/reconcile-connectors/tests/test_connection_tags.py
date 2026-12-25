@@ -101,10 +101,17 @@ reconcile_resolve_destination_id() { printf 'dest-1'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *'; }
 reconcile_refresh_catalog() { :; }
 argo_apply_cronworkflow() { :; }
+_reconcile_lock() { _RECONCILE_LOCK_SESSION=example; }
 argo_submit_sync_trigger() { printf 'SYNC_TRIGGER %s\\n' "$6" >> "$CALLS"; }
 """
     + PROVISION_ONLY
 )
+
+RECREATE = f"""
+ab_delete_source() {{ :; }}
+ab_create_source() {{ printf '{{"sourceId": "src-2"}}'; }}
+recreate() {{ reconcile_recreate_with_state "" src-1 def-1 example '{{}}' {"a" * 64} zoom bronze_zoom; }}
+"""
 
 
 def tag(name: str) -> dict[str, str]:
@@ -252,9 +259,8 @@ def test_a_recreate_tags_the_connection_and_survives_a_refused_tag(tmp_path: Pat
         tmp_path,
         f"""
         {STUBS}
-        ab_delete_source() {{ :; }}
-        ab_create_source() {{ printf '{{"sourceId": "src-2"}}'; }}
-        reconcile_recreate_with_state "" src-1 def-1 example '{{}}' {"a" * 64} zoom bronze_zoom
+        {RECREATE}
+        recreate
         """,
     )
 
@@ -262,6 +268,25 @@ def test_a_recreate_tags_the_connection_and_survives_a_refused_tag(tmp_path: Pat
     assert result.stdout.splitlines()[-1] == "src-2\tconn-1"
     assert connection_tags(tmp_path, "1") == (set() if full else {"insight", "cfg-hash:aaaaaaaaaaaa"})
     assert ("Tag write on connection conn-1 failed." in result.stderr) == full, result.stderr
+
+
+def test_a_recreate_with_a_busy_tag_lock_reports_no_failed_write(tmp_path: Path) -> None:
+    seed(tmp_path, [], {})
+
+    result = bash(
+        tmp_path,
+        f"""
+        {STUBS}
+        {RECREATE}
+        _reconcile_lock() {{ return 3; }}
+        recreate
+        """,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == "src-2\tconn-1"
+    assert result.stderr.count("The lock of the Airbyte tags is busy.") == 1, result.stderr
+    assert "WARN" not in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize("bump_kind", ["major", "minor"])
@@ -381,6 +406,17 @@ def test_a_run_never_deletes_a_tag_that_another_run_is_about_to_attach(tmp_path:
     assert set(workspace_tags(tmp_path)) == {"insight", "catalog:111111111111", "catalog:222222222222"}
 
 
+def test_a_run_without_the_schedule_database_writes_its_tag_and_deletes_none(tmp_path: Path) -> None:
+    carried = ["insight", OLD_CATALOG]
+    seed(tmp_path, [*carried, "catalog:bbbbbbbbbbbb"], {"1": carried})
+
+    result = bash(tmp_path, f"{AIRBYTE}\nreconcile_record_catalog zoom conn-1 {CATALOG}")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert connection_tags(tmp_path, "1") == {"insight", CATALOG}
+    assert set(workspace_tags(tmp_path)) == {*carried, "catalog:bbbbbbbbbbbb", CATALOG}, "no lock guards a delete"
+
+
 def test_each_call_under_the_tag_lock_has_a_time_limit(tmp_path: Path) -> None:
     carried = ["insight", OLD_CATALOG]
     seed(tmp_path, [*carried, "catalog:bbbbbbbbbbbb"], {"1": carried})
@@ -391,6 +427,7 @@ def test_each_call_under_the_tag_lock_has_a_time_limit(tmp_path: Path) -> None:
         {AIRBYTE}
         reconcile_with_object_lock() {{
           shift
+          _RECONCILE_LOCK_SESSION=example
           jq -c '.calls = []' "$STORE" > "$STORE.next" && mv "$STORE.next" "$STORE"
           "$@"
         }}

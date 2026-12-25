@@ -1,9 +1,9 @@
 """Reconcile queues at most one plain triggered sync of an instance.
 
 Every run of a connection waits for the mutex of that connection. A second plain
-run that waits behind the first one syncs nothing new. A run with
-`dbt --full-refresh` does work that no other run does, so reconcile always
-submits it.
+run with the same parameters that waits behind the first one syncs nothing new.
+A run with `dbt --full-refresh` does work that no other run does, so reconcile
+always submits it.
 
 Run: pytest src/ingestion/reconcile-connectors/tests
 """
@@ -22,6 +22,14 @@ from test_cronworkflow_error_logging import STUBS
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPLETED = "workflows.argoproj.io/completed"
+PARAMETERS = {
+    "connection_name": "example-connection",
+    "insight_source_id": "main",
+    "data_source": "example-connector",
+    "dbt_select": "tag:example+",
+    "dbt_select_staging": "",
+    "dbt_full_refresh": "false",
+}
 
 #: Applies the label selector as the API server does, warns on stderr, and keeps each created Workflow.
 KUBECTL = """
@@ -51,7 +59,7 @@ def workflow(
     status: dict[str, Any] | None,
     *,
     name: str = "example-earlier",
-    source_id: str = "main",
+    parameters: dict[str, str] | None = None,
     tenant: str = "example-tenant",
     connector: str = "example-connector",
     completed: str = "false",
@@ -64,7 +72,13 @@ def workflow(
     }
     return {
         "metadata": {"name": name, "labels": labels},
-        "spec": {"arguments": {"parameters": [{"name": "insight_source_id", "value": source_id}]}},
+        "spec": {
+            "arguments": {
+                "parameters": [
+                    {"name": key, "value": value} for key, value in {**PARAMETERS, **(parameters or {})}.items()
+                ]
+            }
+        },
         "status": status or {},
     }
 
@@ -99,7 +113,7 @@ def passes(
     reconcile_connections() {{ printf 'created\texample-connection\n'; }}
     {overrides}
     for _ in {{1..{count}}}; do
-      _reconcile_one_connector example-connector "{tmp_path}" 1 nocode '' '' \\
+      _reconcile_one_connector example-connector "{tmp_path}" 1 nocode '' "{PARAMETERS["dbt_select"]}" \\
         bronze_example main example-secret 0 0 '' '' example-workspace
     done
     """
@@ -136,17 +150,44 @@ def test_no_sync_is_submitted_behind_one_that_waits(tmp_path: Path, status: dict
     [
         workflow(pipeline("Running")),
         workflow(pipeline("Running", step="Pending")),
-        workflow(pipeline("Pending"), source_id="second"),
         workflow(pipeline("Pending"), tenant="example-other-tenant"),
         workflow(pipeline("Pending"), connector="example-other-connector"),
         workflow({"phase": "Pending"}, completed="true"),
     ],
-    ids=["executes", "executes-and-a-step-waits", "other-instance", "other-tenant", "other-connector", "completed"],
+    ids=["executes", "executes-and-a-step-waits", "other-tenant", "other-connector", "completed"],
 )
 def test_a_sync_is_submitted_when_no_run_of_the_instance_waits(tmp_path: Path, other: dict[str, Any]) -> None:
     log = passes(tmp_path, [other])
 
     assert submitted(tmp_path) == ["example-new-1"], log
+
+
+@pytest.mark.parametrize(
+    "different",
+    [
+        {"connection_name": "example-other-connection"},
+        {"insight_source_id": "second"},
+        {"data_source": "example-other-connector"},
+        {"dbt_select": "tag:earlier"},
+        {"dbt_select_staging": "tag:earlier"},
+    ],
+    ids=lambda different: next(iter(different)),
+)
+def test_a_sync_is_submitted_behind_a_run_with_other_parameters(tmp_path: Path, different: dict[str, str]) -> None:
+    log = passes(tmp_path, [workflow(pipeline("Pending"), parameters=different)])
+
+    assert submitted(tmp_path) == ["example-new-1"], log
+
+
+def test_a_waiting_run_without_the_value_of_an_empty_parameter_blocks_the_next_one(tmp_path: Path) -> None:
+    waiting = workflow(pipeline("Pending"))
+    for parameter in waiting["spec"]["arguments"]["parameters"]:
+        if not parameter["value"]:
+            del parameter["value"]
+
+    log = passes(tmp_path, [waiting])
+
+    assert submitted(tmp_path) == [], log
 
 
 def test_later_passes_add_no_run_to_the_queue(tmp_path: Path) -> None:
@@ -184,7 +225,9 @@ def test_an_unreadable_queue_submits_no_sync_and_reports_the_failure(tmp_path: P
     log = passes(tmp_path, [], overrides=unreadable)
 
     assert submitted(tmp_path) == [], log
-    assert "example-connector: failed to trigger sync: example refusal" in log
+    assert (
+        "Submit of the one-shot sync for instance main failed. This pass starts no sync. Reason: example refusal" in log
+    )
 
 
 def test_a_dry_run_announces_the_sync_of_a_refreshed_catalog(tmp_path: Path) -> None:
