@@ -392,6 +392,12 @@ def refuses_to_delete(*names: str) -> str:
     """
 
 
+def cleanup_warnings(stderr: str) -> list[tuple[int, int]]:
+    """The refused and the skipped deletes in each warning of a cleanup."""
+    entries = [json.loads(line) for line in stderr.splitlines() if line.startswith("{")]
+    return [(entry["refused_deletes"], entry["skipped_deletes"]) for entry in entries if entry["level"] == "warn"]
+
+
 def test_a_tag_that_airbyte_does_not_delete_keeps_no_other_unused_tag(tmp_path: Path) -> None:
     carried = ["insight", CFG_HASH, OLD_CATALOG]
     seed(tmp_path, [*carried, "catalog:aaaaaaaaaaaa", "catalog:bbbbbbbbbbbb", "catalog:cccccccccccc"], {"1": carried})
@@ -400,7 +406,7 @@ def test_a_tag_that_airbyte_does_not_delete_keeps_no_other_unused_tag(tmp_path: 
 
     assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
     assert set(workspace_tags(tmp_path)) == {"insight", CFG_HASH, CATALOG, "catalog:bbbbbbbbbbbb"}
-    assert "Delete of the unused Airbyte tag id-catalog:bbbbbbbbbbbb failed." in result.stderr, result.stderr
+    assert cleanup_warnings(result.stderr) == [(1, 0), (1, 0)], "one warning for each of the two cleanups"
 
 
 def test_a_full_workspace_that_keeps_its_unused_tags_is_not_reported_as_one_without_them(tmp_path: Path) -> None:
@@ -414,34 +420,64 @@ def test_a_full_workspace_that_keeps_its_unused_tags_is_not_reported_as_one_with
     assert (result.returncode, syncs) == (1, 0), output
     assert output.count(LIMIT_REASON) == 1, output
     assert "no tag that it can delete" not in output, output
+    assert cleanup_warnings(result.stderr) == [(len(unused), 0)], "one warning for all refused deletes"
 
 
-def test_the_cleanup_stops_at_its_time_limit_and_the_tag_is_written(tmp_path: Path) -> None:
+def test_each_cleanup_stops_at_its_time_limit_and_the_tag_is_written(tmp_path: Path) -> None:
     carried = ["insight", CFG_HASH, OLD_CATALOG]
     unused = [f"catalog:{index:012d}" for index in range(1, 7)]
     seed(tmp_path, [*carried, *unused], {"1": carried})
     slow = """
-    RECONCILE_TAG_CLEANUP_BUDGET_SECS=30
     eval "$(declare -f ab_delete_tag | sed '1s/^/real_/')"
-    ab_delete_tag() { SECONDS=$((SECONDS + 10)); real_ab_delete_tag "$@"; }
+    ab_delete_tag() { real_ab_delete_tag "$@"; SECONDS="${deadline}"; }
     """
 
     result, syncs = tick(tmp_path, slow)
 
     assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
     assert connection_tags(tmp_path, "1") == {"insight", CFG_HASH, CATALOG}
-    assert set(workspace_tags(tmp_path)) == {*carried, CATALOG, *unused[3:]}, "three deletes of 10 s fit in 30 s"
-    assert result.stderr.count("stopped at its time limit") == 1, result.stderr
-
-    calls = json.loads((tmp_path / "airbyte.json").read_text(encoding="utf-8"))["calls"]
-    limits = [int(call["limit"]) for call in calls if call["path"].endswith("/tags/delete")]
-    assert all(limit <= 30 - 10 * spent for spent, limit in enumerate(limits)), f"a call outlives the limit: {limits}"
+    assert set(workspace_tags(tmp_path)) == {"insight", CFG_HASH, CATALOG, *unused[1:]}, "one delete in each cleanup"
+    assert cleanup_warnings(result.stderr) == [(0, 5), (0, 5)], result.stderr
 
 
-def test_the_cleanup_ends_before_a_run_that_waits_for_the_tags_gives_up(tmp_path: Path) -> None:
-    result = bash(tmp_path, 'printf "%s" "$RECONCILE_TAG_CLEANUP_BUDGET_SECS"')
+def test_a_delete_that_hangs_leaves_time_for_the_tags_after_it(tmp_path: Path) -> None:
+    carried = ["insight", CFG_HASH, OLD_CATALOG]
+    seed(tmp_path, [*carried, "catalog:aaaaaaaaaaaa", "catalog:bbbbbbbbbbbb", "catalog:cccccccccccc"], {"1": carried})
+    hangs = """
+    eval "$(declare -f ab_delete_tag | sed '1s/^/real_/')"
+    ab_delete_tag() {
+      if [[ "$2" == id-catalog:aaaaaaaaaaaa ]]; then SECONDS=$((SECONDS + $3)); return 28; fi
+      real_ab_delete_tag "$@"
+    }
+    """
 
-    assert int(result.stdout) < MAX_LOCK_TIMEOUT_SECS
+    result, syncs = tick(tmp_path, hangs)
+
+    assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
+    assert set(workspace_tags(tmp_path)) == {"insight", CFG_HASH, CATALOG, "catalog:aaaaaaaaaaaa"}
+
+
+def test_slow_listings_leave_the_deletes_their_time(tmp_path: Path) -> None:
+    carried = ["insight", CFG_HASH, OLD_CATALOG]
+    seed(tmp_path, [*carried, "catalog:aaaaaaaaaaaa"], {"1": carried})
+    slow = """
+    RECONCILE_TAG_CLEANUP_BUDGET_SECS=3
+    eval "$(declare -f ab_unused_tag_ids | sed '1s/^/real_/')"
+    ab_unused_tag_ids() { sleep 3; real_ab_unused_tag_ids "$@"; }
+    """
+
+    result, syncs = tick(tmp_path, slow)
+
+    assert (result.returncode, syncs) == (0, 1), result.stdout + result.stderr
+    assert set(workspace_tags(tmp_path)) == {"insight", CFG_HASH, CATALOG}
+
+
+def test_both_cleanups_of_a_tag_write_take_less_than_the_lock_wait(tmp_path: Path) -> None:
+    result = bash(tmp_path, 'echo "$RECONCILE_TAG_DELETE_TIMEOUT_SECS $RECONCILE_TAG_CLEANUP_BUDGET_SECS"')
+
+    delete, cleanup = map(int, result.stdout.split())
+    assert delete < cleanup, "a delete that hangs leaves time for the next one"
+    assert 2 * cleanup < MAX_LOCK_TIMEOUT_SECS
 
 
 def test_a_run_never_deletes_a_tag_that_another_run_is_about_to_attach(tmp_path: Path) -> None:
