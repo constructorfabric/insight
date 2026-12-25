@@ -582,7 +582,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: channel_posts
 - Formula: sum(channel_posts)
 - Shape: integer, neutral, unit messages
-- Notes: Messages a person posted to shared channels, posts and thread replies together, across messaging tools. Tools that report posts and replies separately are folded so counts stay comparable.
+- Notes: Posts and thread replies in shared channels of Slack and Microsoft Teams.
 
 ## collab.dm_ratio — Private chat share
 
@@ -614,7 +614,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: active_day
 - Formula: distinct_count(active_day)
 - Shape: integer, higher_is_better, unit days
-- Notes: Distinct days on which a person took a deliberate collaboration action — sending a message, sending email, engaging or sharing a file, or attending a meeting or call. Passive activity such as receiving or reading email is excluded.
+- Notes: Days on which the person did at least one of these: sent a chat message, sent an email, opened, edited, uploaded, downloaded or shared a file in OneDrive or SharePoint, or joined a meeting or a call. Received and read emails do not count.
 
 ## collab.emails_sent — Emails sent
 
@@ -630,7 +630,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: emails_received
 - Formula: sum(emails_received)
 - Shape: integer, neutral, unit emails
-- Notes: Messages delivered to the mailbox, including mailing lists and automated notifications. Measures inbox volume, not work, and is not comparable with read events.
+- Notes: Emails received, including mailing lists and automated notifications.
 
 ## collab.emails_read — Email read events
 
@@ -702,7 +702,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: meeting_free_day
 - Formula: sum(meeting_free_day)
 - Shape: integer, higher_is_better, unit days
-- Notes: Days on which a person was actively collaborating but spent no time in meetings or calls — a proxy for uninterrupted working days. Only addresses some meeting source reports on count, so a person no meeting tool knows has no value.
+- Notes: Active days without a meeting or a call. Weekend days count. A person without data from a meeting tool has no value.
 
 ## collab.focus_time_pct — Time outside meetings
 
