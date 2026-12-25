@@ -742,7 +742,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_task
 - Formula: sum(closed_task)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Tasks closed during the period. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it. An issue type that is not configured counts only when the default type is task.
+- Notes: Tasks closed during the period. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
 
 ## tasks.closed_unknown — Unclassified issues closed
 
@@ -750,7 +750,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_unknown_type
 - Formula: sum(closed_unknown_type)
 - Shape: integer, lower_is_better, unit issues
-- Notes: These issues count in issues closed, but not in bugs closed or tasks closed. Each issue counts for its current assignee, whoever closed it. An operator can map the type, or set a default for unmapped types.
+- Notes: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it.
 
 ## tasks.closed_fixed — Closed fixed
 
@@ -758,7 +758,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_fixed
 - Formula: sum(closed_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is fixed.
+- Notes: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
 
 ## tasks.closed_duplicate — Closed duplicates
 
@@ -766,7 +766,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_duplicate
 - Formula: sum(closed_duplicate)
 - Shape: integer, neutral, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is duplicate.
+- Notes: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
 
 ## tasks.closed_wontfix — Closed won't-fix
 
@@ -774,7 +774,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_wontfix
 - Formula: sum(closed_wontfix)
 - Shape: integer, neutral, unit issues
-- Notes: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is won't-fix.
+- Notes: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
 
 ## tasks.resolution_time — Time to resolution
 

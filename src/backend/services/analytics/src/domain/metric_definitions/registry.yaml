@@ -2454,7 +2454,7 @@ metrics:
     label: Tasks closed
     short_label: Tasks
     description: Closed tasks assigned to the person, without bugs
-    explanation: Tasks closed during the period. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it. An issue type that is not configured counts only when the default type is task.
+    explanation: Tasks closed during the period. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2470,8 +2470,8 @@ metrics:
     subject: throughput
     label: Unclassified issues closed
     short_label: Unclassified
-    description: Closed issues whose type Insight does not know as bug or task
-    explanation: These issues count in issues closed, but not in bugs closed or tasks closed. Each issue counts for its current assignee, whoever closed it. An operator can map the type, or set a default for unmapped types.
+    description: Closed issues whose type is not yet mapped in Insight
+    explanation: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it.
     unit: issues
     format: integer
     direction: lower_is_better
@@ -2488,7 +2488,7 @@ metrics:
     label: Closed fixed
     short_label: Fixed
     description: Closed issues whose work was done
-    explanation: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is fixed.
+    explanation: Issues closed during the period with a resolution that is configured as fixed. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
     unit: issues
     format: integer
     direction: higher_is_better
@@ -2505,7 +2505,7 @@ metrics:
     label: Closed duplicates
     short_label: Duplicates
     description: Issues closed as duplicates
-    explanation: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is duplicate.
+    explanation: Issues closed during the period with a resolution that is configured as duplicate. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
     unit: issues
     format: integer
     direction: neutral
@@ -2522,7 +2522,7 @@ metrics:
     label: Closed won't-fix
     short_label: Won't fix
     description: Issues closed as won't-fix
-    explanation: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count. A resolution that is not configured counts only when the default is won't-fix.
+    explanation: Issues closed during the period with a resolution that is configured as won't-fix. Each issue counts for its current assignee, whoever closed it. An issue without a resolution does not count.
     unit: issues
     format: integer
     direction: neutral
