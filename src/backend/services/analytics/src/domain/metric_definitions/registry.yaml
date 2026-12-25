@@ -2416,7 +2416,7 @@ metrics:
     label: Issues closed
     short_label: Issues
     description: Closed issues assigned to the person
-    explanation: Issues closed during the period. Each issue counts for its current assignee, whoever closed it. Bugs are included. Issues closed as duplicate, won't fix or with any other resolution also count. An issue without an assignee counts for no person.
+    explanation: Issues closed during the period. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
     unit: issues
     format: integer
     direction: higher_is_better

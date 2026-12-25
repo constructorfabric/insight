@@ -726,7 +726,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: tasks_closed
 - Formula: sum(tasks_closed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues closed during the period. Each issue counts for its current assignee, whoever closed it. Bugs are included. Issues closed as duplicate, won't fix or with any other resolution also count. An issue without an assignee counts for no person.
+- Notes: Issues closed during the period. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
 
 ## tasks.bugs_fixed — Bugs closed
 
