@@ -702,7 +702,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: meeting_free_day
 - Formula: sum(meeting_free_day)
 - Shape: integer, higher_is_better, unit days
-- Notes: Active days without a meeting or a call in Microsoft Teams, or a meeting in Zoom. Weekend days count. A person without data from a meeting tool has no value.
+- Notes: Active days without a meeting or a call in Microsoft Teams, and without a meeting in Zoom. Weekend days count. A person without data from a meeting tool has no value.
 
 ## collab.focus_time_pct — Time outside meetings
 
