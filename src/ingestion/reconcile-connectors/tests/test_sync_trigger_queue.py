@@ -1,7 +1,9 @@
-"""Reconcile queues at most one triggered sync of an instance.
+"""Reconcile queues at most one plain triggered sync of an instance.
 
-Every run of a connection waits for the mutex of that connection. A second run
-that waits behind the first one syncs nothing new.
+Every run of a connection waits for the mutex of that connection. A second plain
+run that waits behind the first one syncs nothing new. A run with
+`dbt --full-refresh` does work that no other run does, so reconcile always
+submits it.
 
 Run: pytest src/ingestion/reconcile-connectors/tests
 """
@@ -146,11 +148,22 @@ def test_later_passes_add_no_run_to_the_queue(tmp_path: Path) -> None:
     assert submitted(tmp_path) == ["example-new-1"], log
 
 
-def test_a_full_refresh_that_is_not_submitted_is_a_warning(tmp_path: Path) -> None:
+def test_a_full_refresh_is_submitted_behind_a_plain_run_that_waits(tmp_path: Path) -> None:
     log = passes(tmp_path, [workflow(pipeline("Pending"))], bump="major")
 
-    assert submitted(tmp_path) == [], log
-    assert levels_that_name("example-earlier", log) == ["warn"], log
+    assert submitted(tmp_path) == ["example-new-1"], log
+    created = json.loads((tmp_path / "workflows.json").read_text(encoding="utf-8"))[-1]
+    assert {"name": "dbt_full_refresh", "value": "true"} in created["spec"]["arguments"]["parameters"]
+
+
+def test_no_plain_run_is_submitted_behind_a_full_refresh_that_waits(tmp_path: Path) -> None:
+    passes(tmp_path, [], bump="major")
+    full_refresh = json.loads((tmp_path / "workflows.json").read_text(encoding="utf-8"))
+
+    log = passes(tmp_path, full_refresh)
+
+    assert submitted(tmp_path) == ["example-new-0"], log
+    assert levels_that_name("example-new-0", log) == ["info"], log
 
 
 def test_an_unreadable_queue_submits_no_sync_and_reports_the_failure(tmp_path: Path) -> None:

@@ -3,7 +3,9 @@
 An Airbyte workspace holds at most 100 tags and refuses the next create. Each
 changed definition and each changed credential needs a new tag, so reconcile
 deletes its own tags that no connection carries. A tag that reconcile cannot
-write fails the pass and starts no sync, because the next pass repeats it.
+write fails the pass. That pass starts no sync, because the next pass repeats
+it. Only the pass that publishes a definition syncs without the tag: no later
+pass publishes that definition again.
 
 Airbyte is a file that holds the tags and the connections of one workspace.
 
@@ -97,7 +99,7 @@ reconcile_resolve_destination_id() { printf 'dest-1'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *'; }
 reconcile_refresh_catalog() { :; }
 argo_apply_cronworkflow() { :; }
-argo_submit_sync_trigger() { printf 'SYNC_TRIGGER\\n' >> "$CALLS"; }
+argo_submit_sync_trigger() { printf 'SYNC_TRIGGER %s\\n' "$6" >> "$CALLS"; }
 """
     + PROVISION_ONLY
 )
@@ -183,6 +185,25 @@ def test_a_tag_that_airbyte_refuses_starts_no_sync_in_any_pass(tmp_path: Path, c
         assert syncs == 0, f"the {attempt} pass started a sync"
         assert result.returncode != 0, f"the {attempt} pass reports the failure: {result.stdout}{result.stderr}"
         assert connection_tags(tmp_path, "1") == set(carried), f"the {attempt} pass changed the tags"
+
+
+@pytest.mark.parametrize("bump_kind", ["major", "minor"])
+def test_a_published_definition_syncs_once_while_airbyte_refuses_its_tag(tmp_path: Path, bump_kind: str) -> None:
+    carried = ["insight", CFG_HASH, OLD_CATALOG]
+    foreign = [f"team-{index}" for index in range(TAG_LIMIT - len(carried))]
+    seed(tmp_path, carried + foreign, {"1": carried})
+    publishes = f"reconcile_definitions() {{ printf 'republish\\t{bump_kind}\\tdef-1\\n'; }}"
+
+    result, _ = tick(tmp_path, publishes)
+    assert (tmp_path / "calls").read_text(encoding="utf-8") == f"SYNC_TRIGGER {bump_kind}\n", result.stdout
+    assert result.returncode != 0, "the pass reports the refused tag"
+
+    assert [tick(tmp_path)[1] for _ in range(2)] == [0, 0], "no later pass syncs without the tag"
+
+    state = json.loads((tmp_path / "airbyte.json").read_text(encoding="utf-8"))
+    state["tags"].pop()
+    (tmp_path / "airbyte.json").write_text(json.dumps(state), encoding="utf-8")
+    assert [tick(tmp_path)[1] for _ in range(2)] == [1, 0], "the pass that writes the tag syncs"
 
 
 @pytest.mark.parametrize(
