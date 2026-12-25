@@ -134,13 +134,8 @@ for n in keep:
         seen.add(n); out.append(n)
 print(json.dumps(out))
 ' "${existing_tags_json}" "${cfg_hash}")
-  # Convert string-name array to Tag objects (Airbyte v1 schema requires
-  # tagId/workspaceId/name/color even on PATCH).
-  local workspace_id tags_json
-  workspace_id="$(ab_workspace_id)"
-  tags_json="$(ab_resolve_tags "${workspace_id}" "${tag_names_json}")"
   # ADOPT_DRY_RUN guarded by callers (_adopt_one_connector + reconcile_connections).
-  ab_patch_connection_tags "${connection_id}" "${tags_json}" >/dev/null
+  reconcile_set_connection_tags "${connection_id}" "${tag_names_json}"
   # @cpt-end:cpt-insightspec-flow-reconcile-run-adopt-v2:p1:inst-ad-anno-conn
 }
 

@@ -1028,15 +1028,6 @@ reconcile_connections() {
     # Airbyte's Temporal scheduler would fire syncs on its own cron in
     # parallel with Argo, landing Bronze rows without running dbt.
     local schedule_json='{"scheduleType":"manual"}'
-    local tag_names_json tags_json
-    # cfg-hash truncated to first 12 hex chars: Airbyte caps tag name at 30,
-    # the prefix `cfg-hash:` is 9, full sha256 (64) blows the limit. 12 chars
-    # = 48 bits of entropy — plenty to detect drift on this small key set.
-    tag_names_json="$(python3 -c 'import sys, json; print(json.dumps(["insight", f"cfg-hash:{sys.argv[1][:12]}"]))' "${secret_cfg_hash}")"
-    # Airbyte v1 schemas require Tag objects (tagId/workspaceId/name/color);
-    # ab_resolve_tags creates any missing tags in the workspace and echoes
-    # the resolved Tag-object array.
-    tags_json="$(ab_resolve_tags "${workspace_id}" "${tag_names_json}")"
     # Named after the source it binds, which is what the two names have always
     # been: `{connector}-{source_id}-{tenant}` plus `-conn`. Resolving the
     # instance again here would answer with whichever one the API listed first.
@@ -1049,7 +1040,7 @@ reconcile_connections() {
     # invalid/mismatched DB name (e.g. bronze_bitbucket-cloud).
     if ! new_conn_json="$(ab_create_connection "${workspace_id}" "${source_id}" \
               "${destination_id}" "${conn_name}" "${schedule_json}" \
-              "${tags_json}" "${sync_catalog}" "${namespace_format}" \
+              '[]' "${sync_catalog}" "${namespace_format}" \
               "${source_catalog_id}")"; then
       reconcile__log ERROR "${connector_name}" \
         "ab_create_connection failed for source ${source_id}"
@@ -1098,6 +1089,10 @@ print("\n".join(sorted(i for i in ids if i)))')"
     # RECONCILE_DRY_RUN guarded by the early return in this branch above.
     if [[ -n "${source_name}" ]] \
        && ! reconcile_restore_state_backup "${connector_name}" "${source_name}" "${new_conn_id}"; then
+      return 1
+    fi
+    if ! adopt_tag_connection "${new_conn_id}" "${secret_cfg_hash}"; then
+      reconcile__log ERROR "${connector_name}" "Tag write on connection ${new_conn_id} failed. The next pass writes the tags."
       return 1
     fi
     _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
@@ -1153,7 +1148,10 @@ print("\n".join(sorted(i for i in ids if i)))')"
           reconcile__log INFO "${connector_name}" "rotated source ${source_id} credentials (cfg-hash drift)"
           rotated=1
         fi
-        adopt_tag_connection "${connection_id}" "${secret_cfg_hash}" "${existing_tags_json}"
+        if ! adopt_tag_connection "${connection_id}" "${secret_cfg_hash}" "${existing_tags_json}"; then
+          reconcile__log ERROR "${connector_name}" "Tag write on connection ${connection_id} failed. The next pass writes the tags."
+          return 1
+        fi
         reconcile__log CHANGE "${connector_name}" \
           "connection ${connection_id} tags updated"
         _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
@@ -1209,12 +1207,44 @@ for t in json.loads(sys.argv[1] or "[]"):
         break' "$1"
 }
 
+# INVARIANT: a run creates and attaches a tag only under this lock. Without it,
+# another run deletes the tag before the attach.
+reconcile_set_connection_tags() {
+  local workspace_id
+  workspace_id="$(ab_workspace_id)" || return 1
+  reconcile_with_object_lock "tags/${workspace_id}" _reconcile_write_tags "${workspace_id}" "$@"
+}
+
+_reconcile_write_tags() {
+  local workspace_id="$1" connection_id="$2" names_json="$3" tags_json
+  # INVARIANT: the first delete makes room in a workspace at the tag limit of Airbyte.
+  _reconcile_delete_unused_tags "${workspace_id}"
+  tags_json="$(ab_resolve_tags "${workspace_id}" "${names_json}")" || return 1
+  ab_patch_connection_tags "${connection_id}" "${tags_json}" >/dev/null || return 1
+  _reconcile_delete_unused_tags "${workspace_id}"
+}
+
+_reconcile_delete_unused_tags() {
+  local workspace_id="$1" unused tag_id
+  if ! unused="$(ab_unused_tag_ids "${workspace_id}")"; then
+    reconcile__log WARN "tags" "The read of the unused Airbyte tags failed. The next tag write tries again."
+    return 0
+  fi
+  while IFS= read -r tag_id; do
+    [[ -n "${tag_id}" ]] || continue
+    if ! ab_delete_tag "${workspace_id}" "${tag_id}" >/dev/null; then
+      reconcile__log WARN "tags" "Delete of the unused Airbyte tag ${tag_id} failed. The next tag write tries again."
+      return 0
+    fi
+  done <<<"${unused}"
+}
+
 # Replaces the connection's `catalog:` tag with <catalog_tag>, keeping every
 # other tag. Written last, once the catalog is refreshed and the schedule
 # released, so a pass cut off before then is redone by the next one.
 reconcile_record_catalog() {
   local connector_name="$1" connection_id="$2" catalog_tag="$3"
-  local conn_json names_json tags_json
+  local conn_json names_json
   if ! conn_json="$(ab_get_connection "${connection_id}")" \
       || ! names_json="$(python3 -c 'import json, sys
 names = []
@@ -1223,8 +1253,7 @@ for t in json.load(sys.stdin).get("tags") or []:
     if isinstance(n, str) and not n.startswith("catalog:") and n not in names:
         names.append(n)
 print(json.dumps(names + [sys.argv[1]]))' "${catalog_tag}" <<<"${conn_json}")" \
-      || ! tags_json="$(ab_resolve_tags "$(ab_workspace_id)" "${names_json}")" \
-      || ! ab_patch_connection_tags "${connection_id}" "${tags_json}" >/dev/null; then
+      || ! reconcile_set_connection_tags "${connection_id}" "${names_json}"; then
     reconcile__log ERROR "${connector_name}" \
       "failed to tag connection ${connection_id} with ${catalog_tag}; the next pass refreshes its catalog again"
     return 1
@@ -1369,16 +1398,11 @@ reconcile_recreate_with_state() {
   # CronWorkflow is the sole scheduler (see bootstrap branch of
   # reconcile_connections for rationale).
   local schedule_json='{"scheduleType":"manual"}'
-  local tag_names_json tags_json
-  # cfg-hash truncated to 12 hex (Airbyte tag-name max is 30; 'cfg-hash:'+12 = 21).
-  tag_names_json="$(python3 -c 'import sys, json; print(json.dumps(["insight", f"cfg-hash:{sys.argv[1][:12]}"]))' "${cfg_hash}")"
-  # Airbyte v1 schemas require Tag objects on connection create/patch.
-  tags_json="$(ab_resolve_tags "${workspace_id}" "${tag_names_json}")"
   local new_conn_json new_connection_id
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
   if ! new_conn_json="$(ab_create_connection "${workspace_id}" "${new_source_id}" \
                     "${destination_id}" "${source_name}-conn" "${schedule_json}" \
-                    "${tags_json}" "" "${namespace_format}")" \
+                    '[]' "" "${namespace_format}")" \
       || ! new_connection_id="$(reconcile__json_field connectionId <<<"${new_conn_json}")"; then
     reconcile__log ERROR "${source_name}" \
       "Connection create for source ${new_source_id} failed. The state stays in Secret ${RECONCILE_STATE_BACKUP_SECRET:-}; the next pass restores it."
@@ -1397,7 +1421,8 @@ reconcile_recreate_with_state() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-tag
   if [[ -n "${new_connection_id}" ]]; then
     # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-    ab_patch_connection_tags "${new_connection_id}" "${tags_json}" >/dev/null
+    adopt_tag_connection "${new_connection_id}" "${cfg_hash}" \
+      || reconcile__log WARN "${source_name}" "Tag write on connection ${new_connection_id} failed. The connection step of this pass writes the tags."
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-tag
 
@@ -1859,6 +1884,8 @@ _reconcile_provision_instance() {
   # the schedule is left as it is (a schedule the cutover suspended stays
   # suspended, one not yet created is not created) and no sync is triggered.
   # A connection created this pass was created from a fresh discover.
+  # INVARIANT: a refreshed catalog starts a sync only after its tag is written.
+  # Without the tag, each pass refreshes the catalog again and adds a sync.
   local catalog_tag catalog_have cutover_generation catalog="current"
   catalog_have="$(printf '%s' "${conn_result}" | tail -1 | awk -F'\t' '{print $3}')"
   if ! cutover_generation="$(argo_cutover_generation)"; then
@@ -1869,7 +1896,7 @@ _reconcile_provision_instance() {
   if [[ -z "${conn_id}" ]]; then
     cutover_generation=""
   elif [[ "${conn_action}" == "created" && -z "${cutover_generation}" ]]; then
-    catalog="refreshed"
+    catalog="created"
   elif [[ -n "${conn_id}" && ( "${def_action}" == "republish" || "${catalog_have}" != "${catalog_tag}" ) ]]; then
     if reconcile_refresh_catalog "${name}" "${src_id}" "${conn_id}"; then
       catalog="refreshed"
@@ -1895,6 +1922,7 @@ _reconcile_provision_instance() {
       schedule="${schedule_details#*$'\n'}"
       if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
         log_line INFO "${name}: would create/update Argo CronWorkflow (origin=${schedule_origin})"
+        [[ "${catalog}" != "refreshed" ]] || catalog="current"
       else
         local apply_rc=0 apply_error
         apply_error="$(argo_apply_cronworkflow "${name}" "${conn_name}" "${schedule}" "${tenant}" \
@@ -1908,12 +1936,15 @@ _reconcile_provision_instance() {
         elif [[ "${apply_rc}" -ne 0 ]]; then
           log_line ERROR "${name}: failed to create/update Argo CronWorkflow${apply_error:+: ${apply_error}}"
           rc=1
-        elif [[ "${catalog}" == "refreshed" ]]; then
+        elif [[ "${catalog}" != "current" ]]; then
           if [[ -z "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] \
               && ! argo_resume_cronworkflow "${name}" "${tenant}" "${source_id_label}" >/dev/null; then
             log_line ERROR "${name}: refreshed the catalog but failed to unsuspend its CronWorkflow"
             rc=1
-          elif [[ -n "${conn_id}" ]] && ! reconcile_record_catalog "${name}" "${conn_id}" "${catalog_tag}"; then
+          elif reconcile_record_catalog "${name}" "${conn_id}" "${catalog_tag}"; then
+            catalog="current"
+          else
+            catalog="stale"
             rc=1
           fi
         fi
@@ -1925,7 +1956,7 @@ _reconcile_provision_instance() {
   # Per ADR-0015: bump_kind=major dispatches a one-shot dbt --full-refresh
   # on the auto-triggered sync only. Scoped to this connector's
   # descriptor.dbt_select — no cross-connector cascade.
-  if [[ "${data_changed}" -eq 1 && "${catalog}" != "stale" && "${opt_no_sync_trigger}" -ne 1 ]]; then
+  if [[ "${data_changed}" -eq 1 && "${catalog}" =~ ^(current|created)$ && "${opt_no_sync_trigger}" -ne 1 ]]; then
     if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
       if [[ "${def_bump_kind}" == "major" ]]; then
         log_line INFO "${name}: would trigger a one-shot sync with dbt --full-refresh (bump_kind=major)"
@@ -1933,11 +1964,15 @@ _reconcile_provision_instance() {
         log_line INFO "${name}: would trigger a one-shot sync (bump_kind=${def_bump_kind})"
       fi
     else
-      local trigger_rc=0
-      argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
-        "${source_id_label}" "${dbt_select}" "${def_bump_kind}" >/dev/null 2>&1 || trigger_rc=$?
+      local trigger_rc=0 trigger_out
+      trigger_out="$(argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
+        "${source_id_label}" "${dbt_select}" "${def_bump_kind}" 2>/dev/null)" || trigger_rc=$?
       if [[ "${trigger_rc}" -eq 3 ]]; then
         log_line INFO "${name}: one-shot sync blocked by tenant cutover"
+      elif [[ "${trigger_rc}" -eq 4 && "${def_bump_kind}" == "major" ]]; then
+        log_line WARN "${name}: Workflow ${trigger_out} waits to sync instance ${source_id_label}. This pass submits no one-shot sync with dbt --full-refresh (bump_kind=major)."
+      elif [[ "${trigger_rc}" -eq 4 ]]; then
+        log_line INFO "${name}: Workflow ${trigger_out} waits to sync instance ${source_id_label}. This pass submits no other one-shot sync."
       elif [[ "${trigger_rc}" -ne 0 ]]; then
         log_line ERROR "${name}: failed to trigger sync"
         rc=1

@@ -242,11 +242,13 @@ destination. A run that finds no definition takes the lock
 `#definition/<connector>` and looks again before it creates one. A migration
 of a definition deletes and creates it under the same lock. The run resolves
 the destination under the lock `#destination/<name>`, and each call under this
-lock stops after 60 seconds. These locks use the lease of the instance lock,
-with a key that names no tenant. A run takes such a lock under no lock or under
-the instance lock, and takes no other lock while it holds it. When the lock of
-the destination is busy, the run ends without a result, as for a busy instance
-lock.
+lock stops after 60 seconds. A run writes the tags of a connection under the
+lock `#tags/<workspace>`. Under this lock it also deletes each `cfg-hash:` and
+`catalog:` tag that no connection carries, because an Airbyte workspace holds at
+most 100 tags. These locks use the lease of the instance lock, with a key that
+names no tenant. A run takes such a lock under no lock or under the instance
+lock, and takes no other lock while it holds it. When the lock of the
+destination is busy, the run ends without a result, as for a busy instance lock.
 
 Under the lock, the run reads the Secret again. When the `resourceVersion`
 changed, the run stops without a result. A run that does not get the lock in

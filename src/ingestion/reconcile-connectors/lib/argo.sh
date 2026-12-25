@@ -438,12 +438,34 @@ argo_delete_superseded_cronworkflows() {
   return "$rc"
 }
 
+# WORKAROUND: Argo gives a Workflow the phase Running while its `pipeline`
+# template waits for the mutex of the connection. Only that node is Pending.
+argo_waiting_sync_trigger() {
+  local connector="$1" tenant="$2" source_id="$3" listed
+  listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get workflows.argoproj.io \
+    -l "app.kubernetes.io/component=connector-sync-trigger,insight.cyberfabric.com/tenant=${tenant},insight.cyberfabric.com/connector=${connector},workflows.argoproj.io/completed!=true" \
+    -o json)" || return 1
+  jq -r --arg source_id "${source_id}" '
+    first((.items // [])[]
+      | select(any(.spec.arguments.parameters[]?; .name == "insight_source_id" and .value == $source_id))
+      | select((.status.phase // "Pending") == "Pending"
+          or any(.status.nodes[]?; .templateName == "pipeline" and .phase == "Pending"))
+      | .metadata.name)' <<<"${listed}"
+}
+
+# INVARIANT: status 3 means that the cutover blocks the sync. Status 4 means that
+# a triggered sync of the instance already waits, and stdout holds its name.
 # @cpt-begin:cpt-insightspec-algo-reconcile-render-sync-trigger:p1
 argo_submit_sync_trigger() {
   local connector="$1" connection_name="$2" tenant="$3"
   local insight_source_id="$4" dbt_select="$5"
   local bump_kind="${6:-none}"
-  local rendered create_out create_rc=0
+  local waiting rendered create_out create_rc=0
+  waiting="$(argo_waiting_sync_trigger "$connector" "$tenant" "$insight_source_id")" || return 1
+  if [[ -n "${waiting}" ]]; then
+    printf '%s' "${waiting}"
+    return 4
+  fi
   rendered="$(python3 "${ARGO_PY_DIR}/render_sync_trigger.py" \
     --connector "$connector" \
     --connection-name "$connection_name" \

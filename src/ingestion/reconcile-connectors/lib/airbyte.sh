@@ -855,6 +855,34 @@ ab_converge_destination_credentials() {
   ab_destination_update_once "${id}" "${update}" true
 }
 
+# INVARIANT: each call on the tags ends, because the caller holds the shared lock of the tags.
+AB_TAG_CALL_TIMEOUT_SECS=60
+
+ab_list_tags() {
+  local workspace_id="$1"
+  ab__curl POST /api/v1/tags/list "$(printf '{"workspaceId":"%s"}' "${workspace_id}")" "" "" "${AB_TAG_CALL_TIMEOUT_SECS}" \
+    | python3 -c '
+import sys, json
+data = json.load(sys.stdin)
+if isinstance(data, dict):
+    data = data.get("tags", data.get("data", []))
+print(json.dumps(data or []))'
+}
+
+ab_unused_tag_ids() {
+  local workspace_id="$1" tags connections
+  tags="$(ab_list_tags "${workspace_id}")" || return 1
+  connections="$(ab__curl POST /api/v1/connections/list \
+    "$(printf '{"workspaceId":"%s"}' "${workspace_id}")" "" "" "${AB_TAG_CALL_TIMEOUT_SECS}")" || return 1
+  python3 "${_AIRBYTE_PY_DIR}/unused_tags.py" <(printf '%s' "${tags}") <(printf '%s' "${connections}")
+}
+
+ab_delete_tag() {
+  local workspace_id="$1" tag_id="$2"
+  ab__curl POST /api/v1/tags/delete \
+    "$(printf '{"tagId":"%s","workspaceId":"%s"}' "${tag_id}" "${workspace_id}")" "" "" "${AB_TAG_CALL_TIMEOUT_SECS}"
+}
+
 # names_json: JSON array of strings, e.g. '["insight","cfg-hash:abc"]'.
 # Resolves each name to an existing Tag in the workspace; for any name
 # not found, creates a new Tag (color is fixed; reconcile owns these
@@ -865,8 +893,7 @@ ab_resolve_tags() {
   local names_json="$2"
   [[ -n "${names_json}" && "${names_json}" != "null" ]] || names_json='[]'
   local existing
-  existing="$(ab__curl POST /api/v1/tags/list \
-              "$(printf '{"workspaceId":"%s"}' "${workspace_id}")")"
+  existing="$(ab_list_tags "${workspace_id}")" || return 1
   local names_lines
   names_lines="$(printf '%s' "${names_json}" \
     | python3 -c 'import sys, json; [print(n) for n in json.load(sys.stdin)]')"
@@ -878,10 +905,7 @@ ab_resolve_tags() {
     existing_tag="$(printf '%s' "${existing}" | python3 -c '
 import sys, json
 target = sys.argv[1]
-data = json.load(sys.stdin)
-if isinstance(data, dict):
-    data = data.get("tags", data.get("data", []))
-for t in (data or []):
+for t in json.load(sys.stdin):
     if t.get("name") == target:
         print(json.dumps(t)); break
 ' "${tag_name}")"
@@ -889,7 +913,7 @@ for t in (data or []):
       local create_body created
       create_body="$(printf '{"workspaceId":"%s","name":"%s","color":"888888"}' \
                        "${workspace_id}" "${tag_name}")"
-      created="$(ab__curl POST /api/v1/tags/create "${create_body}")" || return 1
+      created="$(ab__curl POST /api/v1/tags/create "${create_body}" "" "" "${AB_TAG_CALL_TIMEOUT_SECS}")" || return 1
       existing_tag="$(printf '%s' "${created}" | python3 -c '
 import sys, json
 d = json.load(sys.stdin)
@@ -993,7 +1017,7 @@ ab_patch_connection_tags() {
 import sys, json
 print(json.dumps({"tags": json.loads(sys.argv[1])}))
 ' "${tags_json}")
-  ab__curl PATCH "/api/public/v1/connections/${connection_id}" "${body}"
+  ab__curl PATCH "/api/public/v1/connections/${connection_id}" "${body}" "" "" "${AB_TAG_CALL_TIMEOUT_SECS}"
 }
 
 # POST /api/v1/state/get — returns connection's stored state blob (legacy
