@@ -90,10 +90,11 @@ def _current(ch_seeder: CHSeeder, value_type: str) -> tuple[str, str]:
 
     The ordering matters here because a deactivation emits a DELETE and an
     UPSERT for `id` at the SAME `_synced_at`: the condition revokes the binding
-    while the macro's id_upserts fires on every history row, including the one
-    that triggered the revocation. They are separated by the last sort key —
-    a DELETE carries `value = ''` by the write contract and an id UPSERT
-    carries a non-empty entity_id, and '' sorts first — so the DELETE wins.
+    while the macro's implicit `id` UPSERT kind fires on every history row,
+    including the one that triggered the revocation. They are separated by the
+    last sort key — a DELETE carries `value = ''` by the write contract and an
+    id UPSERT carries a non-empty entity_id, and '' sorts first — so the DELETE
+    wins.
     That is a real guarantee, but it rests on two independent decisions: the
     empty-value contract and `value` being part of the consumer's ORDER BY.
     Asserting the folded state rather than the mere presence of a DELETE is

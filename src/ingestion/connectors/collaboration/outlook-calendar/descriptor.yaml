@@ -1,6 +1,6 @@
 name: outlook-calendar
 title: "Outlook Calendar"
-version: "1.1.0"
+version: "1.2.0"
 type: cdk
 schedule: 30 2 * * *
 images:
@@ -8,7 +8,7 @@ images:
     name: source-outlook-calendar-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-outlook-calendar-insight:2026.12.24.14.40-5ee6c64"
+    image: "ghcr.io/constructorfabric/source-outlook-calendar-insight:2026.12.24.20.47-75b8aab"
 dbt_select: tag:outlook-calendar+
 workflow: sync
 connection:

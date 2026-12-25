@@ -4,11 +4,12 @@
     order_by=['unique_key'],
     settings={'allow_nullable_key': 1},
     schema='staging',
-    tags=['outlook-calendar', 'silver:class_collab_calendar_activity']
+    tags=['outlook-calendar', 'm365', 'silver:class_collab_calendar_activity']
 ) }}
 
 {#- INVARIANT: the source is optional_bronze, so the run planner keeps this model while no
-    calendar was read; the model itself must build when the table is absent. -#}
+    calendar was read; the model itself must build when the table is absent. Tagged m365 too:
+    gold's collab evidence reads the class it feeds, so an m365 sync without calendars builds it. -#}
 {%- set events_source = source('bronze_m365', 'calendar_events') %}
 {%- set events = adapter.get_relation(database=none, schema=events_source.schema, identifier=events_source.identifier) %}
 

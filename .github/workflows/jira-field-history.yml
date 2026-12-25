@@ -82,10 +82,10 @@ jobs:
   transformations:
     name: transformations + dbt tests
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
-    # The lane grows by a scenario with most changes and a runner varies by a
-    # third between runs; 74 scenarios took 31 to 42 minutes, so 45 was the
-    # edge, and a timeout reads as `cancelled` rather than as a failing test.
-    timeout-minutes: 75
+    # A timeout reads as `cancelled` rather than as a failing test. Four
+    # workers ran the job in about 28 min on this runner, so 60 leaves room
+    # for the suite to grow.
+    timeout-minutes: 60
     env:
       CLICKHOUSE_CONTAINER: jira-field-history-clickhouse
       CLICKHOUSE_USER: insight
@@ -93,6 +93,7 @@ jobs:
       CLICKHOUSE_DATABASE: insight
       CLICKHOUSE_HOST: 127.0.0.1
       CLICKHOUSE_HTTP_PORT: "8123"
+      PYTEST_WORKERS: "4"
       VENV: ${{ github.workspace }}/.jira-dbt-venv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,7 +114,15 @@ jobs:
           cat src/ingestion/scripts/bootstrap-db/pins.env >> "$GITHUB_ENV"
           . src/ingestion/scripts/bootstrap-db/pins.env
           export CLICKHOUSE_SERVER_IMAGE
-          .github/workflows/scripts/start-clickhouse.sh "${CLICKHOUSE_CONTAINER}"
+          # One server for each pytest worker: the models name their databases
+          # literally, so two workers cannot share one. Worker 0 uses 8123.
+          ports=""
+          for worker in $(seq 0 $((PYTEST_WORKERS - 1))); do
+            port=$((CLICKHOUSE_HTTP_PORT + worker))
+            .github/workflows/scripts/start-clickhouse.sh "${CLICKHOUSE_CONTAINER}-${worker}" "${port}"
+            ports="${ports:+${ports},}${port}"
+          done
+          echo "CLICKHOUSE_WORKER_PORTS=${ports}" >> "$GITHUB_ENV"
           # The suite creates bronze by running the connector and the Airbyte
           # destination in containers, which do not share this job's loopback.
           # The bridge gateway is the runner host as seen from inside a
@@ -184,8 +193,15 @@ jobs:
           # The suite invokes dbt in its own process, importing it from the
           # interpreter that runs pytest — so the venv's pytest is what pins the
           # adapter, and no `dbt` needs to be on PATH.
-          "${VENV}/bin/pytest" -q --durations=10
+          # One worker per server. A module shares one build, so a module
+          # stays on one worker. A replacement for a crashed worker gets the
+          # next id, which has no server, so a crash stops the run.
+          CLICKHOUSE_HTTP_PORT="${CLICKHOUSE_WORKER_PORTS}" \
+            "${VENV}/bin/pytest" -q --durations=10 -n "${PYTEST_WORKERS}" --dist loadfile --max-worker-restart=0
 
       - name: ClickHouse logs
         if: failure()
-        run: docker logs --tail 200 "${CLICKHOUSE_CONTAINER}" || true
+        run: |
+          for worker in $(seq 0 $((PYTEST_WORKERS - 1))); do
+            docker logs --tail 200 "${CLICKHOUSE_CONTAINER}-${worker}" || true
+          done

@@ -11,7 +11,7 @@
 -- One row per commit the file-change stream reached, over the changes AS
 -- COLLECTED — before the content dedup removes the ones an earlier commit
 -- already carries. Materialized so the aggregate runs once per build in its
--- own query budget rather than once per place the evidence build reads it.
+-- own query budget. git_authored_commit_sizes reads it.
 --
 -- `file_change_rows` is the membership answer, and it is a count rather than a
 -- sum for a reason: the line columns are Nullable, so a group of all-NULL rows

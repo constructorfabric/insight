@@ -157,7 +157,8 @@ Do these steps:
    connector of the tenant writes. Do not write `$(env:...)` in a YAML
    comment: the Keycloak config Job substitutes comments too.
 
-   When insight-v3-core has a scoring service key (`serviceKey.secret`), add
+   When insight-v3-core has a scoring service key
+   (`analytics.v3.serviceKey.secret`), add
    the tenant to `authenticator.serviceTokens.services.insight-v3.tenants`
    too. The nightly scoring asks for a service token of each tenant, and the
    authenticator refuses a token for a tenant that is not in this list. The

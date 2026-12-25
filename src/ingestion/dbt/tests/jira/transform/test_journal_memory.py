@@ -9,9 +9,7 @@ and then runs the compiled journal statement under the same budget.
 
 from __future__ import annotations
 
-import json
-
-from conftest import DBT_DIR, Scenario
+from conftest import Scenario
 from helpers import SOURCE_ID, event, field, issue, item
 
 LABELS = "labels"
@@ -67,9 +65,7 @@ def test_the_journal_builds_within_a_memory_budget_on_many_threads(scenario: Sce
     assert len(statements) == 2 * len(STAGES), statements
 
     scenario.warehouse.dbt("compile", "--select", "jira__field_history_derived")
-    model = json.loads((DBT_DIR / "target/manifest.json").read_text())["nodes"][
-        "model.ingestion.jira__field_history_derived"
-    ]
+    model = scenario.warehouse.dbt_project.manifest()["nodes"]["model.ingestion.jira__field_history_derived"]
     settings = model["config"]["query_settings"]
     assert settings["join_algorithm"] == "hash"
 

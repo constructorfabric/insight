@@ -1670,7 +1670,7 @@ models:
       dedup removes what an earlier commit already carries. Keyed on the
       canonical commit grain (tenant, data_source, commit_hash), the one
       git_authored_commits collapses to. file_change_rows is the membership
-      answer the evidence build reads: a count rather than a sum, because the
+      answer git_authored_commit_sizes reads: a count rather than a sum, because the
       line columns are Nullable and an all-NULL group sums to NULL, which no
       join could tell from a commit the file-change stream never reached.
     columns:
@@ -1695,6 +1695,64 @@ models:
         description: "Sum of collected added lines, pre-dedup"
       - name: lines_removed
         description: "Sum of collected removed lines, pre-dedup"
+
+  - name: git_authored_commit_sizes
+    description: >
+      One row per row of git_authored_commits, with the size that the commit
+      contributes to the git size measures. The size is the line stats of the
+      commit, less the lines of its file changes that lost the content dedup.
+      git_metric_evidence reads this relation twice. It is a table, so the
+      joins and the file-change aggregate run once in each build.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector instance of the surviving commit row"
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: entity_id
+        description: "Author e-mail of the commit"
+      - name: metric_date
+        description: "Day the commit counts on"
+      - name: observed_at
+        description: "Time the commit counts at"
+      - name: commit_hash
+        description: "Commit the row belongs to"
+        tests:
+          - not_null
+      - name: message
+        description: "Commit message"
+      - name: author_name
+        description: "Author name of the commit"
+      - name: repository_value
+        description: "Repository dimension value"
+      - name: repository_label
+        description: "Repository dimension label"
+      - name: project_value
+        description: "Project dimension value"
+      - name: project_label
+        description: "Project dimension label"
+      - name: source_value
+        description: "Source dimension value"
+      - name: source_label
+        description: "Source dimension label"
+      - name: branch_scope_value
+        description: "Branch scope dimension value (default or non_default)"
+      - name: branch_scope_label
+        description: "Branch scope dimension label"
+      - name: source_dimensions
+        description: "Source dimensions of the commit"
+      - name: has_no_file_changes
+        description: "True when the file-change stream collected no change for the commit"
+      - name: lines_added
+        description: "Added lines the commit contributes; NULL when the source reports no line stats"
+      - name: lines_removed
+        description: "Removed lines the commit contributes; NULL when the source reports no line stats"
 
   - name: git_file_change_coverage
     description: >
