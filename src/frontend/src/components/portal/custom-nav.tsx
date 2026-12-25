@@ -16,11 +16,16 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
+import { folderFromPath } from "@/lib/portal/identities-path";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useIsAdmin } from "@/queries/identity-me";
 
-const DASHBOARD_ROUTES = new Set(["/_shell/dashboards/", "/_shell/dashboards/$name"]);
+const DASHBOARD_ROUTES = new Set([
+  "/_shell/dashboards/",
+  "/_shell/dashboards/$name",
+  "/_shell/dashboards/folders/$folder",
+]);
 
 export function CustomNav() {
   const { t } = useTranslation();
@@ -28,7 +33,8 @@ export function CustomNav() {
   const { isAdmin } = useIsAdmin();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const routeId = useRouterState({ select: (s) => s.matches.at(-1)?.routeId });
-  const { folder, tag, owned } = usePortalSearch();
+  const folder = folderFromPath(pathname);
+  const { tag, owned } = usePortalSearch();
   const browse = useDashboardBrowse(tag);
   const onDashboards = routeId != null && DASHBOARD_ROUTES.has(routeId);
 

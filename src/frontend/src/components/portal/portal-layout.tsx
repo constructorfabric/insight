@@ -161,7 +161,7 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     ownPage: zone === "people" && ownPage,
   });
 
-  if (decision.kind === "reset" && zone === "people") {
+  if (decision.kind === "reset" && (zone === "people" || zone === "manage")) {
     return <NoAccessPage />;
   }
   if (decision.kind === "reset") return <Navigate to="/" search replace />;

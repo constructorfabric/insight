@@ -1,6 +1,7 @@
 import type { ToOptions } from "@tanstack/react-router";
 
 import { DIRECTIONS, lensBySlug, lensSlug } from "@/lib/portal/nav-model";
+import { encodePathValue } from "@/lib/portal/path-value";
 
 type SlugTable = readonly (readonly [slug: string, item: string])[];
 
@@ -73,13 +74,19 @@ export function directionLens(
 
 export type NavTarget =
   | { zone: "overview"; item?: string }
-  | { zone: "directions"; dir?: string; lens?: string }
+  | { zone: "directions"; dir?: string; lens?: string; repo?: string }
   | { zone: "aicost"; item?: string }
   | { zone: "person"; person: string; section?: string }
   | { zone: "people"; person?: string; item?: string }
   | { zone: "reports"; item?: string }
-  | { zone: "manage"; item?: string }
-  | { zone: "custom" };
+  | {
+      zone: "manage";
+      item?: string;
+      account?: string;
+      person?: string;
+      review?: string;
+    }
+  | { zone: "custom"; folder?: string };
 
 export interface NavLink {
   to: string;
@@ -100,10 +107,11 @@ export function linkTo(target: NavTarget): ToOptions {
 
 export function filledPath(target: NavTarget): string {
   const { to, params } = pathOf(target);
-  return Object.entries(params).reduce(
-    (path, [key, value]) => path.replace(`$${key}`, value),
+  const filled = Object.entries(params).reduce(
+    (path, [key, value]) => (key === "_splat" ? path : path.replace(`$${key}`, value)),
     to,
   );
+  return params._splat ? filled.replace(/\$$/, params._splat) : filled;
 }
 
 export function pathOf(target: NavTarget): NavLink {
@@ -115,11 +123,13 @@ export function pathOf(target: NavTarget): NavLink {
     case "reports":
       return withView("/reports", REPORT_VIEWS, target.item);
     case "manage":
-      return manageLink(target.item);
+      return manageLink(target);
     case "custom":
-      return { to: "/dashboards", params: {} };
+      return target.folder
+        ? { to: "/dashboards/folders/$folder", params: { folder: encodePathValue(target.folder) } }
+        : { to: "/dashboards", params: {} };
     case "directions":
-      return directionLink(target.dir, target.lens);
+      return directionLink(target.dir, target.lens, target.repo);
     case "person":
       return target.section
         ? {
@@ -196,16 +206,40 @@ export function locationOf(
   }
 }
 
-function manageLink(item?: string): NavLink {
-  const slug = item ? slugOf(MANAGE_SURFACES, item) : undefined;
+function manageLink(target: Extract<NavTarget, { zone: "manage" }>): NavLink {
+  if (target.account) {
+    return {
+      to: "/manage/identities/accounts/$",
+      params: { _splat: encodePathValue(target.account) },
+    };
+  }
+  if (target.person) {
+    return {
+      to: "/manage/identities/people/$person",
+      params: { person: target.person },
+    };
+  }
+  if (target.review) {
+    return {
+      to: "/manage/identities/review/$",
+      params: { _splat: encodePathValue(target.review) },
+    };
+  }
+  const slug = target.item ? slugOf(MANAGE_SURFACES, target.item) : undefined;
   if (slug === "identities") return { to: "/manage/identities", params: {} };
   return slug
     ? { to: "/manage/$surface", params: { surface: slug } }
     : { to: "/manage", params: {} };
 }
 
-function directionLink(dir?: string, lens?: string): NavLink {
+function directionLink(dir?: string, lens?: string, repo?: string): NavLink {
   if (!dir) return { to: "/explore", params: {} };
+  if (lens && repo) {
+    return {
+      to: "/explore/$dir/$lens/$",
+      params: { dir, lens: lensSlug(lens), _splat: encodePathValue(repo) },
+    };
+  }
   return lens
     ? { to: "/explore/$dir/$lens", params: { dir, lens: lensSlug(lens) } }
     : { to: "/explore/$dir", params: { dir } };

@@ -132,6 +132,11 @@ describe("paths use short names", () => {
     [{ zone: "people", item: "scoring" }, "/people/work-profiles"],
     [{ zone: "people", person: PERSON, item: "scoring" }, "/people/$person/work-profile"],
     [{ zone: "custom" }, "/dashboards"],
+    [{ zone: "directions", dir: "dev", lens: "Repositories", repo: "acme/web.api" }, "/explore/$dir/$lens/$"],
+    [{ zone: "manage", item: "identities", account: "github:1:dev-1" }, "/manage/identities/accounts/$"],
+    [{ zone: "manage", item: "identities", person: PERSON }, "/manage/identities/people/$person"],
+    [{ zone: "manage", item: "identities", review: "github:1:dev-1" }, "/manage/identities/review/$"],
+    [{ zone: "custom", folder: "f1" }, "/dashboards/folders/$folder"],
   ] as const)("%j lives at %s", (target, to) => {
     expect(pathOf(target as NavTarget).to).toBe(to);
   });

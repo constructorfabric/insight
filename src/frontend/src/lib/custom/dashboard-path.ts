@@ -1,4 +1,8 @@
+const RESERVED = new Set(["folders", "metrics", "widgets", "datasets", "alerts", "new", "edit"]);
+
 export function dashboardIdFromPath(pathname: string): string {
   const match = pathname.match(/^\/dashboards\/([^/]+)/);
-  return match ? decodeURIComponent(match[1]) : "";
+  if (!match) return "";
+  const id = decodeURIComponent(match[1] ?? "");
+  return RESERVED.has(id) ? "" : id;
 }

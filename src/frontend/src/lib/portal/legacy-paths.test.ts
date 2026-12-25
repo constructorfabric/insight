@@ -74,6 +74,55 @@ describe("legacyRedirect", () => {
     });
   });
 
+  it.each([
+    {
+      name: "a repository link",
+      path: "/explore/dev/repositories",
+      search: { repo: "acme/web.api", period: "quarter" },
+      to: "/explore/dev/repositories/acme/web.api",
+      searchOut: { period: "quarter" },
+    },
+    {
+      name: "an identities account link",
+      path: "/manage/identities/find",
+      search: { acct: "github:1:dev-1", find: "dev" },
+      to: "/manage/identities/accounts/github%3A1%3Adev-1",
+      searchOut: { find: "dev" },
+    },
+    {
+      name: "an identities person link",
+      path: "/manage/identities/find",
+      search: { person: DEV },
+      to: `/manage/identities/people/${DEV}`,
+      searchOut: {},
+    },
+    {
+      name: "an identities review row link",
+      path: "/manage/identities",
+      search: { acct: "github:1:dev-1" },
+      to: "/manage/identities/review/github%3A1%3Adev-1",
+      searchOut: {},
+    },
+    {
+      name: "a dashboard folder link",
+      path: "/dashboards",
+      search: { folder: "f1", tag: ["Ops"] },
+      to: "/dashboards/folders/f1",
+      searchOut: { tag: ["Ops"] },
+    },
+  ])("sends $name to the target and drops keys the page does not read", ({
+    path,
+    search,
+    to,
+    searchOut,
+  }) => {
+    expect(legacyRedirect(path, search, { personId: ANN, hasReports: true })).toEqual({
+      pathname: to,
+      search: searchOut,
+      replace: true,
+    });
+  });
+
   it("leaves a path that is already a target", () => {
     expect(
       legacyRedirect("/people/work-profiles", { period: "month" }, { personId: ANN, hasReports: true }),

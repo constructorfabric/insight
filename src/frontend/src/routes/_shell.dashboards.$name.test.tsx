@@ -135,7 +135,7 @@ describe("/dashboards/$name", () => {
       expect(
         await screen.findByRole("link", { name: "Mine" }),
         `case: ${_case}`
-      ).toHaveAttribute("href", "/dashboards?folder=f-mine");
+      ).toHaveAttribute("href", "/dashboards/folders/f-mine");
       expect(screen.getByText(/^in/).textContent).toBe(line);
     }
   );

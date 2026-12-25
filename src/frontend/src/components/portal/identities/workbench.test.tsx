@@ -93,7 +93,7 @@ describe("Workbench", () => {
   });
 
   it("opens find and keeps the search and sources", async () => {
-    portalRouter.set({ find: "ann", src: "github", acct: "x", kind: "confirm" });
+    portalRouter.set({ find: "ann", src: "github", kind: "confirm" });
     const view = render(<Workbench />);
 
     await userEvent.click(screen.getByRole("tab", { name: "Find" }));

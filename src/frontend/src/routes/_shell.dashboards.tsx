@@ -28,7 +28,11 @@ export const Route = createFileRoute("/_shell/dashboards")({
   component: CustomZone,
 });
 
-const MEMBER_ROUTES = new Set(["/_shell/dashboards/", "/_shell/dashboards/$name"]);
+const MEMBER_ROUTES = new Set([
+  "/_shell/dashboards/",
+  "/_shell/dashboards/$name",
+  "/_shell/dashboards/folders/$folder",
+]);
 
 function CustomZone() {
   const { isAdmin, isPending, isError, retry } = useIsAdmin();

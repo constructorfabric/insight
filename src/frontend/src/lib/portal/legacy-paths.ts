@@ -1,4 +1,5 @@
 import { isPersonId, normalizePersonId } from "@/lib/metrics/entity";
+import { encodePathValue } from "@/lib/portal/path-value";
 import { filledPath, teamItem } from "@/lib/portal/portal-routes";
 
 export interface LegacyViewer {
@@ -23,6 +24,9 @@ export function legacyRedirect(
 ): LegacyTarget | null {
   const score = WORK_PROFILE_LIST.exec(path);
   if (score) return workProfileRedirect(score[1] ?? "", search, viewer);
+
+  const named = namedThingRedirect(path, search);
+  if (named) return named;
 
   const team = TEAM_PAGE.exec(path);
   if (!team) return null;
@@ -53,6 +57,62 @@ export function legacyRedirect(
     search: keptSearch(search),
     replace: true,
   };
+}
+
+function namedThingRedirect(
+  path: string,
+  search: Record<string, unknown>,
+): LegacyTarget | null {
+  const repo = textKey(search.repo);
+  const repoPage = /^\/explore\/([^/]+)\/([^/]+)\/?$/.exec(path);
+  if (repo && repoPage) {
+    return {
+      pathname: `/explore/${repoPage[1]}/${repoPage[2]}/${encodePathValue(repo)}`,
+      search: keptSearch(search, ["repo"]),
+      replace: true,
+    };
+  }
+
+  const acct = textKey(search.acct);
+  const person = personKey(search.person);
+  if (path === "/manage/identities/find" || path === "/manage/identities/find/") {
+    if (person) {
+      return {
+        pathname: `/manage/identities/people/${person}`,
+        search: keptSearch(search, ["acct", "person"]),
+        replace: true,
+      };
+    }
+    if (acct) {
+      return {
+        pathname: `/manage/identities/accounts/${encodePathValue(acct)}`,
+        search: keptSearch(search, ["acct", "person"]),
+        replace: true,
+      };
+    }
+  }
+  if ((path === "/manage/identities" || path === "/manage/identities/") && acct) {
+    return {
+      pathname: `/manage/identities/review/${encodePathValue(acct)}`,
+      search: keptSearch(search, ["acct", "person"]),
+      replace: true,
+    };
+  }
+
+  const folder = textKey(search.folder);
+  if ((path === "/dashboards" || path === "/dashboards/") && folder) {
+    return {
+      pathname: `/dashboards/folders/${encodePathValue(folder)}`,
+      search: keptSearch(search, ["folder"]),
+      replace: true,
+    };
+  }
+
+  return null;
+}
+
+function textKey(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 function workProfileRedirect(

@@ -98,9 +98,9 @@ export function portalRouterMock(): Record<string, unknown> {
     if (typeof opts.to === "string" && opts.to !== ".") {
       const params = (opts.params ?? {}) as Record<string, string>;
       portalRouter.go(
-        opts.to.replace(/\$(\w+)/g, (_, k: string) =>
-          encodeURIComponent(params[k] ?? ""),
-        ),
+        opts.to
+          .replace(/\$(\w+)/g, (_, k: string) => encodeURIComponent(params[k] ?? ""))
+          .replace(/\$$/, params._splat ?? ""),
       );
     }
   });
@@ -166,9 +166,9 @@ export function portalRouterMock(): Record<string, unknown> {
       search?: Record<string, unknown> | ((prev: unknown) => Record<string, unknown>);
       children: React.ReactNode;
     } & Record<string, unknown>) => {
-      const path = (to ?? "").replace(/\$(\w+)/g, (_, k: string) =>
-        encodeURIComponent(params?.[k] ?? ""),
-      );
+      const path = (to ?? "")
+        .replace(/\$(\w+)/g, (_, k: string) => encodeURIComponent(params?.[k] ?? ""))
+        .replace(/\$$/, params?._splat ?? "");
       const resolved =
         typeof search === "function" ? search(portalRouter.search) : search;
       const qs = new URLSearchParams(

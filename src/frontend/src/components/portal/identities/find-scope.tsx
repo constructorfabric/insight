@@ -1,3 +1,4 @@
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -15,7 +16,8 @@ import { personDetail, personName } from "@/lib/identities/person-display";
 import { useDecide } from "@/lib/identities/use-decide";
 import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities/use-linked";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { identitiesSubject } from "@/lib/portal/identities-path";
+import { linkTo } from "@/lib/portal/portal-routes";
 import {
   SEARCH_DEBOUNCE_MS,
   useAccountList,
@@ -47,8 +49,9 @@ export function FindScope({
   onClearSearch: () => void;
 }) {
   const { t } = useTranslation();
-  const link = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const subject = identitiesSubject(pathname);
   const decision = useDecide();
 
   const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
@@ -58,18 +61,34 @@ export function FindScope({
   const accountPages = search.data?.pages ?? [];
   const accounts = accountPages.flatMap((page) => page.items);
 
-  const linkedPerson = useLinkedPerson(link.person, people, roster.isPending);
+  const linkedPerson = useLinkedPerson(subject.person, people, roster.isPending);
   const linkedAccount = useLinkedAccount(
-    link.person ? undefined : link.acct,
+    subject.person ? undefined : subject.account,
     accounts,
     search.isPending,
   );
 
   const openPerson = (person: PersonSummary) =>
-    setSearch({ person: normalizePersonId(person.person_id), acct: undefined }, { replace: true });
+    void navigate({
+      ...linkTo({
+        zone: "manage",
+        item: "identities",
+        person: normalizePersonId(person.person_id),
+      }),
+      replace: true,
+    });
   const openAccount = (key: string) =>
-    setSearch({ acct: key, person: undefined }, { replace: true });
-  const close = () => setSearch({ person: undefined, acct: undefined }, { replace: true });
+    void navigate({
+      ...linkTo({ zone: "manage", item: "identities", account: key }),
+      replace: true,
+    });
+  const close = () =>
+    void navigate({
+      to: "/manage/identities/$mode",
+      params: { mode: "find" },
+      search: (prev: { find?: string; src?: string }) => ({ find: prev.find, src: prev.src }),
+      replace: true,
+    });
 
   const unresolved = (kind: keyof typeof UNRESOLVED, linked: Linked<unknown>, title: string) =>
     linked.state === "ready"
@@ -115,7 +134,7 @@ export function FindScope({
       : unresolved(
           "account",
           linked,
-          parseAccountKey(link.acct)?.account_id ?? link.acct ?? "",
+          parseAccountKey(subject.account)?.account_id ?? subject.account ?? "",
         );
   const drawer = linkedPerson
     ? personDrawer(linkedPerson)
@@ -146,14 +165,14 @@ export function FindScope({
             people={people}
             list={roster}
             query={debounced}
-            opened={link.person ? normalizePersonId(link.person) : null}
+            opened={subject.person ? normalizePersonId(subject.person) : null}
             onOpen={openPerson}
           />
           <FindAccounts
             accounts={accounts}
             list={search}
             withheld={accountPages.some((page) => page.address_holders_withheld === true)}
-            selected={link.person ? null : (link.acct ?? null)}
+            selected={subject.person ? null : (subject.account ?? null)}
             running={decision.running}
             decide={decision.decide}
             searchRef={searchRef}

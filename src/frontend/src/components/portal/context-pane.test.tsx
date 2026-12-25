@@ -744,8 +744,7 @@ describe("Dashboards pane folders", () => {
   const onTheList = (folder?: string) => {
     inZone("custom");
     act(() => {
-      portalRouter.go("/dashboards");
-      if (folder) portalRouter.set({ folder });
+      portalRouter.go(folder ? `/dashboards/folders/${folder}` : "/dashboards");
     });
   };
 
@@ -754,10 +753,10 @@ describe("Dashboards pane folders", () => {
     pane();
 
     const platform = await screen.findByRole("link", { name: /Platform/ });
-    expect(platform).toHaveAttribute("href", "/dashboards?folder=f1");
+    expect(platform).toHaveAttribute("href", "/dashboards/folders/f1");
     expect(platform.closest("li")).toHaveTextContent("3");
     const unfiled = screen.getByRole("link", { name: /Unfiled/ });
-    expect(unfiled).toHaveAttribute("href", "/dashboards?folder=unfiled");
+    expect(unfiled).toHaveAttribute("href", "/dashboards/folders/unfiled");
     expect(unfiled.closest("li")).toHaveTextContent("11");
   });
 
@@ -775,8 +774,8 @@ describe("Dashboards pane folders", () => {
   it("keeps the picked tags when switching folder", async () => {
     inZone("custom");
     act(() => {
-      portalRouter.go("/dashboards");
-      portalRouter.set({ folder: "f1", tag: ["Ops"] });
+      portalRouter.go("/dashboards/folders/f1");
+      portalRouter.set({ tag: ["Ops"] });
     });
     pane();
 
@@ -785,8 +784,8 @@ describe("Dashboards pane folders", () => {
         screen.getByRole("link", { name: label }).getAttribute("href")!.split("?")[1],
       );
     await screen.findByRole("link", { name: /Product/ });
-    expect(Object.fromEntries(query(/Product/))).toEqual({ folder: "f2", tag: "Ops" });
-    expect(Object.fromEntries(query(/Unfiled/))).toEqual({ folder: "unfiled", tag: "Ops" });
+    expect(screen.getByRole("link", { name: /Product/ })).toHaveAttribute("href", "/dashboards/folders/f2?tag=Ops");
+    expect(screen.getByRole("link", { name: /Unfiled/ })).toHaveAttribute("href", "/dashboards/folders/unfiled?tag=Ops");
     expect(Object.fromEntries(query(/All dashboards/))).toEqual({ tag: "Ops" });
   });
 

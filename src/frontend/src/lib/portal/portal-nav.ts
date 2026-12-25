@@ -45,7 +45,7 @@ export interface PortalNavActions {
 export function usePortalNavActions(): PortalNavActions {
   const setSearch = useSetPortalSearch();
   const go = useGo();
-  const { zone, person } = useNavLocation();
+  const { zone, person, dir, lens } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
 
   return useMemo(
@@ -66,9 +66,15 @@ export function usePortalNavActions(): PortalNavActions {
         }
       },
       openItem: (target, item) => go({ zone: target, item }),
-      setAcct: (acct) => setSearch({ acct: acct ?? undefined }),
+      setAcct: (acct) => {
+        if (acct) go({ zone: "manage", item: "identities", account: acct });
+        else go({ zone: "manage", item: "identities" });
+      },
       openDirection: (dir, lens) => go({ zone: "directions", dir: dir || undefined, lens }),
-      openRepository: (repo) => setSearch({ repo: repo || undefined }),
+      openRepository: (repo) => {
+        if (repo) go({ zone: "directions", dir, lens, repo });
+        else go({ zone: "directions", dir, lens });
+      },
       setSlice: (slice) => {
         recordUsageEvent("cohort", slice || "none");
         setSearch({ slice: slice || undefined });
@@ -93,6 +99,6 @@ export function usePortalNavActions(): PortalNavActions {
         }));
       },
     }),
-    [setSearch, go, zone, person, isFlat],
+    [setSearch, go, zone, person, dir, lens, isFlat],
   );
 }

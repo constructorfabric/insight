@@ -73,7 +73,7 @@ describe.each([
   ["/explore", "./_shell.explore.index.tsx", ["directions", { dir: "", lens: "" }]],
   [
     "/explore/dev/git-output",
-    "./_shell.explore.$dir.$lens.tsx",
+    "./_shell.explore.$dir.$lens.index.tsx",
     ["directions", { dir: "dev", lens: "Git output" }],
   ],
   ["/explore/ai", "./_shell.explore.ai.index.tsx", ["aicost", { item: "overview" }]],
@@ -117,12 +117,20 @@ describe.each([
 
 describe("an identities scope in the path", () => {
   const route = routes["./_shell.manage.identities.$mode.tsx"] as {
-    beforeLoad: (context: { params: { mode: string }; search: object }) => void;
+    beforeLoad: (context: {
+      params: { mode: string };
+      search: object;
+      location: { pathname: string };
+    }) => void;
   };
   const search = { acct: "github:1:dev-1" };
-  const redirectOf = (mode: string) => {
+  const redirectOf = (mode: string, nextSearch: object = search) => {
     try {
-      route.beforeLoad({ params: { mode }, search });
+      route.beforeLoad({
+        params: { mode },
+        search: nextSearch,
+        location: { pathname: `/manage/identities/${mode}` },
+      });
     } catch (thrown) {
       return (thrown as { redirect: unknown }).redirect;
     }
@@ -130,7 +138,14 @@ describe("an identities scope in the path", () => {
   };
 
   it("opens the find scope where it stands", () => {
-    expect(redirectOf("find")).toBeNull();
+    expect(redirectOf("find", {})).toBeNull();
+  });
+
+  it("sends an old find link with an account key to the account path", () => {
+    expect(redirectOf("find")).toEqual({
+      href: "/manage/identities/accounts/github%3A1%3Adev-1",
+      replace: true,
+    });
   });
 
   it.each(["review", "queue", "nope"])("sends %s to the review list and keeps the search", (mode) => {

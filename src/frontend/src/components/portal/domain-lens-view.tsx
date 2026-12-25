@@ -1,3 +1,4 @@
+import { useRouterState } from "@tanstack/react-router";
 import { ExplainWithAi } from "@/components/widgets/dashboard/explain-with-ai";
 import { trendSnapshot } from "@/lib/insight/explain-snapshot";
 import { Fragment, useMemo, useState, type CSSProperties } from "react";
@@ -123,7 +124,7 @@ import {
   type TrendDrilldownState,
 } from "@/components/portal/trend-drilldown-dialog";
 import { usePortalNavActions, usePortalSlice } from "@/lib/portal/portal-nav";
-import { usePortalSearch } from "@/lib/portal/portal-search";
+import { repositoryFromPath } from "@/lib/portal/identities-path";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import type { TeamMember } from "@/types/insight";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
@@ -158,7 +159,8 @@ export function DomainLensView({
 
   const [drilldown, setDrilldown] = useState<TrendDrilldownState | null>(null);
   const showPlanned = usePortalShowPlanned();
-  const { repo } = usePortalSearch();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const repo = repositoryFromPath(pathname);
   const { openRepository } = usePortalNavActions();
   const evidence = useMetricEvidenceOptional();
   const scoped = repo && declared.drilldown ? repo : null;

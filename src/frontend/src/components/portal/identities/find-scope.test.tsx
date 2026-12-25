@@ -13,6 +13,7 @@ import type {
 } from "@/api/identity-client";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { accountKey } from "@/lib/identities/account-key";
+import { encodePathValue } from "@/lib/portal/path-value";
 
 interface Listing<Page> {
   data: { pages: Page[] } | undefined;
@@ -315,16 +316,16 @@ describe("FindScope", () => {
 
     await userEvent.click(rowOf("cy@example.com").getByRole("button", { name: /^cy@example\.com/ }));
     expect(drawer().getByRole("heading", { name: "cy@example.com" })).toBeInTheDocument();
-    expect(portalRouter.search).toEqual({ acct: accountKey(CY) });
+    expect(portalRouter.pathname).toBe(`/manage/identities/accounts/${encodePathValue(accountKey(CY))}`);
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
 
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(portalRouter.search).toEqual({});
+    expect(portalRouter.pathname).toBe("/manage/identities/find");
 
     await userEvent.click(personRow(/^Bob Park/));
     expect(drawer().getByRole("heading", { name: "Bob Park" })).toBeInTheDocument();
-    expect(portalRouter.search).toEqual({ person: BOB.person_id });
+    expect(portalRouter.pathname).toBe(`/manage/identities/people/${BOB.person_id}`);
   });
 
   it("describes the open person by job title and email, and the open account by source and id", async () => {
@@ -346,12 +347,12 @@ describe("FindScope", () => {
   });
 
   it("marks the open person and the open account in their lists", () => {
-    portalRouter.set({ person: BOB.person_id });
+    portalRouter.go(`/manage/identities/people/${BOB.person_id}`);
     const view = renderScope();
     expect(personRow(/Bob Park/)).toHaveAttribute("aria-current", "true");
     expect(personRow(/Ann Lee/)).not.toHaveAttribute("aria-current");
 
-    act(() => portalRouter.set({ person: undefined, acct: accountKey(CY) }));
+    act(() => portalRouter.go(`/manage/identities/accounts/${encodePathValue(accountKey(CY))}`));
     view.rerender();
     const cell = screen.getByRole("button", { name: /^cy@example\.com/, hidden: true });
     expect(cell).toHaveAttribute("aria-expanded", "true");
@@ -360,7 +361,7 @@ describe("FindScope", () => {
   it("shows, marks and scrolls to a linked person who is past the first five", () => {
     const seven = ["Al", "Bo", "Cy", "Di", "Ed", "Fy", "Gu"].map((name) => person(name));
     store.roster = listing([{ items: seven }]);
-    portalRouter.set({ person: seven[6]!.person_id });
+    portalRouter.go(`/manage/identities/people/${seven[6]!.person_id}`);
     renderScope();
 
     expect(personRow(/Gu/)).toHaveAttribute("aria-current", "true");
@@ -369,7 +370,7 @@ describe("FindScope", () => {
   });
 
   it("keeps a decided item open", async () => {
-    portalRouter.set({ acct: accountKey(CY) });
+    portalRouter.go(`/manage/identities/accounts/${encodePathValue(accountKey(CY))}`);
     renderScope();
 
     await userEvent.click(drawer().getByRole("button", { name: "Decide" }));
@@ -379,16 +380,16 @@ describe("FindScope", () => {
   });
 
   it("opens the person a merge kept", async () => {
-    portalRouter.set({ person: ANN.person_id });
+    portalRouter.go(`/manage/identities/people/${ANN.person_id}`);
     renderScope();
 
     await userEvent.click(drawer().getByRole("button", { name: "Merge into Far" }));
 
-    expect(portalRouter.search).toEqual({ person: FAR.person_id });
+    expect(portalRouter.pathname).toBe(`/manage/identities/people/${FAR.person_id}`);
   });
 
   it("opens a linked person whatever the case of the id", () => {
-    portalRouter.set({ person: BOB.person_id.toUpperCase() });
+    portalRouter.go(`/manage/identities/people/${BOB.person_id.toUpperCase()}`);
     renderScope();
 
     expect(drawer().getByText("person panel Bob Park")).toBeInTheDocument();
@@ -401,12 +402,12 @@ describe("FindScope", () => {
       "far-1",
       listing([{ items: [match({ account_id: "far-10", source: "gitlab" }), far] }]),
     );
-    portalRouter.set({ person: FAR.person_id });
+    portalRouter.go(`/manage/identities/people/${FAR.person_id}`);
     const view = renderScope();
     expect(store.asked).toContainEqual({ list: "people", q: FAR.person_id, intent: "match", scope: "identities" });
     expect(drawer().getByText("person panel Far Away")).toBeInTheDocument();
 
-    act(() => portalRouter.set({ person: undefined, acct: accountKey(far) }));
+    act(() => portalRouter.go(`/manage/identities/accounts/${encodePathValue(accountKey(far))}`));
     view.rerender();
     expect(store.asked).toContainEqual({ list: "accounts", q: "far-1", intent: "match", scope: "gitlab" });
     expect(drawer().getByText("account panel far-1")).toBeInTheDocument();
@@ -415,7 +416,7 @@ describe("FindScope", () => {
   it("shows a linked person who is not in the roster when the roster does not load", () => {
     store.roster = listing(undefined, { isError: true });
     store.personLookups.set(FAR.person_id, listing([{ items: [FAR] }]));
-    portalRouter.set({ person: FAR.person_id });
+    portalRouter.go(`/manage/identities/people/${FAR.person_id}`);
     renderScope();
 
     expect(drawer().getByText("person panel Far Away")).toBeInTheDocument();
@@ -423,7 +424,7 @@ describe("FindScope", () => {
 
   it("says the link is loading, not that it is gone, while the lookup runs", () => {
     store.roster = pending();
-    portalRouter.set({ person: FAR.person_id });
+    portalRouter.go(`/manage/identities/people/${FAR.person_id}`);
     const view = renderScope();
     expect(drawer().getByText("Loading the person…")).toBeInTheDocument();
 
@@ -436,11 +437,11 @@ describe("FindScope", () => {
   it("never shows the last linked person while the next one loads", () => {
     store.personLookups.set(FAR.person_id, listing([{ items: [FAR] }]));
     store.personLookups.set(NEAR.person_id, listing([{ items: [FAR] }], { isPlaceholderData: true }));
-    portalRouter.set({ person: FAR.person_id });
+    portalRouter.go(`/manage/identities/people/${FAR.person_id}`);
     const view = renderScope();
     expect(drawer().getByText("person panel Far Away")).toBeInTheDocument();
 
-    act(() => portalRouter.set({ person: NEAR.person_id }));
+    act(() => portalRouter.go(`/manage/identities/people/${NEAR.person_id}`));
     view.rerender();
     expect(drawer().getByText("Loading the person…")).toBeInTheDocument();
     expect(screen.queryByText("person panel Far Away")).not.toBeInTheDocument();
@@ -451,20 +452,20 @@ describe("FindScope", () => {
     expect(drawer().getByText("person panel Near By")).toBeInTheDocument();
   });
 
-  it.each<[string, Partial<{ acct: string; person: string }>, string]>([
-    ["person", { person: FAR.person_id }, "This person was not found. The link may be old."],
-    ["account", { acct: "gitlab:s1:gone" }, "This account was not found. The link may be old."],
-  ])("says when a linked %s is not found", (_kind, linked, message) => {
+  it.each<[string, string, string]>([
+    ["person", `/manage/identities/people/${FAR.person_id}`, "This person was not found. The link may be old."],
+    ["account", `/manage/identities/accounts/${encodePathValue("gitlab:s1:gone")}`, "This account was not found. The link may be old."],
+  ])("says when a linked %s is not found", (_kind, path, message) => {
     store.personLookups.set(FAR.person_id, listing([{ items: [] }]));
     store.accountLookups.set("gone", listing([{ items: [] }]));
-    portalRouter.set(linked);
+    portalRouter.go(path);
     renderScope();
 
     expect(drawer().getByText(message)).toBeInTheDocument();
   });
 
   it("keeps the people and the open account while the accounts load for new sources", () => {
-    portalRouter.set({ acct: accountKey(CY) });
+    portalRouter.go(`/manage/identities/accounts/${encodePathValue(accountKey(CY))}`);
     const view = renderScope();
     expect(drawer().getByText("account panel cy")).toBeInTheDocument();
 

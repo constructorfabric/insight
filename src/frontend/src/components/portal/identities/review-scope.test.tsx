@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 import { accountKey } from "@/lib/identities/account-key";
+import { encodePathValue } from "@/lib/portal/path-value";
 import { SEARCH_DEBOUNCE_MS } from "@/queries/identity-resolution";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -764,7 +765,7 @@ describe("the row drawer", () => {
     await userEvent.click(rowOf("bo@example.com").getByRole("button", { name: /^bo@example\.com/ }));
 
     expect(within(drawer()).getByRole("heading", { name: "bo@example.com" })).toBeInTheDocument();
-    expect(portalRouter.search.acct).toBe(accountKey(BO));
+    expect(portalRouter.pathname).toBe(`/manage/identities/review/${encodePathValue(accountKey(BO))}`);
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
   });
 
@@ -789,35 +790,36 @@ describe("the row drawer", () => {
   });
 
   it("opens the row of an account a link names", () => {
-    portalRouter.set({ acct: accountKey(ANN_GL) });
+    portalRouter.go(`/manage/identities/review/${encodePathValue(accountKey(ANN_GL))}`);
     render(<Workbench />);
 
     expect(within(drawer()).getByRole("heading", { name: "ann@example.com" })).toBeInTheDocument();
   });
 
   it("opens an account outside the review list in find", () => {
-    portalRouter.set({ acct: "github:s1:zz", find: "zz" });
+    portalRouter.go(`/manage/identities/review/${encodePathValue("github:s1:zz")}`);
+    portalRouter.set({ find: "zz" });
     render(<Workbench />);
 
-    expect(portalRouter.pathname).toBe("/manage/identities/find");
-    expect(portalRouter.search).toEqual({ acct: "github:s1:zz", find: "zz" });
+    expect(portalRouter.pathname).toBe(`/manage/identities/accounts/${encodePathValue("github:s1:zz")}`);
+    expect(portalRouter.search).toEqual({ find: "zz" });
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
   });
 
   it("closes after a decision in it and moves the focus to the row in its place", async () => {
-    portalRouter.set({ acct: accountKey(CY) });
+    portalRouter.go(`/manage/identities/review/${encodePathValue(accountKey(CY))}`);
     render(<Workbench />);
 
     await userEvent.click(within(drawer()).getByRole("button", { name: "Confirm Dan Ito" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(workbench.bind).toHaveBeenCalledOnce();
-    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
     await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
   });
 
   it("closes after a decision on part of its accounts, while the row stays", async () => {
-    portalRouter.set({ acct: accountKey(ANN_GH) });
+    portalRouter.go(`/manage/identities/review/${encodePathValue(accountKey(ANN_GH))}`);
     render(<Workbench />);
 
     await userEvent.click(within(drawer()).getByRole("checkbox", { name: "Include github · ann-gh in the decision" }));
@@ -825,7 +827,7 @@ describe("the row drawer", () => {
     await userEvent.click(within(suggested).getByRole("button", { name: "Assign" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
     expect(screen.getByRole("checkbox", { name: "Select ann@example.com" })).toBeInTheDocument();
 
     const search = screen.getByRole("searchbox");
@@ -838,19 +840,19 @@ describe("the row drawer", () => {
     ["the review filter", () => act(() => portalRouter.set({ kind: "confirm" }))],
     ["the sources filter", () => act(() => portalRouter.set({ src: "gitlab" }))],
   ])("closes when %s hides its row and stays in review", async (_case, change) => {
-    portalRouter.set({ acct: accountKey(BO) });
+    portalRouter.go(`/manage/identities/review/${encodePathValue(accountKey(BO))}`);
     render(<Workbench />);
     expect(drawer()).toBeInTheDocument();
 
     await change();
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
     expect(portalRouter.pathname).toBe("/manage/identities");
   });
 
   it("closes while a new sources filter loads and stays in review once its rows arrive", () => {
-    portalRouter.set({ acct: accountKey(BO) });
+    portalRouter.go(`/manage/identities/review/${encodePathValue(accountKey(BO))}`);
     render(<Workbench />);
 
     workbench.waiting = "gitlab";
@@ -859,12 +861,12 @@ describe("the row drawer", () => {
 
     workbench.waiting = null;
     act(() => publish([ANN_GH, ANN_GL, BO, CY, BOT]));
-    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
     expect(portalRouter.pathname).toBe("/manage/identities");
   });
 
   it("assigns the person picked in its search", async () => {
-    portalRouter.set({ acct: accountKey(BOT) });
+    portalRouter.go(`/manage/identities/review/${encodePathValue(accountKey(BOT))}`);
     render(<Workbench />);
 
     await userEvent.click(within(drawer()).getByRole("combobox", { name: "Assign to" }));

@@ -1,13 +1,11 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import { type ReviewRow, rowHoldingAccount } from "@/lib/identities/review-rows";
-import {
-  type IdentitiesSearch,
-  usePortalSearch,
-  useSetPortalSearch,
-} from "@/lib/portal/portal-search";
+import { identitiesSubject } from "@/lib/portal/identities-path";
+import { linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 
 export interface RowDrawer {
   row: ReviewRow | null;
@@ -20,8 +18,9 @@ export function useRowDrawer(
   shown: readonly ReviewRow[],
   loaded: boolean,
 ): RowDrawer {
-  const { acct } = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const acct = identitiesSubject(pathname).review;
+  const search = usePortalSearch();
   const navigate = useNavigate();
   const [seen, setSeen] = useState<string | null>(null);
 
@@ -33,24 +32,39 @@ export function useRowDrawer(
   const hidden = missing && !outside;
 
   useEffect(() => {
-    if (!outside) return;
+    if (!outside || !acct) return;
     void navigate({
-      to: "/manage/identities/$mode",
-      params: { mode: "find" },
-      search: (prev: IdentitiesSearch) => prev,
+      ...linkTo({ zone: "manage", item: "identities", account: acct }),
+      search: { find: search.find, src: search.src },
       replace: true,
     });
-  }, [outside, navigate]);
+  }, [outside, navigate, acct, search.find, search.src]);
   useEffect(() => {
-    if (hidden) setSearch({ acct: undefined }, { replace: true });
-  }, [hidden, setSearch]);
+    if (!hidden) return;
+    void navigate({
+      to: "/manage/identities",
+      search: { find: search.find, src: search.src, kind: search.kind },
+      replace: true,
+    });
+  }, [hidden, navigate, search.find, search.src, search.kind]);
 
   return {
     row,
     open: (accounts) => {
       const [first] = accounts;
-      if (first) setSearch({ acct: accountKey(first) }, { replace: true });
+      if (first) {
+        void navigate({
+          ...linkTo({ zone: "manage", item: "identities", review: accountKey(first) }),
+          replace: true,
+        });
+      }
     },
-    close: () => setSearch({ acct: undefined }, { replace: true }),
+    close: () => {
+      void navigate({
+        to: "/manage/identities",
+        search: { find: search.find, src: search.src, kind: search.kind },
+        replace: true,
+      });
+    },
   };
 }
