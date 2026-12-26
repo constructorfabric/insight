@@ -10,6 +10,7 @@ builds and is reported by the tenant tests instead (`test_missing_tenant.py`).
 from __future__ import annotations
 
 import pytest
+from batch import case
 from conftest import Scenario
 from helpers import census_entry, issue
 
@@ -29,12 +30,15 @@ def test_an_issue_row_missing_its_identity_fails_the_run(scenario: Scenario, col
     assert NULL_REJECTED in attempt.log, f"should name the NULL conversion for {column}:\n{attempt.log}"
 
 
+# The shared build selecting SELECTOR over this row is the run that must succeed.
+@case(fields=[], issues=[issue("TST-1", jira_id="1001")])
 def test_an_issue_row_with_its_identity_builds(scenario: Scenario) -> None:
-    scenario.seed(fields=[], issues=[issue("TST-1", jira_id="1001")])
+    rows = scenario.warehouse.rows(
+        "SELECT jira_id FROM staging.jira__issue_availability_state WHERE insight_source_id = {src:String}",
+        {"src": scenario.source},
+    )
 
-    attempt = scenario.warehouse.dbt_status("run", "--select", SELECTOR)
-
-    assert attempt.success, attempt.log
+    assert [r["jira_id"] for r in rows] == ["1001"], rows
 
 
 @pytest.mark.parametrize("column", ["insight_source_id", "jira_id"])

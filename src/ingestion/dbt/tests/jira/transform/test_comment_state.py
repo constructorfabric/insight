@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from batch import case
 from conftest import Scenario
 from helpers import SOURCE_ID, TENANT_ID
 
@@ -83,17 +84,19 @@ def _issue_key(key: str, extracted_at: str) -> dict[str, Any]:
     }
 
 
+@case(
+    fields=[],
+    issues=[],
+    comments=[_comment(c) for c in CASES],
+    issue_keys=[_issue_key(key, LATER_READ) for key in sorted({c.issue for c in CASES})],
+)
 def test_a_comment_is_deleted_only_when_a_later_read_of_its_list_left_it_out(scenario: Scenario) -> None:
-    issues = sorted({case.issue for case in CASES})
-    scenario.warehouse.insert("bronze_jira.jira_comments", [_comment(case) for case in CASES])
-    scenario.warehouse.insert("bronze_jira.jira_issue_keys", [_issue_key(key, LATER_READ) for key in issues])
-
-    scenario.build(SELECTOR)
-
     rows = scenario.warehouse.rows(
         "SELECT comment_id, is_deleted FROM staging.jira__comment_state FINAL WHERE insight_source_id = {source:String}",
-        {"source": SOURCE_ID},
+        {"source": scenario.source},
     )
     deleted = {row["comment_id"]: row["is_deleted"] for row in rows}
-    for case in CASES:
-        assert deleted.get(str(case.comment_id)) == case.deleted, f"{case.rule}: comment {case.comment_id}"
+    for expected in CASES:
+        assert deleted.get(str(expected.comment_id)) == expected.deleted, (
+            f"{expected.rule}: comment {expected.comment_id}"
+        )

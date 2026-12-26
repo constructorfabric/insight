@@ -8,6 +8,7 @@ of the Jira staging chain, the pipeline breaks and no narrow selector notices.
 
 from __future__ import annotations
 
+from batch import case
 from conftest import PROD_SELECTOR, Scenario
 from helpers import event, field, issue, item
 
@@ -81,19 +82,16 @@ HISTORY = [
 ]
 
 
-def _seed(scenario):
-    scenario.seed(fields=FIELDS, issues=[issue("TST-1", fields=VALUES), issue("TST-2", fields=VALUES)], events=HISTORY)
+ISSUES = [issue("TST-1", fields=VALUES), issue("TST-2", fields=VALUES)]
 
 
+@case(fields=FIELDS, issues=ISSUES, events=HISTORY)
 def test_every_jira_invariant_holds_on_a_healthy_issue(scenario: Scenario) -> None:
     """Ten fields across every kind, two issues, one with history and one
     without. All of it must satisfy the contract tests at once — the parallel
     arrays, the single-value bound, the event-id conventions, the cardinality
     rules, traceability back to bronze, and the round trip.
     """
-    _seed(scenario)
-    scenario.build()
-
     assert scenario.invariants_hold(), (
         "a dbt singular test under tests/jira failed on a scenario that should "
         "satisfy all of them; run `dbt test --select tests/jira` to see which"
@@ -105,9 +103,9 @@ def test_the_pipeline_selector_builds(scenario: Scenario) -> None:
 
     Selecting it here is the only thing that catches a field-history model that
     works in isolation but breaks the chain — a name collision or a missing
-    `depends_on`.
+    `depends_on`. It builds alone: the shared build selects the journal by name.
     """
-    _seed(scenario)
+    scenario.seed(fields=FIELDS, issues=ISSUES, events=HISTORY)
     scenario.build(PROD_SELECTOR)
 
     assert scenario.invariants_hold()

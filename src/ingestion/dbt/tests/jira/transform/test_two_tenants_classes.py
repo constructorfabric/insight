@@ -11,9 +11,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-import pytest
+from batch import case
 from conftest import LINKS_SELECTOR, Scenario
-from helpers import LATER_SYNC, OTHER_TENANT, SOURCE_ID, TENANT_ID, as_other_tenant, event, field, issue, item
+from helpers import LATER_SYNC, OTHER_TENANT, TENANT_ID, as_other_tenant, event, field, issue, item
+from phased import Build, phased
 
 POINTS = "customfield_10001"
 POINTS_FIELD = field(POINTS, name="Story Points", schema_type="number")
@@ -51,7 +52,7 @@ def _points_change(changelog_id: int, at: str, frm: str, to: str, **extra: Any) 
 
 
 def _points(scenario: Scenario, sql: str) -> list[dict[str, Any]]:
-    return scenario.warehouse.rows(sql, {"src": SOURCE_ID, "field": POINTS})
+    return scenario.warehouse.rows(sql, {"src": scenario.source, "field": POINTS})
 
 
 def _history(rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
@@ -62,23 +63,26 @@ def _clear_class(scenario: Scenario) -> None:
     scenario.warehouse.execute(
         "DELETE FROM silver.class_task_field_history WHERE insight_source_id = {src:String}"
         " SETTINGS mutations_sync = 2",
-        {"src": SOURCE_ID},
+        {"src": scenario.source},
     )
 
 
-@pytest.fixture
-def _own_class_rows(scenario: Scenario) -> Iterator[None]:
-    """The class table outlives the test, and another test's rows of this source raise its boundary."""
-    _clear_class(scenario)
-    yield
-    _clear_class(scenario)
-
-
-@pytest.mark.usefixtures("_own_class_rows")
-def test_the_same_issue_and_changelog_ids_are_one_history_per_tenant_through_the_class(scenario: Scenario) -> None:
+@phased
+def test_the_same_issue_and_changelog_ids_are_one_history_per_tenant_through_the_class(
+    scenario: Scenario,
+) -> Iterator[Build]:
     """Issue 1001 and entry 101 exist in both tenants with different values. A
     later sync touches only the other tenant's issue: rebuilding it must leave
     the first tenant's rows as they were."""
+    # The class table outlives the test, and another test's rows of this source raise its boundary.
+    _clear_class(scenario)
+    try:
+        yield from _one_history_per_tenant_through_the_class(scenario)
+    finally:
+        _clear_class(scenario)
+
+
+def _one_history_per_tenant_through_the_class(scenario: Scenario) -> Iterator[Build]:
     scenario.seed(
         fields=[POINTS_FIELD],
         issues=[issue("TST-1", jira_id="1001", fields={POINTS: 5})],
@@ -89,7 +93,7 @@ def test_the_same_issue_and_changelog_ids_are_one_history_per_tenant_through_the
         issues=as_other_tenant([issue("TST-1", jira_id="1001", fields={POINTS: 9})]),
         events=as_other_tenant([_points_change(101, DAY_6, "7", "9", jira_id="1001")]),
     )
-    scenario.build()
+    yield Build()
     first = _points(scenario, JOURNAL_SQL)
 
     assert _history(first) == [
@@ -98,17 +102,16 @@ def test_the_same_issue_and_changelog_ids_are_one_history_per_tenant_through_the
         (OTHER_TENANT, "synthetic_initial", "initial:1001", ["7"]),
         (OTHER_TENANT, "changelog", "101", ["9"]),
     ]
-    assert all(r["unique_key"].startswith(f"{r['insight_tenant_id']}-{SOURCE_ID}-jira-1001-") for r in first), first
+    assert all(r["unique_key"].startswith(f"{r['insight_tenant_id']}-{scenario.source}-jira-1001-") for r in first), (
+        first
+    )
 
-    scenario.warehouse.insert(
-        "bronze_jira.jira_issue",
-        as_other_tenant([issue("TST-1", jira_id="1001", fields={POINTS: 11}, extracted_at=LATER_SYNC)]),
+    scenario.seed(
+        fields=[],
+        issues=as_other_tenant([issue("TST-1", jira_id="1001", fields={POINTS: 11}, extracted_at=LATER_SYNC)]),
+        events=as_other_tenant([_points_change(102, DAY_8, "9", "11", jira_id="1001", extracted_at=LATER_SYNC)]),
     )
-    scenario.warehouse.insert(
-        "bronze_jira.jira_issue_history",
-        as_other_tenant([_points_change(102, DAY_8, "9", "11", jira_id="1001", extracted_at=LATER_SYNC)]),
-    )
-    scenario.build(full_refresh=False)
+    yield Build(full_refresh=False)
     second = _points(scenario, JOURNAL_SQL)
 
     assert [r for r in second if r["insight_tenant_id"] == TENANT_ID] == [
@@ -120,7 +123,7 @@ def test_the_same_issue_and_changelog_ids_are_one_history_per_tenant_through_the
         (OTHER_TENANT, "changelog", "102", ["11"]),
     ]
 
-    scenario.warehouse.dbt("run", "--select", "class_task_field_history")
+    yield Build("class_task_field_history", full_refresh=False)
 
     assert _history(_points(scenario, CLASS_SQL)) == _history(second)
 
@@ -158,24 +161,13 @@ def _outward(link_id: str, link_type: dict[str, str], issue_id: str, key: str) -
     return {"id": link_id, "type": link_type, "outwardIssue": {"id": issue_id, "key": key}}
 
 
-def test_each_tenant_folds_its_links_against_its_own_issues(scenario: Scenario) -> None:
-    """Both tenants name issue 1001 TST-1 and log entry 101 on it, but TST-2 is
-    1002 in one site and 2002 in the other, and 1001 was created on different
-    days. The first tenant's link was held before its removal, so it opens at
-    its own issue's creation; the other's opens at its own addition."""
-    scenario.seed(
-        fields=[LINKS_FIELD],
-        issues=[
-            issue("TST-1", jira_id="1001", created=MINE_CREATED, fields={LINKS: []}),
-            issue("TST-2", jira_id="1002", created=MINE_CREATED),
-        ],
-        events=[
-            event("TST-1", 101, DAY_7, [item(LINKS, frm="TST-2", frm_str="This issue blocks TST-2")], jira_id="1001")
-        ],
-    )
-    scenario.seed(
-        fields=as_other_tenant([LINKS_FIELD]),
-        issues=as_other_tenant(
+@case(
+    selector=LINKS_SELECTOR,
+    fields=[LINKS_FIELD, *as_other_tenant([LINKS_FIELD])],
+    issues=[
+        issue("TST-1", jira_id="1001", created=MINE_CREATED, fields={LINKS: []}),
+        issue("TST-2", jira_id="1002", created=MINE_CREATED),
+        *as_other_tenant(
             [
                 issue(
                     "TST-1",
@@ -186,37 +178,44 @@ def test_each_tenant_folds_its_links_against_its_own_issues(scenario: Scenario) 
                 issue("TST-2", jira_id="2002", created=THEIRS_CREATED),
             ]
         ),
-        events=as_other_tenant(
+    ],
+    events=[
+        event("TST-1", 101, DAY_7, [item(LINKS, frm="TST-2", frm_str="This issue blocks TST-2")], jira_id="1001"),
+        *as_other_tenant(
             [
                 event(
                     "TST-1", 101, DAY_6, [item(LINKS, to="TST-2", to_str="This issue duplicates TST-2")], jira_id="1001"
                 )
             ]
         ),
-    )
-    scenario.build(LINKS_SELECTOR)
-
+    ],
+)
+def test_each_tenant_folds_its_links_against_its_own_issues(scenario: Scenario) -> None:
+    """Both tenants name issue 1001 TST-1 and log entry 101 on it, but TST-2 is
+    1002 in one site and 2002 in the other, and 1001 was created on different
+    days. The first tenant's link was held before its removal, so it opens at
+    its own issue's creation; the other's opens at its own addition."""
     rows = scenario.warehouse.rows(
         "SELECT insight_tenant_id, issue_id, id_readable, link_type, target_id, target_readable,"
         "       toString(valid_from) AS valid_from, valid_from_known,"
         "       if(valid_to IS NULL, NULL, toString(valid_to)) AS valid_to, unique_key"
         " FROM staging.jira__task_links FINAL WHERE insight_source_id = {src:String}"
         " ORDER BY insight_tenant_id, issue_id, valid_from",
-        {"src": SOURCE_ID},
+        {"src": scenario.source},
     )
 
     assert [tuple(v for k, v in r.items() if k != "unique_key") for r in rows] == [
         (TENANT_ID, "1001", "TST-1", "blocking", "1002", "TST-2", MINE_OPENED, 0, MINE_CLOSED),
         (OTHER_TENANT, "1001", "TST-1", "duplicate_of", "2002", "TST-2", THEIRS_OPENED, 1, None),
     ]
-    assert all(r["unique_key"].startswith(f"{r['insight_tenant_id']}-{SOURCE_ID}-jira-1001-") for r in rows), rows
+    assert all(r["unique_key"].startswith(f"{r['insight_tenant_id']}-{scenario.source}-jira-1001-") for r in rows), rows
 
     linked = scenario.warehouse.rows(
         "SELECT insight_tenant_id, arraySort(groupUniqArrayArray(value_ids)) AS linked"
         " FROM staging.jira__field_history_derived FINAL"
         " WHERE insight_source_id = {src:String} AND field_id = {field:String}"
         " GROUP BY insight_tenant_id ORDER BY insight_tenant_id",
-        {"src": SOURCE_ID, "field": LINKS},
+        {"src": scenario.source, "field": LINKS},
     )
     assert [(r["insight_tenant_id"], list(r["linked"])) for r in linked] == [
         (TENANT_ID, ["1002"]),

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from helpers import SOURCE_ID
 
 
 @dataclass(frozen=True)
@@ -17,21 +18,32 @@ class Build:
     dbt_vars: dict[str, Any] | None = None
 
 
-def phased(test: Callable[..., Generator[Build, None, None]]) -> Callable[..., None]:
-    """Each yield Build(...) replaces a scenario.build(...) and is shared with the module's other phased tests."""
+def phased(test: Callable[..., Generator[Build, None, None]] | None = None, *, group: str | None = None) -> Any:
+    """Each yield Build(...) replaces a scenario.build(...) and is shared with the other tests of its group.
 
-    @functools.wraps(test)
-    def run(request: pytest.FixtureRequest, _phased: dict[str, BaseException | None], **params: object) -> None:
-        error = _phased[request.node.nodeid]
-        if error is not None:
-            raise error
+    The group is the module unless `group` names one; a named group may span modules.
+    """
 
-    signature = inspect.signature(test)
-    parameters = [parameter for name, parameter in signature.parameters.items() if name != "scenario"]
-    parameters.extend(inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY) for name in ("request", "_phased"))
-    run.__signature__ = signature.replace(parameters=parameters, return_annotation=None)
-    run.phased = test
-    return run
+    def declare(test: Callable[..., Generator[Build, None, None]]) -> Callable[..., None]:
+        @functools.wraps(test)
+        def run(request: pytest.FixtureRequest, _phased: Any, **params: object) -> None:
+            error = _phased.outcome(request.node)
+            if error is not None:
+                raise error
+
+        signature = inspect.signature(test)
+        parameters = [parameter for name, parameter in signature.parameters.items() if name != "scenario"]
+        parameters.extend(inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY) for name in ("request", "_phased"))
+        run.__signature__ = signature.replace(parameters=parameters, return_annotation=None)
+        run.phased = test
+        run.phased_group = group
+        return run
+
+    return declare if test is None else declare(test)
+
+
+def phased_group(item: pytest.Function) -> str:
+    return item.obj.phased_group or item.module.__name__
 
 
 @dataclass(frozen=True)
@@ -110,3 +122,40 @@ def run_phased(
         for item in generators:
             item.generator.close()
     return outcomes
+
+
+class PhasedRuns:
+    """The outcome of each phased test, run group by group as the first item of a group asks."""
+
+    def __init__(
+        self,
+        warehouse: Any,
+        items: list[pytest.Item],
+        *,
+        make_scenario: Callable[[str], object],
+        truncate: Callable[[], None],
+    ) -> None:
+        self.warehouse = warehouse
+        self.items = [item for item in items if isinstance(item, pytest.Function) and hasattr(item.obj, "phased")]
+        self._make_scenario = make_scenario
+        self._truncate = truncate
+        self.outcomes: dict[str, BaseException | None] = {}
+        self.ran: set[str] = set()
+
+    def outcome(self, item: pytest.Function) -> BaseException | None:
+        group = phased_group(item)
+        if group not in self.ran:
+            self.ran.add(group)
+            members = [other for other in self.items if phased_group(other) == group]
+            self._truncate()
+            try:
+                self.outcomes.update(
+                    run_phased(
+                        members,
+                        lambda index: self._make_scenario(f"{SOURCE_ID}-phased-{group}-{index}"),
+                        self.warehouse.build,
+                    )
+                )
+            finally:
+                self.warehouse.generation += 1
+        return self.outcomes[item.nodeid]

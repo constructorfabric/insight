@@ -7,17 +7,18 @@ planner pick the surviving row, the value at creation and whether a
 `snapshot_diff` follows. Each scenario builds twice from scratch and requires the
 same journal both times, then the state the rule names.
 
-None shares a build: the entries these scenarios seed are what
-`assert_jira_entry_items_one_per_field` reports, so every neighbour's
-invariants would read as failing.
+The detector `assert_jira_entry_items_one_per_field` reports these entries.
+Its rows carry the source, so the report stays with this scenario.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
 
+from batch import case
 from conftest import Scenario
 from helpers import event, field, issue, item
+from phased import Build, phased
 
 LABELS = "customfield_10100"
 LABELS_FIELD = field(
@@ -40,16 +41,15 @@ def _options(*values: tuple[str, str]) -> list[dict[str, str]]:
     return [{"id": option_id, "value": display} for option_id, display in values]
 
 
-def _journal_of_two_full_refreshes(scenario: Scenario) -> list[dict[str, Any]]:
-    scenario.build()
+def _two_full_refreshes_agree(scenario: Scenario) -> Iterator[Build]:
+    yield Build()
     first = scenario.journal()
-    scenario.build()
-    second = scenario.journal()
+    yield Build()
     assert first, "the scenario produced no journal"
-    assert second == first
-    return second
+    assert scenario.journal() == first
 
 
+@phased(group="rebuild")
 def test_items_chained_through_the_empty_value_are_one_event_whatever_their_order(scenario: Scenario) -> None:
     """`Y -> ''` and `'' -> X` in one entry chain into `Y -> X`. Bronze lists
     them in either order, and neither order changes the event."""
@@ -59,12 +59,9 @@ def test_items_chained_through_the_empty_value_are_one_event_whatever_their_orde
             issue("TST-1", fields={LABELS: _options(("10001", "X"))}),
             issue("TST-2", fields={LABELS: _options(("10001", "X"))}),
         ],
-        events=[
-            event("TST-1", 200, AT, [SET_X, CLEAR_Y]),
-            event("TST-2", 300, AT, [CLEAR_Y, SET_X]),
-        ],
+        events=[event("TST-1", 200, AT, [SET_X, CLEAR_Y]), event("TST-2", 300, AT, [CLEAR_Y, SET_X])],
     )
-    _journal_of_two_full_refreshes(scenario)
+    yield from _two_full_refreshes_agree(scenario)
 
     for key, entry in (("TST-1", "200"), ("TST-2", "300")):
         rows = scenario.journal(issue=key, field=LABELS)
@@ -76,6 +73,7 @@ def test_items_chained_through_the_empty_value_are_one_event_whatever_their_orde
     assert not scenario.invariants_hold(DETECTOR)
 
 
+@phased(group="rebuild")
 def test_the_collapsed_event_links_into_its_instant_like_any_other(scenario: Scenario) -> None:
     """Entry 400 collapses to `Y -> X` and entry 399, at the same instant, goes
     `X -> W`. The ranks see the collapsed event too, so the chain puts 400
@@ -88,7 +86,7 @@ def test_the_collapsed_event_links_into_its_instant_like_any_other(scenario: Sce
             event("TST-1", 399, AT, [item(LABELS, frm="[10001]", frm_str="X", to="[10004]", to_str="W")]),
         ],
     )
-    _journal_of_two_full_refreshes(scenario)
+    yield from _two_full_refreshes_agree(scenario)
 
     rows = scenario.journal(field=LABELS)
     assert [(r["event_kind"], r["event_id"], r["value_ids"]) for r in rows] == [
@@ -99,6 +97,7 @@ def test_the_collapsed_event_links_into_its_instant_like_any_other(scenario: Sce
     assert scenario.round_trip_holds()
 
 
+@phased(group="rebuild")
 def test_items_without_a_chain_keep_the_first_that_sets_a_value(scenario: Scenario) -> None:
     """Two items both leaving the empty value fork: neither follows the other.
     The entry keeps the first by content among those whose `to` holds a value,
@@ -109,7 +108,7 @@ def test_items_without_a_chain_keep_the_first_that_sets_a_value(scenario: Scenar
         issues=[issue("TST-1", fields={LABELS: _options(("10001", "X"), ("10003", "Z"))})],
         events=[event("TST-1", 200, AT, [SET_Z, SET_X])],
     )
-    _journal_of_two_full_refreshes(scenario)
+    yield from _two_full_refreshes_agree(scenario)
 
     rows = scenario.journal(field=LABELS)
     assert [(r["event_kind"], r["value_ids"]) for r in rows] == [
@@ -120,11 +119,10 @@ def test_items_without_a_chain_keep_the_first_that_sets_a_value(scenario: Scenar
     assert not scenario.round_trip_holds()
 
 
+@case(
+    fields=[LABELS_FIELD],
+    issues=[issue("TST-1", fields={LABELS: _options(("10001", "X"))})],
+    events=[event("TST-1", 200, AT, [item(LABELS, frm="[10002]", frm_str="Y", to="[10001]", to_str="X")])],
+)
 def test_an_entry_with_one_item_per_field_is_not_reported(scenario: Scenario) -> None:
-    scenario.seed(
-        fields=[LABELS_FIELD],
-        issues=[issue("TST-1", fields={LABELS: _options(("10001", "X"))})],
-        events=[event("TST-1", 200, AT, [item(LABELS, frm="[10002]", frm_str="Y", to="[10001]", to_str="X")])],
-    )
-    scenario.build()
     assert scenario.invariants_hold(DETECTOR)

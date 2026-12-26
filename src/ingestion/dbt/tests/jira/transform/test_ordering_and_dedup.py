@@ -14,8 +14,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import CREATED_AT, LATER_SYNC, event, field, issue, item
+from phased import Build, phased
 
 COMPONENTS = "components"
 POINTS = "customfield_10001"
@@ -73,6 +75,7 @@ def test_an_item_repeated_inside_one_changelog_produces_one_row(scenario: Scenar
     assert scenario.states(POINTS) == [["3"], ["5"]]
 
 
+@phased(group="rebuild")
 def test_building_twice_changes_nothing(scenario: Scenario) -> None:
     """Idempotence is what lets the model be rebuilt or re-run at will, and it
     rests on `unique_key` being a pure function of content — no clock, no run
@@ -82,10 +85,10 @@ def test_building_twice_changes_nothing(scenario: Scenario) -> None:
         issues=[issue("TST-1", fields={POINTS: 5, COMPONENTS: [{"id": "501", "name": "api"}]})],
         events=[event("TST-1", 101, SAME_INSTANT, [item(POINTS, frm="3", frm_str="3", to="5", to_str="5")])],
     )
-    scenario.build()
+    yield Build()
     first = [(r["field_id"], r["event_id"], r["value_ids"]) for r in scenario.journal()]
 
-    scenario.build()
+    yield Build()
     second = [(r["field_id"], r["event_id"], r["value_ids"]) for r in scenario.journal()]
 
     assert first == second
@@ -267,30 +270,28 @@ def test_a_fork_within_one_instant_falls_back_to_the_changelog_id(scenario: Scen
     assert scenario.round_trip_holds()
 
 
+@case(
+    fields=[STATUS_FIELD],
+    issues=[_status_now("6")],
+    events=[
+        event(
+            "TST-1",
+            100,
+            SAME_INSTANT,
+            [
+                item(STATUS, frm="1", frm_str=STATUS_NAMES["1"], to="3", to_str=STATUS_NAMES["3"]),
+                item(STATUS, frm="5", frm_str=STATUS_NAMES["5"], to="6", to_str=STATUS_NAMES["6"]),
+            ],
+        ),
+        _transition(200, SAME_INSTANT, "3", "5"),
+    ],
+)
 def test_one_changelog_id_naming_two_unchained_items_keeps_one_of_them(scenario: Scenario) -> None:
     """A malformed entry can carry two items of the same field under one
     changelog id that no from→to chain joins. The entry is still one event, so
     one item stands for it — the first by content — and that event takes its
-    place in the instant's chain like any other. This scenario deliberately
-    leaves the source's own events contradicting its current value, so it keeps
-    its own warehouse rather than sharing the module's build."""
-    scenario.seed(
-        fields=[STATUS_FIELD],
-        issues=[_status_now("6")],
-        events=[
-            event(
-                "TST-1",
-                100,
-                SAME_INSTANT,
-                [
-                    item(STATUS, frm="1", frm_str=STATUS_NAMES["1"], to="3", to_str=STATUS_NAMES["3"]),
-                    item(STATUS, frm="5", frm_str=STATUS_NAMES["5"], to="6", to_str=STATUS_NAMES["6"]),
-                ],
-            ),
-            _transition(200, SAME_INSTANT, "3", "5"),
-        ],
-    )
-    scenario.build()
+    place in the instant's chain like any other. The scenario's own events
+    contradict its current value, and its invariant failures stay with its source."""
     assert _entry_rank(scenario) == {"100": 0, "200": 1}
     assert [(r["event_kind"], r["value_ids"]) for r in scenario.journal(field=STATUS)] == [
         ("synthetic_initial", ["1"]),

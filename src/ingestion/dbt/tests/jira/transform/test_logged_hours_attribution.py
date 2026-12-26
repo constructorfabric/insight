@@ -60,8 +60,7 @@ def worklog(worklog_id: str, author: str, seconds: int) -> dict[str, Any]:
 
 @pytest.fixture
 def logged_hours(warehouse: Warehouse) -> dict[str, float]:
-    warehouse.build("+jira__task_worklogs")
-    warehouse.build("class_task_worklogs")
+    warehouse.build("+jira__task_worklogs class_task_worklogs")
     scope = {"src": SOURCE}
     warehouse.execute("DELETE FROM silver.class_task_worklogs WHERE insight_source_id = {src:String}", scope)
     warehouse.execute("DELETE FROM silver.class_task_users WHERE insight_source_id = {src:String}", scope)

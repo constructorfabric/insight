@@ -15,8 +15,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import OBSERVED_AT, event, field, issue, item
+from phased import Build, phased
 
 SEVERITY = "customfield_10003"
 PRODUCTS = "customfield_10004"
@@ -74,9 +76,7 @@ def test_the_withdrawal_is_dated_by_the_observation(scenario: Scenario) -> None:
     assert withdrawal[0]["author_id"] is None
 
 
-# No `case`, so this scenario gets a warehouse of its own: its journal is meant
-# NOT to reconcile — that is the point of the test below — and sharing a build
-# would report it as a defect in every neighbour that asserts the round trip.
+@case(fields=[SEVERITY_FIELD], issues=[issue("TST-1", fields={SEVERITY: None})], events=_severity_history())
 def test_a_present_but_empty_key_is_not_a_withdrawal(scenario: Scenario) -> None:
     """The field still applies to the issue and is unset — an ordinary state.
 
@@ -88,9 +88,6 @@ def test_a_present_but_empty_key_is_not_a_withdrawal(scenario: Scenario) -> None
     still a round-trip failure, because `snapshot_diff` is derived FROM the
     snapshot and the round trip asks whether the EVENTS reach the current value.
     """
-    scenario.seed(fields=[SEVERITY_FIELD], issues=[issue("TST-1", fields={SEVERITY: None})], events=_severity_history())
-    scenario.build()
-
     kinds = [r["event_kind"] for r in scenario.journal(field=SEVERITY)]
     assert "retired_field" not in kinds
     assert kinds == ["synthetic_initial", "changelog", "snapshot_diff"]
@@ -127,6 +124,7 @@ def test_cardinality_decides_how_the_withdrawal_reads(scenario: Scenario) -> Non
     assert withdrawals == {SEVERITY: ("single", "set"), PRODUCTS: ("multi", "remove")}
 
 
+@phased(group="rebuild")
 def test_a_field_that_comes_back_leaves_no_withdrawal_behind(scenario: Scenario) -> None:
     """A configuration change is reversible, so the withdrawal must not be.
 
@@ -135,7 +133,7 @@ def test_a_field_that_comes_back_leaves_no_withdrawal_behind(scenario: Scenario)
     exercises the dedup that picks the newer of the two.
     """
     scenario.seed(fields=[SEVERITY_FIELD], issues=[issue("TST-1", fields={})], events=_severity_history())
-    scenario.build()
+    yield Build()
     assert [r["event_kind"] for r in scenario.journal(field=SEVERITY)][-1] == "retired_field"
 
     scenario.seed(
@@ -143,7 +141,7 @@ def test_a_field_that_comes_back_leaves_no_withdrawal_behind(scenario: Scenario)
         issues=[issue("TST-1", fields={SEVERITY: {"id": "9001", "value": "High"}}, extracted_at=LATER)],
         events=[],
     )
-    scenario.build()
+    yield Build()
 
     assert [(r["event_kind"], r["value_ids"]) for r in scenario.journal(field=SEVERITY)] == [
         ("synthetic_initial", []),

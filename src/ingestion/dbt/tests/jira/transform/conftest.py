@@ -36,9 +36,10 @@ from typing import Any
 import clickhouse_connect
 import pytest
 import yaml
+from batch import Batch
 from dbt.cli.main import dbtRunner
 from helpers import SOURCE_ID
-from phased import run_phased
+from phased import PhasedRuns, phased_group
 
 # tests/jira/transform -> tests/jira -> tests -> dbt
 DBT_DIR = Path(__file__).resolve().parents[3]
@@ -72,6 +73,9 @@ LINKS_SELECTOR = f"{FIELD_HISTORY_SELECTOR} +jira__task_links"
 # The comment and worklog lifecycle producers and their ancestors, for a module
 # that seeds the comment and worklog streams.
 LIFECYCLE_SELECTOR = "+jira__comment_lifecycle_events +jira__worklog_lifecycle_events"
+
+# The dbt singular tests a scenario asserts as its invariants.
+INVARIANTS = "tests/jira"
 
 
 def _env(name: str) -> str:
@@ -107,6 +111,11 @@ class Invocation:
     failed_tests: frozenset[str]
     log: str
     status_by_node: dict[str, str]
+    #: The tests among them, without the hooks a call also reports.
+    tests: frozenset[str]
+    #: The (database, table) each failing test stored its rows in, for a call
+    #: with `--store-failures`.
+    failure_tables: dict[str, tuple[str, str]]
 
 
 class Dbt:
@@ -157,6 +166,13 @@ class Dbt:
             if outcome.node.resource_type == "test" and outcome.status in {"fail", "error"}
         )
         status_by_node = {node.node.name: str(node.status) for node in results}
+        failure_tables = {
+            outcome.node.name: (outcome.node.schema, outcome.node.alias)
+            for outcome in results
+            if outcome.node.resource_type == "test"
+            and outcome.status in {"fail", "warn"}
+            and getattr(outcome.node, "relation_name", None)
+        }
         log = "\n".join(self._log)
         if result.exception is not None:
             log = f"{log}\n{result.exception}"
@@ -166,6 +182,8 @@ class Dbt:
             failed_tests=failed_tests,
             log=log[-8000:],
             status_by_node=status_by_node,
+            tests=frozenset(outcome.node.name for outcome in results if outcome.node.resource_type == "test"),
+            failure_tables=failure_tables,
         )
 
     def invoke(self, *args: str) -> Invocation:
@@ -188,6 +206,10 @@ class Warehouse:
         # Bumped whenever bronze is truncated, so a shared build knows its rows
         # were taken out from under it.
         self.generation = 0
+        # Bumped on every write and every dbt call but `test`, so the stored
+        # invariant failures are reused only while nothing they read has changed.
+        self.writes = 0
+        self._invariants: dict[str, tuple[int, Invocation]] = {}
 
     def client(self, database: str = "default"):
         return clickhouse_connect.get_client(
@@ -198,6 +220,7 @@ class Warehouse:
         """Run a statement. Values go through `parameters`, never through the
         string — ClickHouse binds them server-side, so nothing in a fixture can
         end up parsed as SQL."""
+        self.writes += 1
         with self.client() as c:
             c.command(sql, parameters=parameters)
 
@@ -210,6 +233,7 @@ class Warehouse:
         """Insert dict rows by name, so a fixture never has to order columns."""
         if not records:
             return
+        self.writes += 1
         columns = sorted({k for r in records for k in r})
         payload = "\n".join(json.dumps({c: r.get(c) for c in columns}, default=str) for r in records)
         with self.client() as c:
@@ -222,7 +246,27 @@ class Warehouse:
 
     def dbt_status(self, *args: str) -> Invocation:
         """Run dbt and hand back what it did, judging nothing."""
+        if args[:1] != ("test",):
+            self.writes += 1
         return self.dbt_project.invoke(*args)
+
+    def invariants(self, select: str = INVARIANTS) -> Invocation:
+        """The tests `select` names over the warehouse as it stands, failing rows stored.
+
+        One call serves every scenario of a shared build: each reads the stored
+        rows of its own source rather than running the tests again. A test under
+        `INVARIANTS` is read out of the call that runs them all.
+        """
+        if select != INVARIANTS and self._is_invariant(select):
+            select = INVARIANTS
+        cached = self._invariants.get(select)
+        if cached is None or cached[0] != self.writes:
+            invocation = self.dbt_status("test", "--select", select, "--store-failures")
+            cached = self._invariants[select] = (self.writes, invocation)
+        return cached[1]
+
+    def _is_invariant(self, name: str) -> bool:
+        return (DBT_DIR / INVARIANTS / f"{name}.sql").is_file()
 
     def failing_tests(self, names: Iterable[str]) -> frozenset[str]:
         return self.dbt_status("test", "--select", *names).failed_tests
@@ -261,11 +305,10 @@ class Warehouse:
         )
 
 
-#: The class relations that must stand before the first test runs: four a module
-#: writes into directly (`test_title_role` seeds the journal and an actor,
-#: `test_silver_incremental_boundary` plants another producer's row,
-#: `test_two_tenants_text` deletes its rows from both text classes before it builds)
-#: and two more that `task_issue_state` joins by name, which no test seeds.
+#: The class relations that must stand before the first test runs: the ones a
+#: module writes into directly (`test_title_role` seeds the journal and an actor,
+#: `test_silver_incremental_boundary` plants another producer's row) and two that
+#: `task_issue_state` joins by name, which no test seeds.
 SEEDED_CLASSES = (
     "class_task_field_history",
     "class_task_users",
@@ -319,53 +362,15 @@ def warehouse() -> Warehouse:
         wh.execute("CREATE DATABASE IF NOT EXISTS insight")
         create_removals(wh.execute)
         create_bronze("jira", port=wh.port, user=wh.user, password=wh.password, database="default")
+        # A server reused from an earlier session may still hold the rows its
+        # last exclusive test left, some of them made to break a build.
+        truncate_bronze(wh)
         # Parse here rather than inside whichever test runs first, so a broken
         # project reads as a setup error and costs one test no seconds.
         _ = wh.dbt_project
         wh.build(" ".join(SEEDED_CLASS_ARMS))
         wh.build(" ".join(SEEDED_CLASSES))
         yield wh
-
-
-@dataclass(frozen=True)
-class Case:
-    """The bronze one scenario is about, declared beside the test that reads it."""
-
-    fields: list[dict[str, Any]]
-    issues: list[dict[str, Any]]
-    events: list[dict[str, Any]]
-    statuses: list[dict[str, Any]]
-    census: list[dict[str, Any]]
-
-
-def case(
-    *,
-    fields: list[dict[str, Any]],
-    issues: list[dict[str, Any]],
-    events: list[dict[str, Any]] | None = None,
-    statuses: list[dict[str, Any]] | None = None,
-    census: list[dict[str, Any]] | None = None,
-) -> Any:
-    """Declare a test's bronze so its module can be seeded and built in one go.
-
-    A build costs about fifteen seconds whatever it builds — nearly all of it
-    ClickHouse analysing a query it then analyses again to insert — so the
-    suite's runtime is the NUMBER of builds, not their content. A decorated
-    test's rows go in with the rest of its module's, under a source id of its
-    own, and every scenario in the module reads its own answer out of one build.
-
-    A test the batch cannot hold — one that builds twice, expects a build to
-    fail, or rewrites bronze half way through — simply carries no `case` and
-    gets an exclusive warehouse, as every test used to.
-    """
-
-    def declare(test: Any) -> Any:
-        test.case = Case(
-            fields=fields, issues=issues, events=events or [], statuses=statuses or [], census=census or []
-        )
-        return test
-
-    return declare
 
 
 class Scenario:
@@ -391,7 +396,13 @@ class Scenario:
         worklogs: list[dict[str, Any]] | None = None,
         census: list[dict[str, Any]] | None = None,
         projects: list[dict[str, Any]] | None = None,
+        project_details: list[dict[str, Any]] | None = None,
+        issue_keys: list[dict[str, Any]] | None = None,
+        users: list[dict[str, Any]] | None = None,
+        worklog_deleted: list[dict[str, Any]] | None = None,
     ) -> None:
+        """Insert this scenario's rows. `projects` is `jira_project_visibility`;
+        `project_details` is `jira_projects`, the project catalogue."""
         self.warehouse.insert("bronze_jira.jira_fields", self._stamp(fields))
         self.warehouse.insert("bronze_jira.jira_issue", self._stamp(issues))
         self.warehouse.insert("bronze_jira.jira_issue_history", self._stamp(events or []))
@@ -400,6 +411,10 @@ class Scenario:
         self.warehouse.insert("bronze_jira.jira_worklogs", self._stamp(worklogs or []))
         self.warehouse.insert("bronze_jira.jira_issue_census", self._stamp(census or []))
         self.warehouse.insert("bronze_jira.jira_project_visibility", self._stamp(projects or []))
+        self.warehouse.insert("bronze_jira.jira_projects", self._stamp(project_details or []))
+        self.warehouse.insert("bronze_jira.jira_issue_keys", self._stamp(issue_keys or []))
+        self.warehouse.insert("bronze_jira.jira_user", self._stamp(users or []))
+        self.warehouse.insert("bronze_jira.jira_worklog_deleted", self._stamp(worklog_deleted or []))
 
     def _stamp(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Re-address the builders' rows to this scenario's source.
@@ -407,11 +422,19 @@ class Scenario:
         `helpers` writes one constant source id, and `unique_key` is built from
         it — two scenarios seeding the same field id or changelog id would
         otherwise collide in a ReplacingMergeTree and silently lose a row.
+        A row under a source that extends the constant (`f"{SOURCE_ID}-b"`)
+        keeps its suffix, so a scenario can seed several sources of its own.
+        A tenant is left as the row has it.
         """
         if self.source == SOURCE_ID:
             return records
         return [
-            {**r, "insight_source_id": self.source, "unique_key": r["unique_key"].replace(SOURCE_ID, self.source, 1)}
+            {
+                **r,
+                "insight_source_id": r["insight_source_id"]
+                and r["insight_source_id"].replace(SOURCE_ID, self.source, 1),
+                "unique_key": r["unique_key"].replace(SOURCE_ID, self.source, 1),
+            }
             for r in records
         ]
 
@@ -447,7 +470,7 @@ class Scenario:
             {"src": self.source, "issue": issue or "", "field": field or ""},
         )
 
-    def invariants_hold(self, select: str = "tests/jira") -> bool:
+    def invariants_hold(self, select: str = INVARIANTS) -> bool:
         """Do the dbt singular tests pass over what this scenario produced?
 
         Returned rather than asserted: most scenarios require them to hold, and
@@ -461,8 +484,45 @@ class Scenario:
         tests find IS a pipeline fault. Reading only success would make every
         scenario that depends on them silently vacuous.
         """
-        invocation = self.warehouse.dbt_status("test", "--select", select)
-        return invocation.success and "warn" not in invocation.statuses
+        invocation = self.warehouse.invariants(select)
+        if not invocation.tests:
+            pytest.fail(f"dbt test --select {select} ran no test:\n{invocation.log}", pytrace=False)
+        names = invocation.tests if select == INVARIANTS else {select}
+        return not any(self.failing_rows(name, invocation) for name in names)
+
+    def failing_rows(self, test: str, invocation: Invocation | None = None) -> list[dict[str, Any]]:
+        """The rows `test` reports for this scenario.
+
+        Rows of the scenario's own extra sources (`f"{source}-b"`) count too.
+        A test whose rows carry no `insight_source_id` (the literal fixtures, a
+        key formula, a NULL identity column) speaks for the whole warehouse, so
+        all its rows are this scenario's too. A test that errors yields one row
+        holding the log.
+        """
+        invocation = invocation or self.warehouse.invariants(test)
+        status = invocation.status_by_node.get(test)
+        if status is None:
+            raise ValueError(f"dbt did not run {test}:\n{invocation.log}")
+        if status == "pass":
+            return []
+        stored = invocation.failure_tables.get(test)
+        if stored is None:
+            return [{"status": status, "log": invocation.log}]
+        database, table = stored
+        keyed = self.warehouse.rows(
+            "SELECT 1 FROM system.columns"
+            " WHERE database = {db:String} AND table = {table:String} AND name = 'insight_source_id'",
+            {"db": database, "table": table},
+        )
+        if not keyed:
+            return self.warehouse.rows(
+                "SELECT * FROM {db:Identifier}.{table:Identifier}", {"db": database, "table": table}
+            )
+        return self.warehouse.rows(
+            "SELECT * FROM {db:Identifier}.{table:Identifier}"
+            " WHERE insight_source_id = {src:String} OR startsWith(insight_source_id, concat({src:String}, '-'))",
+            {"db": database, "table": table, "src": self.source},
+        )
 
     def round_trip_holds(self) -> bool:
         """The oracle on its own: does replaying each field land on the value
@@ -530,84 +590,71 @@ def truncate_bronze(warehouse: Warehouse) -> None:
     warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_issue_keys")
     warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_worklogs")
     warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_worklog_deleted")
+    warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_projects")
+    warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_user")
     clear_stateful_link_inputs(warehouse)
     warehouse.generation += 1
 
 
-def _cases(module: Any) -> dict[str, Case]:
-    """The module's declared scenarios, keyed by the test that reads each."""
-    return {
-        name: member.case
-        for name, member in vars(module).items()
-        if name.startswith("test_") and hasattr(member, "case")
-    }
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Run every declared scenario first, then the phased groups, then the rest.
+
+    An exclusive test truncates bronze, so a declared scenario after it would
+    rebuild the batch. Under pytest-xdist (`--dist loadgroup`) the declared
+    scenarios go to one worker, each phased group to one worker, and the other
+    tests of a module to one worker, so a module-scoped fixture is set up once.
+    """
+
+    def rank(item: pytest.Item) -> int:
+        function = getattr(item, "function", None)
+        if hasattr(function, "case"):
+            return 0
+        if hasattr(function, "after_cases"):
+            return 1
+        if hasattr(function, "phased"):
+            return 2
+        return 3
+
+    items.sort(key=rank)
+    for item in items:
+        if rank(item) <= 1:
+            item.add_marker(pytest.mark.xdist_group("jira-cases"))
+        elif rank(item) == 2:
+            item.add_marker(pytest.mark.xdist_group(f"jira-phased-{phased_group(item)}"))
+        else:
+            item.add_marker(pytest.mark.xdist_group(item.module.__name__))
 
 
-class Batch:
-    """A module's declared scenarios, seeded together and built once."""
-
-    def __init__(self, warehouse: Warehouse, module: Any) -> None:
-        self.warehouse = warehouse
-        self.scenarios = {
-            name: Scenario(warehouse, source=f"{SOURCE_ID}-{name[len('test_') :][:60]}") for name in _cases(module)
-        }
-        self._cases = _cases(module)
-        self._selector: str = getattr(module, "SELECTOR", FIELD_HISTORY_SELECTOR)
-        self.generation = -1
-
-    def scenario(self, test: str) -> Scenario:
-        """The scenario for one test, building the batch first if it must.
-
-        A test with no `case` truncates bronze for itself, which takes the
-        batch's rows with it — so the generation is checked rather than assumed,
-        and the batch is rebuilt if an exclusive test ran since.
-        """
-        if self.generation != self.warehouse.generation:
-            self._build()
-        return self.scenarios[test]
-
-    def _build(self) -> None:
-        truncate_bronze(self.warehouse)
-        for name, scenario in self.scenarios.items():
-            spec = self._cases[name]
-            scenario.seed(
-                fields=spec.fields, issues=spec.issues, events=spec.events, statuses=spec.statuses, census=spec.census
-            )
-        self.warehouse.build(self._selector)
-        self.generation = self.warehouse.generation
+@pytest.fixture(scope="session")
+def _phased(warehouse: Warehouse, request: pytest.FixtureRequest) -> PhasedRuns:
+    return PhasedRuns(
+        warehouse,
+        request.session.items,
+        make_scenario=lambda source: Scenario(warehouse, source=source),
+        truncate=lambda: truncate_bronze(warehouse),
+    )
 
 
-@pytest.fixture(scope="module")
-def _phased(warehouse: Warehouse, request: pytest.FixtureRequest) -> dict[str, BaseException | None]:
-    items = [
-        item
-        for item in request.session.items
-        if isinstance(item, pytest.Function) and item.module is request.module and hasattr(item.obj, "phased")
-    ]
-    truncate_bronze(warehouse)
-    try:
-        return run_phased(
-            items, lambda index: Scenario(warehouse, source=f"{SOURCE_ID}-phased-{index}"), warehouse.build
-        )
-    finally:
-        warehouse.generation += 1
-
-
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def _batch(warehouse: Warehouse, request: pytest.FixtureRequest) -> Batch:
-    return Batch(warehouse, request.module)
+    return Batch(
+        warehouse,
+        request.session.items,
+        make_scenario=lambda source: Scenario(warehouse, source=source),
+        truncate=lambda: truncate_bronze(warehouse),
+        selector=FIELD_HISTORY_SELECTOR,
+    )
 
 
 @pytest.fixture
 def scenario(warehouse: Warehouse, request: pytest.FixtureRequest, _batch: Batch) -> Scenario:
-    """This test's scenario: one of its module's batch, or a warehouse of its own.
+    """This test's scenario: one of the session's batch, or a warehouse of its own.
 
-    A test that declares a `case` reads out of the single build its module
-    shares. A test that does not — one that builds twice, expects a build to
-    fail, or rewrites bronze half way through — gets bronze to itself and seeds
-    and builds as it likes, exactly as every test used to.
+    A test that declares a `case` reads out of the single build the session
+    shares. A test with no decorator gets bronze to itself and seeds and builds
+    as it likes.
     """
     if hasattr(request.function, "case"):
-        return _batch.scenario(request.function.__name__)
+        return _batch.scenario(request.module.__name__, request.function.__name__)
     truncate_bronze(warehouse)
     return Scenario(warehouse)

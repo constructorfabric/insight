@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import CREATED_AT, event, field, issue, item
 
 ENTRY_RANK_SPAN = 100_000
@@ -133,73 +134,61 @@ def test_the_initial_state_precedes_an_event_dated_before_the_creation(scenario:
     assert marker[0]["event_order"] < initial["event_order"]
 
 
+@case(
+    fields=CATALOGUE,
+    issues=[issue("TST-1", fields=_values("3", assignee="carol-acct", points=8))],
+    events=[
+        event(
+            "TST-1",
+            100,
+            SAME_INSTANT,
+            [_status("3", "6"), _severity("9001", "9002"), _assignee("alice-acct", "bob-acct")],
+        ),
+        event("TST-1", 101, SAME_INSTANT, [_status("1", "3"), _severity("9002", "9003")]),
+        event("TST-1", 50, SAME_INSTANT, [_assignee("bob-acct", "carol-acct")]),
+        event("TST-1", 99, SAME_INSTANT, [_points("3", "5")]),
+        event("TST-1", 98, SAME_INSTANT, [_points("5", "8")]),
+    ],
+)
 def test_contradicting_links_fall_back_only_where_they_contradict(scenario: Scenario) -> None:
     """Status says 101 comes before 100, severity says the opposite: those two
     entries fall back to their ids. The assignee link 100 → 50 and the points
     link 99 → 98 contradict nothing and still hold, though both run against the
-    ids. The source contradicts itself, so the round trip cannot hold and the
-    scenario keeps its own warehouse."""
-    scenario.seed(
-        fields=CATALOGUE,
-        issues=[issue("TST-1", fields=_values("3", assignee="carol-acct", points=8))],
-        events=[
-            event(
-                "TST-1",
-                100,
-                SAME_INSTANT,
-                [_status("3", "6"), _severity("9001", "9002"), _assignee("alice-acct", "bob-acct")],
-            ),
-            event("TST-1", 101, SAME_INSTANT, [_status("1", "3"), _severity("9002", "9003")]),
-            event("TST-1", 50, SAME_INSTANT, [_assignee("bob-acct", "carol-acct")]),
-            event("TST-1", 99, SAME_INSTANT, [_points("3", "5")]),
-            event("TST-1", 98, SAME_INSTANT, [_points("5", "8")]),
-        ],
-    )
-    scenario.build()
-
+    ids. The source contradicts itself, so the round trip cannot hold."""
     assert _entry_ranks(scenario) == {"99": {0}, "98": {1}, "100": {2}, "50": {3}, "101": {4}}
     assert scenario.states(ASSIGNEE) == [["alice-acct"], ["bob-acct"], ["carol-acct"]]
     assert scenario.states(POINTS) == [["3"], ["5"], ["8"]]
     assert not scenario.invariants_hold("assert_jira_same_instant_events_chain")
 
 
+@case(
+    fields=CATALOGUE,
+    issues=[issue("TST-1", fields=_values("5"))],
+    events=[
+        event("TST-1", 200, SAME_INSTANT, [_status("1", "3")]),
+        event("TST-1", 201, SAME_INSTANT, [_status("1", "3")]),
+        event("TST-1", 202, SAME_INSTANT, [_status("3", "5")]),
+    ],
+)
 def test_identical_entries_of_one_instant_are_one_step_of_the_chain(scenario: Scenario) -> None:
     """Entries 200 and 201 record the same `1 -> 3` at one instant. Neither
     follows the other, but either order passes through the same states, so the
     chain holds."""
-    scenario.seed(
-        fields=CATALOGUE,
-        issues=[issue("TST-1", fields=_values("5"))],
-        events=[
-            event("TST-1", 200, SAME_INSTANT, [_status("1", "3")]),
-            event("TST-1", 201, SAME_INSTANT, [_status("1", "3")]),
-            event("TST-1", 202, SAME_INSTANT, [_status("3", "5")]),
-        ],
-    )
-    scenario.build()
-
     assert scenario.round_trip_holds()
     assert scenario.invariants_hold("assert_jira_same_instant_events_chain")
 
 
+@case(
+    fields=CATALOGUE,
+    issues=[issue("TST-1", fields=_values("1", points=8))],
+    events=[
+        event("TST-1", 300, SAME_INSTANT, [item(POINTS, frm="3", frm_str="3"), item(POINTS, to="5", to_str="5")]),
+        event("TST-1", 301, SAME_INSTANT, [_points("5", "8")]),
+    ],
+)
 def test_an_entry_collapsed_to_one_event_is_one_step_of_the_chain(scenario: Scenario) -> None:
     """Entry 300 carries `3 -> ''` and `'' -> 5` of one field, which the
     journal collapses to `3 -> 5`; entry 301 continues `5 -> 8` at the same
     instant. The chain is read over the collapsed event, not its items."""
-    scenario.seed(
-        fields=CATALOGUE,
-        issues=[issue("TST-1", fields=_values("1", points=8))],
-        events=[
-            event(
-                "TST-1",
-                300,
-                SAME_INSTANT,
-                [item(POINTS, frm="3", frm_str="3"), item(POINTS, to="5", to_str="5")],
-            ),
-            event("TST-1", 301, SAME_INSTANT, [_points("5", "8")]),
-        ],
-    )
-    scenario.build()
-
     assert scenario.states(POINTS) == [["3"], ["5"], ["8"]]
     assert scenario.invariants_hold("assert_jira_same_instant_events_chain")

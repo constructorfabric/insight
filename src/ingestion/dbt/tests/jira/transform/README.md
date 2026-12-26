@@ -15,12 +15,16 @@ bronze_jira.jira_issue_history   the changelog items
 staging.jira__field_history_derived      asserted row by row
 ```
 
-`dbt run`, not `dbt build`: `build` interleaves the singular tests, and two
-scenarios deliberately make the round trip fail — one names people the issue
-identifies by account id, the other holds a value the issue does not, because a
-clearing event is missing and that must stay visible. Hiding either would be
-worse than a red test. Invariants are asserted per scenario instead, through
-`scenario.invariants_hold()` and `scenario.round_trip_holds()`.
+`dbt run`, not `dbt build`: `build` interleaves the singular tests, and some
+scenarios deliberately make an invariant fail — one holds a value the issue does
+not, because a clearing event is missing and that must stay visible. Hiding it
+would be worse than a red test. Invariants are asserted per scenario instead,
+through `scenario.invariants_hold()` and `scenario.round_trip_holds()`: one
+`dbt test --select tests/jira --store-failures` runs once for each state of the
+warehouse, at the first check after a write, and each scenario reads the stored failing rows of its own `insight_source_id`. A test
+whose rows carry no source (the literal `*_fixtures` tests, the catalogue key
+formula, a NULL identity column) fails every scenario. `scenario.failing_rows(test)`
+returns the rows themselves.
 
 The selector covers the journal, the side table and their ancestors, including
 availability and project-visibility snapshots used by link key resolution.
@@ -28,14 +32,10 @@ Link scenarios can seed `jira_issue_census` and `jira_project_visibility` and
 build repeatedly to test visibility gaps. Exclusive scenarios clear these
 snapshots and the retained link snapshot alongside bronze; repeated builds of
 one scenario preserve them, including builds with `--full-refresh`.
-`test_invariants.py` builds the full pipeline selector once to catch models
-that work alone but break the chain. `test_comment_state.py` seeds comments and builds
-`+jira__comment_state` over `jira_comments` and `jira_issue_keys` alone.
-
-`test_two_tenants_lifecycle.py` is the one module that seeds the comment and
-worklog streams — `scenario.seed(comments=..., worklogs=...)`, with rows from
-the `comment` and `worklog` builders — and it builds `LIFECYCLE_SELECTOR`, the
-two lifecycle producers and their ancestors, instead of the journal's.
+`test_invariants.py` builds the full pipeline selector alone, to catch models
+that work alone but break the chain. Modules that seed the comment
+and worklog streams (`comments=`, `worklogs=`, rows from the `comment` and
+`worklog` builders) add `LIFECYCLE_SELECTOR` or `+jira__comment_state`.
 
 `test_missing_tenant.py` proves the other half of tenant isolation. Every model
 reads its Bronze tenant through `bronze_tenant()`, so it fails to build over a
@@ -80,8 +80,11 @@ CLICKHOUSE_USER=insight CLICKHOUSE_PASSWORD=insight \
 To run the suite on several workers, start one ClickHouse for each worker and
 give all their ports in `CLICKHOUSE_HTTP_PORT`, separated by commas. Worker
 `gwN` uses the port at position N. Then add
-`-n <workers> --dist loadfile --max-worker-restart=0` to the `pytest` command.
-`loadfile` keeps a module on one worker, because a module shares one build.
+`-n <workers> --dist loadgroup --max-worker-restart=0` to the `pytest` command.
+The suite marks the declared scenarios as one xdist group and each phased group
+as another; `loadgroup` keeps a group on one worker, because a group shares its
+builds. The other tests of a module go to one worker, so a module-scoped
+fixture is set up once.
 `--max-worker-restart=0` stops the run when a worker crashes: a replacement
 worker gets the next id, and no server has its port. Give each server at least
 3 GB: an idle server uses about 1 GB.
@@ -138,30 +141,43 @@ analysing this one takes about seven seconds on zero rows — its CTEs are
 inlined at each of their uses, and 1070 lines of SQL become 150 query-tree
 nodes. The suite's runtime is therefore the NUMBER of builds, not their content.
 
-So a module's `@case` scenarios are seeded together and built once, with the
-module's `SELECTOR` when it declares one — `test_task_links.py` adds
-`jira__task_links` to the journal's. They do not
-see each other: every model in the chain carries `insight_source_id` through its
-joins and windows, and each scenario is seeded under one of its own.
+So the session's `@case` scenarios, from every module, are seeded together and
+built once, with the union of the modules' `SELECTOR`s and each case's own
+`selector=`. `@case` takes any stream `scenario.seed` takes; a stream may be a
+function, called when the batch is seeded, for rows relative to the current time.
+The scenarios do not see each other: every model in the chain carries
+`insight_source_id` through its joins and windows, and each scenario is seeded
+under one of its own (`jira-transform-test-<module>-<test>`). A scenario that
+needs several sources seeds them as `f"{SOURCE_ID}-<suffix>"`; the suffix is kept.
+The declared scenarios run before every other test, so no exclusive test truncates
+their bronze in between. If the shared build fails, each module's scenarios are
+built on their own, so the failure names the module whose bronze breaks it.
+`test_shared_build.py` still fails then: a break that only the combined bronze
+causes does not pass.
 
 Tests that build more than once can use `@phased`, replacing each
-`scenario.build(...)` with `yield Build(...)`. The module's collected phased
-items run together, each under its own source id, sharing one build per phase.
-Every pending `Build` must agree, including selector, refresh mode and vars.
-Failures are reported on each affected item; `-k` limits the group to selected
-items.
+`scenario.build(...)` with `yield Build(...)`. The items of a phased group run
+together, each under its own source id, sharing one build per phase. The group is
+the module, or `@phased(group="...")` names one that spans modules: `rebuild` for
+two full refreshes, `incremental` for a full refresh followed by incremental
+runs. At each step every pending `Build` must agree, including selector, refresh
+mode and vars; an item that finishes early drops out. Between phases, seed through
+`scenario.seed` and scope any write to `scenario.source`. Do not seed `jira_fields`
+before a phase that builds `jira__field_history_derived`. The catalogue fingerprint
+and the version floor cover every source. One new field turns the incremental run
+of every member into a rebuild. Failures are reported
+on each affected item; `-k` limits the group to selected items.
 
 **Omit both decorators when the scenario cannot share.** It then gets bronze
 to itself and seeds and builds as it likes. These scenarios need it:
 
 - the scenario rewrites a whole bronze table half way through or needs
   incompatible build phases or a dbt call other than `build`, or writes through
-  `warehouse.insert` or `warehouse.execute` rather than `scenario.seed`;
+  `warehouse.insert` or `warehouse.execute` to rows outside `scenario.source`;
 - it expects a build to FAIL;
-- its round trip is meant NOT to reconcile. `invariants_hold()` and
-  `round_trip_holds()` ask about the whole warehouse, so such a scenario would
-  report itself as a defect in every neighbour sharing its build. A test that
-  does not assert `round_trip_holds()` is the one to look at here.
+- it needs dbt vars or DDL that change what every other scenario's build does,
+  or asserts a property of the whole warehouse (`system.query_log`,
+  `system.tables`, an empty table).
 
 A build is a full refresh unless a test passes `full_refresh=False`, which runs
 the journal the way the nightly pipeline does: only the issues bronze touched
