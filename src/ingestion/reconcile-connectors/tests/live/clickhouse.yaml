@@ -20,6 +20,9 @@ spec:
             - {name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1"}
           ports: [{containerPort: 8123}, {containerPort: 9000}]
           readinessProbe: {httpGet: {path: /ping, port: 8123}}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 2Gi}
           # INVARIANT: the entrypoint writes users.d/default-user.xml and copies users.xml to /tmp.
           # The server writes data under /var/lib/clickhouse.
           # The server writes logs under /var/log/clickhouse-server.
