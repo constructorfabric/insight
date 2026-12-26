@@ -110,7 +110,7 @@ describe("identity account paths", () => {
   });
 });
 
-function queueOf(length: number) {
+function queueOf(length: number, { firstPage = length, endless = false } = {}) {
   const items = Array.from({ length }, (_, index) => ({
     kind: "no_source_id" as const,
     source: "github",
@@ -121,9 +121,9 @@ function queueOf(length: number) {
     candidates: [],
   }));
   vi.mocked(identityClient.getAttention).mockImplementation(async (limit = QUEUE_FIRST_PAGE) => ({
-    items: items.slice(0, limit),
+    items: limit > QUEUE_FIRST_PAGE ? items : items.slice(0, firstPage),
     rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
-    items_truncated: items.length > limit,
+    items_truncated: endless || (limit <= QUEUE_FIRST_PAGE && firstPage < length),
   }));
   return items;
 }
@@ -204,7 +204,7 @@ describe("the Find tab", () => {
 describe("a review link to a row past the first queue page", () => {
   it("opens the row", async () => {
     signedInAs(ANN, { admin: true });
-    const last = queueOf(QUEUE_FIRST_PAGE + 1).at(-1)!;
+    const last = queueOf(3, { firstPage: 2 }).at(-1)!;
     const { router } = renderAt(reviewPath(last));
 
     expect(await screen.findByRole("heading", { name: last.email })).toBeInTheDocument();
@@ -213,7 +213,7 @@ describe("a review link to a row past the first queue page", () => {
 
   it("opens the row again when the longer queue is already in the cache", async () => {
     signedInAs(ANN, { admin: true });
-    const last = queueOf(QUEUE_FIRST_PAGE + 1).at(-1)!;
+    const last = queueOf(3, { firstPage: 2 }).at(-1)!;
     const first = renderAt(reviewPath(last));
     expect(await screen.findByRole("heading", { name: last.email })).toBeInTheDocument();
     first.unmount();
@@ -224,7 +224,7 @@ describe("a review link to a row past the first queue page", () => {
 
   it("opens the account when the complete queue does not hold it", async () => {
     signedInAs(ANN, { admin: true });
-    queueOf(QUEUE_MAX_ITEMS + 1);
+    queueOf(2, { endless: true });
     accountExists(ACCOUNT);
     const { router } = renderAt(reviewPath(ACCOUNT));
 
@@ -234,7 +234,7 @@ describe("a review link to a row past the first queue page", () => {
 
   it("opens the row after Retry when the longer read failed", async () => {
     signedInAs(ANN, { admin: true });
-    const last = queueOf(QUEUE_FIRST_PAGE + 1).at(-1)!;
+    const last = queueOf(3, { firstPage: 2 }).at(-1)!;
     const answer = vi.mocked(identityClient.getAttention).getMockImplementation()!;
     vi.mocked(identityClient.getAttention).mockImplementation(async (limit, ...rest) => {
       if (limit === QUEUE_MAX_ITEMS) throw new Error("attention");
@@ -252,7 +252,7 @@ describe("a review link to a row past the first queue page", () => {
 
   it("returns to the list, with no longer read, when an open row leaves the queue", async () => {
     signedInAs(ANN, { admin: true });
-    const [first, ...others] = queueOf(QUEUE_FIRST_PAGE + 1);
+    const [first, ...others] = queueOf(3, { firstPage: 2 });
     const { router, queryClient } = renderAt(reviewPath(first!));
     expect(await screen.findByRole("heading", { name: first!.email })).toBeInTheDocument();
 
