@@ -1,0 +1,24 @@
+flowchart LR
+    %% The same legend as the overview in docs/ARCHITECTURE.md. render.mjs adds
+    %% it below each flowchart that has no legend of its own.
+    subgraph legend["Legend"]
+        direction LR
+        lgExt["External system"] -.->|"authentication"| lgInsight["Insight component"]
+        lgInsight -->|"control"| lgThird["Third-party component"]
+        lgThird ==>|"data"| lgStore[("Data store")]
+        lgStore ~~~ lgNote["Arrow: from the caller"]
+    end
+
+    classDef insight fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#0f172a
+    classDef third fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#0f172a
+    classDef store fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#0f172a
+    classDef ext fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3,color:#0f172a
+    classDef note fill:transparent,stroke:transparent,color:#64748b
+    class lgInsight insight
+    class lgThird third
+    class lgStore store
+    class lgExt ext
+    class lgNote note
+    style legend fill:transparent,stroke:#94a3b8
+    linkStyle 0 stroke:#0891b2,stroke-width:1.5px
+    linkStyle 2 stroke:#e11d48,stroke-width:2.5px

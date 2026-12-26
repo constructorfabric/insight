@@ -55,6 +55,10 @@ before any step executes.
   Published-release deployments and **`run-stand-suite.yml`** stay on
   GitHub-hosted runners. All retain the `insight-test-stand` environment.
 
+- **`docs-diagrams.yml`** renders on `ubuntu-latest` under every event: headless
+  Chrome needs system libraries that the `insight-*` images do not have. Its
+  Pages deploy job follows the rule on `insight-small-vm`.
+
 ## Caches
 
 `.github/actions/ci-cache` wires a job to the shared build caches: sccache for
