@@ -483,8 +483,9 @@ assigned and active". The field alone cannot separate the two.
 **A third reading, reported.** The author of the reference implementation reads the field as
 *whether a limit is set at all*. It would make the field equivalent to
 `credit_limit_cents IS NOT NULL`, which is the gate D2 already chose. It is a reading offered
-by someone who stores the field and never reads it, not vendor documentation, so it corroborates the decision rather
-than settling the question; `disabled_reason` is what will settle it.
+by someone who stores the field and never reads it, not vendor documentation, so it
+corroborates the decision rather than settling the question; `disabled_reason` is what will
+settle it.
 
 **Consequence.** Do not use `is_enabled` as a seat-state filter. Under the enablement reading
 a seat can be assigned, active and simply barred from overspending, and excluding it would
