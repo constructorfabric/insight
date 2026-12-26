@@ -28,6 +28,7 @@ from conftest import (
     run,
     saved_state,
 )
+from source_outlook_calendar import calendar
 from source_outlook_calendar.source import SourceOutlookCalendar
 
 NEVER_KEPT = ("subject", "location", "organizer", "onlineMeetingUrl", "attendees", "responseStatus", "start", "end")
@@ -187,6 +188,25 @@ def test_mailboxes_no_longer_listed_drop_their_rounds(graph: rm.Mocker) -> None:
     output = run(state=saved_state({ALICE["id"]: _round(ALICE), BOB["id"]: _round(BOB)}))
 
     assert set(final_rounds(output)) == {ALICE["id"]}
+
+
+def test_state_is_sent_once_per_batch_of_mailboxes(graph: rm.Mocker, monkeypatch: pytest.MonkeyPatch) -> None:
+    carol = {
+        **BOB,
+        "id": "00000000-0000-0000-0000-0000000000c3",
+        "userPrincipalName": "carol@example.com",
+        "mail": "carol@example.com",
+    }
+    monkeypatch.setattr(calendar, "MAILBOXES_PER_SLICE", 2)
+    mock_token(graph)
+    mock_users(graph, ALICE, BOB, carol)
+    for user in (ALICE, BOB, carol):
+        graph.get(delta_url(user), json=page([], final_link=delta_link(user)))
+
+    output = run()
+
+    assert len(output.state_messages) == 2, "one state per slice of two mailboxes, not one per mailbox"
+    assert set(final_rounds(output)) == {ALICE["id"], BOB["id"], carol["id"]}
 
 
 def test_users_without_a_mail_address_are_not_read(graph: rm.Mocker) -> None:
