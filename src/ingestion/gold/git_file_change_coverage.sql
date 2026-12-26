@@ -100,17 +100,17 @@ SELECT
     ) AS collected_pct,
     countIf(
         size_class = 'requires'
-            AND commit_date >= today() - {{ var('git_coverage_recent_days') }}
+            AND commit_date >= toDate({{ reference_now() }}) - {{ var('git_coverage_recent_days') }}
     ) AS recent_commits_requiring_file_changes,
     round(
         100 * countIf(
             size_class = 'requires'
                 AND has_file_changes
-                AND commit_date >= today() - {{ var('git_coverage_recent_days') }}
+                AND commit_date >= toDate({{ reference_now() }}) - {{ var('git_coverage_recent_days') }}
         ) / nullIf(
             countIf(
                 size_class = 'requires'
-                    AND commit_date >= today() - {{ var('git_coverage_recent_days') }}
+                    AND commit_date >= toDate({{ reference_now() }}) - {{ var('git_coverage_recent_days') }}
             ),
             0
         ),

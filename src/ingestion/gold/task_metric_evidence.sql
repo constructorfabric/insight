@@ -308,7 +308,7 @@ issue_measures AS (
     FROM issue_state
     WHERE status_category = 'in_progress'
       AND last_status_event_at IS NOT NULL
-      AND dateDiff('day', last_status_event_at, now()) > 14
+      AND dateDiff('day', last_status_event_at, {{ reference_now() }}) > 14
 ),
 -- Account grain, not the person-day of worklog_flow: a sum needs no gate, so
 -- each account's hours keep its key and resolve account-first.
