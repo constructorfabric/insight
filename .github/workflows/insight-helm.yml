@@ -18,6 +18,7 @@ on:
       - "dev-compose.sh"
       - "deploy/compose/front-ghcr-patch-conf.sh"
       - "scripts/ci/test_high_uid.py"
+      - "scripts/ci/test_clickhouse_live_resources.py"
       - "tests/fixtures/connector-resource-parameters.json"
       - ".github/workflows/insight-helm.yml"
   workflow_dispatch:
@@ -48,6 +49,8 @@ jobs:
         run: pip install --quiet pytest pyyaml
       - name: High uid contract
         run: python3 -m unittest scripts/ci/test_high_uid.py
+      - name: Live ClickHouse resource contract
+        run: python3 -m unittest scripts/ci/test_clickhouse_live_resources.py
       - name: Helm lint
         run: |
           helm lint src/backend/services/connectors/helm
