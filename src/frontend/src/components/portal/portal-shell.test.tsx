@@ -7,9 +7,10 @@ vi.mock("@tanstack/react-router", async () => {
 import { pid } from "@/test/identity";
 import { portalRouter } from "@/test/portal-router";
 
-import { act, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@gears-frontx/ui-kit";
@@ -118,6 +119,11 @@ import { PeopleView } from "./people-view";
 import { PersonView } from "./person-view";
 import { PortalLayout } from "./portal-layout";
 import { SliceSelect } from "./slice-select";
+
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 // WORKAROUND: the kit's SidebarProvider reads a media query, and jsdom has no `matchMedia`.
 beforeEach(() => {

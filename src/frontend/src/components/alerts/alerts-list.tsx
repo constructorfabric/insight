@@ -65,7 +65,7 @@ export function AlertsList() {
           size="sm"
           icon={<Plus />}
           nativeButton={false}
-          render={<Link to="/dashboards/alerts/new" />}
+          render={<Link to="/dashboards/alerts/new" search />}
         >
           New alert
         </Button>
@@ -119,7 +119,7 @@ function AlertMenu({ alert }: { alert: AlertSummary }) {
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuItem
             onClick={() =>
-              void navigate({ to: "/dashboards/alerts/$id", params })
+              void navigate({ to: "/dashboards/alerts/$id", params, search: true })
             }
           >
             <Eye />
@@ -127,7 +127,7 @@ function AlertMenu({ alert }: { alert: AlertSummary }) {
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() =>
-              void navigate({ to: "/dashboards/alerts/$id/edit", params })
+              void navigate({ to: "/dashboards/alerts/$id/edit", params, search: true })
             }
           >
             <Pencil />

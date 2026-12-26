@@ -27,6 +27,7 @@ export function DashboardCard({ dashboard }: { dashboard: DashboardListed }) {
           <Link
             to="/dashboards/$name"
             params={{ name: id }}
+            search
             className="flex min-w-0 items-start gap-3 transition-opacity hover:opacity-80"
           >
             <LayoutDashboard
@@ -60,6 +61,7 @@ export function DashboardCard({ dashboard }: { dashboard: DashboardListed }) {
           <Link
             to="/dashboards/$name"
             params={{ name: id }}
+            search
             aria-label={`Open ${name}`}
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >

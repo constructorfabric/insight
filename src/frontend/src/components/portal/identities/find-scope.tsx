@@ -69,7 +69,7 @@ export function FindScope({
     search.isPending,
   );
 
-  const kept = { find: filters.find, src: filters.src, kind: filters.kind };
+  const kept = { find: filters.find, src: filters.src };
   const openPerson = (person: PersonSummary) =>
     void navigate({
       ...linkTo({

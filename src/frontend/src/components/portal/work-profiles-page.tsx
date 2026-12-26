@@ -14,11 +14,13 @@ export function WorkProfilesPage() {
   const showPlanned = usePortalShowPlanned();
 
   if (itemHidden("people", "scoring") || (itemPlanned("people", "scoring") && !showPlanned)) {
-    return <Navigate {...linkTo({ zone: "overview" })} replace />;
+    return <Navigate {...linkTo({ zone: "overview" })} search replace />;
   }
   if (isPending) return <CenteredSpinner className="min-h-40" />;
   if (!canSeeOthers && personId) {
-    return <Navigate {...linkTo({ zone: "people", person: personId, item: "scoring" })} replace />;
+    return (
+      <Navigate {...linkTo({ zone: "people", person: personId, item: "scoring" })} search replace />
+    );
   }
   return <ScoringScreen />;
 }

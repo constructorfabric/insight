@@ -252,6 +252,7 @@ function WrittenLink({ item }: { item: Written }) {
         <Link
           to="/dashboards/metrics/$name"
           params={{ name: item.id }}
+          search
           className={LINK_CLASS}
         >
           {item.name}
@@ -262,6 +263,7 @@ function WrittenLink({ item }: { item: Written }) {
         <Link
           to="/dashboards/widgets/$name"
           params={{ name: item.id }}
+          search
           className={LINK_CLASS}
         >
           {item.name}
@@ -272,6 +274,7 @@ function WrittenLink({ item }: { item: Written }) {
         <Link
           to="/dashboards/$name"
           params={{ name: item.id }}
+          search
           className={LINK_CLASS}
         >
           {item.name}

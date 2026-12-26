@@ -1,5 +1,7 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 
 const mocks = vi.hoisted(() => ({
   canSeeOthers: false,
@@ -39,8 +41,12 @@ vi.mock("@/queries/visible-roster", () => ({
 
 import { useZoneNav } from "./use-zone-nav";
 
+function wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+}
+
 function zoneIds(): string[] {
-  const { result } = renderHook(() => useZoneNav());
+  const { result } = renderHook(() => useZoneNav(), { wrapper });
   return result.current.zones.map((z) => z.id);
 }
 
@@ -102,7 +108,7 @@ describe("useZoneNav", () => {
   });
 
   it("opens Person on the viewer's own page, not on the person on screen", () => {
-    const { result } = renderHook(() => useZoneNav());
+    const { result } = renderHook(() => useZoneNav(), { wrapper });
     const person = result.current.zones.find((z) => z.id === "person")!;
 
     result.current.selectZone(person);

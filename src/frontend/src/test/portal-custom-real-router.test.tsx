@@ -109,6 +109,7 @@ beforeEach(() => {
       }) as unknown as MediaQueryList
   );
   signedInAs({ admin: true });
+  vi.mocked(identityClient.listPeople).mockResolvedValue({ items: [], next_cursor: null });
   authStore.setAuthenticated(makeSession({ personId: "" }));
 });
 

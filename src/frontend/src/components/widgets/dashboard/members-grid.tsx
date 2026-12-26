@@ -489,6 +489,7 @@ function MemberRow({
             <Link
               to="/people/$person"
               params={{ person: member.entityId }}
+              search
               className="min-w-0 truncate text-sm leading-tight font-medium hover:underline"
             >
               {member.displayName}

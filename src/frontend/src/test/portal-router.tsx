@@ -91,7 +91,7 @@ export function portalRouterMock(): Record<string, unknown> {
       );
       portalRouter.search = {} as PortalSearch;
       portalRouter.set(next as Partial<PortalSearch>);
-    } else if (opts.search) {
+    } else if (opts.search && opts.search !== true) {
       portalRouter.search = {} as PortalSearch;
       portalRouter.set(opts.search as Partial<PortalSearch>);
     }
@@ -167,7 +167,10 @@ export function portalRouterMock(): Record<string, unknown> {
       to?: string;
       href?: string;
       params?: Record<string, string>;
-      search?: Record<string, unknown> | ((prev: unknown) => Record<string, unknown>);
+      search?:
+        | true
+        | Record<string, unknown>
+        | ((prev: unknown) => Record<string, unknown>);
       children: React.ReactNode;
     } & Record<string, unknown>) => {
       const path =
@@ -176,7 +179,11 @@ export function portalRouterMock(): Record<string, unknown> {
           .replace(/\$(\w+)/g, (_, k: string) => encodeURIComponent(params?.[k] ?? ""))
           .replace(/\$$/, params?._splat ?? "");
       const resolved =
-        typeof search === "function" ? search(portalRouter.search) : search;
+        search === true
+          ? portalRouter.search
+          : typeof search === "function"
+            ? search(portalRouter.search)
+            : search;
       const qs = new URLSearchParams(
         Object.entries(resolved ?? {})
           .filter(([, v]) => v !== undefined && v !== "" && v !== false)

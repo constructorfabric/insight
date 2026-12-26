@@ -11,12 +11,18 @@ vi.mock("@/queries/visible-roster", () => ({
   useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
 }));
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 
 import { portalRouter } from "@/test/portal-router";
 
 import { usePortalNavActions } from "./portal-nav";
+
+function wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+}
 
 describe("one navigation per intent", () => {
   beforeEach(() => {
@@ -24,7 +30,7 @@ describe("one navigation per intent", () => {
   });
 
   it("opens a direction on a lens at its own path", () => {
-    const { result } = renderHook(() => usePortalNavActions());
+    const { result } = renderHook(() => usePortalNavActions(), { wrapper });
 
     act(() => result.current.openDirection("wiki", "Authoring"));
 
@@ -34,7 +40,7 @@ describe("one navigation per intent", () => {
 
   it("closes a direction back to Explore", () => {
     act(() => portalRouter.go("/explore/dev/delivery"));
-    const { result } = renderHook(() => usePortalNavActions());
+    const { result } = renderHook(() => usePortalNavActions(), { wrapper });
 
     act(() => result.current.openDirection(""));
 
@@ -50,7 +56,7 @@ describe("one navigation per intent", () => {
     ["/people/p-1/team", "metrics", "/people/p-1/team/metrics"],
   ])("from %s, opens item %s at %s", (from, item, to) => {
     act(() => portalRouter.go(from));
-    const { result } = renderHook(() => usePortalNavActions());
+    const { result } = renderHook(() => usePortalNavActions(), { wrapper });
 
     act(() => result.current.setItem(item));
 
@@ -58,7 +64,7 @@ describe("one navigation per intent", () => {
   });
 
   it("keeps the reader's place when only the page's setup changes", () => {
-    const { result } = renderHook(() => usePortalNavActions());
+    const { result } = renderHook(() => usePortalNavActions(), { wrapper });
 
     act(() => result.current.setSlice("division"));
 

@@ -11,7 +11,7 @@ export function NoAccessPage() {
     <div className="mx-auto flex w-full max-w-md flex-col gap-3 p-8">
       <h1 className={TEXT_TITLE}>{t("portal.no_access")}</h1>
       <p className={TEXT_BODY}>{t("portal.no_access_help")}</p>
-      <Link {...linkTo({ zone: "overview" })} className="text-sm font-medium underline">
+      <Link {...linkTo({ zone: "overview" })} search className="text-sm font-medium underline">
         {t("nav.home")}
       </Link>
     </div>

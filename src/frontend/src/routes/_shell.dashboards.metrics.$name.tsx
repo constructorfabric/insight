@@ -50,6 +50,7 @@ function MetricPage() {
         </p>
         <Link
           to="/dashboards/metrics"
+          search
           className={cn(
             TEXT_BODY,
             "underline decoration-dotted underline-offset-4"
@@ -68,6 +69,7 @@ function MetricPage() {
           <h1 className={TEXT_HEADING}>{metric.data.name}</h1>
           <Link
             to="/dashboards/metrics"
+            search
             className={cn(
               TEXT_BODY,
               "self-start underline decoration-dotted underline-offset-4"

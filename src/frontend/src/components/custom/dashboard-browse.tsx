@@ -26,7 +26,7 @@ export function BrowseChips({
           <Link
             key={row.owned ?? "all"}
             to="/dashboards"
-            search={{ owned: row.owned, tag }}
+            search={(prev) => ({ ...prev, owned: row.owned, tag })}
             aria-current={current ? "page" : undefined}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors",

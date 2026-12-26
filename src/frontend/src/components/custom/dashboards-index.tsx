@@ -15,6 +15,7 @@ import { NewLink } from "@/components/custom/editor/edit-link";
 import { OrphanedDashboards } from "@/components/custom/orphaned";
 import { DashboardsEmpty } from "@/components/custom/dashboards-empty";
 import { PickedTags, TagFilter } from "@/components/custom/tag-filter";
+import { LoadError } from "@/components/portal/load-error";
 import { NoAccessPage } from "@/components/portal/no-access-page";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
@@ -42,6 +43,8 @@ interface Shown {
   heading: string;
   pending?: boolean;
   denied?: boolean;
+  failed?: boolean;
+  retry?: () => void;
 }
 
 function useShownFolder(): Shown {
@@ -54,7 +57,9 @@ function useShownFolder(): Shown {
 
   if (!asked) return { heading: HEADING };
   if (asked === UNFILED) return { folder: UNFILED, heading: "Unfiled" };
-  if (folders.isError) return { heading: HEADING, denied: true };
+  if (folders.isError) {
+    return { heading: HEADING, failed: true, retry: () => void folders.refetch() };
+  }
   if (!folders.data) return { heading: HEADING, pending: true };
 
   const found = folders.data.folders.find((folder) => folder.id === asked);
@@ -71,7 +76,7 @@ export function DashboardsIndex() {
     folder: shown.folder,
     tags: tags.picked,
     owned,
-    enabled: !shown.pending && !shown.denied && !tags.pending,
+    enabled: !shown.pending && !shown.denied && !shown.failed && !tags.pending,
   });
   const unnarrowed =
     !shown.folder &&
@@ -81,6 +86,7 @@ export function DashboardsIndex() {
     tags.picked.length === 0 &&
     !catalogue.paging.searching;
 
+  if (shown.failed) return <LoadError onRetry={shown.retry ?? (() => undefined)} />;
   if (shown.denied) return <NoAccessPage />;
 
   return (

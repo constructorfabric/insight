@@ -79,6 +79,7 @@ export function Held({
                 <Link
                   to={PAGE[holder.kind]}
                   params={{ name: holder.id }}
+                  search
                   className="underline decoration-dotted underline-offset-4"
                 >
                   {holder.name}

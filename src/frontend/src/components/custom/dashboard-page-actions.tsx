@@ -38,6 +38,7 @@ export function DashboardPageActions({
             <Link
               to="/dashboards/edit/$kind/$name"
               params={{ kind: "dashboards", name: id }}
+              search
             />
           }
         >
@@ -52,9 +53,9 @@ export function DashboardPageActions({
         share={allows.share && carries ? { ownerPersonId } : undefined}
         planned={showPlanned}
         onDuplicated={(copy) =>
-          void navigate({ to: "/dashboards/$name", params: { name: copy } })
+          void navigate({ to: "/dashboards/$name", params: { name: copy }, search: true })
         }
-        onDeleted={() => void navigate({ to: "/dashboards" })}
+        onDeleted={() => void navigate({ to: "/dashboards", search: true })}
       />
     </span>
   );

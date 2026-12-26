@@ -52,7 +52,7 @@ export function CustomNav() {
                   render={
                     <Link
                       to="/dashboards"
-                      search={{ owned: narrowed, tag }}
+                      search={(prev) => ({ ...prev, owned: narrowed, tag })}
                     />
                   }
                 >
@@ -93,7 +93,7 @@ function CatalogueGroup({
                 <SidebarMenuButton
                   data-planned={planned || undefined}
                   isActive={pathname.startsWith(to)}
-                  render={<Link to={to} />}
+                  render={<Link to={to} search />}
                   className={planned ? "" : undefined}
                 >
                   <Icon />
@@ -121,7 +121,7 @@ export function HomeDashboardsGroup() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
-              render={<Link to="/dashboards" search={{ owned: "me" }} />}
+              render={<Link to="/dashboards" search={(prev) => ({ ...prev, owned: "me" })} />}
             >
               <mine.icon />
               <span>{resolveText(t, mine.label)}</span>

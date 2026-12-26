@@ -221,10 +221,11 @@ export function storedSearchForPath(
 
 export function storedPeopleTeam(
   personId: string | null,
-  visible: ReadonlySet<string>,
+  visible?: ReadonlySet<string>,
 ): string | undefined {
   const team = readStoredChoices(personId).team;
   if (!team || !personId) return undefined;
   if (team === normalizePersonId(personId)) return team;
+  if (visible === undefined) return team;
   return visible.has(team) ? team : undefined;
 }

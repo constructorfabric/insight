@@ -130,6 +130,7 @@ describe("/dashboards/edit/$kind/$name", () => {
     await waitFor(() =>
       expect(portalRouter.navigations).toContainEqual({
         to: "/dashboards/metrics",
+        search: true,
       })
     );
   });
@@ -270,6 +271,7 @@ describe("/dashboards/edit/$kind/$name", () => {
     await waitFor(() =>
       expect(portalRouter.navigations).toContainEqual({
         to: "/dashboards/datasets",
+        search: true,
       })
     );
   });

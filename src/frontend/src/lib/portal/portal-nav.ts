@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 
@@ -5,13 +6,19 @@ import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { rememberChoice, storedPeopleTeam, storedSearchForPath } from "@/lib/portal/portal-choices";
+import { knownChoicesFromCache } from "@/lib/portal/known-choices";
 import { searchKeptOnPath, teamPersonOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useVisibilityPolicy } from "@/queries/identity-me";
-import { useVisibleRoster } from "@/queries/visible-roster";
+import { useVisibleRoster, type VisibleRoster } from "@/queries/visible-roster";
 import { recordUsageEvent, scopeLabel } from "@/telemetry";
+
+function visibleIds(roster: VisibleRoster): ReadonlySet<string> | undefined {
+  if (roster.isPending || roster.isError) return undefined;
+  return new Set(roster.roster.map((person) => normalizePersonId(person.person_id)));
+}
 
 export function usePortalSlice(): string {
   const slice = usePortalSearch().slice ?? "";
@@ -31,22 +38,20 @@ export function useGo(): (
   opts?: { replace?: boolean; stored?: boolean },
 ) => void {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { personId } = useViewer();
   const current = usePortalSearch();
   const roster = useVisibleRoster(true);
-  const visible = useMemo(
-    () => new Set(roster.roster.map((person) => normalizePersonId(person.person_id))),
-    [roster.roster],
-  );
+  const visible = useMemo(() => visibleIds(roster), [roster]);
   return useCallback(
     (target, opts) => {
       const path = filledPath(target);
       const search = opts?.stored
-        ? storedSearchForPath(path, personId, visible)
+        ? storedSearchForPath(path, personId, visible, knownChoicesFromCache(queryClient))
         : searchKeptOnPath(path, current as Record<string, unknown>, personId);
       void navigate({ ...linkTo(target), search, replace: opts?.replace ?? false });
     },
-    [navigate, personId, current, visible],
+    [navigate, personId, current, visible, queryClient],
   );
 }
 
@@ -68,10 +73,7 @@ export function usePortalNavActions(): PortalNavActions {
   const { personId } = useViewer();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const roster = useVisibleRoster(true);
-  const visible = useMemo(
-    () => new Set(roster.roster.map((entry) => normalizePersonId(entry.person_id))),
-    [roster.roster],
-  );
+  const visible = useMemo(() => visibleIds(roster), [roster]);
   const peopleTeam =
     teamPersonOnPath(pathname) ?? storedPeopleTeam(personId, visible) ?? personId ?? person;
 

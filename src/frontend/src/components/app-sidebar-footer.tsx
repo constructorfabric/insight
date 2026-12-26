@@ -125,6 +125,7 @@ function MenuEntry({
         render={
           <Link
             {...linkTo({ zone: "manage", item: surface })}
+            search
             onClick={onNavigate}
           />
         }

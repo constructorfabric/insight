@@ -56,6 +56,7 @@ function WidgetPage() {
         </p>
         <Link
           to="/dashboards/widgets"
+          search
           className={cn(
             TEXT_BODY,
             "underline decoration-dotted underline-offset-4"
@@ -74,6 +75,7 @@ function WidgetPage() {
           <h1 className={TEXT_HEADING}>{widget.data.name}</h1>
           <Link
             to="/dashboards/widgets"
+            search
             className={cn(
               TEXT_BODY,
               "self-start underline decoration-dotted underline-offset-4"

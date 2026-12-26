@@ -18,6 +18,7 @@ import {
   sharedTeam,
 } from "@/lib/portal/metrics-compare";
 import { aboutMetric, directionNote, type PersonTeam } from "@/lib/portal/metrics-view";
+import { linkTo } from "@/lib/portal/portal-routes";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { cn } from "@/lib/utils";
 
@@ -114,8 +115,8 @@ export function MetricsCompareTable({
                 return (
                   <th key={person.entityId} scope="col" className={cn(HEAD_CELL, headTop)}>
                     <Link
-                      to="/people/$person"
-                      params={{ person: person.entityId }}
+                      {...linkTo({ zone: "person", person: person.entityId })}
+                      search
                       className="hover:underline"
                     >
                       {person.displayName}

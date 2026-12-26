@@ -37,7 +37,10 @@ export function useZoneNav(): ZoneNav {
   const { isAdmin } = useIsAdmin();
   const { isFlat } = useVisibilityPolicy();
   const visibleRoster = useVisibleRoster(true);
-  const visible = new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
+  const visible =
+    visibleRoster.isPending || visibleRoster.isError
+      ? undefined
+      : new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
   const storedTeam = storedPeopleTeam(viewerPersonId, visible);
   const teamOnPath = teamPersonOnPath(pathname);
   const peopleTeam = teamOnPath ?? storedTeam ?? me;

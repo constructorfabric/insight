@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe("legacyViewer", () => {
-  it("does not treat a failed roster read as a reader with no reports", async () => {
+  it("does not guess the reader state when the roster read fails", async () => {
     authStore.setAuthenticated(makeSession({ personId: ANN, email: "ann@example.com" }));
     vi.mocked(identityClient.getMe).mockResolvedValue({
       person_id: ANN,
@@ -27,10 +27,15 @@ describe("legacyViewer", () => {
     });
     vi.mocked(identityClient.listPeople).mockRejectedValue(new Error("roster"));
 
-    await expect(legacyViewer()).resolves.toMatchObject({
-      personId: ANN,
-      hasReports: true,
-    });
+    await expect(legacyViewer()).rejects.toThrow("roster");
+  });
+
+  it("does not guess the reader state when the viewer read fails", async () => {
+    authStore.setAuthenticated(makeSession({ personId: ANN, email: "ann@example.com" }));
+    vi.mocked(identityClient.getMe).mockRejectedValue(new Error("me"));
+    vi.mocked(identityClient.listPeople).mockResolvedValue({ items: [], next_cursor: null });
+
+    await expect(legacyViewer()).rejects.toThrow("me");
   });
 
   it("reports no reports when the roster loads and nobody reports to the reader", async () => {

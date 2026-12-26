@@ -1,5 +1,6 @@
 import { Navigate } from "@tanstack/react-router";
 
+import { LoadError } from "@/components/portal/load-error";
 import { NoAccessPage } from "@/components/portal/no-access-page";
 import { PeopleView } from "@/components/portal/people-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
@@ -7,6 +8,7 @@ import { useViewer } from "@/auth";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { usePersonAccess } from "@/lib/portal/use-person-access";
 import { useVisibilityPolicy } from "@/queries/identity-me";
+import { useVisibleRoster } from "@/queries/visible-roster";
 
 export function TeamPage({
   person,
@@ -18,6 +20,7 @@ export function TeamPage({
   const { personId } = useViewer();
   const { isFlat, isPending: policyPending } = useVisibilityPolicy();
   const access = usePersonAccess(person ?? personId ?? "");
+  const roster = useVisibleRoster(true);
   if (policyPending) return <CenteredSpinner className="min-h-40" />;
 
   if (isFlat && person) {
@@ -35,6 +38,7 @@ export function TeamPage({
 
   if (!isFlat && person) {
     if (access === "wait") return <CenteredSpinner className="min-h-40" />;
+    if (access === "error") return <LoadError onRetry={roster.retry} />;
     if (access === "deny") return <NoAccessPage />;
   }
 

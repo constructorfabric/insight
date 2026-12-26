@@ -181,6 +181,7 @@ export function WidgetSummary({
             <Link
               to="/dashboards/metrics/$name"
               params={{ name: widget.metric }}
+              search
               className="underline decoration-dotted underline-offset-4"
             >
               <MetricName id={widget.metric} />

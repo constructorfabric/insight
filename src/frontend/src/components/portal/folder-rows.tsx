@@ -94,7 +94,7 @@ export function FoldersGroup() {
                   render={
                     <Link
                       {...linkTo({ zone: "custom", folder: folder.id })}
-                      search={{ tag }}
+                      search={(prev) => ({ ...prev, tag })}
                     />
                   }
                 >
@@ -123,7 +123,7 @@ export function FoldersGroup() {
                 render={
                   <Link
                     {...linkTo({ zone: "custom", folder: "unfiled" })}
-                    search={{ tag }}
+                    search={(prev) => ({ ...prev, tag })}
                   />
                 }
               >

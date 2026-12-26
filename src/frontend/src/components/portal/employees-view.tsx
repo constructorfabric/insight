@@ -20,6 +20,7 @@ import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { personName } from "@/lib/identities/person-display";
 import { useViewer } from "@/auth";
 import { rememberVisitSearch, usePagePath } from "@/lib/portal/portal-choices";
+import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { useVisibilityPolicy } from "@/queries/identity-me";
@@ -150,8 +151,8 @@ export function EmployeesView() {
               <TableRow key={e.personId}>
                 <TableCell>
                   <Link
-                    to="/people/$person"
-                    params={{ person: e.personId }}
+                    {...linkTo({ zone: "person", person: e.personId })}
+                    search
                     className="font-medium hover:underline"
                   >
                     {e.displayName}

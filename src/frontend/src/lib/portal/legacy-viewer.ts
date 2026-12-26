@@ -7,50 +7,39 @@ const ROSTER_PAGE_SIZE = 500;
 
 export async function legacyViewer(): Promise<LegacyViewer> {
   const personId = getViewerPersonId() ?? "";
-  const [me, roster] = await Promise.all([readMe(), readRoster()]);
+  const [me, roster] = await Promise.all([getMe(), readRoster()]);
   const reader = normalizePersonId(personId);
   return {
     personId,
-    hasReports:
-      roster.failed ||
-      roster.people.some(
-        (person) => normalizePersonId(person.manager_person_id ?? "") === reader,
-      ),
-    isFlat: me?.visibility_policy === "flat",
+    hasReports: roster.some(
+      (person) => normalizePersonId(person.manager_person_id ?? "") === reader,
+    ),
+    isFlat: me.visibility_policy === "flat",
   };
 }
 
-export async function visiblePersonIds(): Promise<ReadonlySet<string>> {
-  const roster = await readRoster();
-  return new Set(roster.people.map((person) => normalizePersonId(person.person_id)));
-}
-
-async function readMe() {
+export async function visiblePersonIds(): Promise<ReadonlySet<string> | undefined> {
   try {
-    return await getMe();
+    const roster = await readRoster();
+    return new Set(roster.map((person) => normalizePersonId(person.person_id)));
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-async function readRoster(): Promise<{
-  people: Array<{ person_id: string; manager_person_id: string | null }>;
-  failed: boolean;
-}> {
+async function readRoster(): Promise<
+  Array<{ person_id: string; manager_person_id: string | null }>
+> {
   const people: Array<{ person_id: string; manager_person_id: string | null }> = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
-  try {
-    while (true) {
-      const answered = await listPeople({ cursor, limit: ROSTER_PAGE_SIZE });
-      people.push(...answered.items);
-      const next = answered.next_cursor ?? undefined;
-      if (!next) return { people, failed: false };
-      if (cursors.has(next)) return { people, failed: false };
-      cursors.add(next);
-      cursor = next;
-    }
-  } catch {
-    return { people, failed: true };
+  while (true) {
+    const answered = await listPeople({ cursor, limit: ROSTER_PAGE_SIZE });
+    people.push(...answered.items);
+    const next = answered.next_cursor ?? undefined;
+    if (!next) return people;
+    if (cursors.has(next)) return people;
+    cursors.add(next);
+    cursor = next;
   }
 }

@@ -54,12 +54,13 @@ function CustomZone() {
       void navigate({
         to: "/dashboards/$name",
         params: { name: created.dashboard.id },
+        search: true,
       });
     }
   }
 
   if (catalogueWithheldAt(pathname, showPlanned)) {
-    return <Navigate to="/dashboards" replace />;
+    return <Navigate to="/dashboards" search replace />;
   }
 
   if (isPending) return <CenteredSpinner className="min-h-40" />;

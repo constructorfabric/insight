@@ -75,6 +75,7 @@ function FiledIn({ folders }: { folders: readonly Folder[] }) {
       in{" "}
       <Link
         {...linkTo({ zone: "custom", folder: first.id })}
+        search
         className="underline-offset-4 hover:text-foreground hover:underline"
       >
         {first.name}

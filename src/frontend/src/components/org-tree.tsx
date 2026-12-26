@@ -67,9 +67,9 @@ function PersonNode({
   const label = personName(node) ?? UNNAMED_PERSON;
   const link =
     hasReports && leadsToTeam ? (
-      <Link {...linkTo({ zone: "people", person: node.person_id, item: "roster" })} />
+      <Link {...linkTo({ zone: "people", person: node.person_id, item: "roster" })} search />
     ) : (
-      <Link {...linkTo({ zone: "person", person: node.person_id })} />
+      <Link {...linkTo({ zone: "person", person: node.person_id })} search />
     );
   return (
     <>
@@ -173,10 +173,7 @@ function RosterList({
                 : false
             }
             render={
-              <Link
-                to="/people/$person"
-                params={{ person: person.person_id }}
-              />
+              <Link {...linkTo({ zone: "person", person: person.person_id })} search />
             }
           >
             <span className="w-4 shrink-0" />

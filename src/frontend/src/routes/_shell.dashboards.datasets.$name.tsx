@@ -62,6 +62,7 @@ function DatasetPage() {
         </p>
         <Link
           to="/dashboards/datasets"
+          search
           className={cn(
             TEXT_BODY,
             "underline decoration-dotted underline-offset-4"
@@ -82,6 +83,7 @@ function DatasetPage() {
           <h1 className={cn(TEXT_HEADING, "font-mono")}>{name}</h1>
           <Link
             to="/dashboards/datasets"
+            search
             className={cn(
               TEXT_BODY,
               "self-start underline decoration-dotted underline-offset-4"

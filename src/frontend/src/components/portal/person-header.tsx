@@ -73,7 +73,11 @@ export function PersonHeader({ person }: { person: string }) {
   const hasPeers = peers.length > 1;
 
   function goPerson(personId: string) {
-    void navigate({ to: "/people/$person", params: { person: personId } });
+    const target = { zone: "person" as const, person: personId };
+    void navigate({
+      ...linkTo(target),
+      search: searchKeptOnPath(filledPath(target), search as Record<string, unknown>, viewerId),
+    });
   }
   function goTeam(personId: string) {
     recordUsageEvent("scope", scopeLabel({ root: personId, directOnly: false }));

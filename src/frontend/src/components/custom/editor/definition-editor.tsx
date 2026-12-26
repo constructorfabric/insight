@@ -122,6 +122,7 @@ export function DefinitionEditor({
               <Link
                 to="/dashboards/edit/$kind/$name"
                 params={{ kind, name: given }}
+                search
                 className="underline decoration-dotted underline-offset-4"
               >
                 Open it

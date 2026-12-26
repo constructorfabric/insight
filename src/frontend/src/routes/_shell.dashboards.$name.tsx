@@ -38,7 +38,7 @@ export const Route = createFileRoute("/_shell/dashboards/$name")({
   validateSearch: validateDashboardSearch,
   beforeLoad: ({ params }) => {
     if (reservedDashboardName(params.name)) {
-      throw redirect({ to: "/dashboards", replace: true });
+      throw redirect({ to: "/dashboards", search: true, replace: true });
     }
   },
   component: CustomDashboardPage,

@@ -5,6 +5,7 @@ import {
   readVisitSearch,
   rememberChoice,
   rememberVisitSearch,
+  storedPeopleTeam,
   storedSearchForPath,
 } from "./portal-choices";
 
@@ -75,6 +76,19 @@ describe("stored choices", () => {
   it("drops a stored team that the reader cannot see from Explore", () => {
     rememberChoice(ANN, "team", BOB);
     expect(storedSearchForPath("/explore/dev/git-output", ANN, new Set([ANN]))).toEqual({});
+  });
+
+  it("keeps a stored foreign team while the visible set is still unknown", () => {
+    rememberChoice(ANN, "team", BOB);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, undefined)).toMatchObject({
+      scope: BOB,
+    });
+    expect(storedPeopleTeam(ANN, undefined)).toBe(BOB);
+  });
+
+  it("drops a stored foreign team once the settled roster does not list it", () => {
+    rememberChoice(ANN, "team", BOB);
+    expect(storedPeopleTeam(ANN, new Set([ANN]))).toBeUndefined();
   });
 
   it("drops a stored role that is not a role id", () => {
