@@ -452,16 +452,17 @@ describe("FindScope", () => {
     expect(drawer().getByText("person panel Near By")).toBeInTheDocument();
   });
 
-  it.each<[string, string, string]>([
-    ["person", `/manage/identities/people/${FAR.person_id}`, "This person was not found. The link may be old."],
-    ["account", `/manage/identities/accounts/${encodePathValue("gitlab:s1:gone")}`, "This account was not found. The link may be old."],
-  ])("says when a linked %s is not found", (_kind, path, message) => {
+  it.each<[string, string]>([
+    ["person", `/manage/identities/people/${FAR.person_id}`],
+    ["account", `/manage/identities/accounts/${encodePathValue("gitlab:s1:gone")}`],
+  ])("shows the no-access page when a linked %s is missing", (_kind, path) => {
     store.personLookups.set(FAR.person_id, listing([{ items: [] }]));
     store.accountLookups.set("gone", listing([{ items: [] }]));
     portalRouter.go(path);
     renderScope();
 
-    expect(drawer().getByText(message)).toBeInTheDocument();
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+    expect(screen.queryByText(/was not found/)).not.toBeInTheDocument();
   });
 
   it("keeps the people and the open account while the accounts load for new sources", () => {

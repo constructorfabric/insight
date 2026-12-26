@@ -12,7 +12,7 @@ describe("screenLabel", () => {
     ["/explore/ai/seats", "AI & Cost › Idle seats"],
     ["/people/:id", "Person"],
     ["/people/:id/git-output", "Person › Git output"],
-    ["/people/:id/team", "People"],
+    ["/people/:id/team", "People › My team"],
     ["/people/:id/team/roster", "People › Roster · by role"],
     ["/people/work-profiles", "People › Work profiles"],
     ["/people/:id/work-profile", "People › Work profiles"],

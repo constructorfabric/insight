@@ -5,6 +5,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
@@ -19,7 +20,6 @@ import * as personalMetrics from "@/api/personal-metrics-client";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
-import { linkTo } from "@/lib/portal/portal-routes";
 import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
@@ -167,15 +167,14 @@ afterEach(() => {
 });
 
 describe("query keys that stay on a page", () => {
-  it("drops scope when Ann leaves Explore for What's new", async () => {
+  it("drops scope when Ann leaves Bob's team for What's new", async () => {
     signedInAs(ANN, true);
-    const { router } = renderAt(`/explore/dev/git-output?scope=${BOB}`);
+    const user = userEvent.setup();
+    const { router } = renderAt(`/people/${BOB}/team`);
 
-    await waitFor(() => {
-      expect(router.state.location.search).toMatchObject({ scope: BOB });
-    });
-
-    await router.navigate(linkTo({ zone: "manage", item: "whats-new" }));
+    expect(await screen.findByTestId("lens-rail")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.click(await screen.findByText("What's new"));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/manage/news");
     });

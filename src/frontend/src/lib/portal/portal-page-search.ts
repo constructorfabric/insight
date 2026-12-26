@@ -37,6 +37,11 @@ function isWorkProfilePage(path: string): boolean {
   return path === "/people/work-profiles" || /^\/people\/[^/]+\/work-profile$/.test(path);
 }
 
+export function teamPersonOnPath(pathname: string): string | undefined {
+  const match = /^\/people\/([^/]+)\/team(?:\/(?:roster|metrics|over-time))?$/.exec(trimPath(pathname));
+  return match?.[1];
+}
+
 function isDashboardPage(path: string): boolean {
   const match = /^\/dashboards\/([^/]+)$/.exec(path);
   return match != null && !RESERVED_DASHBOARD.has(match[1] ?? "");
@@ -70,10 +75,8 @@ export function keysReadByPath(pathname: string): string[] {
 
   if (isTeamPage(path)) keys.add("direct");
 
-  if (isWorkProfilePage(path)) {
-    keys.add("role");
-    keys.add("sort");
-  }
+  if (isWorkProfilePage(path)) keys.add("role");
+  if (path === "/people/work-profiles") keys.add("sort");
 
   if (/\/team\/(?:metrics|over-time)$/.test(path)) {
     for (const key of METRICS_KEYS) keys.add(key);
@@ -95,6 +98,7 @@ export function keysReadByPath(pathname: string): string[] {
   if (path === "/manage/usage") {
     for (const key of PERIOD_KEYS) keys.add(key);
     keys.add("q");
+    keys.add("sort");
   }
 
   if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) {

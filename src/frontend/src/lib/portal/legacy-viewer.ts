@@ -11,16 +11,18 @@ export async function legacyViewer(): Promise<LegacyViewer> {
   const reader = normalizePersonId(personId);
   return {
     personId,
-    hasReports: roster.some(
-      (person) => normalizePersonId(person.manager_person_id ?? "") === reader,
-    ),
+    hasReports:
+      roster.failed ||
+      roster.people.some(
+        (person) => normalizePersonId(person.manager_person_id ?? "") === reader,
+      ),
     isFlat: me?.visibility_policy === "flat",
   };
 }
 
 export async function visiblePersonIds(): Promise<ReadonlySet<string>> {
   const roster = await readRoster();
-  return new Set(roster.map((person) => normalizePersonId(person.person_id)));
+  return new Set(roster.people.map((person) => normalizePersonId(person.person_id)));
 }
 
 async function readMe() {
@@ -31,21 +33,24 @@ async function readMe() {
   }
 }
 
-async function readRoster() {
-  const roster: Array<{ person_id: string; manager_person_id: string | null }> = [];
+async function readRoster(): Promise<{
+  people: Array<{ person_id: string; manager_person_id: string | null }>;
+  failed: boolean;
+}> {
+  const people: Array<{ person_id: string; manager_person_id: string | null }> = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
   try {
     while (true) {
       const answered = await listPeople({ cursor, limit: ROSTER_PAGE_SIZE });
-      roster.push(...answered.items);
+      people.push(...answered.items);
       const next = answered.next_cursor ?? undefined;
-      if (!next) return roster;
-      if (cursors.has(next)) return roster;
+      if (!next) return { people, failed: false };
+      if (cursors.has(next)) return { people, failed: false };
       cursors.add(next);
       cursor = next;
     }
   } catch {
-    return roster;
+    return { people, failed: true };
   }
 }

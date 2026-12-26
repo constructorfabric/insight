@@ -1,11 +1,11 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
-import { rememberChoice, storedSearchForPath } from "@/lib/portal/portal-choices";
-import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { rememberChoice, storedPeopleTeam, storedSearchForPath } from "@/lib/portal/portal-choices";
+import { searchKeptOnPath, teamPersonOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
@@ -66,25 +66,33 @@ export function usePortalNavActions(): PortalNavActions {
   const { zone, person, dir, lens } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
   const { personId } = useViewer();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const roster = useVisibleRoster(true);
+  const visible = useMemo(
+    () => new Set(roster.roster.map((entry) => normalizePersonId(entry.person_id))),
+    [roster.roster],
+  );
+  const peopleTeam =
+    teamPersonOnPath(pathname) ?? storedPeopleTeam(personId, visible) ?? personId ?? person;
 
   return useMemo(
     () => ({
       setItem: (item) => {
         const picked = item ?? undefined;
-        if (zone === "person") go({ zone, person, section: picked });
+        if (zone === "person") go({ zone, person, section: picked }, { stored: true });
         else if (zone === "people") {
           if (picked === "scoring") {
-            go({ zone: "people", item: "scoring" });
+            go({ zone: "people", item: "scoring" }, { stored: true });
             return;
           }
-          if (isFlat) go({ zone, item: picked });
-          else if (person) go({ zone, person, item: picked });
+          if (isFlat) go({ zone, item: picked }, { stored: true });
+          else if (peopleTeam) go({ zone, person: peopleTeam, item: picked }, { stored: true });
         }
         else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
-          go({ zone, item: picked });
+          go({ zone, item: picked }, { stored: true });
         }
       },
-      openItem: (target, item) => go({ zone: target, item }),
+      openItem: (target, item) => go({ zone: target, item }, { stored: true }),
       setAcct: (acct) => {
         if (acct) go({ zone: "manage", item: "identities", account: acct });
         else go({ zone: "manage", item: "identities" });
@@ -123,6 +131,6 @@ export function usePortalNavActions(): PortalNavActions {
         }));
       },
     }),
-    [setSearch, go, zone, person, dir, lens, isFlat, personId],
+    [setSearch, go, zone, person, dir, lens, isFlat, personId, peopleTeam],
   );
 }

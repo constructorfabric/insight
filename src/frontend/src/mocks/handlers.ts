@@ -26,6 +26,7 @@ import { identityHandlers } from "./identity-handlers";
 import { scoringHandlers } from "./scoring-handlers";
 import { rosterFacts, rosterPeople } from "./identity-seed";
 import { pageOf } from "./paging";
+import { MOCK_SESSION } from "./mock-session";
 import { buildIdentityTree, PEOPLE, PEOPLE_BY_EMAIL } from "./registry";
 
 const defaultPerson = PEOPLE[0];
@@ -72,14 +73,6 @@ function personText(person: PersonSummary): string[] {
     (value) => (value ? [value.toLowerCase()] : [])
   );
 }
-
-const MOCK_SESSION = {
-  user: defaultPerson?.person_id ?? "00000000-0000-0000-0000-0000000000bb",
-  email: defaultPerson?.email ?? "bob.park@example.com",
-  tenant_id: "00000000-0000-0000-0000-000000000001",
-  roles: ["user"],
-  csrf_token: "mock-csrf-token",
-};
 
 const MOCK_SESSION_TTL_SECS = 600;
 const MOCK_REFRESH_LEAD_SECS = 90;

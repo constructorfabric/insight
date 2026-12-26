@@ -128,7 +128,10 @@ export function screenLabel(path: string): string {
         if (fourth === "over-time") {
           return under(zone("people"), resolveText(i18n.t, { key: "metrics_view.mode_team_time" }));
         }
-        return under(zone("people"), fourth && itemLabel("people", teamItem(fourth) ?? fourth));
+        return under(
+          zone("people"),
+          fourth ? itemLabel("people", teamItem(fourth) ?? fourth) : itemLabel("people", "roster"),
+        );
       }
       return under(resolveText(i18n.t, { key: "nav.zones.person" }), third && sectionLabel(sectionOf(third)));
     case "reports":

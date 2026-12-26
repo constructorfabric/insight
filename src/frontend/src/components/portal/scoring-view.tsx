@@ -52,19 +52,28 @@ export function ScoringScreen({ person }: { person?: string }) {
   const { personId } = useViewer();
   const changeSearch = useCallback(
     (change: Partial<ScoreSearch>, replace = false) => {
-      if ("role" in change) {
-        rememberChoice(personId, "role", change.role, pageKey("/people/work-profiles"));
-      }
       setSearch({ role: change.role }, { replace });
     },
-    [setSearch, personId],
+    [setSearch],
+  );
+
+  const chooseRole = useCallback(
+    (role: string | undefined) => {
+      rememberChoice(personId, "role", role, pageKey("/people/work-profiles"));
+      changeSearch({ role }, true);
+    },
+    [changeSearch, personId],
   );
 
   const openProfile = useCallback(
     (id: string) => {
       void navigate({
         ...linkTo({ zone: "people", person: id, item: "scoring" }),
-        search: (prev) => ({ ...prev, role: search.role }),
+        search: (prev) => {
+          const next = { ...prev, role: search.role };
+          delete next.sort;
+          return next;
+        },
       });
     },
     [navigate, search.role],
@@ -95,7 +104,7 @@ export function ScoringScreen({ person }: { person?: string }) {
         pending={detail.isPending}
         error={detail.error}
         hideRank={detail.data?.has_reports === false}
-        onOpenRole={(role) => changeSearch({ role }, true)}
+        onOpenRole={(role) => chooseRole(role)}
         onBack={list.data?.has_reports ? openList : undefined}
       />
     );
@@ -111,7 +120,7 @@ export function ScoringScreen({ person }: { person?: string }) {
       list={shown}
       roleChoices={roleChoices(shown, visibleSet)}
       onOpen={openProfile}
-      onRole={(role) => changeSearch({ role }, true)}
+      onRole={(role) => chooseRole(role)}
     />
   );
 }

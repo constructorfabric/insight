@@ -1,3 +1,5 @@
+import { useRouterState } from "@tanstack/react-router";
+
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { zoneHidden } from "@/lib/portal/nav-policy";
@@ -11,6 +13,7 @@ import { useGo } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { storedPeopleTeam } from "@/lib/portal/portal-choices";
+import { teamPersonOnPath } from "@/lib/portal/portal-page-search";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import { useIsAdmin, useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
@@ -25,6 +28,7 @@ export interface ZoneNav {
 export function useZoneNav(): ZoneNav {
   const go = useGo();
   const { zone: activeZone, person: activePerson } = useNavLocation();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const { personId: viewerPersonId } = useViewer();
   const me = viewerPersonId ?? activePerson;
   const { canSeeOthers, isPending: reachPending } = useViewerReach();
@@ -35,10 +39,8 @@ export function useZoneNav(): ZoneNav {
   const visibleRoster = useVisibleRoster(true);
   const visible = new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
   const storedTeam = storedPeopleTeam(viewerPersonId, visible);
-  const peopleTeam =
-    activeZone === "people" && activePerson
-      ? activePerson
-      : (storedTeam ?? me);
+  const teamOnPath = teamPersonOnPath(pathname);
+  const peopleTeam = teamOnPath ?? storedTeam ?? me;
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;

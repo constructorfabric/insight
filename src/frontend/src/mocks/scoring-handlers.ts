@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { BASE } from "@/api/custom-client";
 import type { ScoreDetail, ScoreList, ScorePerson, ScoreRole, ScoreRow } from "@/api/scoring-client";
 
+import { MOCK_SESSION } from "./mock-session";
 import { PEOPLE, type MockPerson } from "./registry";
 
 const IC: ScoreRole = { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" };
@@ -40,14 +41,29 @@ function ranked(people: MockPerson[]): ScoreRow[] {
     .map((person, index) => rowOf(person, index + 1));
 }
 
+function inSubtree(person: MockPerson, leadId: string): boolean {
+  let current = person.supervisor_person_id;
+  const seen = new Set<string>();
+  while (current) {
+    if (current === leadId) return true;
+    if (seen.has(current)) return false;
+    seen.add(current);
+    current = PEOPLE.find((entry) => entry.person_id === current)?.supervisor_person_id ?? null;
+  }
+  return false;
+}
+
+function canSeeScore(viewer: MockPerson, person: MockPerson): boolean {
+  return person.person_id === viewer.person_id || inSubtree(person, viewer.person_id);
+}
+
+function viewerOf(viewerId: string): MockPerson {
+  return PEOPLE.find((person) => person.person_id === viewerId) ?? PEOPLE[0]!;
+}
+
 function listBody(role: string | null, viewerId: string): ScoreList {
-  const viewer = PEOPLE.find((person) => person.person_id === viewerId) ?? PEOPLE[0]!;
-  const visible = PEOPLE.filter(
-    (person) =>
-      person.person_id === viewer.person_id ||
-      person.supervisor_person_id === viewer.person_id ||
-      viewer.is_lead,
-  );
+  const viewer = viewerOf(viewerId);
+  const visible = PEOPLE.filter((person) => canSeeScore(viewer, person));
   const filtered = role ? visible.filter((person) => roleOf(person).id === role) : visible;
   const people = ranked(filtered);
   const scores = people.map((row) => row.score ?? 0);
@@ -121,8 +137,13 @@ export const scoringHandlers = [
     const url = new URL(request.url);
     const role = url.searchParams.get("role");
     const person = url.searchParams.get("person");
-    const viewerId = PEOPLE[0]?.person_id ?? "";
+    const viewerId = MOCK_SESSION.user;
     if (person) {
+      const subject = PEOPLE.find((entry) => entry.person_id === person);
+      if (!subject) return HttpResponse.json({ error: "not_found" }, { status: 404 });
+      if (!canSeeScore(viewerOf(viewerId), subject)) {
+        return HttpResponse.json({ error: "denied" }, { status: 403 });
+      }
       const detail = detailBody(person, role, viewerId);
       if (!detail) return HttpResponse.json({ error: "not_found" }, { status: 404 });
       return HttpResponse.json(detail);

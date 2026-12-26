@@ -5,6 +5,7 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { ConnectorHealthPane } from "@/components/portal/connector-health";
 import { Workbench } from "@/components/portal/identities/workbench";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { PlatformUsage } from "@/components/portal/platform-usage";
 import { ApiTokensView } from "@/components/portal/api-tokens-view";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -65,17 +66,6 @@ function AdminGate({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  if (!isAdmin) {
-    return (
-      <div className="mx-auto w-full max-w-md p-8" role="alert">
-        <div className="rounded-lg border p-6 text-center">
-          <p className="text-sm font-semibold">{t("identities.gate.title")}</p>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {t("identities.gate.description")}
-          </p>
-        </div>
-      </div>
-    );
-  }
+  if (!isAdmin) return <NoAccessPage />;
   return children;
 }

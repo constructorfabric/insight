@@ -250,27 +250,75 @@ describe("choices that stay", () => {
     });
   });
 
+  it("restores Work profile role and sort from a detail through the pane", async () => {
+    signedInAs(ANN);
+    vi.mocked(scoringClient.fetchScoreList).mockResolvedValue({
+      ...scoreList(),
+      roles: [
+        { id: "00000000-0000-4000-8000-0000000000a1", name: "Engineer" },
+        { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" },
+      ],
+      people: [
+        {
+          ...scoreList().people[0]!,
+          main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "Engineer" },
+        },
+        {
+          person_id: BOB,
+          name: "Bob Lead",
+          scored: true,
+          score: 40,
+          band: "Solid",
+          rank: 2,
+          delta: 0,
+          main_role: { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" },
+          is_additional: false,
+          pillars: [],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    const { router } = renderAt("/people/work-profiles");
+
+    expect(await screen.findByText("Dev Report")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Engineer" }));
+    await user.click(screen.getByRole("button", { name: "Person" }));
+    await user.click(screen.getByText("Dev Report"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/people/${DEV}/work-profile`);
+    });
+    await user.click(screen.getByText("Work profiles"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/people/work-profiles");
+      expect(router.state.location.search).toMatchObject({
+        role: "00000000-0000-4000-8000-0000000000a1",
+        sort: "name",
+      });
+    });
+  });
+
   it("uses the month on a link with no period, then the stored quarter from the menu", async () => {
     signedInAs(ANN);
     const user = userEvent.setup();
-    const { router } = renderAt("/home");
+    const first = renderAt("/home");
 
     expect(await screen.findByTestId("lens-rail")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Quarter/ }));
     await waitFor(() => {
-      expect(router.state.location.search).toMatchObject({ period: "quarter" });
+      expect(first.router.state.location.search).toMatchObject({ period: "quarter" });
     });
 
-    await router.navigate({ to: "/explore/$dir/$lens", params: { dir: "dev", lens: "git-output" } });
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/explore/dev/git-output");
-    });
-    expect(router.state.location.search).not.toHaveProperty("period");
+    first.unmount();
+
+    const opened = renderAt("/explore/dev/git-output");
+    expect(await screen.findByRole("heading", { name: "Development · Git output" })).toBeInTheDocument();
+    expect(opened.router.state.location.search).not.toHaveProperty("period");
+    expect(screen.getByRole("button", { name: /Month/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Home" }));
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/home");
-      expect(router.state.location.search).toMatchObject({ period: "quarter" });
+      expect(opened.router.state.location.pathname).toBe("/home");
+      expect(opened.router.state.location.search).toMatchObject({ period: "quarter" });
     });
   });
 
@@ -344,6 +392,16 @@ describe("choices that stay", () => {
     await user.click(screen.getByRole("button", { name: "People" }));
     await user.click(await screen.findByText("Roster · by role"));
     await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ q: "Dev" });
+    });
+
+    await user.click(screen.getByText("My team"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/people/${ANN}/team`);
+    });
+    await user.click(screen.getByText("Roster · by role"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/people/${ANN}/team/roster`);
       expect(router.state.location.search).toMatchObject({ q: "Dev" });
     });
 

@@ -504,6 +504,9 @@ describe("legacy links open the target with one history entry", () => {
       expect(router.state.location.pathname).toBe(to);
     });
     expect(router.state.location.search).toMatchObject(search);
+    for (const key of ["repo", "acct", "person", "folder", "focus", "team"]) {
+      expect(router.state.location.search).not.toHaveProperty(key);
+    }
     expect(history.length).toBe(1);
   });
 

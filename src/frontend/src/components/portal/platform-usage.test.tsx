@@ -356,6 +356,7 @@ describe("PlatformUsage", () => {
 
     clickHeader("Who opened it", /Last seen/);
     expect(mocks.peopleAsked.at(-1)).toEqual({ sort: "last_seen", direction: "desc" });
+    expect(portalRouter.search).toMatchObject({ sort: "last_seen" });
     expect(header("Who opened it", /Last seen/)).toHaveAttribute("aria-sort", "descending");
 
     clickHeader("Who opened it", /Last seen/);
@@ -364,7 +365,16 @@ describe("PlatformUsage", () => {
 
     clickHeader("Who opened it", /Last seen/);
     expect(mocks.peopleAsked.at(-1)).toBeNull();
+    expect(portalRouter.search).not.toHaveProperty("sort");
     expect(header("Who opened it", /Visits/)).toHaveAttribute("aria-sort", "descending");
+  });
+
+  it("keeps the visitor sort from the URL", () => {
+    portalRouter.set({ sort: "last_seen" });
+    render(<PlatformUsage />);
+
+    expect(mocks.peopleAsked.at(-1)).toEqual({ sort: "last_seen", direction: "desc" });
+    expect(header("Who opened it", /Last seen/)).toHaveAttribute("aria-sort", "descending");
   });
 
   it("flips the default column before returning to it", () => {

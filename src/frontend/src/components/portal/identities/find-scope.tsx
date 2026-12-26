@@ -9,6 +9,7 @@ import { FindPeople } from "@/components/portal/identities/find-people";
 import { IdentitiesEmpty } from "@/components/portal/identities/identities-empty";
 import { type DrawerContent, IdentityDrawer } from "@/components/portal/identities/identity-drawer";
 import { PersonPanel } from "@/components/portal/identities/person-panel";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountLabel, sourceLabel } from "@/lib/identities/account-display";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
@@ -29,12 +30,10 @@ const UNRESOLVED = {
   person: {
     loading: "identities.people.loading",
     failed: "identities.people.load_failed",
-    gone: "identities.people.not_found",
   },
   account: {
     loading: "identities.account.loading",
     failed: "identities.account.load_failed",
-    gone: "identities.account.not_found",
   },
 } as const;
 
@@ -96,7 +95,7 @@ export function FindScope({
     });
 
   const unresolved = (kind: keyof typeof UNRESOLVED, linked: Linked<unknown>, title: string) =>
-    linked.state === "ready"
+    linked.state === "ready" || linked.state === "gone"
       ? null
       : {
           title,
@@ -150,6 +149,8 @@ export function FindScope({
   const settled = !roster.isPending && !search.isPending;
   const failed = roster.isError || search.isError;
   const nothing = settled && !failed && people.length === 0 && accounts.length === 0;
+
+  if (linkedPerson?.state === "gone" || linkedAccount?.state === "gone") return <NoAccessPage />;
 
   return (
     <div className="flex flex-1 flex-col gap-4">

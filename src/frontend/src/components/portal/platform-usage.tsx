@@ -275,7 +275,7 @@ function VisitorSearch({
 }
 
 function PeopleTable({ range }: { range: UsageRange }) {
-  const order = useUsageOrder<UsagePeopleSort>("visits");
+  const order = useUsageOrder<UsagePeopleSort>("visits", true);
   const { personId } = useViewer();
   const typed = usePortalSearch().q ?? "";
   const setSearch = useSetPortalSearch();
