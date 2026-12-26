@@ -14,6 +14,7 @@ const C = "cccccccc-1111-4111-8111-111111111111";
 const mocks = vi.hoisted(() => ({
   personId: "11111111-1111-4111-8111-111111111111" as string | null,
   pathname: "/" as string,
+  isFlat: false,
   definitions: { metrics: [] } as { metrics: unknown[] } & Record<
     string,
     unknown
@@ -39,8 +40,8 @@ vi.mock("@/auth", () => ({
 vi.mock("@/queries/ic-dashboard", () => ({ useIcPerson: () => mocks.ic }));
 vi.mock("@/queries/identity-me", () => ({
   useVisibilityPolicy: () => ({
-    policy: "org_chart",
-    isFlat: false,
+    policy: mocks.isFlat ? "flat" : "org_chart",
+    isFlat: mocks.isFlat,
     isPending: false,
   }),
 }));
@@ -111,6 +112,7 @@ function rosterRows(
 
 beforeEach(() => {
   mocks.personId = BOSS;
+  mocks.isFlat = false;
   mocks.definitions = { metrics: [] };
   portalRouter.go("/");
   mocks.ic.data = TREE;
@@ -244,6 +246,27 @@ describe("useOrgScope", () => {
     const { result } = renderHook(() => useOrgScope());
     expect(result.current.pivotPersonId).toBe(B);
     expect(result.current.members.map((m) => m.person_id)).toEqual([B]);
+  });
+
+  it("does not fall back to the viewer when Explore names a team outside the tree", () => {
+    act(() => {
+      portalRouter.go("/explore/dev/git-output");
+      portalRouter.set({ scope: "eeeeeeee-5555-4555-8555-555555555555" });
+    });
+    const { result } = renderHook(() => useOrgScope());
+    expect(result.current.pivot).toBeNull();
+    expect(result.current.members).toEqual([]);
+  });
+
+  it("does not fall back to the viewer when a flat roster lacks the scoped team", () => {
+    mocks.isFlat = true;
+    act(() => {
+      portalRouter.go("/explore/dev/git-output");
+      portalRouter.set({ scope: "eeeeeeee-5555-4555-8555-555555555555" });
+    });
+    const { result } = renderHook(() => useOrgScope());
+    expect(result.current.pivot).toBeNull();
+    expect(result.current.members).toEqual([]);
   });
 
   it("surfaces identity errors and delegates refetch", () => {

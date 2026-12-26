@@ -202,7 +202,7 @@ describe("Team paths", () => {
   it("returns to Ann's team when the Scoped chip closes", async () => {
     signedInAs(ANN, ANN_ROSTER);
     const { router } = renderAt(
-      `/people/${BOB}/team/metrics?metrics=git.commits&period=quarter`,
+      `/people/${BOB}/team/metrics?metrics=git.default_branch_prs_merged&period=quarter`,
     );
 
     await userEvent.click(await screen.findByRole("button", { name: /Clear scope/ }));
@@ -211,7 +211,7 @@ describe("Team paths", () => {
       expect(router.state.location.pathname).toBe(`/people/${ANN}/team/metrics`);
     });
     expect(router.state.location.search).toMatchObject({
-      metrics: "git.commits",
+      metrics: "git.default_branch_prs_merged",
       period: "quarter",
     });
   });

@@ -29,6 +29,7 @@ import { Route as ShellDashboardsAlertsIndexRouteImport } from './routes/_shell.
 import { Route as ShellDashboardsAlertsNewRouteImport } from './routes/_shell.dashboards.alerts.new'
 import { Route as ShellDashboardsDatasetsIndexRouteImport } from './routes/_shell.dashboards.datasets.index'
 import { Route as ShellDashboardsDatasetsNameRouteImport } from './routes/_shell.dashboards.datasets.$name'
+import { Route as ShellDashboardsFoldersIndexRouteImport } from './routes/_shell.dashboards.folders.index'
 import { Route as ShellDashboardsFoldersFolderRouteImport } from './routes/_shell.dashboards.folders.$folder'
 import { Route as ShellDashboardsMetricsIndexRouteImport } from './routes/_shell.dashboards.metrics.index'
 import { Route as ShellDashboardsMetricsNameRouteImport } from './routes/_shell.dashboards.metrics.$name'
@@ -161,6 +162,12 @@ const ShellDashboardsDatasetsNameRoute =
   ShellDashboardsDatasetsNameRouteImport.update({
     id: '/datasets/$name',
     path: '/datasets/$name',
+    getParentRoute: () => ShellDashboardsRoute,
+  } as any)
+const ShellDashboardsFoldersIndexRoute =
+  ShellDashboardsFoldersIndexRouteImport.update({
+    id: '/folders/',
+    path: '/folders/',
     getParentRoute: () => ShellDashboardsRoute,
   } as any)
 const ShellDashboardsFoldersFolderRoute =
@@ -366,6 +373,7 @@ export interface FileRoutesByFullPath {
   '/people/team/$view': typeof ShellPeopleTeamViewRoute
   '/dashboards/alerts/': typeof ShellDashboardsAlertsIndexRoute
   '/dashboards/datasets/': typeof ShellDashboardsDatasetsIndexRoute
+  '/dashboards/folders/': typeof ShellDashboardsFoldersIndexRoute
   '/dashboards/metrics/': typeof ShellDashboardsMetricsIndexRoute
   '/dashboards/widgets/': typeof ShellDashboardsWidgetsIndexRoute
   '/explore/$dir/': typeof ShellExploreDirIndexRoute
@@ -414,6 +422,7 @@ export interface FileRoutesByTo {
   '/people/team/$view': typeof ShellPeopleTeamViewRoute
   '/dashboards/alerts': typeof ShellDashboardsAlertsIndexRoute
   '/dashboards/datasets': typeof ShellDashboardsDatasetsIndexRoute
+  '/dashboards/folders': typeof ShellDashboardsFoldersIndexRoute
   '/dashboards/metrics': typeof ShellDashboardsMetricsIndexRoute
   '/dashboards/widgets': typeof ShellDashboardsWidgetsIndexRoute
   '/explore/$dir': typeof ShellExploreDirIndexRoute
@@ -467,6 +476,7 @@ export interface FileRoutesById {
   '/_shell/people/team/$view': typeof ShellPeopleTeamViewRoute
   '/_shell/dashboards/alerts/': typeof ShellDashboardsAlertsIndexRoute
   '/_shell/dashboards/datasets/': typeof ShellDashboardsDatasetsIndexRoute
+  '/_shell/dashboards/folders/': typeof ShellDashboardsFoldersIndexRoute
   '/_shell/dashboards/metrics/': typeof ShellDashboardsMetricsIndexRoute
   '/_shell/dashboards/widgets/': typeof ShellDashboardsWidgetsIndexRoute
   '/_shell/explore/$dir/': typeof ShellExploreDirIndexRoute
@@ -520,6 +530,7 @@ export interface FileRouteTypes {
     | '/people/team/$view'
     | '/dashboards/alerts/'
     | '/dashboards/datasets/'
+    | '/dashboards/folders/'
     | '/dashboards/metrics/'
     | '/dashboards/widgets/'
     | '/explore/$dir/'
@@ -568,6 +579,7 @@ export interface FileRouteTypes {
     | '/people/team/$view'
     | '/dashboards/alerts'
     | '/dashboards/datasets'
+    | '/dashboards/folders'
     | '/dashboards/metrics'
     | '/dashboards/widgets'
     | '/explore/$dir'
@@ -620,6 +632,7 @@ export interface FileRouteTypes {
     | '/_shell/people/team/$view'
     | '/_shell/dashboards/alerts/'
     | '/_shell/dashboards/datasets/'
+    | '/_shell/dashboards/folders/'
     | '/_shell/dashboards/metrics/'
     | '/_shell/dashboards/widgets/'
     | '/_shell/explore/$dir/'
@@ -788,6 +801,13 @@ declare module '@tanstack/react-router' {
       path: '/datasets/$name'
       fullPath: '/dashboards/datasets/$name'
       preLoaderRoute: typeof ShellDashboardsDatasetsNameRouteImport
+      parentRoute: typeof ShellDashboardsRoute
+    }
+    '/_shell/dashboards/folders/': {
+      id: '/_shell/dashboards/folders/'
+      path: '/folders'
+      fullPath: '/dashboards/folders/'
+      preLoaderRoute: typeof ShellDashboardsFoldersIndexRouteImport
       parentRoute: typeof ShellDashboardsRoute
     }
     '/_shell/dashboards/folders/$folder': {
@@ -1014,6 +1034,7 @@ interface ShellDashboardsRouteChildren {
   ShellDashboardsWidgetsNameRoute: typeof ShellDashboardsWidgetsNameRoute
   ShellDashboardsAlertsIndexRoute: typeof ShellDashboardsAlertsIndexRoute
   ShellDashboardsDatasetsIndexRoute: typeof ShellDashboardsDatasetsIndexRoute
+  ShellDashboardsFoldersIndexRoute: typeof ShellDashboardsFoldersIndexRoute
   ShellDashboardsMetricsIndexRoute: typeof ShellDashboardsMetricsIndexRoute
   ShellDashboardsWidgetsIndexRoute: typeof ShellDashboardsWidgetsIndexRoute
   ShellDashboardsAlertsIdEditRoute: typeof ShellDashboardsAlertsIdEditRoute
@@ -1032,6 +1053,7 @@ const ShellDashboardsRouteChildren: ShellDashboardsRouteChildren = {
   ShellDashboardsWidgetsNameRoute: ShellDashboardsWidgetsNameRoute,
   ShellDashboardsAlertsIndexRoute: ShellDashboardsAlertsIndexRoute,
   ShellDashboardsDatasetsIndexRoute: ShellDashboardsDatasetsIndexRoute,
+  ShellDashboardsFoldersIndexRoute: ShellDashboardsFoldersIndexRoute,
   ShellDashboardsMetricsIndexRoute: ShellDashboardsMetricsIndexRoute,
   ShellDashboardsWidgetsIndexRoute: ShellDashboardsWidgetsIndexRoute,
   ShellDashboardsAlertsIdEditRoute: ShellDashboardsAlertsIdEditRoute,

@@ -1332,6 +1332,51 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/No score yet/)).not.toBeInTheDocument();
   });
 
+  it("drops a role UUID that the list does not know and shows the visible set", async () => {
+    const dead = "00000000-0000-4000-8000-00000000dead";
+    const full = visibleSet(
+      [IC, MANAGER_CHIP],
+      [
+        [MANAGER, "Ada Example", IC],
+        [REPORT, "Bea Example", MANAGER_CHIP],
+      ],
+    );
+    mocks.roster = loaded(full);
+    mocks.filtered = { data: null, isPending: false, isError: true, error: new CustomApiError(404, {}) };
+    portalRouter.set({ role: dead });
+    render(<ScoringScreen />);
+
+    await waitFor(() => expect(portalRouter.search.role).toBeUndefined());
+    expect(screen.getByText("Ada Example")).toBeInTheDocument();
+    expect(screen.queryByText("This role was not found.")).not.toBeInTheDocument();
+  });
+
+  it("shows the no-access page when a work profile score is denied", () => {
+    mocks.detail = {
+      data: undefined,
+      isPending: false,
+      isError: true,
+      error: new CustomApiError(403, {}),
+    };
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+    expect(screen.queryByText("You cannot see this person's score.")).not.toBeInTheDocument();
+  });
+
+  it("shows the no-access page when a work profile score is missing", () => {
+    mocks.detail = {
+      data: undefined,
+      isPending: false,
+      isError: true,
+      error: new CustomApiError(404, {}),
+    };
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+    expect(screen.queryByText("This score was not found.")).not.toBeInTheDocument();
+  });
+
   it("shows a percent metric as a whole percent in the score pillars", async () => {
     const user = userEvent.setup();
     const percent = detail();

@@ -569,6 +569,15 @@ describe("MetricsView", () => {
     expect(screen.getByText("3 selected")).toBeInTheDocument();
   });
 
+  it("drops a metric key that the catalogue does not offer", async () => {
+    act(() => portalRouter.set({ metrics: "git.not_a_real_metric" }));
+    render(<MetricsView />);
+
+    await waitFor(() => expect(portalRouter.search.metrics).toBeUndefined());
+    expect(screen.getByRole("button", { name: "Metrics: 1 of 3" })).toBeInTheDocument();
+    expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
+  });
+
   it("restores the default set when Reset to defaults is pressed", async () => {
     act(() => portalRouter.set({ metrics: "collab.messages_sent" }));
     const user = userEvent.setup();

@@ -266,10 +266,10 @@ describe("review fixes", () => {
 
   it("opens Metrics view when metrics comes before period", async () => {
     signedInAs(ANN);
-    const { router } = renderAt(`/people/${ANN}/team/metrics?metrics=git.commits&period=quarter`);
+    const { router } = renderAt(`/people/${ANN}/team/metrics?metrics=git.default_branch_prs_merged&period=quarter`);
 
     expect(await screen.findByRole("heading", { name: "Metrics view" })).toBeInTheDocument();
-    expect(router.state.location.search).toMatchObject({ metrics: "git.commits", period: "quarter" });
+    expect(router.state.location.search).toMatchObject({ metrics: "git.default_branch_prs_merged", period: "quarter" });
   });
 
   it("does not overwrite the stored team when a shared team link opens", async () => {
@@ -324,7 +324,7 @@ describe("review fixes", () => {
   it("keeps metrics and period after the Scoped chip closes", async () => {
     signedInAs(ANN);
     const { router } = renderAt(
-      `/people/${BOB}/team/metrics?metrics=git.commits&period=quarter`,
+      `/people/${BOB}/team/metrics?metrics=git.default_branch_prs_merged&period=quarter`,
     );
 
     await userEvent.click(await screen.findByRole("button", { name: /Clear scope/ }));
@@ -332,7 +332,7 @@ describe("review fixes", () => {
       expect(router.state.location.pathname).toBe(`/people/${ANN}/team/metrics`);
     });
     expect(router.state.location.search).toMatchObject({
-      metrics: "git.commits",
+      metrics: "git.default_branch_prs_merged",
       period: "quarter",
     });
   });
@@ -426,9 +426,9 @@ describe("legacy links open the target with one history entry", () => {
     },
     {
       name: "flat Metrics",
-      from: `/people/${ANN}/team/metrics?scope=${ANN}&metrics=git.commits&direct=true`,
+      from: `/people/${ANN}/team/metrics?scope=${ANN}&metrics=git.default_branch_prs_merged&direct=true`,
       to: "/people/team/metrics",
-      search: { metrics: "git.commits", direct: true },
+      search: { metrics: "git.default_branch_prs_merged", direct: true },
       admin: false,
       flat: true,
     },
@@ -525,9 +525,9 @@ describe("legacy links open the target with one history entry", () => {
     },
     {
       name: "Metrics view",
-      from: `/people/${ANN}/team/metrics?scope=${ANN}&metrics=git.commits`,
+      from: `/people/${ANN}/team/metrics?scope=${ANN}&metrics=git.default_branch_prs_merged`,
       to: `/people/${ANN}/team/metrics`,
-      search: { metrics: "git.commits" },
+      search: { metrics: "git.default_branch_prs_merged" },
     },
   ])("keeps $name on its path and drops scope", async ({ from, to, search }) => {
     signedInAs(ANN);

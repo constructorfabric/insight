@@ -1,4 +1,4 @@
-import { createFileRoute, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, redirect, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -11,7 +11,7 @@ import { DashboardByline } from "@/components/custom/dashboard-byline";
 import { DashboardPageActions } from "@/components/custom/dashboard-page-actions";
 import { RangePicker } from "@/components/custom/range-picker";
 import { cellRuns, runOptions, selectedRange } from "@/lib/custom/board-range";
-import { dashboardIdFromPath } from "@/lib/custom/dashboard-path";
+import { dashboardIdFromPath, reservedDashboardName } from "@/lib/custom/dashboard-path";
 import {
   useSetPortalSearch,
   usePortalSearch,
@@ -36,6 +36,11 @@ const FrontxBoard = lazy(loadFrontxBoard);
 
 export const Route = createFileRoute("/_shell/dashboards/$name")({
   validateSearch: validateDashboardSearch,
+  beforeLoad: ({ params }) => {
+    if (reservedDashboardName(params.name)) {
+      throw redirect({ to: "/dashboards", replace: true });
+    }
+  },
   component: CustomDashboardPage,
 });
 

@@ -6,7 +6,7 @@ import {
 
 const PERIOD_KEYS = ["slice", "period", "from", "to"] as const;
 const SCOPE_KEYS = ["scope", "direct"] as const;
-const IDENTITY_KEYS = ["src", "find", "kind"] as const;
+const IDENTITY_KEYS = ["src", "find"] as const;
 const DASHBOARD_LIST_KEYS = ["tag", "owned"] as const;
 const METRICS_KEYS = ["metrics", "compare"] as const;
 const RESERVED_DASHBOARD = new Set([
@@ -88,7 +88,7 @@ export function keysReadByPath(pathname: string): string[] {
     keys.add("change");
   }
 
-  if (/\/team\/roster$/.test(path) || path === "/people/team") keys.add("q");
+  if (/\/team\/roster$/.test(path)) keys.add("q");
   if (/\/people\/(?:team|[^/]+\/team)$/.test(path)) {
     keys.add("members");
     keys.add("sort");
@@ -96,6 +96,9 @@ export function keysReadByPath(pathname: string): string[] {
 
   if (path === "/manage/identities" || path.startsWith("/manage/identities/")) {
     for (const key of IDENTITY_KEYS) keys.add(key);
+  }
+  if (path === "/manage/identities" || path.startsWith("/manage/identities/review")) {
+    keys.add("kind");
   }
 
   if (path === "/manage/usage") {

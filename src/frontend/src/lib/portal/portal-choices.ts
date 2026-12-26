@@ -172,6 +172,7 @@ export function storedSearchForPath(
   pathname: string,
   personId: string | null,
   visible?: ReadonlySet<string>,
+  known?: { roles?: ReadonlySet<string>; metrics?: ReadonlySet<string> },
 ): Record<string, unknown> {
   const stored = readStoredChoices(personId);
   const allowed = new Set(keysReadByPath(pathname));
@@ -196,7 +197,21 @@ export function storedSearchForPath(
   const parsed = validatePortalSearch(page);
   for (const key of allowed) {
     const value = parsed[key as keyof typeof parsed];
-    if (value !== undefined && value !== "") next[key] = value;
+    if (value === undefined || value === "") continue;
+    if (key === "role" && typeof value === "string" && known?.roles && !known.roles.has(value)) {
+      continue;
+    }
+    if (key === "metrics" && typeof value === "string" && known?.metrics) {
+      if (value === "none") {
+        next.metrics = value;
+        continue;
+      }
+      const kept = value.split(",").filter((entry) => known.metrics?.has(entry));
+      if (kept.length === 0) continue;
+      next.metrics = kept.join(",");
+      continue;
+    }
+    next[key] = value;
   }
   const visit = readVisitSearch(personId, pathname);
   if (visit && allowed.has("q")) next.q = visit;

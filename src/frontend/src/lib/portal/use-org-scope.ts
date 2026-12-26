@@ -157,9 +157,24 @@ export function useOrgScope(): ResolvedScope & {
 
   const resolved = useMemo(() => {
     if (isFlat) {
-      return flatOrgScope(visibleRoster.isPending ? null : visibleRoster.roster);
+      const roster = visibleRoster.isPending ? null : visibleRoster.roster;
+      if (
+        roster &&
+        scope.root &&
+        !roster.some((person) => person.person_id === scope.root)
+      ) {
+        return {
+          pivot: null,
+          roster: null,
+          members: [],
+          label: "",
+          managerNodes: [],
+          canDirectOnly: false,
+        };
+      }
+      return flatOrgScope(roster);
     }
-    if (onTeamPage && tree && scope.root && !findIdentityNode(tree, scope.root)) {
+    if (tree && scope.root && !findIdentityNode(tree, scope.root)) {
       return {
         pivot: null,
         roster: null,
@@ -177,7 +192,6 @@ export function useOrgScope(): ResolvedScope & {
     tree,
     personId,
     scope,
-    onTeamPage,
   ]);
 
   return {

@@ -138,7 +138,27 @@ export function MetricsView() {
     rememberChoice(personId, "metrics", value ?? undefined, pageKey(path));
   };
   const defaultKeys = useMemo(() => defaultMetricKeys(catalogKeys), [catalogKeys]);
-  const selected = picked ?? defaultKeys;
+  const offered = useMemo(() => new Set(catalogKeys), [catalogKeys]);
+  const pickedKnown = useMemo(() => {
+    if (picked == null) return null;
+    if (catalogKeys.length === 0) return picked;
+    return picked.filter((key) => offered.has(key));
+  }, [picked, catalogKeys.length, offered]);
+  const selected =
+    pickedKnown == null ||
+    (picked != null &&
+      picked.length > 0 &&
+      pickedKnown.length === 0 &&
+      catalogKeys.length > 0)
+      ? defaultKeys
+      : pickedKnown;
+  useEffect(() => {
+    if (metricsParam == null || metricsParam === "none" || catalogKeys.length === 0) return;
+    const keys = metricsParam.split(",");
+    const kept = keys.filter((key) => offered.has(key));
+    if (kept.length === keys.length) return;
+    setSearch({ metrics: kept.length > 0 ? kept.join(",") : undefined }, { replace: true });
+  }, [metricsParam, catalogKeys.length, offered, setSearch]);
   const setSelected = (action: SetStateAction<string[]>) =>
     setPicked(typeof action === "function" ? action(selected) : action);
   const metricKeys = useMemo(() => {

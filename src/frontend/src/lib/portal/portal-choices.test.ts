@@ -82,9 +82,27 @@ describe("stored choices", () => {
     expect(storedSearchForPath("/people/work-profiles", ANN).role).toBeUndefined();
   });
 
+  it("drops a stored role UUID that the live roles do not offer", () => {
+    rememberChoice(ANN, "role", "00000000-0000-4000-8000-00000000dead", "work-profiles");
+    expect(
+      storedSearchForPath("/people/work-profiles", ANN, undefined, {
+        roles: new Set(["00000000-0000-4000-8000-0000000000a1"]),
+      }).role,
+    ).toBeUndefined();
+  });
+
   it("drops a stored metric that is not a metric key", () => {
     rememberChoice(ANN, "metrics", "not-a-metric", "metrics");
     expect(storedSearchForPath(`/people/${ANN}/team/metrics`, ANN).metrics).toBeUndefined();
+  });
+
+  it("drops a stored metric key that the catalogue does not offer", () => {
+    rememberChoice(ANN, "metrics", "git.not_a_real_metric", "metrics");
+    expect(
+      storedSearchForPath(`/people/${ANN}/team/metrics`, ANN, undefined, {
+        metrics: new Set(["git.commits"]),
+      }).metrics,
+    ).toBeUndefined();
   });
 
   it("does not keep search text for the next visit", () => {

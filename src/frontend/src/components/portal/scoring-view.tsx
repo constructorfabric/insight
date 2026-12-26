@@ -14,12 +14,13 @@ import {
   PopoverTrigger,
 } from "@gears-frontx/ui-kit";
 
-import { CustomApiError, isDenied } from "@/api/custom-client";
+import { CustomApiError } from "@/api/custom-client";
 import type { MetricDefinition } from "@/api/metric-definitions-client";
 import type { MetricEvidenceSelection } from "@/api/metric-drilldown-client";
 import type { ScoreDetail, ScoreList, ScoreMetric, ScorePillar, ScoreRow } from "@/api/scoring-client";
 import type { DateRange } from "@/api/period-to-date-range";
 import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { PersonalRecordsDialog, type PersonalRecordsTarget } from "@/components/portal/personal-records-dialog";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { useMetricDefinition } from "@/queries/metric-definitions";
@@ -48,6 +49,10 @@ export function ScoringScreen({ person }: { person?: string }) {
   const listShown = !person;
   const filterMatchesNobody = Boolean(search.role) && list.data?.people.length === 0;
   const filterEmpty = listShown && filterMatchesNobody;
+  const missingRole =
+    Boolean(search.role) &&
+    list.error instanceof CustomApiError &&
+    list.error.status === 404;
 
   const { personId } = useViewer();
   const changeSearch = useCallback(
@@ -90,7 +95,13 @@ export function ScoringScreen({ person }: { person?: string }) {
     if (filterEmpty) changeSearch({ role: undefined }, true);
   }, [filterEmpty, changeSearch]);
 
-  if (list.isPending) return <Status labelKey="scoring.loading" />;
+  useEffect(() => {
+    if (missingRole) changeSearch({ role: undefined }, true);
+  }, [missingRole, changeSearch]);
+
+  if (list.isPending || missingRole) {
+    return <Status labelKey="scoring.loading" />;
+  }
   if (list.error instanceof CustomApiError && list.error.status === 404) {
     return <Status labelKey="scoring.role_not_found" />;
   }
@@ -284,9 +295,11 @@ export function ScoreDetailView({
   }
 
   if (pending) return <Status labelKey="scoring.loading" />;
-  if (isDenied(error)) return <Status labelKey="scoring.cannot_see" />;
-  if (error instanceof CustomApiError && error.status === 404) {
-    return <Status labelKey="scoring.not_found" />;
+  if (
+    error instanceof CustomApiError &&
+    (error.status === 403 || error.status === 404)
+  ) {
+    return <NoAccessPage />;
   }
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 

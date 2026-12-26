@@ -31,6 +31,7 @@ export const Route = createFileRoute("/_shell/dashboards")({
 const MEMBER_ROUTES = new Set([
   "/_shell/dashboards/",
   "/_shell/dashboards/$name",
+  "/_shell/dashboards/folders/",
   "/_shell/dashboards/folders/$folder",
 ]);
 

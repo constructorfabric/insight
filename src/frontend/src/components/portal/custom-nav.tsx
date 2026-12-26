@@ -24,6 +24,7 @@ import { useIsAdmin } from "@/queries/identity-me";
 const DASHBOARD_ROUTES = new Set([
   "/_shell/dashboards/",
   "/_shell/dashboards/$name",
+  "/_shell/dashboards/folders/",
   "/_shell/dashboards/folders/$folder",
 ]);
 

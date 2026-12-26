@@ -283,7 +283,7 @@ describe("Repository, identities and folder paths", () => {
     expect(router.state.location.search).not.toHaveProperty("acct");
   });
 
-  it("keeps find, src and kind when an identity account opens", async () => {
+  it("keeps find and src when an identity account opens", async () => {
     signedInAs(ANN, true);
     vi.mocked(identityClient.getAttention).mockResolvedValue({
       items: [],
@@ -313,8 +313,8 @@ describe("Repository, identities and folder paths", () => {
     expect(router.state.location.search).toMatchObject({
       find: "dev",
       src: "github",
-      kind: "no_match",
     });
+    expect(router.state.location.search).not.toHaveProperty("kind");
   });
 
   it("opens a dashboard folder from its path", async () => {

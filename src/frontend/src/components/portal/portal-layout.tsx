@@ -37,7 +37,11 @@ import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import { useZoneNav } from "@/lib/portal/use-zone-nav";
 import { TOOLTIP_DELAY_MS } from "@/lib/tooltip-delay";
 import { NoAccessPage } from "@/components/portal/no-access-page";
+import { CenteredSpinner } from "@/components/widgets/centered-spinner";
+import { canSeePerson } from "@/lib/portal/page-access";
+import { usePortalScope } from "@/lib/portal/portal-nav";
 import { useIsAdmin } from "@/queries/identity-me";
+import { useVisibleRoster } from "@/queries/visible-roster";
 
 export function PortalLayout() {
   const paneHidden = useMetricsViewHidesPane();
@@ -165,5 +169,19 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     return <NoAccessPage />;
   }
   if (decision.kind === "reset") return <Navigate to="/" search replace />;
+  return <ScopedTeamGuard>{children}</ScopedTeamGuard>;
+}
+
+function ScopedTeamGuard({ children }: { children: ReactNode }) {
+  const { zone } = useNavLocation();
+  const { personId } = useViewer();
+  const scope = usePortalScope();
+  const scoped = zone === "directions" || zone === "aicost" || zone === "reports";
+  const roster = useVisibleRoster(scoped && Boolean(scope.root));
+
+  if (!scoped || !scope.root) return children;
+  if (!personId || roster.isPending) return <CenteredSpinner className="min-h-40" />;
+  const visible = roster.roster.map((person) => person.person_id);
+  if (!canSeePerson(personId, scope.root, visible)) return <NoAccessPage />;
   return children;
 }

@@ -245,8 +245,8 @@ those choices into the URL.
 | `/people/work-profiles` | The list of Work profiles |
 | `/people/$person/work-profile` | One Work profile |
 | `/people/$person`, `/people/$person/$section` | One person, and one of their sections |
-| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics`, `/people/$person/team/over-time` | That person's team (`?metrics=&compare=` on the metrics view) |
-| `/people/team`, `/people/team/roster`, `/people/team/metrics` | Team pages with the `flat` policy |
+| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics`, `/people/$person/team/over-time` | That person's team. Metrics view reads `period`, `direct`, `sort`, `metrics` and `compare` |
+| `/people/team`, `/people/team/roster`, `/people/team/metrics` | Team pages with the `flat` policy. Metrics view reads `period`, `direct`, `sort`, `metrics` and `compare` |
 | `/reports/$view` | Reports |
 | `/manage/$surface`, `/manage/identities/$mode` | Manage |
 | `/manage/identities/accounts/$`, `/manage/identities/people/$person`, `/manage/identities/review/$` | One identity account, person, or review row. The splat holds the account key |
