@@ -7,6 +7,7 @@ idle resident set of ClickHouse 25.3.
 from __future__ import annotations
 
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 import yaml
@@ -19,8 +20,8 @@ MEMORY_LIMIT_FLOOR_BYTES = 2 * 1024 * 1024 * 1024
 def _cpu_millis(value: object) -> int:
     text = str(value)
     if text.endswith("m"):
-        return int(text[:-1])
-    return int(float(text) * 1000)
+        return int(Decimal(text[:-1]))
+    return int(Decimal(text) * 1000)
 
 
 def _memory_bytes(value: object) -> int:
@@ -36,8 +37,8 @@ def _memory_bytes(value: object) -> int:
     }
     for suffix, scale in suffixes.items():
         if text.endswith(suffix):
-            return int(float(text[: -len(suffix)]) * scale)
-    return int(text)
+            return int(Decimal(text[: -len(suffix)]) * scale)
+    return int(Decimal(text))
 
 
 def _clickhouse_container() -> dict:
