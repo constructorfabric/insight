@@ -422,43 +422,44 @@ The portal shows `checking` as "Checking", `working` as "Working", `failing` as 
 
 On a clean install there are no persons. A login with no person is refused, and persons come only from connector data. Nobody can sign in, so nobody can add the first connector.
 
-The fix: the tenant list (#4384) holds the first admin of each tenant as an IdP identity: IdP source type and a verified e-mail or the IdP subject id. On the first login of that identity, identity-resolution creates the person and grants the admin role in that tenant, once.
+The fix: each entry of the `tenants:` chart value lists the first admins of the tenant as `admins: [{idp: <alias>, externalId: <value>}]`. The value is the value of the `idpSubClaim` of that identity provider for the admin, for example the Entra object ID when `idpSubClaim` is `oid` ([#389](https://github.com/hello1101n/insight/pull/389), [#4384](https://github.com/constructorfabric/insight/issues/4384)). A Helm hook Job seeds them before anybody signs in. Done ([#391](https://github.com/hello1101n/insight/pull/391)).
 
-The rule is a branch of the existing `POST /internal/persons/provision`. This endpoint creates a person at login today, but only from connector evidence:
-
-- **Tenant check.** The endpoint accepts only the tenant of the token (#4466). With the tenant list, the tenant must also be an active tenant in the list.
-- **New branch.** When no person has the IdP identity, the endpoint first compares the identity with the first admin of the tenant. On a match it creates the person and the admin role, with no connector evidence.
-- **Other identities.** With no match, the endpoint continues as today: connector evidence, else 404.
+- The chart renders the hook Job `<release>-identity-resolution-seed-admins` only when some tenant has `admins`. It runs on each install and upgrade.
+- The Job runs `identity-resolution seed-admins --file <json>`. The file lists, for each tenant, its tenant UUID and its admins as source type and external ID.
+- The source type of an admin is the `sourceType` of its identity provider. With `authenticator.oidc.resolveBy: external_id` (the default), each identity provider must set `sourceType` and `externalIdClaim`; the chart refuses `authenticator.oidc.sourceType`.
+- The chart refuses `tenants[].admins` when `authenticator.oidc.resolveBy` is `email`, because an e-mail login does not look up an external ID. In that mode, no identity provider sets `sourceType`.
+- For each admin, in its own tenant only, the Job:
+  1. writes an ID binding in `persons` when the tenant has no ID binding for that account. The person is a UUIDv5, derived as at login (`login_bootstrap::derived_person_id`). The reason is `tenant-admin-seed`;
+  2. resolves the person as `by-external-id` does;
+  3. grants an active `admin` role in that tenant when the person has none.
+- The Job never removes a binding or a role. An account that is already bound keeps its person, and that person gets the role.
+- The Job grants the role only to a person that never had it. A person whose `admin` role was revoked stays without it; grant the role again in the portal.
+- An account marked as not a person gets nothing. The Job logs an error for that account and still succeeds, because a failed hook stops each later upgrade. To fix it, remove the account from `tenants[].admins` or undo the exclusion, then deploy again.
 
 ```mermaid
 sequenceDiagram
+    participant H as Helm upgrade
+    participant J as seed-admins Job
+    participant IR as identity-resolution DB
     actor U as First admin
-    participant KC as Keycloak broker
+    participant KC as Keycloak realm of the tenant
     participant AU as authenticator
-    participant IR as identity-resolution
 
+    H->>J: post-install, post-upgrade
+    J->>IR: ID binding (tenant, source type, external ID), if none
+    J->>IR: admin role in this tenant, if none
     U->>KC: sign in
-    KC-->>AU: token (tenant, verified e-mail, subject)
-    AU->>IR: resolve person
-    IR-->>AU: not found
-    AU->>IR: provision
-    IR->>IR: identity = tenant's first admin?
-    alt matches
-        IR->>IR: create person, UUIDv5(tenant, IdP, subject)
-        IR->>IR: grant admin in this tenant, audit "bootstrap"
-        IR-->>AU: person
-        AU-->>U: session with admin role
-    else no match
-        IR-->>AU: 404
-        AU-->>U: access denied
-    end
+    KC-->>AU: token (tenant, IdP alias, external ID)
+    AU->>IR: by-external-id
+    IR-->>AU: seeded person
+    AU-->>U: session with the admin role
 ```
 
-- Every other unknown login is still refused.
-- The match uses only claims that the IdP verifies. The tenant comes from the token, never from the e-mail domain.
-- The branch also writes an e-mail observation of the person (`persons` row with `value_type = 'email'`), with the verified e-mail from the token.
-- The persons seed links a roster account to a person through the latest e-mail observation (`latest_email_to_person`, `seed_repo.rs:157`). With the observation from the branch, the directory connector account of the first admin links to this person. Without it, the seed creates a second person.
-- `bootstrapAdminPersonId` is deleted.
+- The login needs no change in `POST /internal/persons/provision`: `by-external-id` finds the seeded binding, so no connector evidence is needed. Provision accepts only the tenant of the token ([#4466](https://github.com/constructorfabric/insight/issues/4466)).
+- Every other unknown login is refused, unless `authenticator.oidc.provisionOnLogin` is `true` (default `false`). Then a login gets a new person when a connector already saw its account, the account is open, and the account has no e-mail address.
+- The tenant comes from the token, never from the e-mail domain.
+- `bootstrapAdminPersonId` and the bootstrap at migrate time are deleted. The chart and `compose-app-secrets.sh` refuse the key.
+- Known gap ([#4547](https://github.com/constructorfabric/insight/issues/4547)): a directory sync moves the login of the first admin to a second person without the `admin` role. The connector account has the source type and the external ID of the seeded admin, so the persons seed creates a new person for it. [#4580](https://github.com/constructorfabric/insight/pull/4580) links that account to the seeded person.
 
 ## 9. Migration of operator-made Secrets
 
