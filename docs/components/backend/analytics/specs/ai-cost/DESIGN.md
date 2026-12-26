@@ -40,13 +40,12 @@ Cost becomes a first-class family of measures alongside activity, served by the 
 registry, the same evidence contract and the same result runtime. Nothing bespoke is built
 for cost: it is one more managed source with its own gold pair and its own metric keys.
 
-Two properties make cost different from activity and drive every decision below. First,
-**the same word covers three different quantities** — what consumption is worth at list
-rates, what a seat fee already absorbed, and what was invoiced — and conflating them produces
-figures wrong by two orders of magnitude. So each becomes its own metric key, and none is
-ever summed with another. Second, **money must be reproducible**: the same window queried a
-year later must return the same number, which forces rates to be stored, dated and
-tenant-scoped rather than embedded in code.
+Two properties make cost different from activity and drive every decision below. First, **the
+same word covers three different quantities** — what consumption is worth at list rates, what a
+seat fee already absorbed, and what was invoiced — and conflating them produces wrong figures.
+So each becomes its own metric key, and none is ever summed with another. Second, **money must
+be reproducible**: the same window queried a year later must return the same number, which
+forces rates to be stored, dated and tenant-scoped rather than embedded in code.
 
 ### 1.2 Architecture Drivers
 
@@ -391,13 +390,14 @@ the vendor prices one seat; a billing month with a single priced tier prices eve
 in it, and where several are priced the seat's own tier has to name one of them.
 `ai.seat_underuse` carries that price against observed activity and is not defined yet.
 
-`ai.extra_usage_cost` reads `extra_usage_usd`. For Codex this is an estimate from the credits used
-and the configured price. For Claude Team it is `used_credits` as the vendor reports it —
+`ai.extra_usage_cost` reads `extra_usage_usd`. For Codex this is an estimate from the credits
+used and the configured price. For Claude Team it is `used_credits` as the vendor reports it —
 the spend that begins once a seat exhausts the usage included in its fee. It is **not** the
 excess over `extra_usage_limit_usd`: that field is an enforced ceiling on the same spend, and
-subtracting it would report a rounding artefact instead of the money. `ai.extra_usage_utilisation`
-therefore measures how close a seat is to the stop of its extra usage, not waste. If a person has a
-ceiling on one seat, the extra usage of the other seats counts too, Codex included.
+subtracting it would report only the excess over the ceiling instead of the money.
+`ai.extra_usage_utilisation` therefore measures how close a seat is to the stop of its extra
+usage, not waste. If a person has a ceiling on one seat, the extra usage of the other seats
+counts too, Codex included.
 
 `explanation` is part of the contract: each key states its billing model, whether it is an
 invoiced amount, and its attribution mode (`derived` for `ai.token_cost`). Until `#1674`
@@ -567,9 +567,9 @@ It needs gold models and registry entries, not a change to its shape.
 
 Its `overage_cents` column, `max(0, used − limit)`, is **not** what `ai.extra_usage_cost`
 reads: the limit is an enforced ceiling on extra usage rather than the allowance included in
-the seat fee, so that difference is a rounding artefact and not the money. The measure reads
-`used_amount_cents`. The column is left in place, but no metric reads it. The over-ceiling
-signal is `is_over_limit`.
+the seat fee, so that difference is only the excess over the ceiling and not the money. The
+measure reads `used_amount_cents`. The column is left in place, but no metric reads it. The
+over-ceiling signal is `is_over_limit`.
 
 Monthly history lives in this class, not in bronze. The connector's `unique_key` carries no
 month, so the bronze table — `ReplacingMergeTree(_airbyte_extracted_at)`

@@ -11,8 +11,8 @@
 -- UNITS — CRITICAL: unlike claude_team__ai_dev_usage.cost_cents (which casts
 -- a decimal-as-string dollar amount × 100), `used_credits` and
 -- `monthly_credit_limit` here are ALREADY in minor units (cents, USD,
--- decimal_places=2): monthly_credit_limit=10000 ⇒ $100.00, used_credits=699
--- ⇒ $6.99. So credit_limit_cents / used_amount_cents map straight through
+-- decimal_places=2): monthly_credit_limit=10000 ⇒ $100.00, used_credits=500
+-- ⇒ $5.00. So credit_limit_cents / used_amount_cents map straight through
 -- with NO ×100.
 --
 -- GRAIN: the endpoint reports current-billing-period-to-date spend with no
