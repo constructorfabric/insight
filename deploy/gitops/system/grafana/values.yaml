@@ -12074,6 +12074,9 @@ alerting:
                     -- and would hide a stalled Activity. `users_details` is the main stream on
                     -- B+ and Enterprise, `messages` on Free and Pro.
                     AND (_database != 'bronze_slack' OR _table IN ('users_details', 'messages'))
+                    AND NOT endsWith(_table, '__tenant_backup')
+                    -- INVARIANT: the window is at least 1 hour longer than the threshold of this rule.
+                    AND _airbyte_extracted_at > now() - INTERVAL 27 HOUR
                   GROUP BY db, tenant, source_id
               ),
               first_seen AS (
