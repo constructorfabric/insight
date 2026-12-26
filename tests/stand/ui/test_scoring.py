@@ -90,10 +90,10 @@ def test_a_reader_with_no_reports_opens_the_own_work_profile_from_the_menu(
     shell = PortalShell(page)
     shell.go("/")
     shell.open_zone("People")
-    shell.open_pane_entry("Work profile")
-    expect(page).to_have_url(
-        re.compile(rf"/people/{re.escape(reader.person.uuid)}/work-profile")
-    )
+    page.get_by_role("navigation", name="Section navigation").get_by_text(
+        "Work profile", exact=True
+    ).click()
+    expect(page).to_have_url(re.compile(rf"/people/{re.escape(reader.person.uuid)}/work-profile"))
     expect(
         page.get_by_role(
             "heading",
