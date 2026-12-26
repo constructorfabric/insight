@@ -56,6 +56,11 @@ function itemLabel(zone: string, item: string): string {
   return label === undefined ? item : resolveText(i18n.t, label);
 }
 
+function teamViewLabel(view: string | undefined): string {
+  if (view === "over-time") return resolveText(i18n.t, { key: "metrics_view.mode_team_time" });
+  return itemLabel("people", view ? (teamItem(view) ?? view) : "roster");
+}
+
 function sectionLabel(section: string): string {
   const title = GROUPS.find((group) => group.id === section)?.title;
   return title === undefined ? section : resolveText(i18n.t, title);
@@ -117,21 +122,8 @@ export function screenLabel(path: string): string {
       if (second === "work-profiles" || third === "work-profile") {
         return under(zone("people"), itemLabel("people", "scoring"));
       }
-      if (second === "team") {
-        return under(
-          zone("people"),
-          itemLabel("people", third ? (teamItem(third) ?? third) : "roster"),
-        );
-      }
-      if (third === "team") {
-        if (fourth === "over-time") {
-          return under(zone("people"), resolveText(i18n.t, { key: "metrics_view.mode_team_time" }));
-        }
-        return under(
-          zone("people"),
-          fourth ? itemLabel("people", teamItem(fourth) ?? fourth) : itemLabel("people", "roster"),
-        );
-      }
+      if (second === "team") return under(zone("people"), teamViewLabel(third));
+      if (third === "team") return under(zone("people"), teamViewLabel(fourth));
       return under(resolveText(i18n.t, { key: "nav.zones.person" }), third && sectionLabel(sectionOf(third)));
     case "reports":
       return under(zone("reports"), second && itemLabel("reports", reportItem(second) ?? second));

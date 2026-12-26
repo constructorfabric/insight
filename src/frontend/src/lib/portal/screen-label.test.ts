@@ -19,6 +19,7 @@ describe("screenLabel", () => {
     ["/people/team", "People › My team"],
     ["/people/team/roster", "People › Roster · by role"],
     ["/people/:id/team/over-time", "People › Team over time"],
+    ["/people/team/over-time", "People › Team over time"],
     ["/explore/dev/repositories/:id", "Development › Repositories"],
     ["/manage/identities/accounts/:id", "Manage › Identities · roles & taxonomy › Find"],
     ["/manage/identities/people/:id", "Manage › Identities · roles & taxonomy › Find"],
