@@ -20,6 +20,6 @@ export function useViewerReach(): ViewerReach {
     canSeeOthers: policy.isFlat || isManager,
     isManager,
     isPending: treePending || policy.isPending,
-    isError: treeError,
+    isError: treeError || policy.isError,
   };
 }

@@ -189,7 +189,8 @@ export function storedSearchForPath(
     stored.team &&
     personId &&
     stored.team !== normalizePersonId(personId) &&
-    (visible === undefined || visible.has(stored.team))
+    visible !== undefined &&
+    visible.has(stored.team)
   ) {
     next.scope = stored.team;
   }
@@ -241,6 +242,6 @@ export function storedPeopleTeam(
   const team = readStoredChoices(personId).team;
   if (!team || !personId) return undefined;
   if (team === normalizePersonId(personId)) return team;
-  if (visible === undefined) return team;
+  if (visible === undefined) return undefined;
   return visible.has(team) ? team : undefined;
 }

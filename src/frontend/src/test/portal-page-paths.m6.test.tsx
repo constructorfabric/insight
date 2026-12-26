@@ -20,7 +20,6 @@ import * as scoringClient from "@/api/scoring-client";
 import type { ScoreList } from "@/api/scoring-client";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/metric-results-client");
@@ -113,7 +112,7 @@ function signedInAs(personId: string) {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
+  const router = createRouter({ routeTree, history });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

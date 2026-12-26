@@ -3,6 +3,35 @@ export interface RowOrder {
   direction: "ascending" | "descending";
 }
 
+const SORT_KEY = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
+
+export function orderFromSort(
+  raw: string | undefined,
+  columns: readonly string[],
+): RowOrder | undefined {
+  if (!raw) return undefined;
+  const descending = raw.startsWith("-");
+  const key = descending ? raw.slice(1) : raw;
+  const named = columns.indexOf(key);
+  const indexed = /^c(\d+)$/.exec(key);
+  const column = named >= 0 ? named : indexed ? Number(indexed[1]) : -1;
+  if (column < 0 || column >= columns.length) return undefined;
+  return { column, direction: descending ? "descending" : "ascending" };
+}
+
+export function sortFromOrder(
+  order: RowOrder | undefined,
+  columns: readonly string[],
+): string | undefined {
+  if (!order) return undefined;
+  const name = columns[order.column];
+  const key =
+    name && SORT_KEY.test(name) && columns.indexOf(name) === order.column
+      ? name
+      : `c${order.column}`;
+  return order.direction === "descending" ? `-${key}` : key;
+}
+
 export function nextOrder(
   held: RowOrder | undefined,
   column: number

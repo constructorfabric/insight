@@ -1,3 +1,4 @@
+import { useRouterState } from "@tanstack/react-router";
 import { PartyPopper, SearchX, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,7 +27,8 @@ import {
   type Picks,
   withPick,
 } from "@/lib/identities/match-rows";
-import type { ReviewRow } from "@/lib/identities/review-rows";
+import { type ReviewRow, rowHoldingAccount } from "@/lib/identities/review-rows";
+import { identitiesSubject } from "@/lib/portal/identities-path";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
 import type { ReviewQueue } from "@/lib/identities/use-review-queue";
 import { type RowDrawer, useRowDrawer } from "@/lib/identities/use-row-drawer";
@@ -70,7 +72,21 @@ function LoadFailed({ queue }: { queue: ReviewQueue }) {
 export function ReviewScope(props: ScopeProps) {
   const [picks, setPicks] = useState<Picks>(new Map());
   const { queue, rows, shown, sources } = props;
-  const drawer = useRowDrawer(rows, shown, queue.data !== undefined);
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const review = identitiesSubject(pathname).review;
+  const found = review ? rowHoldingAccount(rows, review) : undefined;
+  const loadMore = queue.loadMore;
+  const loadingMore = queue.loadingMore;
+  const looking =
+    Boolean(review) &&
+    queue.data !== undefined &&
+    found === undefined &&
+    (loadMore !== null || loadingMore);
+  useEffect(() => {
+    if (!looking || loadingMore || !loadMore) return;
+    loadMore();
+  }, [looking, loadingMore, loadMore]);
+  const drawer = useRowDrawer(rows, shown, queue.data !== undefined && !looking);
   const kept = queue.data ? livePicks(picks, new Set(rows.map(accountSetKey))) : null;
   const sourcesKey = sources.join(",");
   const [pickedSources, setPickedSources] = useState(sourcesKey);
@@ -82,6 +98,7 @@ export function ReviewScope(props: ScopeProps) {
   }
 
   if (drawer.denied) return <NoAccessPage />;
+  if (looking) return <Loading />;
   if (queue.data) {
     return (
       <Workspace

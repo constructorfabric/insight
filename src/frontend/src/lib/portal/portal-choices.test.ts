@@ -78,12 +78,10 @@ describe("stored choices", () => {
     expect(storedSearchForPath("/explore/dev/git-output", ANN, new Set([ANN]))).toEqual({});
   });
 
-  it("keeps a stored foreign team while the visible set is still unknown", () => {
+  it("drops a stored foreign team while the visible set is still unknown", () => {
     rememberChoice(ANN, "team", BOB);
-    expect(storedSearchForPath("/explore/dev/git-output", ANN, undefined)).toMatchObject({
-      scope: BOB,
-    });
-    expect(storedPeopleTeam(ANN, undefined)).toBe(BOB);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, undefined).scope).toBeUndefined();
+    expect(storedPeopleTeam(ANN, undefined)).toBeUndefined();
   });
 
   it("drops a stored foreign team once the settled roster does not list it", () => {
@@ -130,7 +128,9 @@ describe("stored choices", () => {
 
   it("puts the stored team on Explore as scope when it is not the reader", () => {
     rememberChoice(ANN, "team", BOB);
-    expect(storedSearchForPath("/explore/dev/git-output", ANN)).toMatchObject({ scope: BOB });
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, new Set([ANN, BOB]))).toMatchObject({
+      scope: BOB,
+    });
   });
 
   it("leaves Explore without scope when the stored team is the reader", () => {

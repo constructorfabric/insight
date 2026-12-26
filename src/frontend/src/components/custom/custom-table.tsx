@@ -26,6 +26,8 @@ import {
 
 export interface CustomTableProps {
   result: MetricResult;
+  order?: RowOrder;
+  onOrder?: (order: RowOrder | undefined) => void;
 }
 
 const SHOWN = 200;
@@ -100,9 +102,11 @@ function Sortable({
   );
 }
 
-export function CustomTable({ result }: CustomTableProps) {
-  const [order, setOrder] = useState<RowOrder | undefined>(undefined);
-  const rows = orderedThenCapped(result.rows, order, SHOWN);
+export function CustomTable({ result, order, onOrder }: CustomTableProps) {
+  const [held, setHeld] = useState<RowOrder | undefined>(undefined);
+  const current = onOrder ? order : held;
+  const setOrder = onOrder ?? setHeld;
+  const rows = orderedThenCapped(result.rows, current, SHOWN);
 
   return (
     <>
@@ -121,7 +125,7 @@ export function CustomTable({ result }: CustomTableProps) {
                 key={column}
                 column={column}
                 index={index}
-                order={order}
+                order={current}
                 onOrder={setOrder}
               />
             ))}

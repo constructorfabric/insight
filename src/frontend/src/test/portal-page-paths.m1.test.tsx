@@ -16,7 +16,6 @@ import * as identityClient from "@/api/identity-client";
 import * as scoringClient from "@/api/scoring-client";
 import type { PeopleListItem } from "@/api/identity-client";
 import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/scoring-client");
@@ -144,7 +143,7 @@ function signedInAs(personId: string, roster: PeopleListItem[]) {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
+  const router = createRouter({ routeTree, history });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

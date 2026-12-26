@@ -19,7 +19,6 @@ import * as metricDefinitions from "@/api/metric-definitions-client";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { headlineMetricKeys } from "@/lib/insight/groups";
 import { DEFAULT_METRIC_KEYS } from "@/lib/portal/metrics-view";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/metric-results-client");
@@ -96,7 +95,7 @@ async function loadedPage(testId: string) {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
+  const router = createRouter({ routeTree, history });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

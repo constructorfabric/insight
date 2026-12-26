@@ -12,6 +12,7 @@ import { CustomChat } from "@/components/custom/custom-chat";
 import { CustomPageShell } from "@/components/custom/custom-page-shell";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { catalogueWithheldAt } from "@/lib/custom/catalogues";
 import { dashboardIdFromPath } from "@/lib/custom/dashboard-path";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
@@ -78,20 +79,11 @@ function CustomZone() {
   }
   if (!isAdmin) {
     const open = routeId != null && MEMBER_ROUTES.has(routeId);
+    if (!open) return <NoAccessPage />;
 
     return (
       <CustomPageShell>
-        {open ? (
-          <Outlet />
-        ) : (
-          <div className="mx-auto w-full max-w-md p-8">
-            <ComingSoon
-              variant="card"
-              state="empty"
-              label="This page is open to administrators only."
-            />
-          </div>
-        )}
+        <Outlet />
       </CustomPageShell>
     );
   }

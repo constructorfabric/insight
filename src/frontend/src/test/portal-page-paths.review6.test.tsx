@@ -27,7 +27,6 @@ import {
   rememberChoice,
   rememberVisitSearch,
 } from "@/lib/portal/portal-choices";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 
 vi.mock("@/api/identity-client");
@@ -180,7 +179,6 @@ function renderAt(path: string) {
   const router = createRouter({
     routeTree,
     history,
-    pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS,
   });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },

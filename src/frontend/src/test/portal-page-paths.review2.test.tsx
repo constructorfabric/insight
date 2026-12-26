@@ -22,7 +22,7 @@ import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { readStoredChoices, rememberChoice } from "@/lib/portal/portal-choices";
-import { PATH_PARAMS_ALLOWED_CHARACTERS, encodePathValue } from "@/lib/portal/path-value";
+import { encodePathValue } from "@/lib/portal/path-value";
 import { accountKey } from "@/lib/identities/account-key";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 
@@ -170,7 +170,6 @@ function renderAt(path: string) {
   const router = createRouter({
     routeTree,
     history,
-    pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS,
   });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },

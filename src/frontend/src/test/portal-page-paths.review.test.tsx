@@ -25,7 +25,7 @@ import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { readStoredChoices, rememberChoice } from "@/lib/portal/portal-choices";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 import { accountKey } from "@/lib/identities/account-key";
-import { encodePathValue, PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
+import { encodePathValue } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/scoring-client");
@@ -170,7 +170,7 @@ function scoreDetail(): ScoreDetail {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
+  const router = createRouter({ routeTree, history });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

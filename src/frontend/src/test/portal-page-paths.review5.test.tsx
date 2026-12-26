@@ -23,7 +23,6 @@ import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { rememberChoice } from "@/lib/portal/portal-choices";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 
 vi.mock("@/api/identity-client");
@@ -178,7 +177,6 @@ function renderAt(path: string, queryClient?: QueryClient) {
   const router = createRouter({
     routeTree,
     history,
-    pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS,
   });
   const client =
     queryClient ??
@@ -379,7 +377,7 @@ describe("round 5 review fixes", () => {
     expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
   });
 
-  it("keeps a stored foreign team on Explore while the roster is still pending", async () => {
+  it("ignores a stored foreign team on Explore while the roster is still pending", async () => {
     rememberChoice(ANN, "team", BOB);
     signedInAs(ANN);
     let release: (() => void) | undefined;
@@ -396,7 +394,8 @@ describe("round 5 review fixes", () => {
     await waitFor(() => {
       expect(router.state.location.pathname.startsWith("/explore")).toBe(true);
     });
-    expect(router.state.location.search).toMatchObject({ scope: BOB });
+    expect(router.state.location.search).not.toMatchObject({ scope: BOB });
+    expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
     release?.();
   });
 });

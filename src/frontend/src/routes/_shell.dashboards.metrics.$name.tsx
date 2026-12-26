@@ -2,6 +2,7 @@ import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import { CustomTable } from "@/components/custom/custom-table";
+import { useTableSort } from "@/lib/custom/use-table-sort";
 import { MetricSummary } from "@/components/custom/definition-summary";
 import { EditLink } from "@/components/custom/editor/edit-link";
 import { HeldBy } from "@/components/custom/held-by";
@@ -15,6 +16,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { metricQuery, metricResultQuery } from "@/queries/custom";
+import type { MetricResult } from "@/api/custom-client";
 import { useViewer } from "@/auth";
 import { RANGE_PRESETS } from "@/lib/custom/time-range";
 import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
@@ -156,12 +158,17 @@ function Run({ id, windowed }: { id: string; windowed: boolean }) {
               {result.data.rows.length}{" "}
               {result.data.rows.length === 1 ? "row" : "rows"}
             </p>
-            <CustomTable result={result.data} />
+            <MetricTable result={result.data} />
           </>
         )}
       </CardContent>
     </Card>
   );
+}
+
+function MetricTable({ result }: { result: MetricResult }) {
+  const sort = useTableSort(result.columns);
+  return <CustomTable result={result} order={sort.order} onOrder={sort.onOrder} />;
 }
 
 function Window({

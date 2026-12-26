@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { nextOrder, orderedThenCapped, type RowOrder } from "./row-order";
+import {
+  nextOrder,
+  orderFromSort,
+  orderedThenCapped,
+  sortFromOrder,
+  type RowOrder,
+} from "./row-order";
 
 describe("nextOrder", () => {
   it("cycles one column through up, down and back as it came", () => {
@@ -69,5 +75,33 @@ describe("orderedThenCapped", () => {
     const kept = orderedThenCapped(rows, undefined, 2);
 
     expect(kept.map((row) => row[1])).toEqual([2, 10]);
+  });
+});
+
+describe("a table sort in the URL", () => {
+  const columns = ["author", "lines", "odd name"];
+
+  it("uses the default order when the link has no sort", () => {
+    expect(orderFromSort(undefined, columns)).toBeUndefined();
+    expect(sortFromOrder(undefined, columns)).toBeUndefined();
+  });
+
+  it("reads a column name and a leading minus as the direction", () => {
+    expect(orderFromSort("author", columns)).toEqual({
+      column: 0,
+      direction: "ascending",
+    });
+    expect(orderFromSort("-lines", columns)).toEqual({
+      column: 1,
+      direction: "descending",
+    });
+  });
+
+  it("falls back to a column index when the name cannot sit in the query", () => {
+    expect(sortFromOrder({ column: 2, direction: "ascending" }, columns)).toBe("c2");
+    expect(orderFromSort("-c2", columns)).toEqual({
+      column: 2,
+      direction: "descending",
+    });
   });
 });

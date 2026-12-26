@@ -20,7 +20,6 @@ import { setPortalShowPlanned } from "@/lib/portal/portal-store";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 import { routeTree } from "@/routeTree.gen";
 import { makeSession } from "@/test/session";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/alerts-client");
 vi.mock("@/api/custom-client");
@@ -39,7 +38,7 @@ function signedInAs({ admin }: { admin: boolean }) {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
+  const router = createRouter({ routeTree, history });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

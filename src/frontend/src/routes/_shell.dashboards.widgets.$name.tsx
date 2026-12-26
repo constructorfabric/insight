@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 
-import type { RunOptions, Widget } from "@/api/custom-client";
+import type { MetricResult, RunOptions, Widget } from "@/api/custom-client";
 import { CustomWidget } from "@/components/custom/custom-widget";
 import { WidgetSummary } from "@/components/custom/definition-summary";
 import { EditLink } from "@/components/custom/editor/edit-link";
@@ -21,6 +21,7 @@ import { metricQuery, metricResultQuery, widgetQuery } from "@/queries/custom";
 import { useViewer } from "@/auth";
 import { RANGE_PRESETS } from "@/lib/custom/time-range";
 import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { useTableSort } from "@/lib/custom/use-table-sort";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -154,7 +155,7 @@ function Drawn({ name, widget }: { name: string; widget: Widget }) {
             Nothing dates this widget's metric, so every window shows all time.
           </p>
         ) : null}
-        <CustomWidget
+        <WidgetResult
           widget={widget}
           result={result.data}
           previous={previousResult.data}
@@ -164,6 +165,36 @@ function Drawn({ name, widget }: { name: string; widget: Widget }) {
         />
       </CardContent>
     </Card>
+  );
+}
+
+function WidgetResult({
+  widget,
+  result,
+  previous,
+  error,
+  windowed,
+  pending,
+}: {
+  widget: Widget;
+  result: MetricResult | undefined;
+  previous: MetricResult | undefined;
+  error: unknown;
+  windowed: boolean;
+  pending: boolean;
+}) {
+  const sort = useTableSort(result?.columns ?? []);
+  return (
+    <CustomWidget
+      widget={widget}
+      result={result}
+      previous={previous}
+      error={error}
+      windowed={windowed}
+      pending={pending}
+      order={sort.order}
+      onOrder={sort.onOrder}
+    />
   );
 }
 

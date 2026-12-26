@@ -23,7 +23,6 @@ import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import {
   decodePathValue,
   encodePathValue,
-  PATH_PARAMS_ALLOWED_CHARACTERS,
 } from "@/lib/portal/path-value";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 
@@ -99,7 +98,7 @@ function signedInAs(personId: string, admin = false) {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
+  const router = createRouter({ routeTree, history });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
