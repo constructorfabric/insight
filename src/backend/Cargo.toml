@@ -96,7 +96,7 @@ bullmq = { package = "bullmq-official", version = "=1.4.4" }
 
 # One version + one crypto provider (aws_lc_rs) across the workspace: v10 needs
 # exactly one provider process-wide under feature unification, else it panics.
-jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 
 serde_yaml = "0.9"
 
