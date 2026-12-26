@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 const mocks = vi.hoisted(() => ({
   canSeeOthers: false,
+  isManager: false,
   reachPending: false,
   isAdmin: false,
   showPlanned: false,
@@ -24,7 +25,7 @@ vi.mock("@/lib/portal/use-nav-location", () => ({
 vi.mock("@/lib/portal/use-viewer-reach", () => ({
   useViewerReach: () => ({
     canSeeOthers: mocks.canSeeOthers,
-    isManager: false,
+    isManager: mocks.isManager,
     isPending: mocks.reachPending,
   }),
 }));
@@ -119,6 +120,22 @@ describe("useZoneNav", () => {
         params: { person: "me-1" },
       })
     );
+  });
+
+  it.each([
+    { reader: "a lead", isManager: true, pending: false, to: "/people/work-profiles" },
+    { reader: "a reader whose reports still load", isManager: false, pending: true, to: "/people/work-profiles" },
+    { reader: "a reader who sees others but has no reports", isManager: false, pending: false, to: "/people/$person/work-profile" },
+  ])("opens Work profile at $to for $reader", ({ isManager, pending, to }) => {
+    mocks.canSeeOthers = true;
+    mocks.isManager = isManager;
+    mocks.reachPending = pending;
+    const { result } = renderHook(() => useZoneNav(), { wrapper });
+    const people = result.current.zones.find((zone) => zone.id === "people")!;
+
+    result.current.selectZone(people, "scoring");
+
+    expect(mocks.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ to }));
   });
 
   it("opens Manage on the admin role rather than on a cohort", () => {

@@ -122,7 +122,7 @@ export function TeamStateView() {
 
   const orgScope = useOrgScope();
   const portalScope = usePortalScope();
-  const { setScope } = usePortalNavActions();
+  const { setDirectOnly } = usePortalNavActions();
   const { pivot, members } = orgScope;
 
   const memberIds = useMemo(
@@ -285,7 +285,7 @@ export function TeamStateView() {
             <span>{t("people.direct_reports_only")}</span>
             <Switch
               checked={portalScope.directOnly}
-              onCheckedChange={(directOnly) => setScope({ directOnly })}
+              onCheckedChange={setDirectOnly}
             />
           </label>
         ) : null}

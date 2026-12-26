@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { forgetStoredTeam } from "@/lib/portal/portal-choices";
+import { usePickTeam } from "@/lib/portal/portal-nav";
 import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch } from "@/lib/portal/portal-search";
@@ -17,6 +17,7 @@ export function ScopeChip({ label }: { label: string }) {
   const { person, item } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
   const navigate = useNavigate();
+  const pickTeam = usePickTeam();
   const search = usePortalSearch();
 
   const scopedToSomeoneElse =
@@ -34,7 +35,7 @@ export function ScopeChip({ label }: { label: string }) {
         aria-label={t("metrics_view.clear_scope", { label })}
         onClick={() => {
           if (!personId) return;
-          forgetStoredTeam(personId);
+          pickTeam(null);
           const target = {
             zone: "people" as const,
             person: personId,

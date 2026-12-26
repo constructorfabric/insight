@@ -5,7 +5,6 @@ import { bareLandingZone } from "@/lib/portal/landing-zone";
 import { getPortalShowPlanned } from "@/lib/portal/portal-store";
 import { storedSearchForPath } from "@/lib/portal/portal-choices";
 import { knownChoicesFromCache } from "@/lib/portal/known-choices";
-import { visiblePersonIds } from "@/lib/portal/legacy-viewer";
 import { queryClient } from "@/query-client";
 import { definedSearch } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
@@ -13,9 +12,8 @@ import { validateGlobalSearch } from "@/lib/portal/portal-search";
 
 export const Route = createFileRoute("/")({
   validateSearch: validateGlobalSearch,
-  beforeLoad: async ({ search }) => {
+  beforeLoad: ({ search }) => {
     const person = getViewerPersonId();
-    const visible = person ? await visiblePersonIds() : undefined;
     const zone = bareLandingZone(getPortalShowPlanned());
     const target = zone === "overview" ? { zone } : person ? { zone, person } : null;
     if (!target) {
@@ -25,7 +23,7 @@ export const Route = createFileRoute("/")({
           ...storedSearchForPath(
             "/dashboards",
             person,
-            visible,
+            undefined,
             knownChoicesFromCache(queryClient),
           ),
           ...definedSearch(search),
@@ -36,7 +34,7 @@ export const Route = createFileRoute("/")({
     throw redirect({
       ...linkTo(target),
       search: {
-        ...storedSearchForPath(path, person, visible, knownChoicesFromCache(queryClient)),
+        ...storedSearchForPath(path, person, undefined, knownChoicesFromCache(queryClient)),
         ...definedSearch(search),
       },
     });

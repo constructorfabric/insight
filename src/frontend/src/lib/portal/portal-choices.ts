@@ -1,7 +1,8 @@
 import { useRouterState } from "@tanstack/react-router";
 
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { keysReadByPath } from "@/lib/portal/portal-page-search";
+import type { KnownChoices } from "@/lib/portal/known-choices";
+import { keysReadByPath, teamPersonOnPath } from "@/lib/portal/portal-page-search";
 import { validatePortalSearch } from "@/lib/portal/portal-search";
 import type { PeriodValue } from "@/types/insight";
 
@@ -11,6 +12,7 @@ export interface StoredChoices {
   to?: string;
   slice?: string;
   team?: string;
+  direct?: string;
   pages?: Record<string, Record<string, string>>;
 }
 
@@ -114,6 +116,7 @@ export function readStoredChoices(personId: string | null): StoredChoices {
     to: typeof value.to === "string" ? value.to : undefined,
     slice: typeof value.slice === "string" ? value.slice : undefined,
     team: typeof value.team === "string" ? normalizePersonId(value.team) : undefined,
+    direct: typeof value.direct === "string" ? normalizePersonId(value.direct) : undefined,
     pages: storedPages(value.pages),
   };
 }
@@ -172,7 +175,7 @@ export function storedSearchForPath(
   pathname: string,
   personId: string | null,
   visible?: ReadonlySet<string>,
-  known?: { roles?: ReadonlySet<string>; metrics?: ReadonlySet<string> },
+  known: KnownChoices = {},
 ): Record<string, unknown> {
   const stored = readStoredChoices(personId);
   const allowed = new Set(keysReadByPath(pathname));
@@ -193,30 +196,51 @@ export function storedSearchForPath(
   ) {
     next.scope = stored.team;
   }
+  const shownTeam = teamPersonOnPath(pathname) ?? next.scope ?? personId ?? "";
+  if (
+    stored.direct &&
+    (allowed.has("scope") || pageKey(pathname) === "my-team") &&
+    stored.direct === normalizePersonId(String(shownTeam))
+  ) {
+    next.direct = true;
+  }
   const page = stored.pages?.[pageKey(pathname)] ?? {};
   const parsed = validatePortalSearch({ ...page, tag: storedTag(page.tag) });
   for (const key of allowed) {
     const value = parsed[key as keyof typeof parsed];
     if (value === undefined || value === "") continue;
-    if (key === "role" && typeof value === "string" && known?.roles && !known.roles.has(value)) {
-      continue;
-    }
-    if (key === "metrics" && typeof value === "string" && known?.metrics) {
-      if (value === "none") {
-        next.metrics = value;
-        continue;
-      }
-      const kept = value.split(",").filter((entry) => known.metrics?.has(entry));
-      if (kept.length === 0) continue;
-      next.metrics = kept.join(",");
-      continue;
-    }
-    next[key] = value;
+    const kept = typeof value === "string" ? stillKnown(key, value, known) : value;
+    if (kept !== undefined) next[key] = kept;
   }
   const visit = readVisitSearch(personId, pathname);
   if (visit && allowed.has("q")) next.q = visit;
   if (visit && allowed.has("find")) next.find = visit;
   return next;
+}
+
+function stillKnown(key: string, value: string, known: KnownChoices): string | undefined {
+  switch (key) {
+    case "role":
+      return knownEntries(value, known.roles, 1);
+    case "metrics":
+      return knownEntries(value, known.metrics, 1);
+    case "members":
+      return knownEntries(value, known.people, 1);
+    case "compare":
+      return knownEntries(value, known.people, 2);
+    default:
+      return value;
+  }
+}
+
+function knownEntries(
+  value: string,
+  known: ReadonlySet<string> | undefined,
+  least: number,
+): string | undefined {
+  if (!known || value === "none") return value;
+  const kept = value.split(",").filter((entry) => known.has(entry));
+  return kept.length >= least ? kept.join(",") : undefined;
 }
 
 function storedTag(value: string | undefined): string[] | undefined {

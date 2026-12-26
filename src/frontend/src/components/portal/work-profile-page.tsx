@@ -2,7 +2,7 @@ import { Navigate } from "@tanstack/react-router";
 
 import { LoadError } from "@/components/portal/load-error";
 import { NoAccessPage } from "@/components/portal/no-access-page";
-import { ScoringScreen } from "@/components/portal/scoring-view";
+import { ScoringScreen } from "@/components/portal/scoring-screen";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { itemHidden, itemPlanned } from "@/lib/portal/nav-policy";
 import { linkTo } from "@/lib/portal/portal-routes";

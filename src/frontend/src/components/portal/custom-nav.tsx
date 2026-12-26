@@ -6,6 +6,7 @@ import { resolveText } from "@/i18n/localized-text";
 
 import { visibleCatalogues } from "@/lib/custom/catalogues";
 import { useDashboardBrowse } from "@/lib/custom/dashboard-browse";
+import { useDashboardListSearch } from "@/lib/custom/dashboard-list-search";
 import { FoldersGroup } from "@/components/portal/folder-rows";
 import { CountBadge } from "@/components/portal/pane-nav";
 import { PinnedGroup } from "@/components/portal/pinned-rows";
@@ -40,6 +41,7 @@ export function CustomNav() {
   const routeId = useRouterState({ select: (s) => s.matches.at(-1)?.routeId });
   const folder = folderFromPath(pathname);
   const { tag, owned } = usePortalSearch();
+  const listSearch = useDashboardListSearch();
   const { personId } = useViewer();
   const browse = useDashboardBrowse(tag);
   const onDashboards = routeId != null && DASHBOARD_ROUTES.has(routeId);
@@ -56,10 +58,7 @@ export function CustomNav() {
                   isActive={onDashboards && !folder && owned === narrowed}
                   onClick={() => rememberChoice(personId, "owned", narrowed, "dashboards")}
                   render={
-                    <Link
-                      to="/dashboards"
-                      search={(prev) => ({ ...prev, owned: narrowed, tag })}
-                    />
+                    <Link to="/dashboards" search={listSearch({ owned: narrowed })} />
                   }
                 >
                   <Icon />
@@ -128,6 +127,7 @@ function CatalogueGroup({
 
 export function HomeDashboardsGroup() {
   const { t } = useTranslation();
+  const listSearch = useDashboardListSearch();
   const { personId } = useViewer();
   const mine = useDashboardBrowse().find((row) => row.owned === "me");
 
@@ -141,7 +141,7 @@ export function HomeDashboardsGroup() {
           <SidebarMenuItem>
             <SidebarMenuButton
               onClick={() => rememberChoice(personId, "owned", "me", "dashboards")}
-              render={<Link to="/dashboards" search={(prev) => ({ ...prev, owned: "me" })} />}
+              render={<Link to="/dashboards" search={listSearch({ owned: "me" })} />}
             >
               <mine.icon />
               <span>{resolveText(t, mine.label)}</span>

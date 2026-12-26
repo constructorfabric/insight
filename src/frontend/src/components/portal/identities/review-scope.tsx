@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse, PersonSummary } from "@/api/identity-client";
 import { IdentitiesEmpty } from "@/components/portal/identities/identities-empty";
-import { NoAccessPage } from "@/components/portal/no-access-page";
 import { IdentityDrawer } from "@/components/portal/identities/identity-drawer";
 import { MatchTable } from "@/components/portal/identities/match-table";
 import { MatchTableLoading } from "@/components/portal/identities/match-table/loading";
@@ -81,7 +80,6 @@ export function ReviewScope(props: ScopeProps) {
     setPicks(kept);
   }
 
-  if (drawer.denied) return <NoAccessPage />;
   if (queue.data) {
     return (
       <Workspace

@@ -1,3 +1,4 @@
+import { reservedDashboardName } from "@/lib/custom/dashboard-path";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import {
   validatePortalSearch,
@@ -8,16 +9,6 @@ const PERIOD_KEYS = ["slice", "period", "from", "to"] as const;
 const SCOPE_KEYS = ["scope", "direct"] as const;
 const IDENTITY_KEYS = ["src", "find"] as const;
 const DASHBOARD_LIST_KEYS = ["tag", "owned"] as const;
-const METRICS_KEYS = ["metrics", "compare"] as const;
-const RESERVED_DASHBOARD = new Set([
-  "folders",
-  "widgets",
-  "metrics",
-  "datasets",
-  "alerts",
-  "new",
-  "edit",
-]);
 
 function trimPath(pathname: string): string {
   return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
@@ -44,7 +35,7 @@ export function teamPersonOnPath(pathname: string): string | undefined {
 
 function isDashboardPage(path: string): boolean {
   const match = /^\/dashboards\/([^/]+)$/.exec(path);
-  return match != null && !RESERVED_DASHBOARD.has(match[1] ?? "");
+  return match != null && !reservedDashboardName(match[1] ?? "");
 }
 
 export function keysReadByPath(pathname: string): string[] {
@@ -78,8 +69,10 @@ export function keysReadByPath(pathname: string): string[] {
   if (isWorkProfilePage(path)) keys.add("role");
   if (path === "/people/work-profiles") keys.add("sort");
 
-  if (/\/team\/(?:metrics|over-time)$/.test(path)) {
-    for (const key of METRICS_KEYS) keys.add(key);
+  if (/\/team\/(?:metrics|over-time)$/.test(path)) keys.add("metrics");
+
+  if (/\/team\/metrics$/.test(path)) {
+    keys.add("compare");
     keys.add("sort");
   }
 

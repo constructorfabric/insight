@@ -24,7 +24,8 @@ import {
 } from "@/lib/identities/review-rows";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
 import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, rememberVisitSearch, usePagePath } from "@/lib/portal/portal-choices";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { useSearchText } from "@/lib/portal/use-search-text";
 import { useReviewQueue } from "@/lib/identities/use-review-queue";
 import { DEFAULT_SCOPE, parseScope, SCOPES } from "@/lib/portal/identity-scopes";
 import {
@@ -40,10 +41,10 @@ export function Workbench({ scope }: { scope?: string }) {
   const path = usePagePath();
   const navigate = useNavigate();
   const active = parseScope(scope) ?? DEFAULT_SCOPE;
-  const { src, find, kind: kindParam } = usePortalSearch();
+  const { src, kind: kindParam } = usePortalSearch();
   const setSearch = useSetPortalSearch();
   const searchField = useRef<HTMLInputElement>(null);
-  const query = find ?? "";
+  const [query, setQuery] = useSearchText("find");
   const sources = useMemo(() => parseSources(src), [src]);
   const kind = kindParam ?? "all";
   const queue = useReviewQueue(sources);
@@ -62,8 +63,7 @@ export function Workbench({ scope }: { scope?: string }) {
   const shown = useMemo(() => searched.filter((row) => inReviewKind(row, kind)), [searched, kind]);
 
   const clearSearch = () => {
-    setSearch({ find: undefined }, { replace: true });
-    rememberVisitSearch(personId, path, "");
+    setQuery("");
     searchField.current?.focus();
   };
   const clearFilter: ClearFilter =
@@ -144,10 +144,7 @@ export function Workbench({ scope }: { scope?: string }) {
               ref={searchField}
               type="search"
               value={query}
-              onChange={(event) => {
-                setSearch({ find: event.target.value || undefined }, { replace: true });
-                rememberVisitSearch(personId, path, event.target.value);
-              }}
+              onChange={(event) => setQuery(event.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchLabel}
               maxLength={MAX_SEARCH_CHARS}

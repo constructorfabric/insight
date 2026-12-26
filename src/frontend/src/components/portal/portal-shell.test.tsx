@@ -76,7 +76,7 @@ vi.mock("@/components/portal/team-state-view", () => ({
 vi.mock("@/components/portal/metrics-view", () => ({
   MetricsView: () => <div data-testid="metrics-view" />,
 }));
-vi.mock("@/components/portal/scoring-view", () => ({
+vi.mock("@/components/portal/scoring-screen", () => ({
   ScoringScreen: () => <div data-testid="scoring-view" />,
 }));
 vi.mock("@/components/portal/employees-view", () => ({
@@ -244,12 +244,18 @@ describe("PortalLayout zone guard", () => {
     expect(sentHome()).toBe(false);
   });
 
-  it("sends an IC off an org zone they cannot see", () => {
-    mocks.isManager = false;
-    act(() => portalRouter.go("/explore/dev/delivery"));
-    render(<PortalLayout />);
-    expect(sentHome()).toBe(true);
-  });
+  it.each(["/explore/dev/delivery", "/explore/ai", "/manage/usage"])(
+    "tells an IC that they cannot open %s, and keeps the URL",
+    (path) => {
+      mocks.isManager = false;
+      act(() => portalRouter.go(path));
+      render(<PortalLayout />);
+      expect(sentHome()).toBe(false);
+      expect(portalRouter.pathname).toBe(path);
+      expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+      expect(screen.queryByTestId("route-outlet")).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps an IC on their own Metrics view", () => {
     mocks.isManager = false;

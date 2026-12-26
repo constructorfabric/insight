@@ -11,6 +11,7 @@ import {
 
 const ANN = "aaaaaaaa-1111-4111-8111-111111111111";
 const BOB = "bbbbbbbb-2222-4222-8222-222222222222";
+const CY = "cccccccc-3333-4333-8333-333333333333";
 
 afterEach(() => {
   window.localStorage.clear();
@@ -161,9 +162,57 @@ describe("stored choices", () => {
     expect(storedSearchForPath(`/people/${ANN}/team/metrics`, ANN).compare).toBe(`${ANN},${BOB}`);
   });
 
-  it("restores a stored direct-reports choice on Explore", () => {
-    rememberChoice(ANN, "direct", "true", "explore");
-    expect(storedSearchForPath("/explore/dev/git-output", ANN).direct).toBe(true);
+  it.each([
+    { stored: `${ANN},${BOB},${CY}`, kept: `${ANN},${BOB}`, reason: "drops the person who is not in the team" },
+    { stored: `${ANN},${CY}`, kept: undefined, reason: "drops a list with fewer than two people of the team" },
+  ])("$reason from the stored compare list", ({ stored, kept }) => {
+    rememberChoice(ANN, "compare", stored, "metrics");
+
+    expect(
+      storedSearchForPath(`/people/${ANN}/team/metrics`, ANN, undefined, {
+        people: new Set([ANN, BOB]),
+      }).compare,
+    ).toBe(kept);
+  });
+
+  it("drops the stored members of a different team from My team, and keeps an empty choice", () => {
+    const people = new Set([ANN, BOB]);
+    rememberChoice(ANN, "members", CY, "my-team");
+    expect(
+      storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members,
+    ).toBeUndefined();
+
+    rememberChoice(ANN, "members", "none", "my-team");
+    expect(storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members).toBe(
+      "none",
+    );
+  });
+
+  it("restores the direct-reports choice of a team on My team and on the sections that follow the team", () => {
+    rememberChoice(ANN, "team", BOB);
+    rememberChoice(ANN, "direct", BOB);
+
+    expect(storedSearchForPath(`/people/${BOB}/team`, ANN).direct).toBe(true);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN)).toMatchObject({
+      scope: BOB,
+      direct: true,
+    });
+    expect(storedSearchForPath("/explore/ai", ANN).direct).toBe(true);
+    expect(storedSearchForPath("/reports/builder", ANN).direct).toBe(true);
+  });
+
+  it("does not put the direct-reports choice of one team on a different team", () => {
+    rememberChoice(ANN, "direct", BOB);
+
+    expect(storedSearchForPath(`/people/${ANN}/team`, ANN).direct).toBeUndefined();
+    expect(storedSearchForPath("/explore/dev/git-output", ANN).direct).toBeUndefined();
+  });
+
+  it("does not put the direct-reports choice of a team that the reader cannot see any more on Explore", () => {
+    rememberChoice(ANN, "team", BOB);
+    rememberChoice(ANN, "direct", BOB);
+
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, new Set([ANN]))).toEqual({});
   });
 
   it("restores stored dashboard tags and ownership", () => {

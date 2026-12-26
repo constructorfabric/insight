@@ -1,6 +1,8 @@
 import type { ToOptions } from "@tanstack/react-router";
 
 import { DIRECTIONS, lensBySlug, lensSlug } from "@/lib/portal/nav-model";
+import { encodePathValue } from "@/lib/portal/path-value";
+
 type SlugTable = readonly (readonly [slug: string, item: string])[];
 
 export const HOME_VIEWS: SlugTable = [
@@ -105,11 +107,13 @@ export function linkTo(target: NavTarget): ToOptions {
 
 export function filledPath(target: NavTarget): string {
   const { to, params } = pathOf(target);
-  const filled = Object.entries(params).reduce(
-    (path, [key, value]) => (key === "_splat" ? path : path.replace(`$${key}`, value)),
-    to,
-  );
-  return params._splat ? filled.replace(/\$$/, params._splat) : filled;
+  return to
+    .split("/")
+    .map((segment) => {
+      if (!segment.startsWith("$")) return segment;
+      return encodePathValue(params[segment === "$" ? "_splat" : segment.slice(1)] ?? "");
+    })
+    .join("/");
 }
 
 export function pathOf(target: NavTarget): NavLink {

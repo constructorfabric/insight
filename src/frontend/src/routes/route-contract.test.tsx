@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 vi.mock("@tanstack/react-router", async () => {
   const { portalRouterMock, portalRouter, matchesFor } = await import("@/test/portal-router");
+  const { defaultStringifySearch } =
+    await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
   return {
     ...portalRouterMock(),
+    defaultStringifySearch,
     redirect: (options: unknown) => ({ redirect: options }),
     createFileRoute: () => (options: Record<string, unknown>) => ({
       ...options,

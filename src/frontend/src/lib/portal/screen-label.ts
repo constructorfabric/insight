@@ -67,7 +67,6 @@ function customLabel(detail: string[]): string {
     .filter(Boolean)
     .map((segment, i, segments) => {
       if (segment === ":id") {
-        if (segments[i - 1] === "folders") return "Folder";
         const masked = MASKED_ITEMS[segments[i - 1]];
         return masked ? resolveText(i18n.t, masked) : resolveText(i18n.t, { key: "nav.items.dashboard" });
       }

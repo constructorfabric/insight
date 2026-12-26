@@ -65,7 +65,8 @@ import { EvidenceDialogContext } from "@/components/metric-evidence-context";
 
 import { roleChoices } from "@/lib/portal/score-role-choices";
 
-import { ScoreListView, ScoringScreen } from "./scoring-view";
+import { ScoringScreen } from "./scoring-screen";
+import { ScoreListView } from "./scoring-view";
 
 const MANAGER = "00000000-0000-4000-8000-000000000001";
 const REPORT = "00000000-0000-4000-8000-000000000002";
@@ -1361,10 +1362,9 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
-    expect(screen.queryByText("You cannot see this person's score.")).not.toBeInTheDocument();
   });
 
-  it("shows the no-access page when a work profile score is missing", () => {
+  it("says that the score was not found when the last run has no score of the person", () => {
     mocks.detail = {
       data: undefined,
       isPending: false,
@@ -1373,8 +1373,8 @@ describe("ScoringScreen", () => {
     };
     render(<ScoringScreen person={REPORT} />);
 
-    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
-    expect(screen.queryByText("This score was not found.")).not.toBeInTheDocument();
+    expect(screen.getByText("This score was not found.")).toBeInTheDocument();
+    expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
   });
 
   it("shows a percent metric as a whole percent in the score pillars", async () => {

@@ -7,6 +7,7 @@ import type { ScoreList } from "@/api/scoring-client";
 export interface KnownChoices {
   roles?: ReadonlySet<string>;
   metrics?: ReadonlySet<string>;
+  people?: ReadonlySet<string>;
 }
 
 export function knownChoicesFromCache(client: QueryClient): KnownChoices {

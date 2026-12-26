@@ -1,53 +1,34 @@
-import { useState } from "react";
-
 import { useViewer } from "@/auth";
 import type { UsageOrder } from "@/api/usage-client";
 import { pageKey, rememberChoice } from "@/lib/portal/portal-choices";
-import {
-  type PortalSearch,
-  usePortalSearch,
-  useSetPortalSearch,
-} from "@/lib/portal/portal-search";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
 import { effectiveOrder, nextOrder } from "@/lib/portal/usage-sort";
 
 type UsageSortKey = "sort" | "actions" | "pages" | "feedback";
 
 function orderFromSort<K extends string>(raw: string | undefined): UsageOrder<K> | null {
-  if (!raw) return null;
-  const direction = raw.startsWith("-") ? "asc" : "desc";
-  const sort = (raw.startsWith("-") ? raw.slice(1) : raw) as K;
-  if (!sort) return null;
-  return { sort, direction };
+  const sort = parseSortParam(raw);
+  return sort && { sort: sort.key as K, direction: sort.descending ? "desc" : "asc" };
 }
 
-function sortFromOrder<K extends string>(
-  order: UsageOrder<K> | null,
-  defaultKey: K,
-): string | undefined {
+function sortFromOrder<K extends string>(order: UsageOrder<K> | null): string | undefined {
   if (!order) return undefined;
-  if (order.sort === defaultKey && order.direction === "desc") return undefined;
-  return order.direction === "asc" ? `-${order.sort}` : order.sort;
+  return formatSortParam({ key: order.sort, descending: order.direction === "desc" });
 }
 
-export function useUsageOrder<K extends string>(defaultKey: K, persistKey?: UsageSortKey) {
-  const [local, setLocal] = useState<UsageOrder<K> | null>(null);
+export function useUsageOrder<K extends string>(defaultKey: K, urlKey: UsageSortKey) {
   const { personId } = useViewer();
-  const search = usePortalSearch();
   const setSearch = useSetPortalSearch();
-  const chosen = persistKey ? orderFromSort<K>(search[persistKey]) : local;
+  const chosen = orderFromSort<K>(usePortalSearch()[urlKey]);
 
   return {
     chosen,
     shown: effectiveOrder(chosen, defaultKey),
     toggle: (key: K) => {
-      const next = nextOrder(chosen, key, defaultKey);
-      if (!persistKey) {
-        setLocal(next);
-        return;
-      }
-      const value = sortFromOrder(next, defaultKey);
-      setSearch({ [persistKey]: value } as Partial<PortalSearch>, { replace: true });
-      rememberChoice(personId, persistKey, value, pageKey("/manage/usage"));
+      const value = sortFromOrder(nextOrder(chosen, key, defaultKey));
+      void setSearch({ [urlKey]: value }, { replace: true });
+      rememberChoice(personId, urlKey, value, pageKey("/manage/usage"));
     },
   };
 }

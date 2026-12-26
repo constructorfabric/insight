@@ -37,9 +37,9 @@ import {
 } from "@gears-frontx/ui-kit";
 import { PaneGroupLabel } from "@/components/portal/pane-group-label";
 import { folderAllows, type FolderAllows } from "@/lib/custom/dashboard-access";
+import { useDashboardListSearch } from "@/lib/custom/dashboard-list-search";
 import { folderFromPath } from "@/lib/portal/identities-path";
 import { linkTo } from "@/lib/portal/portal-routes";
-import { usePortalSearch } from "@/lib/portal/portal-search";
 import { useIsAdmin } from "@/queries/identity-me";
 import {
   foldersQuery,
@@ -57,7 +57,7 @@ export function FoldersGroup() {
   const { isAdmin } = useIsAdmin();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const shown = folderFromPath(pathname);
-  const { tag } = usePortalSearch();
+  const listSearch = useDashboardListSearch();
   const onList = useRouterState({
     select: (s) => LIST_PATH.test(s.location.pathname),
   });
@@ -94,7 +94,7 @@ export function FoldersGroup() {
                   render={
                     <Link
                       {...linkTo({ zone: "custom", folder: folder.id })}
-                      search={(prev) => ({ ...prev, tag })}
+                      search={listSearch({})}
                     />
                   }
                 >
@@ -123,7 +123,7 @@ export function FoldersGroup() {
                 render={
                   <Link
                     {...linkTo({ zone: "custom", folder: "unfiled" })}
-                    search={(prev) => ({ ...prev, tag })}
+                    search={listSearch({})}
                   />
                 }
               >

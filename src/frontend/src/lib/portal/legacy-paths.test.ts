@@ -1,12 +1,22 @@
+import { defaultParseSearch } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
 
-import { legacyRedirect } from "./legacy-paths";
+import {
+  hrefOf,
+  legacyTeamTarget,
+  legacyThingTarget,
+  type LegacyViewer,
+} from "./legacy-paths";
 
 const ANN = "aaaaaaaa-1111-4111-8111-111111111111";
 const DEV = "bbbbbbbb-2222-4222-8222-222222222222";
 const MISSING = "cccccccc-3333-4333-8333-333333333333";
 
-describe("legacyRedirect", () => {
+function legacyTarget(path: string, search: Record<string, unknown>, viewer: LegacyViewer) {
+  return legacyTeamTarget(path, search, viewer) ?? legacyThingTarget(path, search, viewer.personId);
+}
+
+describe("old links", () => {
   it.each([
     {
       name: "a Work profile list of a lead",
@@ -48,28 +58,12 @@ describe("legacyRedirect", () => {
       searchOut: { weeks: 2, change: "2026-10-15", metrics: "git.commits", direct: true },
     },
     {
-      name: "a flat My team link",
-      path: `/people/${ANN}/team`,
-      search: { scope: ANN, period: "quarter", direct: true },
-      viewer: { personId: ANN, hasReports: true, isFlat: true },
-      to: "/people/team",
-      searchOut: { period: "quarter", direct: true },
-    },
-    {
-      name: "a flat Roster link",
-      path: `/people/${ANN}/team/roster`,
-      search: { scope: ANN, period: "quarter" },
-      viewer: { personId: ANN, hasReports: true, isFlat: true },
-      to: "/people/team/roster",
-      searchOut: { period: "quarter" },
-    },
-    {
-      name: "a flat Metrics link",
+      name: "Team over time with the flat policy",
       path: `/people/${ANN}/team/metrics`,
-      search: { scope: ANN, metrics: "git.commits", direct: true },
+      search: { scope: ANN, team: DEV, weeks: 2 },
       viewer: { personId: ANN, hasReports: true, isFlat: true },
-      to: "/people/team/metrics",
-      searchOut: { metrics: "git.commits", direct: true },
+      to: "/people/team/over-time",
+      searchOut: { weeks: 2 },
     },
     {
       name: "a repository link",
@@ -78,6 +72,14 @@ describe("legacyRedirect", () => {
       viewer: { personId: ANN, hasReports: true },
       to: "/explore/dev/repositories/acme/web.api",
       searchOut: { period: "quarter" },
+    },
+    {
+      name: "a repository link on the team of another lead",
+      path: "/explore/dev/repositories",
+      search: { repo: "acme/web.api", scope: DEV },
+      viewer: { personId: ANN, hasReports: true },
+      to: "/explore/dev/repositories/acme/web.api",
+      searchOut: { scope: DEV },
     },
     {
       name: "an identities account link",
@@ -118,10 +120,9 @@ describe("legacyRedirect", () => {
     to,
     searchOut,
   }) => {
-    expect(legacyRedirect(path, search, viewer)).toEqual({
+    expect(legacyTarget(path, search, viewer)).toEqual({
       pathname: to,
       search: searchOut,
-      replace: true,
     });
   });
 
@@ -157,15 +158,25 @@ describe("legacyRedirect", () => {
       search: {},
     },
   ])("leaves $name when the path is already the target or has no key", ({ path, search }) => {
-    expect(legacyRedirect(path, search, { personId: ANN, hasReports: true })).toBeNull();
+    expect(legacyTarget(path, search, { personId: ANN, hasReports: true })).toBeNull();
   });
 
   it("leaves a path that is already a target", () => {
     expect(
-      legacyRedirect("/people/work-profiles", { period: "month" }, { personId: ANN, hasReports: true }),
+      legacyTarget("/people/work-profiles", { period: "month" }, { personId: ANN, hasReports: true }),
     ).toBeNull();
     expect(
-      legacyRedirect(`/people/${MISSING}/work-profile`, {}, { personId: ANN, hasReports: true }),
+      legacyTarget(`/people/${MISSING}/work-profile`, {}, { personId: ANN, hasReports: true }),
     ).toBeNull();
+  });
+
+  it.each([
+    { search: { find: "1042" }, read: "1042" },
+    { search: { find: "true" }, read: "true" },
+    { search: { find: "dev" }, read: "dev" },
+  ])("writes the search text $search.find so that the router reads the same text", ({ search, read }) => {
+    const href = hrefOf("/manage/identities/find", search);
+
+    expect(defaultParseSearch(href.slice(href.indexOf("?")))).toEqual({ find: read });
   });
 });

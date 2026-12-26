@@ -356,7 +356,7 @@ describe("PlatformUsage", () => {
 
     clickHeader("Who opened it", /Last seen/);
     expect(mocks.peopleAsked.at(-1)).toEqual({ sort: "last_seen", direction: "desc" });
-    expect(portalRouter.search).toMatchObject({ sort: "last_seen" });
+    expect(portalRouter.search).toMatchObject({ sort: "-last_seen" });
     expect(header("Who opened it", /Last seen/)).toHaveAttribute("aria-sort", "descending");
 
     clickHeader("Who opened it", /Last seen/);
@@ -370,7 +370,7 @@ describe("PlatformUsage", () => {
   });
 
   it("keeps the visitor sort from the URL", () => {
-    portalRouter.set({ sort: "last_seen" });
+    portalRouter.set({ sort: "-last_seen" });
     render(<PlatformUsage />);
 
     expect(mocks.peopleAsked.at(-1)).toEqual({ sort: "last_seen", direction: "desc" });
@@ -396,12 +396,12 @@ describe("PlatformUsage", () => {
     expect(mocks.pagesAsked.at(-1)).toEqual({ sort: "visitors", direction: "desc" });
     expect(mocks.actionsAsked.at(-1)).toEqual({ sort: "people", direction: "desc" });
     expect(mocks.peopleAsked.at(-1)).toBeNull();
-    expect(portalRouter.search).toMatchObject({ pages: "visitors", actions: "people" });
+    expect(portalRouter.search).toMatchObject({ pages: "-visitors", actions: "-people" });
     expect(portalRouter.search).not.toHaveProperty("sort");
   });
 
   it("keeps the pages and actions sorts from the URL", () => {
-    portalRouter.set({ pages: "visitors", actions: "people" });
+    portalRouter.set({ pages: "-visitors", actions: "-people" });
     render(<PlatformUsage />);
 
     expect(mocks.pagesAsked.at(-1)).toEqual({ sort: "visitors", direction: "desc" });

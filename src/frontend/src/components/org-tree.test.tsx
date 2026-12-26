@@ -36,7 +36,7 @@ vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({}),
 }));
 vi.mock("@/lib/portal/portal-nav", () => ({
-  usePortalNavActions: () => ({ setScope: vi.fn() }),
+  usePickTeam: () => vi.fn(),
 }));
 // WORKAROUND: the kit's sidebar primitives need their provider, so they
 // stand in as plain elements.

@@ -15,6 +15,7 @@ describe("searchKeptOnPath", () => {
     [`/people/${ANN}/team`, { period: "week", direct: true, scope: ANN, metrics: "git.commits", sort: "name" }, { period: "week", direct: true, sort: "name" }],
     [`/people/${ANN}/team/metrics`, { metrics: "git.commits", compare: BOB, period: "month", role: "x" }, { metrics: "git.commits", compare: BOB, period: "month" }],
     [`/people/${ANN}/team/over-time`, { weeks: 2, change: "2026-10-15", metrics: "git.commits" }, { weeks: 2, change: "2026-10-15", metrics: "git.commits" }],
+    [`/people/${ANN}/team/over-time`, { weeks: 2, compare: BOB, sort: "git.commits" }, { weeks: 2 }],
     ["/people/work-profiles", { role: "00000000-0000-4000-8000-0000000000a1", period: "quarter", scope: ANN }, { role: "00000000-0000-4000-8000-0000000000a1" }],
     [`/people/${BOB}/work-profile`, { role: "00000000-0000-4000-8000-0000000000a1", sort: "name", period: "month" }, { role: "00000000-0000-4000-8000-0000000000a1" }],
     ["/people/work-profiles", { role: "00000000-0000-4000-8000-0000000000a1", sort: "name" }, { role: "00000000-0000-4000-8000-0000000000a1", sort: "name" }],

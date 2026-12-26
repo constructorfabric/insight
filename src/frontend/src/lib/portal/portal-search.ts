@@ -230,11 +230,11 @@ export function applySearchPatch(
 export function useSetPortalSearch(): (
   patch: PortalSearchPatch,
   opts?: { replace?: boolean },
-) => void {
+) => Promise<void> {
   const navigate = useNavigate();
   return useCallback(
-    (patch, opts) => {
-      void navigate({
+    async (patch, opts) => {
+      await navigate({
         to: ".",
         search: (prev: Record<string, unknown>) => {
           const resolved = typeof patch === "function" ? patch(prev as PortalSearch) : patch;

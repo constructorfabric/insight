@@ -31,7 +31,7 @@ export function useZoneNav(): ZoneNav {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const { personId: viewerPersonId } = useViewer();
   const me = viewerPersonId ?? activePerson;
-  const { canSeeOthers, isPending: reachPending } = useViewerReach();
+  const { canSeeOthers, isManager, isPending: reachPending } = useViewerReach();
   const showPlanned = usePortalShowPlanned();
   const orgZonesVisible = canSeeOthers || reachPending;
   const { isAdmin } = useIsAdmin();
@@ -60,7 +60,7 @@ export function useZoneNav(): ZoneNav {
         return;
       case "people":
         if (item === "scoring") {
-          if (canSeeOthers) go({ zone: "people", item: "scoring" }, { stored: true });
+          if (isManager || reachPending) go({ zone: "people", item: "scoring" }, { stored: true });
           else if (me) go({ zone: "people", person: me, item: "scoring" }, { stored: true });
           return;
         }

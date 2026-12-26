@@ -64,7 +64,7 @@ export function useVisibilityPolicy(): VisibilityPolicyState {
     policy,
     isFlat: policy === "flat",
     isPending: me.isPending,
-    isError: me.isError,
+    isError: me.isLoadingError,
     retry: () => void me.refetch(),
   };
 }

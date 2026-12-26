@@ -1,11 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp } from "lucide-react";
-
-import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 
 import {
   DropdownMenu,
@@ -49,6 +45,12 @@ import {
   type PeerStatusWithNeutral,
 } from "@/lib/peers";
 import { STATUS_TEXT_CLASS } from "@/lib/status";
+import {
+  useLocalSort,
+  useUrlSort,
+  type GridSort,
+  type SortKey,
+} from "@/components/widgets/dashboard/members-grid-sort";
 import { TEXT_FIGURE } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 import { evidenceSelection } from "@/api/metric-drilldown-client";
@@ -140,41 +142,6 @@ interface RowShape {
   worstLabel: string | null;
 }
 
-type SortKey = "name" | "issues" | string;
-type SortDirection = "ascending" | "descending";
-
-type SortState =
-  | { key: null }
-  | { key: SortKey; direction: SortDirection };
-
-function sortFromParam(raw: string | undefined): SortState {
-  if (!raw) return { key: null };
-  const direction = raw.startsWith("-") ? "descending" : "ascending";
-  const key = raw.startsWith("-") ? raw.slice(1) : raw;
-  if (!key) return { key: null };
-  return { key, direction };
-}
-
-function sortToParam(sort: SortState): string | undefined {
-  if (sort.key == null) return undefined;
-  return sort.direction === "descending" ? `-${sort.key}` : sort.key;
-}
-
-function nextSort(
-  current: SortState,
-  key: SortKey,
-  firstDirection: SortDirection,
-): SortState {
-  if (current.key !== key) return { key, direction: firstDirection };
-  if (current.direction === firstDirection) {
-    return {
-      key,
-      direction: firstDirection === "ascending" ? "descending" : "ascending",
-    };
-  }
-  return { key: null };
-}
-
 function cellDisplay(value: number | null, col: Column): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const unit = isDurationUnit(col.unit) ? col.unit : null;
@@ -195,34 +162,11 @@ export function MembersGrid(props: MembersGridProps) {
 }
 
 function LocalMembersGrid(props: MembersGridProps) {
-  const [sort, setSort] = useState<SortState>({ key: null });
-  return (
-    <MembersGridBody
-      {...props}
-      sort={sort}
-      toggleSort={(key, firstDirection = "ascending") =>
-        setSort((current) => nextSort(current, key, firstDirection))
-      }
-    />
-  );
+  return <MembersGridBody {...props} {...useLocalSort()} />;
 }
 
 function UrlMembersGrid(props: MembersGridProps) {
-  const { personId } = useViewer();
-  const path = usePagePath();
-  const sort = sortFromParam(usePortalSearch().sort);
-  const setSearch = useSetPortalSearch();
-  return (
-    <MembersGridBody
-      {...props}
-      sort={sort}
-      toggleSort={(key, firstDirection = "ascending") => {
-        const value = sortToParam(nextSort(sort, key, firstDirection));
-        setSearch({ sort: value }, { replace: true });
-        rememberChoice(personId, "sort", value, pageKey(path));
-      }}
-    />
-  );
+  return <MembersGridBody {...props} {...useUrlSort()} />;
 }
 
 function MembersGridBody({
@@ -239,10 +183,7 @@ function MembersGridBody({
   className,
   sort,
   toggleSort,
-}: MembersGridProps & {
-  sort: SortState;
-  toggleSort: (key: SortKey, firstDirection?: SortDirection) => void;
-}) {
+}: MembersGridProps & GridSort) {
   const hasIssuesFacet = showIssues ?? countsByMember != null;
 
   const columns = useMemo(

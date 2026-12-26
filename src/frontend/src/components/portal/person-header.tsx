@@ -12,10 +12,9 @@ import {
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
 import { useIcPerson } from "@/queries/ic-dashboard";
-import { recordUsageEvent, scopeLabel } from "@/telemetry";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { personDisplayName, personName } from "@/lib/identities/person-display";
-import { rememberChoice } from "@/lib/portal/portal-choices";
+import { usePickTeam } from "@/lib/portal/portal-nav";
 import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch } from "@/lib/portal/portal-search";
@@ -26,6 +25,7 @@ import { cn } from "@/lib/utils";
 export function PersonHeader({ person }: { person: string }) {
   const navigate = useNavigate();
   const { personId: viewerId } = useViewer();
+  const pickTeam = usePickTeam();
   const search = usePortalSearch();
   const { data } = useIcPerson(person);
   const { roster } = useVisibleRoster(true);
@@ -80,8 +80,7 @@ export function PersonHeader({ person }: { person: string }) {
     });
   }
   function goTeam(personId: string) {
-    recordUsageEvent("scope", scopeLabel({ root: personId, directOnly: false }));
-    rememberChoice(viewerId, "team", personId);
+    pickTeam(personId);
     const target = { zone: "people" as const, person: personId, item: "roster" };
     void navigate({
       ...linkTo(target),

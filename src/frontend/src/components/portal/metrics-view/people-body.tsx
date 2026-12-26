@@ -32,9 +32,11 @@ import {
   metricsViewFilename,
   metricsViewMatrix,
 } from "@/lib/portal/metrics-view-export";
+import { usePickTeam } from "@/lib/portal/portal-nav";
 import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import type { IdentityPerson } from "@/types/insight";
@@ -43,10 +45,8 @@ import { EmptyNote } from "./empty-note";
 import { LEAVE_TEAM_TIME } from "./leave-team-time";
 
 function sortFromParam(raw: string | undefined): MetricsSort | null {
-  if (!raw) return null;
-  const direction = raw.startsWith("-") ? "descending" : "ascending";
-  const key = raw.startsWith("-") ? raw.slice(1) : raw;
-  return { key, direction };
+  const sort = parseSortParam(raw);
+  return sort && { key: sort.key, direction: sort.descending ? "descending" : "ascending" };
 }
 
 function nextSort(current: MetricsSort | null, key: string): MetricsSort | null {
@@ -87,8 +87,8 @@ export function PeopleBody({
   const { compare: compareParam, sort: sortParam } = search;
   const setSearch = useSetPortalSearch();
   const { personId } = useViewer();
+  const pickTeam = usePickTeam();
   const path = usePagePath();
-  const comparing = compareParam ? compareParam.split(",") : null;
   const setComparing = (ids: string[] | null) => {
     const value = ids?.length ? ids.join(",") : undefined;
     setSearch({ ...LEAVE_TEAM_TIME, compare: value });
@@ -96,7 +96,10 @@ export function PeopleBody({
   };
   const sort = sortFromParam(sortParam);
   const setSort = (next: MetricsSort | null) => {
-    const value = next ? (next.direction === "descending" ? `-${next.key}` : next.key) : undefined;
+    const value =
+      next === null
+        ? undefined
+        : formatSortParam({ key: next.key, descending: next.direction === "descending" });
     setSearch({ sort: value }, { replace: true });
     rememberChoice(personId, "sort", value, pageKey(path));
   };
@@ -110,10 +113,11 @@ export function PeopleBody({
   const allExpanded = allManagers.every((id) => expanded.has(id));
 
   const byId = new Map(members.map((member) => [member.entityId, member]));
-  const compared = (comparing ?? []).flatMap((id) => {
+  const compared = (compareParam?.split(",") ?? []).flatMap((id) => {
     const member = byId.get(id);
     return member ? [member] : [];
   });
+  const comparing = compared.length > 0;
   const inView = comparing ? compared : members;
   const inViewIds = inView.map((member) => member.entityId);
   const withData = new Set(keysWithData(metricKeys, byKey, inViewIds));
@@ -167,7 +171,7 @@ export function PeopleBody({
           <MetricsComparePicker
             people={members}
             teams={teams}
-            picked={comparing ?? []}
+            picked={compared.map((member) => member.entityId)}
             onCompare={setComparing}
             onCompareTeam={onCompareTeam}
           />
@@ -214,7 +218,7 @@ export function PeopleBody({
           onSort={(key) => setSort(nextSort(sort, key))}
           onToggle={toggle}
           onScope={(entityId) => {
-            rememberChoice(personId, "team", entityId);
+            pickTeam(entityId);
             const target = {
               zone: "people" as const,
               person: isFlat ? undefined : entityId,

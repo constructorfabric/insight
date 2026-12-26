@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronRight, Info } from "lucide-react";
 import {
@@ -14,7 +13,7 @@ import {
   PopoverTrigger,
 } from "@gears-frontx/ui-kit";
 
-import { CustomApiError } from "@/api/custom-client";
+import { CustomApiError, isDenied } from "@/api/custom-client";
 import type { MetricDefinition } from "@/api/metric-definitions-client";
 import type { MetricEvidenceSelection } from "@/api/metric-drilldown-client";
 import type { ScoreDetail, ScoreList, ScoreMetric, ScorePillar, ScoreRow } from "@/api/scoring-client";
@@ -22,123 +21,20 @@ import type { DateRange } from "@/api/period-to-date-range";
 import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
 import { NoAccessPage } from "@/components/portal/no-access-page";
 import { PersonalRecordsDialog, type PersonalRecordsTarget } from "@/components/portal/personal-records-dialog";
-import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
 import { personalKey, type PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { pageKey, rememberChoice } from "@/lib/portal/portal-choices";
-import { linkTo } from "@/lib/portal/portal-routes";
+import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useViewer } from "@/auth";
-import { roleChoices } from "@/lib/portal/score-role-choices";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
 const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-700"];
 
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
-
-export function ScoringScreen({ person }: { person?: string }) {
-  const search = usePortalSearch();
-  const navigate = useNavigate();
-  const setSearch = useSetPortalSearch();
-  const list = useScoreList(search.role);
-  const roster = useScoreList(undefined);
-  const detail = useScoreDetail(person, search.role);
-  const listShown = !person;
-  const filterMatchesNobody = Boolean(search.role) && list.data?.people.length === 0;
-  const filterEmpty = listShown && filterMatchesNobody;
-  const missingRole =
-    Boolean(search.role) &&
-    list.error instanceof CustomApiError &&
-    list.error.status === 404;
-
-  const { personId } = useViewer();
-  const changeSearch = useCallback(
-    (change: Partial<ScoreSearch>, replace = false) => {
-      setSearch({ role: change.role }, { replace });
-    },
-    [setSearch],
-  );
-
-  const chooseRole = useCallback(
-    (role: string | undefined) => {
-      rememberChoice(personId, "role", role, pageKey("/people/work-profiles"));
-      changeSearch({ role }, true);
-    },
-    [changeSearch, personId],
-  );
-
-  const openProfile = useCallback(
-    (id: string) => {
-      void navigate({
-        ...linkTo({ zone: "people", person: id, item: "scoring" }),
-        search: (prev) => {
-          const next = { ...prev, role: search.role };
-          delete next.sort;
-          return next;
-        },
-      });
-    },
-    [navigate, search.role],
-  );
-
-  const openList = useCallback(() => {
-    void navigate({
-      ...linkTo({ zone: "people", item: "scoring" }),
-      search: (prev) => ({ ...prev, role: search.role }),
-    });
-  }, [navigate, search.role]);
-
-  useEffect(() => {
-    if (filterEmpty) changeSearch({ role: undefined }, true);
-  }, [filterEmpty, changeSearch]);
-
-  useEffect(() => {
-    if (missingRole) changeSearch({ role: undefined }, true);
-  }, [missingRole, changeSearch]);
-
-  if (list.isPending || missingRole) {
-    return <Status labelKey="scoring.loading" />;
-  }
-  if (list.error instanceof CustomApiError && list.error.status === 404) {
-    return <Status labelKey="scoring.role_not_found" />;
-  }
-  if (list.isError) return <Status labelKey="scoring.load_failed" />;
-  if (!list.data) return <Status labelKey="scoring.empty" />;
-
-  if (person) {
-    return (
-      <ScoreDetailView
-        detail={detail.data}
-        pending={detail.isPending}
-        error={detail.error}
-        hideRank={detail.data?.has_reports === false}
-        onOpenRole={(role) => chooseRole(role)}
-        onBack={list.data?.has_reports ? openList : undefined}
-      />
-    );
-  }
-
-  const visibleSet = roster.data ?? (search.role ? null : list.data);
-  const shown = filterEmpty ? roster.data : list.data;
-
-  if (!shown || (filterEmpty && shown.people.length === 0)) return <Status labelKey="scoring.loading" />;
-
-  return (
-    <ScoreListView
-      list={shown}
-      roleChoices={roleChoices(shown, visibleSet)}
-      onOpen={openProfile}
-      onRole={(role) => chooseRole(role)}
-    />
-  );
-}
-
-interface ScoreSearch {
-  role: string | undefined;
-}
 
 export function ScoreListView({
   list,
@@ -164,7 +60,7 @@ export function ScoreListView({
       sort.key === key
         ? { key, dir: sort.dir === 1 ? -1 : 1 }
         : { key, dir: key === "name" || key === "rank" ? 1 : -1 };
-    const value = next.dir === -1 ? `-${next.key}` : next.key;
+    const value = formatSortParam({ key: next.key, descending: next.dir === -1 });
     setSearch({ sort: value }, { replace: true });
     rememberChoice(personId, "sort", value, pageKey("/people/work-profiles"));
   }
@@ -295,11 +191,9 @@ export function ScoreDetailView({
   }
 
   if (pending) return <Status labelKey="scoring.loading" />;
-  if (
-    error instanceof CustomApiError &&
-    (error.status === 403 || error.status === 404)
-  ) {
-    return <NoAccessPage />;
+  if (isDenied(error)) return <NoAccessPage />;
+  if (error instanceof CustomApiError && error.status === 404) {
+    return <Status labelKey="scoring.not_found" />;
   }
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
@@ -1131,20 +1025,19 @@ function bandRange(
   return { label: band.name, min: band.from, max: band.to };
 }
 
-function Status({ label, labelKey }: { label?: string; labelKey?: string }) {
+export function Status({ label, labelKey }: { label?: string; labelKey?: string }) {
   const { t } = useTranslation();
   return <p className="p-8 text-sm text-muted-foreground">{labelKey ? t(labelKey) : label}</p>;
 }
 
 function sortFromSearch(raw: string | undefined): { key: SortKey; dir: 1 | -1 } {
-  const fallback = { key: "rank" as SortKey, dir: 1 as const };
-  if (!raw) return fallback;
-  const dir = raw.startsWith("-") ? -1 : 1;
-  const key = (raw.startsWith("-") ? raw.slice(1) : raw) as SortKey;
-  if (key === "name" || key === "score" || key === "rank" || key === "delta" || key.startsWith("pillar:")) {
-    return { key, dir };
-  }
-  return fallback;
+  const sort = parseSortParam(raw);
+  if (!sort || !isSortKey(sort.key)) return { key: "rank", dir: 1 };
+  return { key: sort.key, dir: sort.descending ? -1 : 1 };
+}
+
+function isSortKey(key: string): key is SortKey {
+  return ["name", "score", "rank", "delta"].includes(key) || key.startsWith("pillar:");
 }
 
 function sortRows(rows: ScoreRow[], sort: { key: SortKey; dir: 1 | -1 }): ScoreRow[] {

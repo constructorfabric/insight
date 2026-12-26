@@ -18,7 +18,7 @@ export interface VisibleRoster {
   retry: () => void;
 }
 
-async function collectRoster(signal: AbortSignal): Promise<PeopleListItem[]> {
+export async function collectRoster(signal?: AbortSignal): Promise<PeopleListItem[]> {
   const roster: PeopleListItem[] = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
@@ -57,7 +57,7 @@ export function useVisibleRoster(enabled: boolean): VisibleRoster {
   return {
     roster: query.data ?? [],
     isPending: query.isPending,
-    isError: query.isError,
+    isError: query.isLoadingError,
     retry: () => void query.refetch(),
   };
 }

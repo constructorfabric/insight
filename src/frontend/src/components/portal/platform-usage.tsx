@@ -50,7 +50,8 @@ import {
 import { formatDate, formatMetricNumber, formatUtcClock } from "@/lib/format";
 import { screenLabel } from "@/lib/portal/screen-label";
 import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, rememberVisitSearch } from "@/lib/portal/portal-choices";
+import { pageKey, rememberChoice } from "@/lib/portal/portal-choices";
+import { useSearchText } from "@/lib/portal/use-search-text";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { TEXT_FIGURE, TEXT_LABEL, TEXT_NAME } from "@/lib/type-scale";
 import type { CustomRange, PeriodValue } from "@/types/insight";
@@ -276,13 +277,7 @@ function VisitorSearch({
 
 function PeopleTable({ range }: { range: UsageRange }) {
   const order = useUsageOrder<UsagePeopleSort>("visits", "sort");
-  const { personId } = useViewer();
-  const typed = usePortalSearch().q ?? "";
-  const setSearch = useSetPortalSearch();
-  const setTyped = (value: string) => {
-    setSearch({ q: value || undefined }, { replace: true });
-    rememberVisitSearch(personId, "/manage/usage", value);
-  };
+  const [typed, setTyped] = useSearchText("q");
   const search = useSearchNeedle(typed);
   const people = useUsagePeople(range, order.chosen, search);
 

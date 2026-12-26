@@ -41,6 +41,7 @@ import {
 } from "@/lib/portal/metrics-view-combined";
 import { useViewer } from "@/auth";
 import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { usePickTeam } from "@/lib/portal/portal-nav";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
@@ -127,6 +128,7 @@ export function MetricsView() {
   const { isFlat } = useVisibilityPolicy();
   const overTime = item === "over-time";
   const { personId } = useViewer();
+  const pickTeam = usePickTeam();
   const path = usePagePath();
   const picked = useMemo(
     () => (metricsParam == null ? null : metricsParam === "none" ? [] : metricsParam.split(",")),
@@ -239,6 +241,7 @@ export function MetricsView() {
   const byKey = useMemo(() => withCombinedResults(data.byKey), [data.byKey]);
   const beforeByKey = useMemo(() => withCombinedResults(before.byKey), [before.byKey]);
   const compareTeamOverTime = (teamId: string) => {
+    if (!isFlat) pickTeam(teamId);
     void navigate({
       ...linkTo({
         zone: "people",

@@ -9,7 +9,6 @@ import { usePortalSearch } from "@/lib/portal/portal-search";
 
 export interface RowDrawer {
   row: ReviewRow | null;
-  denied: boolean;
   open: (accounts: readonly AccountRef[]) => void;
   close: () => void;
 }
@@ -29,21 +28,27 @@ export function useRowDrawer(
   if (acct && row && seen !== acct) setSeen(acct);
   const missing = loaded && acct !== undefined && row === null;
   const listed = acct !== undefined && rowHoldingAccount(rows, acct) !== undefined;
-  const denied = missing && !listed && seen !== acct;
-  const hidden = missing && !denied;
+  const elsewhere = missing && !listed && seen !== acct;
 
   useEffect(() => {
-    if (!hidden) return;
+    if (!missing) return;
     void navigate({
-      to: "/manage/identities",
-      search: { find: search.find, src: search.src, kind: search.kind },
+      ...linkTo({
+        zone: "manage",
+        item: "identities",
+        account: elsewhere ? acct : undefined,
+      }),
+      search: {
+        find: search.find,
+        src: search.src,
+        kind: elsewhere ? undefined : search.kind,
+      },
       replace: true,
     });
-  }, [hidden, navigate, search.find, search.src, search.kind]);
+  }, [missing, elsewhere, acct, navigate, search.find, search.src, search.kind]);
 
   return {
     row,
-    denied,
     open: (accounts) => {
       const [first] = accounts;
       if (first) {
@@ -55,7 +60,7 @@ export function useRowDrawer(
     },
     close: () => {
       void navigate({
-        to: "/manage/identities",
+        ...linkTo({ zone: "manage", item: "identities" }),
         search: { find: search.find, src: search.src, kind: search.kind },
         replace: true,
       });
