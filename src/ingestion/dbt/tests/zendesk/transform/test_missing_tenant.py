@@ -106,7 +106,7 @@ def test_warn_mode_builds_over_a_bronze_row_without_a_tenant_and_the_tenant_test
     success, log = case.build_status(f"+{model}", *WARN)
     assert success, log
 
-    failing = case.failing_tests(tenant_tests(model))
+    failing = case.failing_tests(tenant_tests(model), *WARN)
     assert f"not_empty_{model}_insight_tenant_id" in failing, (
         f"{model} should report the {table} row: {sorted(failing)}"
     )
@@ -118,7 +118,7 @@ def test_warn_mode_carries_a_ticket_without_a_tenant_to_the_support_class(case: 
     success, log = case.build_status("+class_support_tickets", *WARN)
     assert success, log
 
-    failing = case.failing_tests(tenant_tests("class_support_tickets"))
+    failing = case.failing_tests(tenant_tests("class_support_tickets"), *WARN)
     assert "not_empty_class_support_tickets_insight_tenant_id" in failing, sorted(failing)
 
 
