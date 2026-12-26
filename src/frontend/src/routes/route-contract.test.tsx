@@ -70,19 +70,14 @@ const routes = import.meta.glob(
   { component?: () => React.ReactNode }
 >;
 
-function paintedByItsLayout(path: string): boolean {
-  return routeSources.some(
-    ([layout, source]) =>
-      path.startsWith(layout.replace(/tsx$/, "")) &&
-      source.includes("component:") &&
-      !source.includes("Outlet"),
-  );
-}
+const PAGE_WITH_CHILD_PATHS = "./_shell.manage.identities.";
 
 describe("every route", () => {
   it.each(routeSources)("%s paints something or sends the reader on", (path, source) => {
     expect(
-      source.includes("component:") || source.includes("redirect(") || paintedByItsLayout(path),
+      source.includes("component:") ||
+        source.includes("redirect(") ||
+        path.startsWith(PAGE_WITH_CHILD_PATHS),
     ).toBe(true);
   });
 });

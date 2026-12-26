@@ -149,7 +149,7 @@ export function portalRouterMock(): Record<string, unknown> {
       );
       return select({
         location: { pathname: path, search, state: {} },
-        matches: matchesFor(path),
+        matches: matchesFor(path).map((match) => ({ ...match, pathname: path })),
       });
     },
     Outlet: () => <div data-testid="route-outlet" />,

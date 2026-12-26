@@ -12,7 +12,7 @@ export const Route = createFileRoute("/_shell/manage/identities")({
 
 function IdentitiesPage() {
   const mode = useRouterState({
-    select: (state) => identitiesSubject(state.location.pathname).mode,
+    select: (state) => identitiesSubject(state.matches.at(-1)?.pathname ?? "").mode,
   });
   return <ManageView item="identities" mode={mode} />;
 }

@@ -116,6 +116,7 @@ describe("the stored team", () => {
   it.each([
     ["My team", "People", "My team", `/people/${ANN}/team`],
     ["Explore", "Explore", undefined, "/explore"],
+    ["Reports", "Reports", undefined, "/reports"],
   ])("opens %s on the own team when the roster shows later that the stored team is not visible", async (_page, zone, item, path) => {
     rememberChoice(ANN, "team", ZOE);
     signedInAs(ANN);
@@ -159,6 +160,7 @@ describe("the stored team", () => {
   it.each([
     ["the own team from My team", "People", "My team", BOB, `/people/${DEV}/team`],
     ["Home from Explore", "Explore", undefined, undefined, "/home"],
+    ["Home from Manage", "Manage", undefined, undefined, "/home"],
   ])("opens %s when the roster shows later that the reader has no reports", async (_page, zone, item, team, path) => {
     if (team) rememberChoice(DEV, "team", team);
     signedInWithNoReports(DEV);

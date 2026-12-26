@@ -32,6 +32,7 @@ export function useRowDrawer(
 
   const row = loaded && acct ? (rowHoldingAccount(shown, acct) ?? null) : null;
   if (acct && row && seen !== acct) setSeen(acct);
+  if (!acct && seen) setSeen(null);
   const missing = loaded && acct !== undefined && row === null;
   const listed = acct !== undefined && rowHoldingAccount(rows, acct) !== undefined;
   const elsewhere = missing && !listed && seen !== acct;

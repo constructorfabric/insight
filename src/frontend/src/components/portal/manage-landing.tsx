@@ -14,5 +14,5 @@ export function ManageLanding() {
 
   const item = manageLandingItem({ isAdmin });
   if (!item) return <Navigate to="/" search replace />;
-  return <Navigate {...linkTo({ zone: "manage", item })} search replace />;
+  return <Navigate {...linkTo({ zone: "manage", item })} search state replace />;
 }

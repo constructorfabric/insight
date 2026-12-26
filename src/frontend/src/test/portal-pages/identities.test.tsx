@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -147,6 +147,55 @@ describe("the review list", () => {
     await userEvent.keyboard("{Escape}");
     await waitForPath(router, "/manage/identities");
     expect(screen.getByRole("checkbox", firstRow)).toBeChecked();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^user2@example.com/ })).toHaveFocus();
+    });
+  });
+
+  it("opens the account when Forward returns to a row that left the queue", async () => {
+    signedInAs(ANN, { admin: true });
+    const [first, ...others] = queueOf(3);
+    accountExists(first!);
+    const { router, history, queryClient } = renderAt("/manage/identities");
+    await userEvent.click(await screen.findByRole("button", { name: /^user1@example.com/ }));
+    await waitForPath(router, reviewPath(first!));
+    history.back();
+    await waitForPath(router, "/manage/identities");
+
+    vi.mocked(identityClient.getAttention).mockResolvedValue({
+      items: others,
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+    });
+    await queryClient.invalidateQueries({ queryKey: ["identity", "resolution", "attention"] });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^user1@example.com/ })).not.toBeInTheDocument();
+    });
+    history.forward();
+    await waitForPath(router, accountPath(first!));
+  });
+});
+
+describe("the Find tab", () => {
+  it("stays selected while the next page loads", async () => {
+    signedInAs(ANN, { admin: true });
+    const { router } = renderAt("/manage/identities/find");
+    const findTab = await screen.findByRole("tab", { name: "Find" });
+    expect(findTab).toHaveAttribute("aria-selected", "true");
+
+    let release: (() => void) | undefined;
+    const next = router.routesByPath["/people/work-profiles"];
+    next.update({
+      loader: () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    } as never);
+    act(() => void router.navigate({ to: "/people/work-profiles" }));
+    await waitForPath(router, "/people/work-profiles");
+    expect(findTab).toBeInTheDocument();
+    expect(findTab).toHaveAttribute("aria-selected", "true");
+    release?.();
+    next.update({ loader: undefined } as never);
   });
 });
 

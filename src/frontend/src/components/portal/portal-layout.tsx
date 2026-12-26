@@ -170,7 +170,7 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     ownPage: zone === "people" && ownPage,
   });
 
-  if (isError && TEAM_SCOPED_ZONES.has(zone)) return <LoadError onRetry={retry} />;
+  if (isError && !canSeeOthers && TEAM_SCOPED_ZONES.has(zone)) return <LoadError onRetry={retry} />;
   if (decision.kind === "reset") {
     if (fromMenu && zone === "people") return <NoTeamAccess />;
     if (fromMenu || zone === "overview") return <Navigate to="/" search replace />;

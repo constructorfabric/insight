@@ -99,6 +99,31 @@ describe("a read that fails shows Retry", () => {
     expect(await screen.findByRole(role, { name })).toBeInTheDocument();
   });
 
+  it("keeps Retry in place of Explore while the identity read runs again", async () => {
+    signedInAs(DEV);
+    vi.mocked(identityClient.getMe).mockRejectedValue(new Error("me"));
+    renderAt("/explore/dev/git-output");
+    await screen.findByRole("button", { name: "Retry" });
+
+    vi.mocked(identityClient.getMe).mockReturnValue(new Promise(() => {}));
+    const reads = vi.mocked(identityClient.getMe).mock.calls.length;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(vi.mocked(identityClient.getMe).mock.calls.length).toBeGreaterThan(reads);
+    });
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Development · Git output" })).not.toBeInTheDocument();
+  });
+
+  it("opens Explore for a lead when the identity read fails", async () => {
+    signedInAs(ANN);
+    vi.mocked(identityClient.getMe).mockRejectedValue(new Error("me"));
+    renderAt("/explore/dev/git-output");
+
+    expect(await screen.findByRole("heading", { name: "Development · Git output" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
   it("asks for no Home metrics before the roster shows who the reader sees", async () => {
     signedInAs(ANN);
     vi.mocked(identityClient.getMe).mockRejectedValue(new Error("me"));

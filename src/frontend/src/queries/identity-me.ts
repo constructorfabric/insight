@@ -60,11 +60,13 @@ export interface VisibilityPolicyState {
 export function useVisibilityPolicy(): VisibilityPolicyState {
   const me = useMe();
   const policy: VisibilityPolicy = me.data?.visibility_policy ?? "org_chart";
+  const failed = me.data === undefined && me.errorUpdateCount > 0;
+
   return {
     policy,
     isFlat: policy === "flat",
-    isPending: me.isPending,
-    isError: me.isLoadingError,
+    isPending: me.isPending && !failed,
+    isError: failed,
     retry: () => void me.refetch(),
   };
 }
