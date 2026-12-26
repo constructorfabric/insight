@@ -114,6 +114,23 @@ describe("Workbench", () => {
     expect(screen.queryByRole("group", { name: "Filter by reason" })).not.toBeInTheDocument();
   });
 
+  it("reads the find text from the URL after the page is open", () => {
+    portalRouter.set({ find: "Alice" });
+    render(<Workbench scope="find" />);
+
+    expect(
+      screen.getByRole("searchbox", { name: "Search people and accounts by name, email or account" }),
+    ).toHaveValue("Alice");
+    expect(screen.getByText("find scope Alice")).toBeInTheDocument();
+
+    act(() => portalRouter.set({ find: "Bob" }));
+
+    expect(
+      screen.getByRole("searchbox", { name: "Search people and accounts by name, email or account" }),
+    ).toHaveValue("Bob");
+    expect(screen.getByText("find scope Bob")).toBeInTheDocument();
+  });
+
   describe("the review filter", () => {
     it("counts the rows of each reason and keeps a reason with no rows on screen, disabled", () => {
       publish([ANN_GH, BO, BOT]);

@@ -207,3 +207,23 @@ describe("EmployeesView on an organisation with no reporting lines", () => {
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
   });
 });
+
+describe("EmployeesView on a nested team path", () => {
+  beforeEach(() => {
+    mocks.personId = pid("ann");
+    mocks.isFlat = false;
+    mocks.roster.roster = [
+      rosterPerson("ann"),
+      rosterPerson("bob", pid("ann")),
+      rosterPerson("dev", pid("bob")),
+    ];
+    portalRouter.reset(`/people/${pid("bob")}/team/roster`);
+  });
+
+  it("lists the path team and not the viewer", () => {
+    render(<EmployeesView />);
+
+    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["Bob", "Dev"]);
+    expect(screen.queryByRole("link", { name: "Ann" })).toBeNull();
+  });
+});

@@ -89,7 +89,10 @@ export function keysReadByPath(pathname: string): string[] {
   }
 
   if (/\/team\/roster$/.test(path) || path === "/people/team") keys.add("q");
-  if (/\/people\/(?:team|[^/]+\/team)$/.test(path)) keys.add("members");
+  if (/\/people\/(?:team|[^/]+\/team)$/.test(path)) {
+    keys.add("members");
+    keys.add("sort");
+  }
 
   if (path === "/manage/identities" || path.startsWith("/manage/identities/")) {
     for (const key of IDENTITY_KEYS) keys.add(key);
@@ -99,6 +102,9 @@ export function keysReadByPath(pathname: string): string[] {
     for (const key of PERIOD_KEYS) keys.add(key);
     keys.add("q");
     keys.add("sort");
+    keys.add("actions");
+    keys.add("pages");
+    keys.add("feedback");
   }
 
   if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) {

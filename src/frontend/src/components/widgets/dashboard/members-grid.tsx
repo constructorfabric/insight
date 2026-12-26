@@ -3,6 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp } from "lucide-react";
 
+import { useViewer } from "@/auth";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -91,6 +95,7 @@ export interface MembersGridProps {
   caption: string;
   cohortLabel?: PeerCohortLabel;
   className?: string;
+  persistSort?: boolean;
 }
 
 interface Column {
@@ -142,6 +147,34 @@ type SortState =
   | { key: null }
   | { key: SortKey; direction: SortDirection };
 
+function sortFromParam(raw: string | undefined): SortState {
+  if (!raw) return { key: null };
+  const direction = raw.startsWith("-") ? "descending" : "ascending";
+  const key = raw.startsWith("-") ? raw.slice(1) : raw;
+  if (!key) return { key: null };
+  return { key, direction };
+}
+
+function sortToParam(sort: SortState): string | undefined {
+  if (sort.key == null) return undefined;
+  return sort.direction === "descending" ? `-${sort.key}` : sort.key;
+}
+
+function nextSort(
+  current: SortState,
+  key: SortKey,
+  firstDirection: SortDirection,
+): SortState {
+  if (current.key !== key) return { key, direction: firstDirection };
+  if (current.direction === firstDirection) {
+    return {
+      key,
+      direction: firstDirection === "ascending" ? "descending" : "ascending",
+    };
+  }
+  return { key: null };
+}
+
 function cellDisplay(value: number | null, col: Column): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const unit = isDurationUnit(col.unit) ? col.unit : null;
@@ -157,7 +190,42 @@ function cellMissing(cell: CellShape | undefined): boolean {
   return !cell?.observed || cell.value == null || !Number.isFinite(cell.value);
 }
 
-export function MembersGrid({
+export function MembersGrid(props: MembersGridProps) {
+  return props.persistSort ? <UrlMembersGrid {...props} /> : <LocalMembersGrid {...props} />;
+}
+
+function LocalMembersGrid(props: MembersGridProps) {
+  const [sort, setSort] = useState<SortState>({ key: null });
+  return (
+    <MembersGridBody
+      {...props}
+      sort={sort}
+      toggleSort={(key, firstDirection = "ascending") =>
+        setSort((current) => nextSort(current, key, firstDirection))
+      }
+    />
+  );
+}
+
+function UrlMembersGrid(props: MembersGridProps) {
+  const { personId } = useViewer();
+  const path = usePagePath();
+  const sort = sortFromParam(usePortalSearch().sort);
+  const setSearch = useSetPortalSearch();
+  return (
+    <MembersGridBody
+      {...props}
+      sort={sort}
+      toggleSort={(key, firstDirection = "ascending") => {
+        const value = sortToParam(nextSort(sort, key, firstDirection));
+        setSearch({ sort: value }, { replace: true });
+        rememberChoice(personId, "sort", value, pageKey(path));
+      }}
+    />
+  );
+}
+
+function MembersGridBody({
   members,
   defaultSort = "issues",
   metricKeys,
@@ -169,26 +237,13 @@ export function MembersGrid({
   caption,
   cohortLabel = "department",
   className,
-}: MembersGridProps) {
+  sort,
+  toggleSort,
+}: MembersGridProps & {
+  sort: SortState;
+  toggleSort: (key: SortKey, firstDirection?: SortDirection) => void;
+}) {
   const hasIssuesFacet = showIssues ?? countsByMember != null;
-  const [sort, setSort] = useState<SortState>({ key: null });
-
-  const toggleSort = (
-    key: SortKey,
-    firstDirection: SortDirection = "ascending",
-  ) => {
-    setSort((current) => {
-      if (current.key !== key) return { key, direction: firstDirection };
-      if (current.direction === firstDirection) {
-        return {
-          key,
-          direction:
-            firstDirection === "ascending" ? "descending" : "ascending",
-        };
-      }
-      return { key: null };
-    });
-  };
 
   const columns = useMemo(
     () =>

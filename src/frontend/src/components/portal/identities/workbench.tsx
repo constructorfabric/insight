@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { FindScope } from "@/components/portal/identities/find-scope";
@@ -43,12 +43,7 @@ export function Workbench({ scope }: { scope?: string }) {
   const { src, find, kind: kindParam } = usePortalSearch();
   const setSearch = useSetPortalSearch();
   const searchField = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState(find ?? "");
-  const [queryScope, setQueryScope] = useState(active);
-  if (queryScope !== active) {
-    setQueryScope(active);
-    setQuery(find ?? "");
-  }
+  const query = find ?? "";
   const sources = useMemo(() => parseSources(src), [src]);
   const kind = kindParam ?? "all";
   const queue = useReviewQueue(sources);
@@ -67,7 +62,6 @@ export function Workbench({ scope }: { scope?: string }) {
   const shown = useMemo(() => searched.filter((row) => inReviewKind(row, kind)), [searched, kind]);
 
   const clearSearch = () => {
-    setQuery("");
     setSearch({ find: undefined }, { replace: true });
     rememberVisitSearch(personId, path, "");
     searchField.current?.focus();
@@ -147,7 +141,6 @@ export function Workbench({ scope }: { scope?: string }) {
               type="search"
               value={query}
               onChange={(event) => {
-                setQuery(event.target.value);
                 setSearch({ find: event.target.value || undefined }, { replace: true });
                 rememberVisitSearch(personId, path, event.target.value);
               }}

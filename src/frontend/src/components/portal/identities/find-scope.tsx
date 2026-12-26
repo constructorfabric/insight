@@ -78,13 +78,11 @@ export function FindScope({
         person: normalizePersonId(person.person_id),
       }),
       search: kept,
-      replace: true,
     });
   const openAccount = (key: string) =>
     void navigate({
       ...linkTo({ zone: "manage", item: "identities", account: key }),
       search: kept,
-      replace: true,
     });
   const close = () =>
     void navigate({

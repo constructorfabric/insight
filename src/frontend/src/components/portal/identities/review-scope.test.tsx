@@ -766,7 +766,7 @@ describe("the row drawer", () => {
 
     expect(within(drawer()).getByRole("heading", { name: "bo@example.com" })).toBeInTheDocument();
     expect(portalRouter.pathname).toBe(`/manage/identities/review/${accountKey(BO)}`);
-    expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
+    expect(portalRouter.navigations.at(-1)?.replace).not.toBe(true);
   });
 
   it("takes the focus itself on open, so the Enter that opened it decides nothing", async () => {

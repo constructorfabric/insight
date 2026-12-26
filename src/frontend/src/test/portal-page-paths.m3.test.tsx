@@ -20,7 +20,11 @@ import * as personalMetrics from "@/api/personal-metrics-client";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 import { accountKey } from "@/lib/identities/account-key";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
+import {
+  decodePathValue,
+  encodePathValue,
+  PATH_PARAMS_ALLOWED_CHARACTERS,
+} from "@/lib/portal/path-value";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 
 vi.mock("@/api/identity-client");
@@ -345,6 +349,140 @@ describe("Repository, identities and folder paths", () => {
       expect(router.state.location.pathname).toBe("/explore/dev/repositories/acme/web.api");
     });
     expect(history.length).toBe(1);
+  });
+
+  it("opens, reloads and goes Back on a repository and an account with reserved characters", async () => {
+    signedInAs(ANN, true);
+    const repo = "acme/web:api.v1 100%";
+    const account = {
+      source: "github",
+      source_id: "host:1",
+      account_id: "acme/web:api.v1 100%",
+    };
+    const repoPath = `/explore/dev/repositories/${encodePathValue(repo)}`;
+    const firstRepo = renderAt(repoPath);
+    expect(await screen.findByRole("heading", { name: repo })).toBeInTheDocument();
+    firstRepo.unmount();
+
+    const reloadedRepo = renderAt(repoPath);
+    expect(await screen.findByRole("heading", { name: repo })).toBeInTheDocument();
+    reloadedRepo.history.push("/explore/dev/repositories");
+    await waitFor(() => {
+      expect(reloadedRepo.router.state.location.pathname).toBe("/explore/dev/repositories");
+    });
+    reloadedRepo.history.back();
+    await waitFor(() => {
+      expect(decodePathValue(reloadedRepo.router.state.location.pathname)).toBe(
+        `/explore/dev/repositories/${repo}`,
+      );
+    });
+    expect(await screen.findByRole("heading", { name: repo })).toBeInTheDocument();
+    reloadedRepo.unmount();
+
+    vi.mocked(identityClient.getAttention).mockResolvedValue({
+      items: [],
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+    });
+    vi.mocked(identityClient.searchPersons).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(identityClient.listSources).mockResolvedValue(["github"]);
+    vi.mocked(identityClient.searchAccounts).mockResolvedValue({
+      items: [{ ...account, email: "dev@example.com", bound_by_operator: false }],
+      next_cursor: null,
+    });
+    vi.mocked(identityClient.getAccountBinding).mockResolvedValue({
+      ...account,
+      email: "dev@example.com",
+      bound_by_operator: false,
+      history: [],
+    } as never);
+    const accountPath = `/manage/identities/accounts/${encodePathValue(accountKey(account))}`;
+    const firstAccount = renderAt(accountPath);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    firstAccount.unmount();
+
+    const reloadedAccount = renderAt(accountPath);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    reloadedAccount.history.push("/manage/identities/find");
+    await waitFor(() => {
+      expect(reloadedAccount.router.state.location.pathname).toBe("/manage/identities/find");
+    });
+    reloadedAccount.history.back();
+    await waitFor(() => {
+      expect(decodePathValue(reloadedAccount.router.state.location.pathname)).toBe(
+        decodePathValue(accountPath),
+      );
+    });
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+  });
+
+  it("updates the find input and list when the URL find text changes", async () => {
+    signedInAs(ANN, true);
+    vi.mocked(identityClient.getAttention).mockResolvedValue({
+      items: [],
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+    });
+    vi.mocked(identityClient.listSources).mockResolvedValue(["github"]);
+    vi.mocked(identityClient.searchPersons).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(identityClient.searchAccounts).mockImplementation(async (q: string) => ({
+      items: [
+        { source: "github", source_id: "host", account_id: "alice", email: "alice@example.com", bound_by_operator: false },
+        { source: "github", source_id: "host", account_id: "bob", email: "bob@example.com", bound_by_operator: false },
+      ].filter((item) => !q || item.email.includes(q.toLowerCase())),
+      next_cursor: null,
+    }));
+    vi.mocked(identityClient.listPeople).mockImplementation(async (page) => {
+      const items = [
+        person(ANN, "Ann Lead", null),
+        person(DEV, "Alice Example", ANN),
+        person("eeeeeeee-5555-4555-8555-555555555555", "Bob Example", ANN),
+      ].filter((entry) => !page?.q || (entry.display_name ?? "").toLowerCase().includes(page.q.toLowerCase()));
+      return { items, next_cursor: null };
+    });
+    const { history } = renderAt("/manage/identities/find?find=Alice");
+
+    expect(await screen.findByRole("searchbox", { name: /Search people and accounts/ })).toHaveValue("Alice");
+    expect(await screen.findByText("Alice Example")).toBeInTheDocument();
+    expect(screen.queryByText("Bob Example")).not.toBeInTheDocument();
+
+    history.push("/manage/identities/find?find=Bob");
+    await waitFor(() => {
+      expect(screen.getByRole("searchbox", { name: /Search people and accounts/ })).toHaveValue("Bob");
+    });
+    expect(await screen.findByText("Bob Example")).toBeInTheDocument();
+    expect(screen.queryByText("Alice Example")).not.toBeInTheDocument();
+  });
+
+  it("returns from an opened identity row to the list with Back", async () => {
+    signedInAs(ANN, true);
+    vi.mocked(identityClient.getAttention).mockResolvedValue({
+      items: [],
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+    });
+    vi.mocked(identityClient.searchPersons).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(identityClient.listSources).mockResolvedValue(["github"]);
+    vi.mocked(identityClient.searchAccounts).mockResolvedValue({
+      items: [{ ...ACCOUNT, email: "dev@example.com", bound_by_operator: false }],
+      next_cursor: null,
+    });
+    vi.mocked(identityClient.getAccountBinding).mockResolvedValue({
+      ...ACCOUNT,
+      email: "dev@example.com",
+      bound_by_operator: false,
+      history: [],
+    } as never);
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const { router, history } = renderAt("/manage/identities/find");
+
+    expect(await screen.findByTestId("page-manage-identities")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /^dev@example.com/ }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toContain("/manage/identities/accounts/");
+    });
+    history.back();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/manage/identities/find");
+    });
+    expect(await screen.findByRole("button", { name: /^dev@example.com/ })).toBeInTheDocument();
   });
 
   it.each([

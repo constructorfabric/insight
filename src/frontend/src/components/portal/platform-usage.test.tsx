@@ -396,6 +396,16 @@ describe("PlatformUsage", () => {
     expect(mocks.pagesAsked.at(-1)).toEqual({ sort: "visitors", direction: "desc" });
     expect(mocks.actionsAsked.at(-1)).toEqual({ sort: "people", direction: "desc" });
     expect(mocks.peopleAsked.at(-1)).toBeNull();
+    expect(portalRouter.search).toMatchObject({ pages: "visitors", actions: "people" });
+    expect(portalRouter.search).not.toHaveProperty("sort");
+  });
+
+  it("keeps the pages and actions sorts from the URL", () => {
+    portalRouter.set({ pages: "visitors", actions: "people" });
+    render(<PlatformUsage />);
+
+    expect(mocks.pagesAsked.at(-1)).toEqual({ sort: "visitors", direction: "desc" });
+    expect(mocks.actionsAsked.at(-1)).toEqual({ sort: "people", direction: "desc" });
   });
 
   it("reads feedback newest first until the reader asks for the oldest", () => {

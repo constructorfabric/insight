@@ -4,7 +4,7 @@ import {
   createMemoryHistory,
   createRouter,
 } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,13 +15,15 @@ import { routeTree } from "@/routeTree.gen";
 import * as identityClient from "@/api/identity-client";
 import type { PeopleListItem } from "@/api/identity-client";
 import * as metricResults from "@/api/metric-results-client";
+import * as metricDefinitions from "@/api/metric-definitions-client";
+import type { MetricResultsRequest } from "@/api/metric-results-client";
+import { headlineMetricKeys } from "@/lib/insight/groups";
+import { DEFAULT_METRIC_KEYS } from "@/lib/portal/metrics-view";
 import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/metric-results-client");
-vi.mock("@/api/metric-definitions-client", () => ({
-  listMetricDefinitions: vi.fn(async () => ({ metrics: [] })),
-}));
+vi.mock("@/api/metric-definitions-client");
 vi.mock("@/api/personal-metrics-client", () => ({
   fetchPersonalMetrics: vi.fn(async () => []),
   fetchPersonalValues: vi.fn(async () => ({ values: [] })),
@@ -81,6 +83,17 @@ function signedInAs(
   authStore.setAuthenticated(makeSession({ personId, email: "reader@example.com" }));
 }
 
+async function loadedPage(testId: string) {
+  await waitFor(
+    () => {
+      const node = screen.getByTestId(testId);
+      expect(within(node).queryByRole("status", { name: "Loading" })).not.toBeInTheDocument();
+    },
+    { timeout: 5000 },
+  );
+  return within(screen.getByTestId(testId));
+}
+
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
   const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
@@ -98,7 +111,58 @@ function renderAt(path: string) {
 beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
-  vi.mocked(metricResults.queryMetricResults).mockResolvedValue({ results: [] } as never);
+  const keys = [...new Set([...headlineMetricKeys(), ...DEFAULT_METRIC_KEYS])];
+  vi.mocked(metricDefinitions.listMetricDefinitions).mockResolvedValue({
+    metrics: keys.map((metric_key) => ({
+      metric_key,
+      entity_type: "person",
+      label: metric_key,
+      short_label: null,
+      description: null,
+      explanation: null,
+      unit: null,
+      format: "integer",
+      direction: "higher_is_better",
+      dimensions: [],
+      is_enabled: true,
+      schema_status: "ok",
+      schema_error_code: null,
+      first_observed_date: "2026-01-01",
+      last_observed_date: "2026-12-01",
+    })),
+  });
+  vi.mocked(metricResults.queryMetricResults).mockImplementation(async (body: MetricResultsRequest) => ({
+    metrics: body.metrics.map((metric) => ({
+      metric_key: metric.metric_key,
+      label: metric.metric_key,
+      unit: null,
+      format: "integer" as const,
+      direction: "higher_is_better" as const,
+      computation: "sum" as const,
+      views: [
+        {
+          view: "period" as const,
+          values: (body.entity.type === "person" ? body.entity.ids : []).map((entity_id) => ({
+            entity_id,
+            value: 4,
+          })),
+        },
+        {
+          view: "peer" as const,
+          values: (body.entity.type === "person" ? body.entity.ids : []).map((entity_id) => ({
+            entity_id,
+            target_value: 4,
+            p25: 4,
+            median: 4,
+            p75: 4,
+            min: 4,
+            max: 4,
+            n: 1,
+          })),
+        },
+      ],
+    })),
+  }));
   vi.stubGlobal(
     "matchMedia",
     (query: string) =>
@@ -129,6 +193,10 @@ describe("Team paths", () => {
     expect(router.state.location.pathname).toBe(`/people/${BOB}/team/metrics`);
     expect(router.state.location.search).not.toHaveProperty("scope");
     expect(await screen.findByText("Scoped:")).toBeInTheDocument();
+    const metrics = await loadedPage("page-people-metrics");
+    expect(await metrics.findByRole("button", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(metrics.getByRole("button", { name: "Dev Report" })).toBeInTheDocument();
+    expect(metrics.queryByRole("button", { name: "Ann Lead" })).not.toBeInTheDocument();
   });
 
   it("returns to Ann's team when the Scoped chip closes", async () => {
@@ -195,9 +263,12 @@ describe("Team paths", () => {
     signedInAs(ANN, ANN_ROSTER, "flat");
     const { router } = renderAt("/people/team/roster");
 
-    expect(await screen.findByTestId("page-people-employees")).toBeInTheDocument();
+    const roster = await loadedPage("page-people-employees");
     expect(router.state.location.pathname).toBe("/people/team/roster");
     expect(router.state.location.pathname).not.toContain(ANN);
+    expect(await roster.findByRole("link", { name: "Ann Lead" })).toBeInTheDocument();
+    expect(roster.getByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(roster.getByRole("link", { name: "Dev Report" })).toBeInTheDocument();
   });
 
   it("sends an old flat team link to the path with no person", async () => {
@@ -208,5 +279,74 @@ describe("Team paths", () => {
       expect(router.state.location.pathname).toBe("/people/team/roster");
     });
     expect(history.length).toBe(1);
+  });
+
+  it("lists Bob and Dev on Bob's roster and not Ann", async () => {
+    signedInAs(ANN, ANN_ROSTER);
+    renderAt(`/people/${BOB}/team/roster`);
+
+    const roster = await loadedPage("page-people-employees");
+    expect(await roster.findByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(roster.getByRole("link", { name: "Dev Report" })).toBeInTheDocument();
+    expect(roster.queryByRole("link", { name: "Ann Lead" })).not.toBeInTheDocument();
+  });
+
+  it("lists Bob and Dev on Bob's team page and not Ann", async () => {
+    signedInAs(ANN, ANN_ROSTER);
+    renderAt(`/people/${BOB}/team`);
+
+    const team = await loadedPage("page-people-roster");
+    expect(await team.findByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(team.getByRole("link", { name: "Dev Report" })).toBeInTheDocument();
+    expect(team.queryByRole("link", { name: "Ann Lead" })).not.toBeInTheDocument();
+  });
+
+  it("lists Bob and Dev on Bob's Team over time and not Ann", async () => {
+    signedInAs(ANN, ANN_ROSTER);
+    const user = userEvent.setup();
+    renderAt(`/people/${BOB}/team/over-time`);
+
+    const metrics = await loadedPage("page-people-metrics");
+    expect(await metrics.findByText(/Bob Lead's team · Current roster · 2 people/)).toBeInTheDocument();
+    await user.click(await metrics.findByRole("button", { name: "Compare" }));
+    await user.click(await screen.findByText("People and teams"));
+    const picker = within(await screen.findByRole("dialog"));
+    expect((await picker.findAllByText("Bob Lead")).length).toBeGreaterThan(0);
+    expect(picker.getByText("Dev Report")).toBeInTheDocument();
+    expect(picker.queryByText("Ann Lead")).not.toBeInTheDocument();
+  });
+
+  it("keeps the My team sort after Back and after the menu", async () => {
+    signedInAs(ANN, ANN_ROSTER);
+    const user = userEvent.setup();
+    const { router, history } = renderAt(`/people/${ANN}/team`);
+
+    const team = await loadedPage("page-people-roster");
+    expect(await team.findByRole("link", { name: "Ann Lead" })).toBeInTheDocument();
+    await user.click(team.getByRole("button", { name: "Person" }));
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ sort: "name" });
+    });
+
+    await user.click(team.getByRole("link", { name: "Dev Report" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/people/${DEV}`);
+    });
+    history.back();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/people/${ANN}/team`);
+      expect(router.state.location.search).toMatchObject({ sort: "name" });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Home" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/home");
+    });
+    await user.click(screen.getByRole("button", { name: "People" }));
+    await user.click(await screen.findByText("My team"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/people/${ANN}/team`);
+      expect(router.state.location.search).toMatchObject({ sort: "name" });
+    });
   });
 });

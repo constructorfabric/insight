@@ -53,6 +53,9 @@ export interface DashboardSearch {
 export interface PageChoiceSearch {
   q?: string;
   sort?: string;
+  actions?: string;
+  pages?: string;
+  feedback?: string;
   members?: string;
   subject?: "people" | "tenant";
   grain?: "day" | "week" | "month" | "quarter" | "year";
@@ -171,13 +174,20 @@ export function validateDashboardSearch(raw: Record<string, unknown>): Dashboard
 const SORT_KEY = /^-?[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
 const GRAINS = new Set(["day", "week", "month", "quarter", "year"]);
 
+function sortParam(raw: unknown): string | undefined {
+  const sort = str(raw);
+  return sort && SORT_KEY.test(sort) ? sort : undefined;
+}
+
 export function validatePageChoiceSearch(raw: Record<string, unknown>): PageChoiceSearch {
-  const sort = str(raw.sort);
   const subject = str(raw.subject);
   const grain = str(raw.grain);
   return {
     q: str(raw.q),
-    sort: sort && SORT_KEY.test(sort) ? sort : undefined,
+    sort: sortParam(raw.sort),
+    actions: sortParam(raw.actions),
+    pages: sortParam(raw.pages),
+    feedback: sortParam(raw.feedback),
     members:
       str(raw.members) === "none" ? "none" : list(str(raw.members)?.toLowerCase(), PERSON_ID),
     subject: subject === "people" || subject === "tenant" ? subject : undefined,

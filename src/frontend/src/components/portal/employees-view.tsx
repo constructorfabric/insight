@@ -24,6 +24,7 @@ import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search"
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
+import type { TeamMember } from "@/types/insight";
 
 interface EmployeeRow {
   personId: string;
@@ -36,19 +37,24 @@ interface EmployeeRow {
 }
 
 function rosterEmployees(
+  members: readonly TeamMember[],
   roster: readonly PeopleListItem[],
   unnamed: string,
 ): EmployeeRow[] {
-  return roster
-    .map((person) => ({
-      personId: person.person_id,
-      displayName: personName(person) ?? unnamed,
-      jobTitle: person.attributes.job_title ?? "",
-      department: person.attributes.department ?? "",
-      division: person.attributes.division ?? "",
-      supervisorName: person.manager_name ?? "",
-      status: person.attributes.status ?? "",
-    }))
+  const byId = new Map(roster.map((person) => [person.person_id.toLowerCase(), person]));
+  return members
+    .map((member) => {
+      const person = byId.get(member.person_id.toLowerCase());
+      return {
+        personId: member.person_id,
+        displayName: (person ? personName(person) : member.name) || unnamed,
+        jobTitle: person?.attributes.job_title ?? "",
+        department: person?.attributes.department ?? "",
+        division: person?.attributes.division ?? "",
+        supervisorName: person?.manager_name ?? "",
+        status: person?.attributes.status ?? "",
+      };
+    })
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
@@ -68,8 +74,8 @@ export function EmployeesView() {
 
   const unnamed = t("identities.person.unnamed");
   const employees = useMemo(
-    () => rosterEmployees(visibleRoster.roster, unnamed),
-    [visibleRoster.roster, unnamed],
+    () => rosterEmployees(orgScope.members, visibleRoster.roster, unnamed),
+    [orgScope.members, visibleRoster.roster, unnamed],
   );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -82,8 +88,8 @@ export function EmployeesView() {
     );
   }, [employees, query]);
 
-  const loading = visibleRoster.isPending;
-  const failed = visibleRoster.isError;
+  const loading = orgScope.isLoading;
+  const failed = orgScope.isError;
   if (loading) return <CenteredSpinner data-testid="page-people-employees" className="min-h-[60vh]" />;
   if (failed)
     return (
@@ -91,7 +97,7 @@ export function EmployeesView() {
         <ComingSoon
           variant="card"
           state="error"
-          onRetry={visibleRoster.retry}
+          onRetry={orgScope.refetch}
         />
       </div>
     );

@@ -94,7 +94,7 @@ function TeamMembersSection({ members, ...gridProps }: MembersGridProps) {
       {visibleMembers.length > 0 ? (
         <Card>
           <CardContent>
-            <MembersGrid members={visibleMembers} {...gridProps} />
+            <MembersGrid {...gridProps} members={visibleMembers} persistSort />
           </CardContent>
         </Card>
       ) : (

@@ -56,7 +56,6 @@ export function useRowDrawer(
         void navigate({
           ...linkTo({ zone: "manage", item: "identities", review: accountKey(first) }),
           search: { find: search.find, src: search.src, kind: search.kind },
-          replace: true,
         });
       }
     },

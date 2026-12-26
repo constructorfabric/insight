@@ -1,7 +1,16 @@
 import { http, HttpResponse } from "msw";
 
 import { BASE } from "@/api/custom-client";
-import type { ScoreDetail, ScoreList, ScorePerson, ScoreRole, ScoreRow } from "@/api/scoring-client";
+import type {
+  ScoreDetail,
+  ScoreList,
+  ScorePerson,
+  ScorePillar,
+  ScorePillarHead,
+  ScorePillarPoints,
+  ScoreRole,
+  ScoreRow,
+} from "@/api/scoring-client";
 
 import { MOCK_SESSION } from "./mock-session";
 import { PEOPLE, type MockPerson } from "./registry";
@@ -11,12 +20,91 @@ const MANAGER: ScoreRole = { id: "00000000-0000-4000-8000-0000000000a2", name: "
 const FROM = "2026-09-11";
 const TO = "2026-12-10";
 
+const PILLAR_HEADS: ScorePillarHead[] = [
+  { id: "flow", name: "Flow", weight: 60 },
+  { id: "care", name: "Care", weight: 40 },
+];
+
 function roleOf(person: MockPerson): ScoreRole {
   return person.is_lead ? MANAGER : IC;
 }
 
 function scoreOf(person: MockPerson): number {
   return 40 + (person.name.length % 40);
+}
+
+function bandOf(score: number): string {
+  return score >= 70 ? "Strong" : "Solid";
+}
+
+function pillarPoints(person: MockPerson): ScorePillarPoints[] {
+  const score = scoreOf(person);
+  return PILLAR_HEADS.map((pillar) => ({
+    id: pillar.id,
+    name: pillar.name,
+    points: Math.round((score * pillar.weight) / 100),
+    level: score,
+    band: bandOf(score),
+  }));
+}
+
+function detailPillars(person: MockPerson): ScorePillar[] {
+  const score = scoreOf(person);
+  return [
+    {
+      id: "flow",
+      name: "Flow",
+      weight: 60,
+      points: Math.round(score * 0.6),
+      level: score,
+      band: bandOf(score),
+      metrics: [
+        {
+          metric_id: "prs",
+          label: "PRs merged",
+          unit: "count",
+          raw: 8 + (person.name.length % 5),
+          percentile: score,
+          median: 6,
+          weight: 60,
+          better: "more",
+          source: { kind: "builtin", metric_key: "git.default_branch_prs_merged" },
+        },
+        {
+          metric_id: "wait",
+          label: "Review wait",
+          unit: "share",
+          raw: 0.2,
+          percentile: score,
+          median: 0.25,
+          weight: 40,
+          better: "less",
+          source: { kind: "builtin", metric_key: "git.review_wait_share" },
+        },
+      ],
+    },
+    {
+      id: "care",
+      name: "Care",
+      weight: 40,
+      points: Math.round(score * 0.4),
+      level: score,
+      band: bandOf(score),
+      metrics: [
+        {
+          metric_id: "reviews",
+          label: "Reviews performed",
+          unit: "reviews",
+          raw: 4 + (person.name.length % 3),
+          percentile: score,
+          median: 3,
+          weight: 100,
+          better: "more",
+          source: { kind: "builtin", metric_key: "git.reviews_performed" },
+        },
+      ],
+    },
+  ];
 }
 
 function rowOf(person: MockPerson, rank: number): ScoreRow {
@@ -26,12 +114,12 @@ function rowOf(person: MockPerson, rank: number): ScoreRow {
     name: person.name,
     scored: true,
     score,
-    band: score >= 70 ? "Strong" : "Solid",
+    band: bandOf(score),
     rank,
     delta: 1,
     main_role: roleOf(person),
     is_additional: false,
-    pillars: [],
+    pillars: pillarPoints(person),
   };
 }
 
@@ -61,11 +149,19 @@ function viewerOf(viewerId: string): MockPerson {
   return PEOPLE.find((person) => person.person_id === viewerId) ?? PEOPLE[0]!;
 }
 
+function visibleTo(viewerId: string): MockPerson[] {
+  const viewer = viewerOf(viewerId);
+  return PEOPLE.filter((person) => canSeeScore(viewer, person));
+}
+
+function filteredVisible(role: string | null, viewerId: string): MockPerson[] {
+  const visible = visibleTo(viewerId);
+  return role ? visible.filter((person) => roleOf(person).id === role) : visible;
+}
+
 function listBody(role: string | null, viewerId: string): ScoreList {
   const viewer = viewerOf(viewerId);
-  const visible = PEOPLE.filter((person) => canSeeScore(viewer, person));
-  const filtered = role ? visible.filter((person) => roleOf(person).id === role) : visible;
-  const people = ranked(filtered);
+  const people = ranked(filteredVisible(role, viewerId));
   const scores = people.map((row) => row.score ?? 0);
   const median =
     scores.length === 0 ? null : [...scores].sort((a, b) => a - b)[Math.floor(scores.length / 2)]!;
@@ -82,7 +178,7 @@ function listBody(role: string | null, viewerId: string): ScoreList {
     median,
     roles: [IC, MANAGER],
     role: role === IC.id ? IC : role === MANAGER.id ? MANAGER : null,
-    pillars: [],
+    pillars: PILLAR_HEADS,
     people,
   };
 }
@@ -90,8 +186,11 @@ function listBody(role: string | null, viewerId: string): ScoreList {
 function detailBody(personId: string, role: string | null, viewerId: string): ScoreDetail | null {
   const person = PEOPLE.find((entry) => entry.person_id === personId);
   if (!person) return null;
-  const list = listBody(null, viewerId);
-  const row = ranked(PEOPLE).find((entry) => entry.person_id === person.person_id);
+  const list = listBody(role, viewerId);
+  const rankedVisible = ranked(filteredVisible(role, viewerId));
+  const row =
+    rankedVisible.find((entry) => entry.person_id === person.person_id) ??
+    ranked(visibleTo(viewerId)).find((entry) => entry.person_id === person.person_id);
   const main = roleOf(person);
   const shown = role === MANAGER.id ? MANAGER : role === IC.id ? IC : main;
   const subject: ScorePerson = {
@@ -99,11 +198,11 @@ function detailBody(personId: string, role: string | null, viewerId: string): Sc
     name: person.name,
     scored: true,
     score: row?.score ?? scoreOf(person),
-    band: row?.band ?? "Solid",
+    band: row?.band ?? bandOf(scoreOf(person)),
     rank: row?.rank ?? 1,
     main_role: main,
     is_additional: shown.id !== main.id,
-    pillars: [],
+    pillars: detailPillars(person),
     change: null,
   };
   return {

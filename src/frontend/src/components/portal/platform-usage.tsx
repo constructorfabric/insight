@@ -275,7 +275,7 @@ function VisitorSearch({
 }
 
 function PeopleTable({ range }: { range: UsageRange }) {
-  const order = useUsageOrder<UsagePeopleSort>("visits", true);
+  const order = useUsageOrder<UsagePeopleSort>("visits", "sort");
   const { personId } = useViewer();
   const typed = usePortalSearch().q ?? "";
   const setSearch = useSetPortalSearch();
@@ -323,7 +323,7 @@ function PeopleTable({ range }: { range: UsageRange }) {
 }
 
 function EventsTable({ range }: { range: UsageRange }) {
-  const order = useUsageOrder<UsageActionsSort>("opens");
+  const order = useUsageOrder<UsageActionsSort>("opens", "actions");
   const actions = useUsageActions(range, order.chosen);
 
   return (
@@ -360,7 +360,7 @@ function EventsTable({ range }: { range: UsageRange }) {
 }
 
 function PagesTable({ range }: { range: UsageRange }) {
-  const order = useUsageOrder<UsagePagesSort>("views");
+  const order = useUsageOrder<UsagePagesSort>("views", "pages");
   const pages = useUsagePages(range, order.chosen);
 
   return (
