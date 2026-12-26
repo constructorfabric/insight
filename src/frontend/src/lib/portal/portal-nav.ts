@@ -5,10 +5,12 @@ import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { rememberChoice, storedSearchForPath } from "@/lib/portal/portal-choices";
+import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useVisibilityPolicy } from "@/queries/identity-me";
+import { useVisibleRoster } from "@/queries/visible-roster";
 import { recordUsageEvent, scopeLabel } from "@/telemetry";
 
 export function usePortalSlice(): string {
@@ -30,12 +32,21 @@ export function useGo(): (
 ) => void {
   const navigate = useNavigate();
   const { personId } = useViewer();
+  const current = usePortalSearch();
+  const roster = useVisibleRoster(true);
+  const visible = useMemo(
+    () => new Set(roster.roster.map((person) => normalizePersonId(person.person_id))),
+    [roster.roster],
+  );
   return useCallback(
     (target, opts) => {
-      const search = opts?.stored ? storedSearchForPath(filledPath(target), personId) : undefined;
+      const path = filledPath(target);
+      const search = opts?.stored
+        ? storedSearchForPath(path, personId, visible)
+        : searchKeptOnPath(path, current as Record<string, unknown>, personId);
       void navigate({ ...linkTo(target), search, replace: opts?.replace ?? false });
     },
-    [navigate, personId],
+    [navigate, personId, current, visible],
   );
 }
 
@@ -60,20 +71,20 @@ export function usePortalNavActions(): PortalNavActions {
     () => ({
       setItem: (item) => {
         const picked = item ?? undefined;
-        if (zone === "person") go({ zone, person, section: picked }, { stored: true });
+        if (zone === "person") go({ zone, person, section: picked });
         else if (zone === "people") {
           if (picked === "scoring") {
-            go({ zone: "people", item: "scoring" }, { stored: true });
+            go({ zone: "people", item: "scoring" });
             return;
           }
-          if (isFlat) go({ zone, item: picked }, { stored: true });
-          else if (person) go({ zone, person, item: picked }, { stored: true });
+          if (isFlat) go({ zone, item: picked });
+          else if (person) go({ zone, person, item: picked });
         }
         else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
-          go({ zone, item: picked }, { stored: true });
+          go({ zone, item: picked });
         }
       },
-      openItem: (target, item) => go({ zone: target, item }, { stored: true }),
+      openItem: (target, item) => go({ zone: target, item }),
       setAcct: (acct) => {
         if (acct) go({ zone: "manage", item: "identities", account: acct });
         else go({ zone: "manage", item: "identities" });
@@ -100,6 +111,7 @@ export function usePortalNavActions(): PortalNavActions {
         const ownTeam =
           "root" in patch &&
           normalizePersonId(patch.root ?? "") === normalizePersonId(personId ?? "");
+        if ("root" in patch && patch.root) rememberChoice(personId, "team", patch.root);
         return setSearch((prev) => ({
           ...("root" in patch ? { scope: ownTeam ? undefined : (patch.root ?? undefined) } : {}),
           ...("directOnly" in patch ? { direct: patch.directOnly } : {}),

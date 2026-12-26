@@ -34,10 +34,11 @@ export function useZoneNav(): ZoneNav {
   const { isFlat } = useVisibilityPolicy();
   const visibleRoster = useVisibleRoster(true);
   const visible = new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
+  const storedTeam = storedPeopleTeam(viewerPersonId, visible);
   const peopleTeam =
     activeZone === "people" && activePerson
       ? activePerson
-      : (storedPeopleTeam(viewerPersonId, visible) ?? me);
+      : (storedTeam ?? me);
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;

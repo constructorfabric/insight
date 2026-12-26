@@ -32,7 +32,8 @@ import {
   metricsViewFilename,
   metricsViewMatrix,
 } from "@/lib/portal/metrics-view-export";
-import { linkTo } from "@/lib/portal/portal-routes";
+import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
@@ -82,7 +83,8 @@ export function PeopleBody({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { isFlat } = useVisibilityPolicy();
-  const { compare: compareParam, sort: sortParam } = usePortalSearch();
+  const search = usePortalSearch();
+  const { compare: compareParam, sort: sortParam } = search;
   const setSearch = useSetPortalSearch();
   const { personId } = useViewer();
   const path = usePagePath();
@@ -209,13 +211,20 @@ export function PeopleBody({
           onSort={(key) => setSort(nextSort(sort, key))}
           onToggle={toggle}
           onScope={(entityId) => {
-            void navigate(
-              linkTo({
-                zone: "people",
-                person: isFlat ? undefined : entityId,
-                item: "metrics",
-              }),
-            );
+            rememberChoice(personId, "team", entityId);
+            const target = {
+              zone: "people" as const,
+              person: isFlat ? undefined : entityId,
+              item: "metrics",
+            };
+            void navigate({
+              ...linkTo(target),
+              search: searchKeptOnPath(
+                filledPath(target),
+                search as Record<string, unknown>,
+                personId,
+              ),
+            });
           }}
         />
       )}

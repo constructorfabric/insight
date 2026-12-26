@@ -5,7 +5,9 @@ import { X } from "lucide-react";
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { forgetStoredTeam } from "@/lib/portal/portal-choices";
-import { linkTo } from "@/lib/portal/portal-routes";
+import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { filledPath, linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 
@@ -15,6 +17,7 @@ export function ScopeChip({ label }: { label: string }) {
   const { person, item } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
   const navigate = useNavigate();
+  const search = usePortalSearch();
 
   const scopedToSomeoneElse =
     !isFlat &&
@@ -32,13 +35,19 @@ export function ScopeChip({ label }: { label: string }) {
         onClick={() => {
           if (!personId) return;
           forgetStoredTeam(personId);
-          void navigate(
-            linkTo({
-              zone: "people",
-              person: personId,
-              item: item ?? "metrics",
-            }),
-          );
+          const target = {
+            zone: "people" as const,
+            person: personId,
+            item: item ?? "metrics",
+          };
+          void navigate({
+            ...linkTo(target),
+            search: searchKeptOnPath(
+              filledPath(target),
+              search as Record<string, unknown>,
+              personId,
+            ),
+          });
         }}
         className="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
       >

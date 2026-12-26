@@ -316,7 +316,7 @@ describe("FindScope", () => {
 
     await userEvent.click(rowOf("cy@example.com").getByRole("button", { name: /^cy@example\.com/ }));
     expect(drawer().getByRole("heading", { name: "cy@example.com" })).toBeInTheDocument();
-    expect(portalRouter.pathname).toBe(`/manage/identities/accounts/${encodePathValue(accountKey(CY))}`);
+    expect(portalRouter.pathname).toBe(`/manage/identities/accounts/${accountKey(CY)}`);
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
 
     await userEvent.keyboard("{Escape}");

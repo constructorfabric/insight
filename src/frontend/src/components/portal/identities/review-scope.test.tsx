@@ -765,7 +765,7 @@ describe("the row drawer", () => {
     await userEvent.click(rowOf("bo@example.com").getByRole("button", { name: /^bo@example\.com/ }));
 
     expect(within(drawer()).getByRole("heading", { name: "bo@example.com" })).toBeInTheDocument();
-    expect(portalRouter.pathname).toBe(`/manage/identities/review/${encodePathValue(accountKey(BO))}`);
+    expect(portalRouter.pathname).toBe(`/manage/identities/review/${accountKey(BO)}`);
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
   });
 
@@ -801,7 +801,7 @@ describe("the row drawer", () => {
     portalRouter.set({ find: "zz" });
     render(<Workbench />);
 
-    expect(portalRouter.pathname).toBe(`/manage/identities/accounts/${encodePathValue("github:s1:zz")}`);
+    expect(portalRouter.pathname).toBe("/manage/identities/accounts/github:s1:zz");
     expect(portalRouter.search).toEqual({ find: "zz" });
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
   });

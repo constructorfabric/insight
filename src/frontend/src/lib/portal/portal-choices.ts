@@ -2,6 +2,7 @@ import { useRouterState } from "@tanstack/react-router";
 
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { keysReadByPath } from "@/lib/portal/portal-page-search";
+import { validatePortalSearch } from "@/lib/portal/portal-search";
 import type { PeriodValue } from "@/types/insight";
 
 export interface StoredChoices {
@@ -23,7 +24,24 @@ function visitKey(personId: string, path: string): string {
   return `insight.visit.${normalizePersonId(personId)}.${pageKey(path)}`;
 }
 
-function readJson(store: Storage, key: string): unknown {
+function localStore(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function sessionStore(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readJson(store: Storage | null, key: string): unknown {
+  if (!store) return null;
   try {
     const raw = store.getItem(key);
     return raw ? (JSON.parse(raw) as unknown) : null;
@@ -32,12 +50,27 @@ function readJson(store: Storage, key: string): unknown {
   }
 }
 
-function writeJson(store: Storage, key: string, value: unknown): void {
+function writeJson(store: Storage | null, key: string, value: unknown): void {
+  if (!store) return;
   try {
     store.setItem(key, JSON.stringify(value));
   } catch {
     return;
   }
+}
+
+function storedPages(raw: unknown): Record<string, Record<string, string>> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const pages: Record<string, Record<string, string>> = {};
+  for (const [page, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const next: Record<string, string> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof entry === "string" && entry !== "") next[key] = entry;
+    }
+    pages[page] = next;
+  }
+  return pages;
 }
 
 export function usePagePath(): string {
@@ -72,7 +105,7 @@ export function pageKey(pathname: string): string {
 
 export function readStoredChoices(personId: string | null): StoredChoices {
   if (!personId) return {};
-  const raw = readJson(window.localStorage, storageKey(personId));
+  const raw = readJson(localStore(), storageKey(personId));
   if (!raw || typeof raw !== "object") return {};
   const value = raw as StoredChoices;
   return {
@@ -81,7 +114,7 @@ export function readStoredChoices(personId: string | null): StoredChoices {
     to: typeof value.to === "string" ? value.to : undefined,
     slice: typeof value.slice === "string" ? value.slice : undefined,
     team: typeof value.team === "string" ? normalizePersonId(value.team) : undefined,
-    pages: value.pages && typeof value.pages === "object" ? value.pages : undefined,
+    pages: storedPages(value.pages),
   };
 }
 
@@ -99,20 +132,22 @@ export function rememberChoice(
     if (value == null || value === "") delete nextPage[key];
     else nextPage[key] = value;
     pages[page] = nextPage;
-    writeJson(window.localStorage, storageKey(personId), { ...current, pages });
+    writeJson(localStore(), storageKey(personId), { ...current, pages });
     return;
   }
   const next = { ...current };
   if (value == null || value === "") delete next[key as keyof StoredChoices];
   else (next as Record<string, unknown>)[key] = value;
-  writeJson(window.localStorage, storageKey(personId), next);
+  writeJson(localStore(), storageKey(personId), next);
 }
 
 export function rememberVisitSearch(personId: string | null, path: string, q: string): void {
   if (!personId) return;
+  const store = sessionStore();
+  if (!store) return;
   try {
-    if (q) window.sessionStorage.setItem(visitKey(personId, path), q);
-    else window.sessionStorage.removeItem(visitKey(personId, path));
+    if (q) store.setItem(visitKey(personId, path), q);
+    else store.removeItem(visitKey(personId, path));
   } catch {
     return;
   }
@@ -120,8 +155,10 @@ export function rememberVisitSearch(personId: string | null, path: string, q: st
 
 export function readVisitSearch(personId: string | null, path: string): string | undefined {
   if (!personId) return undefined;
+  const store = sessionStore();
+  if (!store) return undefined;
   try {
-    return window.sessionStorage.getItem(visitKey(personId, path)) ?? undefined;
+    return store.getItem(visitKey(personId, path)) ?? undefined;
   } catch {
     return undefined;
   }
@@ -134,6 +171,7 @@ export function forgetStoredTeam(personId: string | null): void {
 export function storedSearchForPath(
   pathname: string,
   personId: string | null,
+  visible?: ReadonlySet<string>,
 ): Record<string, unknown> {
   const stored = readStoredChoices(personId);
   const allowed = new Set(keysReadByPath(pathname));
@@ -149,13 +187,16 @@ export function storedSearchForPath(
     allowed.has("scope") &&
     stored.team &&
     personId &&
-    stored.team !== normalizePersonId(personId)
+    stored.team !== normalizePersonId(personId) &&
+    (visible === undefined || visible.has(stored.team))
   ) {
     next.scope = stored.team;
   }
   const page = stored.pages?.[pageKey(pathname)] ?? {};
-  for (const [key, value] of Object.entries(page)) {
-    if (allowed.has(key) && value) next[key] = value;
+  const parsed = validatePortalSearch(page);
+  for (const key of allowed) {
+    const value = parsed[key as keyof typeof parsed];
+    if (value !== undefined && value !== "") next[key] = value;
   }
   const visit = readVisitSearch(personId, pathname);
   if (visit && allowed.has("q")) next.q = visit;

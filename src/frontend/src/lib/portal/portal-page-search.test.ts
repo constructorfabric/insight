@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { searchKeptOnPath } from "./portal-page-search";
+import { sameSearch, searchKeptOnPath } from "./portal-page-search";
 
 const ANN = "aaaaaaaa-1111-4111-8111-111111111111";
 const BOB = "bbbbbbbb-2222-4222-8222-222222222222";
@@ -43,6 +43,15 @@ describe("searchKeptOnPath", () => {
     expect(
       searchKeptOnPath("/explore/dev/repositories", { repo: "acme/web.api", period: "quarter" }, ANN),
     ).toEqual({ repo: "acme/web.api", period: "quarter" });
+  });
+
+  it("treats two search objects as equal when only the key order differs", () => {
+    expect(sameSearch({ scope: BOB, period: "quarter" }, { period: "quarter", scope: BOB })).toBe(
+      true,
+    );
+    expect(sameSearch({ metrics: "git.commits", period: "quarter" }, { period: "quarter" })).toBe(
+      false,
+    );
   });
 
   it("keeps weeks and change on an old Team over time link until the redirect", () => {

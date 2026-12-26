@@ -1,14 +1,25 @@
 import { MetricGroupsView } from "@/components/portal/metric-groups-view";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { PersonHeader } from "@/components/portal/person-header";
 import { SingleGroupView } from "@/components/portal/single-group-view";
+import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { personDisplayName } from "@/lib/identities/person-display";
 import { visibleGroups } from "@/lib/insight/groups";
 import { usePageTitle } from "@/lib/portal/document-title-frame";
 import { useGo } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
+import { usePersonAccess } from "@/lib/portal/use-person-access";
 import { useIcPerson } from "@/queries/ic-dashboard";
 
 export function PersonView({ person, section }: { person: string; section: string | null }) {
+  const access = usePersonAccess(person);
+
+  if (access === "wait") return <CenteredSpinner className="min-h-40" />;
+  if (access === "deny") return <NoAccessPage />;
+  return <AllowedPersonView person={person} section={section} />;
+}
+
+function AllowedPersonView({ person, section }: { person: string; section: string | null }) {
   const go = useGo();
   const showPlanned = usePortalShowPlanned();
   const groups = visibleGroups(showPlanned);

@@ -239,7 +239,7 @@ those choices into the URL.
 |---|---|
 | `/` | Redirects to `/home`, or to the viewer's own page where the install hides Home |
 | `/home`, `/home/directions`, `/home/attention` | Home |
-| `/explore`, `/explore/$dir/$lens`, `/explore/$dir/$lens/$repo` | Directions, their lenses, and one repository |
+| `/explore`, `/explore/$dir/$lens`, `/explore/$dir/$lens/$` | Directions, their lenses, and one repository. The splat holds the repository name |
 | `/explore/ai`, `/explore/ai/$view` | AI & Cost |
 | `/people` | Redirects to the viewer's own page |
 | `/people/work-profiles` | The list of Work profiles |
@@ -249,12 +249,17 @@ those choices into the URL.
 | `/people/team`, `/people/team/roster`, `/people/team/metrics` | Team pages with the `flat` policy |
 | `/reports/$view` | Reports |
 | `/manage/$surface`, `/manage/identities/$mode` | Manage |
-| `/manage/identities/accounts/$key`, `/manage/identities/people/$person`, `/manage/identities/review/$key` | One identity account, person, or review row |
+| `/manage/identities/accounts/$`, `/manage/identities/people/$person`, `/manage/identities/review/$` | One identity account, person, or review row. The splat holds the account key |
 | `/dashboards/folders/$folder` | One dashboard folder |
 | `/dashboards/...` | Dashboards, metrics, widgets, datasets and alerts |
 
 Paths use short names; the zone and item ids the install's `frontend.nav`
 policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
+
+A repository name and an account key can contain `/`. The path keeps that
+slash as `/` and does not write `%2F`. The authenticator rejects `%2F` in
+`return_to` (`sanitize_return_to`). After sign-in the reader returns to the
+same path.
 
 ## Theming
 

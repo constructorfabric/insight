@@ -188,3 +188,27 @@ export function definedSearch(raw: Record<string, unknown>): Record<string, unkn
   }
   return next;
 }
+
+export function sameSearch(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+): boolean {
+  const a = definedSearch(left);
+  const b = definedSearch(right);
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    if (!sameSearchValue(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+function sameSearchValue(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((item, index) => String(item) === String(right[index]));
+  }
+  if (left === undefined || right === undefined) return left === right;
+  return String(left) === String(right);
+}

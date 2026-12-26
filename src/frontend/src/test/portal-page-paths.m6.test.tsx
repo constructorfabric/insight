@@ -20,6 +20,7 @@ import * as scoringClient from "@/api/scoring-client";
 import type { ScoreList } from "@/api/scoring-client";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
+import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/metric-results-client");
@@ -87,7 +88,7 @@ function signedInAs(personId: string) {
   vi.mocked(identityClient.getMe).mockResolvedValue({
     person_id: personId,
     insight_tenant_id: "00000000-0000-4000-8000-0000000000ff",
-    roles: [],
+    roles: [{ role_id: "a4d11000-0000-4000-8000-000000000001", name: "admin" }],
     visibility_policy: "org_chart",
   });
   vi.mocked(identityClient.listPeople).mockResolvedValue({ items: ANN_ROSTER, next_cursor: null });
@@ -105,12 +106,14 @@ function signedInAs(personId: string) {
       subordinates: [],
     };
   });
-  authStore.setAuthenticated(makeSession({ personId, email: "reader@example.com" }));
+  authStore.setAuthenticated(
+    makeSession({ personId, email: "reader@example.com", roles: ["admin"] }),
+  );
 }
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history });
+  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -123,13 +126,14 @@ function renderAt(path: string) {
 }
 
 function buttonFor(label: string) {
-  return screen.getByRole("button", { name: label });
+  return screen.getByRole("button", { name: label, hidden: true });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
   window.__INSIGHT_CONFIG__ = undefined;
+  Element.prototype.scrollIntoView = function scrollIntoView() {};
   const keys = directionMetricKeys("dev");
   vi.mocked(metricDefinitions.listMetricDefinitions).mockResolvedValue({
     metrics: keys.map((metric_key) => ({
@@ -172,6 +176,21 @@ beforeEach(() => {
   vi.mocked(personalMetrics.fetchPersonalMetrics).mockResolvedValue([]);
   vi.mocked(personalMetrics.fetchPersonalValues).mockResolvedValue({ values: [] } as never);
   vi.mocked(scoringClient.fetchScoreList).mockResolvedValue(scoreList());
+  vi.mocked(identityClient.getAttention).mockResolvedValue({
+    items: [],
+    rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+  });
+  vi.mocked(identityClient.searchPersons).mockResolvedValue({ items: [], next_cursor: null });
+  vi.mocked(identityClient.searchAccounts).mockResolvedValue({ items: [], next_cursor: null });
+  vi.mocked(identityClient.listSources).mockResolvedValue([]);
+  vi.mocked(identityClient.getAccountBinding).mockResolvedValue({
+    source: "github",
+    source_id: "1",
+    account_id: "dev",
+    email: "dev@example.com",
+    bound_by_operator: false,
+    history: [],
+  } as never);
   vi.stubGlobal(
     "matchMedia",
     (query: string) =>
@@ -202,6 +221,14 @@ describe("menu marks on the new paths", () => {
     [`/people/${ANN}/team/roster`, "Roster · by role"],
     [`/people/${ANN}/team/metrics`, "Metrics view"],
     [`/people/${ANN}/team/over-time`, "Metrics view"],
+    ["/people/team", "My team"],
+    ["/people/team/roster", "Roster · by role"],
+    ["/people/team/metrics", "Metrics view"],
+    ["/explore/dev/repositories/acme/web.api", "Repositories"],
+    ["/manage/identities/accounts/github:1:dev", "Identities · roles & taxonomy"],
+    [`/manage/identities/people/${DEV}`, "Identities · roles & taxonomy"],
+    ["/manage/identities/review/github:1:dev", "Identities · roles & taxonomy"],
+    ["/dashboards/folders/f1", "Dashboards"],
   ])("marks %s as %s", async (path, label) => {
     signedInAs(ANN);
     renderAt(path);
@@ -226,6 +253,7 @@ describe("an install that hides Work profiles", () => {
     await userClickPeople();
     expect(screen.queryByText("Work profiles")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Work profiles" })).toBeNull();
+    expect(scoringClient.fetchScoreList).not.toHaveBeenCalled();
   });
 
   it("does not show a profile on the person path", async () => {
@@ -235,6 +263,8 @@ describe("an install that hides Work profiles", () => {
 
     expect(await screen.findByTestId("lens-rail")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /Work profile/ })).toBeNull();
+    expect(scoringClient.fetchScoreDetail).not.toHaveBeenCalled();
+    expect(scoringClient.fetchScoreList).not.toHaveBeenCalled();
   });
 });
 

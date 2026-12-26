@@ -18,6 +18,7 @@ import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { identitiesSubject } from "@/lib/portal/identities-path";
 import { linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import {
   SEARCH_DEBOUNCE_MS,
   useAccountList,
@@ -53,6 +54,7 @@ export function FindScope({
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const subject = identitiesSubject(pathname);
   const decision = useDecide();
+  const filters = usePortalSearch();
 
   const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
   const roster = usePersonList(debounced, "browse", "roster");
@@ -68,6 +70,7 @@ export function FindScope({
     search.isPending,
   );
 
+  const kept = { find: filters.find, src: filters.src, kind: filters.kind };
   const openPerson = (person: PersonSummary) =>
     void navigate({
       ...linkTo({
@@ -75,18 +78,20 @@ export function FindScope({
         item: "identities",
         person: normalizePersonId(person.person_id),
       }),
+      search: kept,
       replace: true,
     });
   const openAccount = (key: string) =>
     void navigate({
       ...linkTo({ zone: "manage", item: "identities", account: key }),
+      search: kept,
       replace: true,
     });
   const close = () =>
     void navigate({
       to: "/manage/identities/$mode",
       params: { mode: "find" },
-      search: (prev: { find?: string; src?: string }) => ({ find: prev.find, src: prev.src }),
+      search: kept,
       replace: true,
     });
 

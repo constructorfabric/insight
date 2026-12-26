@@ -125,6 +125,7 @@ describe.each([
   ],
   ["/people/team", "./_shell.people.team.index.tsx", ["people", { item: "roster" }]],
   ["/people/team/roster", "./_shell.people.team.$view.tsx", ["people", { item: "employees" }]],
+  ["/people/team/metrics", "./_shell.people.team.$view.tsx", ["people", { item: "metrics" }]],
   [
     "/explore/dev/repositories/acme/web.api",
     "./_shell.explore.$dir.$lens.$.tsx",

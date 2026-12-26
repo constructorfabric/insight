@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => mocks.navigate,
+  useSearch: () => ({}),
 }));
 vi.mock("@/auth", () => ({ useViewer: () => ({ personId: "me-1" }) }));
 vi.mock("@/lib/portal/use-nav-location", () => ({

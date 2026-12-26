@@ -163,7 +163,7 @@ function keptSearch(
   search: Record<string, unknown>,
   extra: readonly string[] = [],
 ): Record<string, unknown> {
-  const drop = new Set(["scope", "focus", "direct", ...extra]);
+  const drop = new Set(["scope", "focus", ...extra]);
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(search)) {
     if (drop.has(key) || value === undefined) continue;

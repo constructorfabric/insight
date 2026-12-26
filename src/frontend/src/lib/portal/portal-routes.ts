@@ -1,8 +1,6 @@
 import type { ToOptions } from "@tanstack/react-router";
 
 import { DIRECTIONS, lensBySlug, lensSlug } from "@/lib/portal/nav-model";
-import { encodePathValue } from "@/lib/portal/path-value";
-
 type SlugTable = readonly (readonly [slug: string, item: string])[];
 
 export const HOME_VIEWS: SlugTable = [
@@ -126,7 +124,7 @@ export function pathOf(target: NavTarget): NavLink {
       return manageLink(target);
     case "custom":
       return target.folder
-        ? { to: "/dashboards/folders/$folder", params: { folder: encodePathValue(target.folder) } }
+        ? { to: "/dashboards/folders/$folder", params: { folder: target.folder } }
         : { to: "/dashboards", params: {} };
     case "directions":
       return directionLink(target.dir, target.lens, target.repo);
@@ -210,7 +208,7 @@ function manageLink(target: Extract<NavTarget, { zone: "manage" }>): NavLink {
   if (target.account) {
     return {
       to: "/manage/identities/accounts/$",
-      params: { _splat: encodePathValue(target.account) },
+      params: { _splat: target.account },
     };
   }
   if (target.person) {
@@ -222,7 +220,7 @@ function manageLink(target: Extract<NavTarget, { zone: "manage" }>): NavLink {
   if (target.review) {
     return {
       to: "/manage/identities/review/$",
-      params: { _splat: encodePathValue(target.review) },
+      params: { _splat: target.review },
     };
   }
   const slug = target.item ? slugOf(MANAGE_SURFACES, target.item) : undefined;
@@ -237,7 +235,7 @@ function directionLink(dir?: string, lens?: string, repo?: string): NavLink {
   if (lens && repo) {
     return {
       to: "/explore/$dir/$lens/$",
-      params: { dir, lens: lensSlug(lens), _splat: encodePathValue(repo) },
+      params: { dir, lens: lensSlug(lens), _splat: repo },
     };
   }
   return lens

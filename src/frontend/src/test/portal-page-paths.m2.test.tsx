@@ -15,6 +15,7 @@ import { routeTree } from "@/routeTree.gen";
 import * as identityClient from "@/api/identity-client";
 import type { PeopleListItem } from "@/api/identity-client";
 import * as metricResults from "@/api/metric-results-client";
+import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/metric-results-client");
@@ -82,7 +83,7 @@ function signedInAs(
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history });
+  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -132,12 +133,18 @@ describe("Team paths", () => {
 
   it("returns to Ann's team when the Scoped chip closes", async () => {
     signedInAs(ANN, ANN_ROSTER);
-    const { router } = renderAt(`/people/${BOB}/team/metrics`);
+    const { router } = renderAt(
+      `/people/${BOB}/team/metrics?metrics=git.commits&period=quarter`,
+    );
 
     await userEvent.click(await screen.findByRole("button", { name: /Clear scope/ }));
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe(`/people/${ANN}/team/metrics`);
+    });
+    expect(router.state.location.search).toMatchObject({
+      metrics: "git.commits",
+      period: "quarter",
     });
   });
 
@@ -148,6 +155,26 @@ describe("Team paths", () => {
     expect(await screen.findByText("You cannot open this page.")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(`/people/${ZOE}/team`);
     expect(metricResults.queryMetricResults).not.toHaveBeenCalled();
+  });
+
+  it("shows the same Team over time weeks and change date to a second reader", async () => {
+    signedInAs(ANN, ANN_ROSTER);
+    const first = renderAt(`/people/${BOB}/team/over-time?weeks=2&change=2026-10-15`);
+    expect(await screen.findByRole("heading", { name: "Metrics view" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Change date · 15 Oct" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2 weeks" })).toHaveAttribute("aria-pressed", "true");
+    expect(first.router.state.location.pathname).toBe(`/people/${BOB}/team/over-time`);
+    expect(first.router.state.location.search).toMatchObject({ weeks: 2, change: "2026-10-15" });
+    first.unmount();
+    authStore.reset();
+
+    signedInAs(BOB, ANN_ROSTER);
+    const second = renderAt(`/people/${BOB}/team/over-time?weeks=2&change=2026-10-15`);
+    expect(await screen.findByRole("heading", { name: "Metrics view" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Change date · 15 Oct" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2 weeks" })).toHaveAttribute("aria-pressed", "true");
+    expect(second.router.state.location.pathname).toBe(`/people/${BOB}/team/over-time`);
+    expect(second.router.state.location.search).toMatchObject({ weeks: 2, change: "2026-10-15" });
   });
 
   it("opens Team over time from an old metrics link and keeps weeks and change", async () => {

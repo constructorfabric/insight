@@ -16,6 +16,7 @@ import * as customClient from "@/api/custom-client";
 import * as identityClient from "@/api/identity-client";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 import { setPortalShowPlanned } from "@/lib/portal/portal-store";
+import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/custom-client");
 vi.mock("@/api/identity-client");
@@ -67,6 +68,7 @@ function renderAt(path: string) {
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
+    pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS,
   });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },

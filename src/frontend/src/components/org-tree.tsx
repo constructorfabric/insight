@@ -10,6 +10,7 @@ import {
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
 import { personName } from "@/lib/identities/person-display";
+import { rememberChoice } from "@/lib/portal/portal-choices";
 import { linkTo } from "@/lib/portal/portal-routes";
 import {
   filterOrgTree,
@@ -36,6 +37,7 @@ function PersonNode({
   depth,
   activePersonId,
   leadsToTeam,
+  viewerPersonId,
   filter,
   expansionOverrides,
   onExpandedChange,
@@ -44,6 +46,7 @@ function PersonNode({
   depth: number;
   activePersonId: string | null;
   leadsToTeam: boolean;
+  viewerPersonId: string | null;
   filter: OrgTreeFilter | null;
   expansionOverrides: ReadonlyMap<string, boolean>;
   onExpandedChange: (personId: string, expanded: boolean) => void;
@@ -101,6 +104,9 @@ function PersonNode({
             isActive={isActive}
             render={link}
             className="min-w-0 flex-1"
+            onClick={() => {
+              if (hasReports && leadsToTeam) rememberChoice(viewerPersonId, "team", node.person_id);
+            }}
           >
             {hasReports ? <Users /> : <User />}
             <span className="truncate">{label}</span>
@@ -115,6 +121,7 @@ function PersonNode({
               depth={depth + 1}
               activePersonId={activePersonId}
               leadsToTeam={leadsToTeam}
+              viewerPersonId={viewerPersonId}
               filter={filter}
               expansionOverrides={expansionOverrides}
               onExpandedChange={onExpandedChange}
@@ -224,6 +231,7 @@ export function OrgTree({
         depth={0}
         activePersonId={activePersonId}
         leadsToTeam={leadsToTeam}
+        viewerPersonId={viewerPersonId}
         filter={filter}
         expansionOverrides={expansionOverrides}
         onExpandedChange={setExpanded}

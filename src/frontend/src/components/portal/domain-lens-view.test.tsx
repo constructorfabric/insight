@@ -1931,7 +1931,7 @@ describe("descending into one dimension value", () => {
     render(<DomainLensView config={SCOPED_CONFIG} />);
 
     await user.click(screen.getByRole("button", { name: "acme/api" }));
-    expect(portalRouter.pathname).toBe(`/explore/dev/repositories/${encodePathValue("src:acme/api")}`);
+    expect(portalRouter.pathname).toBe("/explore/dev/repositories/src:acme/api");
 
     expect(
       screen.getByRole("heading", { level: 1, name: /acme\/api/ }),

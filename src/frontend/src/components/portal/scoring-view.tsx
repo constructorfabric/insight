@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronRight, Info } from "lucide-react";
 import {
@@ -39,8 +39,9 @@ const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-7
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 
 export function ScoringScreen({ person }: { person?: string }) {
-  const search = useSearch({ strict: false }) as { role?: string };
+  const search = usePortalSearch();
   const navigate = useNavigate();
+  const setSearch = useSetPortalSearch();
   const list = useScoreList(search.role);
   const roster = useScoreList(undefined);
   const detail = useScoreDetail(person, search.role);
@@ -51,16 +52,12 @@ export function ScoringScreen({ person }: { person?: string }) {
   const { personId } = useViewer();
   const changeSearch = useCallback(
     (change: Partial<ScoreSearch>, replace = false) => {
-      if ("role" in change && !replace) {
+      if ("role" in change) {
         rememberChoice(personId, "role", change.role, pageKey("/people/work-profiles"));
       }
-      void navigate({
-        to: ".",
-        search: (prev) => ({ ...prev, ...change }),
-        replace,
-      });
+      setSearch({ role: change.role }, { replace });
     },
-    [navigate, personId],
+    [setSearch, personId],
   );
 
   const openProfile = useCallback(
@@ -98,7 +95,7 @@ export function ScoringScreen({ person }: { person?: string }) {
         pending={detail.isPending}
         error={detail.error}
         hideRank={detail.data?.has_reports === false}
-        onOpenRole={(role) => changeSearch({ role })}
+        onOpenRole={(role) => changeSearch({ role }, true)}
         onBack={list.data?.has_reports ? openList : undefined}
       />
     );
@@ -114,7 +111,7 @@ export function ScoringScreen({ person }: { person?: string }) {
       list={shown}
       roleChoices={roleChoices(shown, visibleSet)}
       onOpen={openProfile}
-      onRole={(role) => changeSearch({ role })}
+      onRole={(role) => changeSearch({ role }, true)}
     />
   );
 }

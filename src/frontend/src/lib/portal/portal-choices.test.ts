@@ -39,6 +39,54 @@ describe("stored choices", () => {
     expect(storedSearchForPath("/home", ANN)).toEqual({});
   });
 
+  it("opens every page when the storage getter itself throws", () => {
+    const local = Object.getOwnPropertyDescriptor(window, "localStorage");
+    const session = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    try {
+      expect(() => rememberChoice(ANN, "period", "quarter")).not.toThrow();
+      expect(readStoredChoices(ANN)).toEqual({});
+      expect(storedSearchForPath("/home", ANN)).toEqual({});
+    } finally {
+      if (local) Object.defineProperty(window, "localStorage", local);
+      if (session) Object.defineProperty(window, "sessionStorage", session);
+    }
+  });
+
+  it("ignores a stored page value that is not a string", () => {
+    window.localStorage.setItem(
+      `insight.choices.${ANN}`,
+      JSON.stringify({ pages: { "work-profiles": { sort: { bad: true }, role: ["x"] } } }),
+    );
+    expect(storedSearchForPath("/people/work-profiles", ANN)).toEqual({});
+  });
+
+  it("drops a stored team that the reader cannot see from Explore", () => {
+    rememberChoice(ANN, "team", BOB);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, new Set([ANN]))).toEqual({});
+  });
+
+  it("drops a stored role that is not a role id", () => {
+    rememberChoice(ANN, "role", "not-a-role", "work-profiles");
+    expect(storedSearchForPath("/people/work-profiles", ANN).role).toBeUndefined();
+  });
+
+  it("drops a stored metric that is not a metric key", () => {
+    rememberChoice(ANN, "metrics", "not-a-metric", "metrics");
+    expect(storedSearchForPath(`/people/${ANN}/team/metrics`, ANN).metrics).toBeUndefined();
+  });
+
   it("does not keep search text for the next visit", () => {
     rememberVisitSearch(ANN, "/people/team/roster", "ann");
     expect(readVisitSearch(ANN, "/people/team/roster")).toBe("ann");

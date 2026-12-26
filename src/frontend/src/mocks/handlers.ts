@@ -23,6 +23,7 @@ import {
 import { buildMetricResultsResponse } from "./metric-results-factory";
 import { mockPeople } from "./identity-accounts";
 import { identityHandlers } from "./identity-handlers";
+import { scoringHandlers } from "./scoring-handlers";
 import { rosterFacts, rosterPeople } from "./identity-seed";
 import { pageOf } from "./paging";
 import { buildIdentityTree, PEOPLE, PEOPLE_BY_EMAIL } from "./registry";
@@ -131,6 +132,7 @@ const mockContext = new Map<
 export const handlers = [
   ...dashboardHandlers,
   ...catalogueHandlers,
+  ...scoringHandlers,
   http.get("/auth/me", () =>
     HttpResponse.json({ ...MOCK_SESSION, ...mockSessionTiming() })
   ),

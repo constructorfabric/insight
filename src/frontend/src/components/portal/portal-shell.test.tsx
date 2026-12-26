@@ -45,6 +45,9 @@ vi.mock("@/queries/ic-dashboard", () => ({
 vi.mock("@/queries/visible-roster", () => ({
   useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
 }));
+vi.mock("@/lib/portal/use-person-access", () => ({
+  usePersonAccess: () => "allow",
+}));
 
 vi.mock("@/components/portal/domain-lens-view", () => ({
   DomainLensView: ({ config }: { config: { title: string | { key: string } } }) => (
@@ -193,19 +196,19 @@ describe("PersonView", () => {
 
 describe("PeopleView", () => {
   it("routes items: roster (default), employees, metrics, median-by-role scaffold", () => {
-    const { rerender } = render(<PeopleView person={pid("p1")} item={null} />);
+    const { rerender } = render(<PeopleView item={null} />);
     expect(screen.getByTestId("team-state")).toBeInTheDocument();
-    rerender(<PeopleView person={pid("p1")} item="employees" />);
+    rerender(<PeopleView item="employees" />);
     expect(screen.getByTestId("employees")).toBeInTheDocument();
-    rerender(<PeopleView person={pid("p1")} item="metrics" />);
+    rerender(<PeopleView item="metrics" />);
     expect(screen.getByTestId("metrics-view")).toBeInTheDocument();
-    rerender(<PeopleView person={pid("p1")} item="median-by-role" />);
+    rerender(<PeopleView item="median-by-role" />);
     expect(screen.getByText(/Medians by role/)).toBeInTheDocument();
   });
 
   it("does not copy the route person into the org scope", () => {
     const scope = renderHook(() => usePortalScope());
-    render(<PeopleView person={pid("p2")} item={null} />);
+    render(<PeopleView item={null} />);
     expect(scope.result.current.root).toBeNull();
   });
 });

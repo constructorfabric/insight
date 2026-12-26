@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({ recordUsageEvent: vi.fn() }));
 vi.mock("@/queries/identity-me", () => ({
   useVisibilityPolicy: () => ({ policy: "org_chart", isFlat: false, isPending: false }),
 }));
+vi.mock("@/queries/visible-roster", () => ({
+  useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
+}));
+vi.mock("@/auth", () => ({ useViewer: () => ({ personId: "me-1" }) }));
 vi.mock("@/telemetry", async () => {
   const actual = await vi.importActual<typeof import("@/telemetry")>("@/telemetry");
   return { ...actual, recordUsageEvent: mocks.recordUsageEvent };

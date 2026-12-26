@@ -4,7 +4,7 @@ import {
   createMemoryHistory,
   createRouter,
 } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +22,7 @@ import type { ScoreList } from "@/api/scoring-client";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { rememberChoice } from "@/lib/portal/portal-choices";
+import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/metric-results-client");
@@ -117,7 +118,7 @@ function signedInAs(personId: string) {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history });
+  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -200,9 +201,14 @@ describe("choices that stay", () => {
   it("opens Explore on the team Ann last selected in People", async () => {
     signedInAs(ANN);
     const user = userEvent.setup();
-    const { router } = renderAt(`/people/${BOB}/team`);
+    const { router } = renderAt(`/people/${ANN}/team`);
 
-    expect(await screen.findByTestId("lens-rail")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "People" }));
+    const pane = await screen.findByRole("navigation", { name: "Section navigation" });
+    await user.click(within(pane).getByRole("link", { name: "Bob Lead" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/people/${BOB}/team`);
+    });
     await user.click(screen.getByRole("button", { name: "Explore" }));
 
     await waitFor(() => {
@@ -269,12 +275,24 @@ describe("choices that stay", () => {
   });
 
   it("shows the same page state to two readers who open one link", async () => {
-    rememberChoice(ANN, "period", "quarter");
-    signedInAs(BOB);
-    const { router } = renderAt("/home");
+    rememberChoice(ANN, "period", "week");
+    rememberChoice(ANN, "team", ANN);
+    rememberChoice(BOB, "period", "month");
+    rememberChoice(BOB, "team", BOB);
+    const link = `/explore/dev/git-output?scope=${DEV}&period=quarter`;
+    signedInAs(ANN);
+    const first = renderAt(link);
+    expect(await screen.findByRole("heading", { name: "Development · Git output" })).toBeInTheDocument();
+    expect(first.router.state.location.pathname).toBe("/explore/dev/git-output");
+    expect(first.router.state.location.search).toMatchObject({ scope: DEV, period: "quarter" });
+    first.unmount();
+    authStore.reset();
 
-    expect(await screen.findByTestId("lens-rail")).toBeInTheDocument();
-    expect(router.state.location.search).not.toHaveProperty("period");
+    signedInAs(BOB);
+    const second = renderAt(link);
+    expect(await screen.findByRole("heading", { name: "Development · Git output" })).toBeInTheDocument();
+    expect(second.router.state.location.pathname).toBe("/explore/dev/git-output");
+    expect(second.router.state.location.search).toMatchObject({ scope: DEV, period: "quarter" });
   });
 
   it("keeps the Work profile sort on the next visit from the menu", async () => {

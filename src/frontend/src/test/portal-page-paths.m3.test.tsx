@@ -20,11 +20,15 @@ import * as personalMetrics from "@/api/personal-metrics-client";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 import { accountKey } from "@/lib/identities/account-key";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
+import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 
 vi.mock("@/api/identity-client");
 vi.mock("@/api/custom-client");
 vi.mock("@/api/metric-results-client");
+vi.mock("@tanstack/react-virtual", async () =>
+  (await import("@/test/identity-workbench")).virtualizerMock(),
+);
 vi.mock("@/api/metric-definitions-client", () => ({
   listMetricDefinitions: vi.fn(async () => ({ metrics: [] })),
 }));
@@ -91,7 +95,7 @@ function signedInAs(personId: string, admin = false) {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({ routeTree, history });
+  const router = createRouter({ routeTree, history, pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -106,6 +110,7 @@ function renderAt(path: string) {
 beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
+  Element.prototype.scrollIntoView = function scrollIntoView() {};
   const keys = directionMetricKeys("dev");
   vi.mocked(metricDefinitions.listMetricDefinitions).mockResolvedValue({
     metrics: keys.map((metric_key) => ({
@@ -142,6 +147,30 @@ beforeEach(() => {
             value: 4,
           })),
         },
+        ...metric.views.flatMap((view) =>
+          view.view === "rollup"
+            ? [
+                {
+                  view: "rollup" as const,
+                  dimensions: view.dimensions,
+                  values: [
+                    {
+                      dimensions: [
+                        { key: "repository", value: "acme/web.api", label: "acme/web.api" },
+                      ],
+                      value: 4,
+                      contributing_entity_count: 1,
+                    },
+                    {
+                      dimensions: [{ key: "repository", value: "acme/docs", label: "acme/docs" }],
+                      value: 2,
+                      contributing_entity_count: 1,
+                    },
+                  ],
+                },
+              ]
+            : [],
+        ),
       ],
     })),
   }));
@@ -182,30 +211,106 @@ afterEach(() => {
 describe("Repository, identities and folder paths", () => {
   it("opens a repository whose name has a slash, a reload and Back", async () => {
     signedInAs(ANN);
-    const { router, history } = renderAt("/explore/dev/repositories/acme/web.api");
+    const first = renderAt("/explore/dev/repositories/acme/web.api");
 
     expect(await screen.findByRole("heading", { name: "acme/web.api" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/explore/dev/repositories/acme/web.api");
+    expect(first.router.state.location.pathname).toBe("/explore/dev/repositories/acme/web.api");
+    first.unmount();
 
-    history.push("/explore/dev/repositories");
+    const reloaded = renderAt("/explore/dev/repositories/acme/web.api");
+    expect(await screen.findByRole("heading", { name: "acme/web.api" })).toBeInTheDocument();
+    expect(reloaded.router.state.location.pathname).toBe("/explore/dev/repositories/acme/web.api");
+
+    reloaded.history.push("/explore/dev/repositories");
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/explore/dev/repositories");
+      expect(reloaded.router.state.location.pathname).toBe("/explore/dev/repositories");
     });
-    history.back();
+    reloaded.history.back();
+    await waitFor(() => {
+      expect(reloaded.router.state.location.pathname).toBe("/explore/dev/repositories/acme/web.api");
+    });
+    expect(await screen.findByRole("heading", { name: "acme/web.api" })).toBeInTheDocument();
+  });
+
+  it("opens a ranked repository from the repositories lens", async () => {
+    signedInAs(ANN);
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const { router } = renderAt("/explore/dev/repositories?period=quarter");
+
+    expect(await screen.findByText("Repositories · ranked by PRs merged · 2 repositories")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "acme/web.api" }));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/explore/dev/repositories/acme/web.api");
     });
+    expect(router.state.location.search).toMatchObject({ period: "quarter" });
     expect(await screen.findByRole("heading", { name: "acme/web.api" })).toBeInTheDocument();
   });
 
   it("opens one identity account from its path", async () => {
     signedInAs(ANN, true);
+    vi.mocked(identityClient.getAttention).mockResolvedValue({
+      items: [],
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+    });
+    vi.mocked(identityClient.searchPersons).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(identityClient.listSources).mockResolvedValue(["github"]);
+    vi.mocked(identityClient.searchAccounts).mockResolvedValue({
+      items: [
+        {
+          ...ACCOUNT,
+          email: "dev@example.com",
+          bound_by_operator: false,
+        },
+      ],
+      next_cursor: null,
+    });
+    vi.mocked(identityClient.getAccountBinding).mockResolvedValue({
+      ...ACCOUNT,
+      email: "dev@example.com",
+      bound_by_operator: false,
+      history: [],
+    } as never);
     const key = accountKey(ACCOUNT);
     const { router } = renderAt(`/manage/identities/accounts/${encodeURIComponent(key).replaceAll("%2F", "/")}`);
 
     expect(await screen.findByTestId("page-manage-identities")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
     expect(router.state.location.pathname).toContain("/manage/identities/accounts/");
     expect(router.state.location.search).not.toHaveProperty("acct");
+  });
+
+  it("keeps find, src and kind when an identity account opens", async () => {
+    signedInAs(ANN, true);
+    vi.mocked(identityClient.getAttention).mockResolvedValue({
+      items: [],
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+    });
+    vi.mocked(identityClient.searchPersons).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(identityClient.listSources).mockResolvedValue(["github"]);
+    vi.mocked(identityClient.searchAccounts).mockResolvedValue({
+      items: [{ ...ACCOUNT, email: "dev@example.com", bound_by_operator: false }],
+      next_cursor: null,
+    });
+    vi.mocked(identityClient.getAccountBinding).mockResolvedValue({
+      ...ACCOUNT,
+      email: "dev@example.com",
+      bound_by_operator: false,
+      history: [],
+    } as never);
+    const { router } = renderAt("/manage/identities/find?find=dev&src=github&kind=no_match");
+
+    expect(await screen.findByTestId("page-manage-identities")).toBeInTheDocument();
+    const { default: userEvent } = await import("@testing-library/user-event");
+    await userEvent.click(await screen.findByRole("button", { name: /^dev@example.com/ }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toContain("/manage/identities/accounts/");
+    });
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    expect(router.state.location.search).toMatchObject({
+      find: "dev",
+      src: "github",
+      kind: "no_match",
+    });
   });
 
   it("opens a dashboard folder from its path", async () => {
@@ -242,13 +347,18 @@ describe("Repository, identities and folder paths", () => {
     expect(history.length).toBe(1);
   });
 
-  it("keeps the old identities accounts path on find when it has no key", async () => {
+  it.each([
+    { from: "/manage/identities/accounts", to: "/manage/identities/find" },
+    { from: "/manage/identities/people", to: "/manage/identities/find" },
+    { from: "/manage/identities/review", to: "/manage/identities" },
+  ])("keeps $from on the list when it has no key", async ({ from, to }) => {
     signedInAs(ANN, true);
-    const { router } = renderAt("/manage/identities/accounts");
+    const { router, history } = renderAt(from);
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/manage/identities/find");
+      expect(router.state.location.pathname).toBe(to);
     });
+    expect(history.length).toBe(1);
   });
 
 });

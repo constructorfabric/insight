@@ -79,6 +79,29 @@ def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
     return re.compile(f"(?<!\\d){part(start)} \u2013 {part(last)}")
 
 
+def test_a_reader_with_no_reports_opens_the_own_work_profile_from_the_menu(
+    session_for: Callable[[str], PersonaSession],
+    browser_page_for: Callable[[str], Page],
+) -> None:
+    operator = session_for("admin_operator")
+    reader = session_for("development_ic")
+    _publish(operator)
+    page = browser_page_for("development_ic")
+    shell = PortalShell(page)
+    shell.go("/")
+    shell.open_zone("People")
+    shell.open_pane_entry("Work profile")
+    expect(page).to_have_url(
+        re.compile(rf"/people/{re.escape(reader.person.uuid)}/work-profile")
+    )
+    expect(
+        page.get_by_role(
+            "heading",
+            name=re.compile(rf"Work profile · {re.escape(reader.person.display_name)}"),
+        )
+    ).to_be_visible()
+
+
 def test_the_list_opens_a_profile_and_the_records_dialog(
     session_for: Callable[[str], PersonaSession],
     browser_page_for: Callable[[str], Page],
