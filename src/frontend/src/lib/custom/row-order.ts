@@ -1,6 +1,43 @@
+import { sortParam } from "@/lib/portal/portal-search";
+
 export interface RowOrder {
   column: number;
   direction: "ascending" | "descending";
+}
+
+const COLUMN_POSITION = /^c(\d+)$/;
+
+export function orderFromSort(
+  sort: string | undefined,
+  columns: readonly string[]
+): RowOrder | undefined {
+  if (!sort) return undefined;
+
+  const descending = sort.startsWith("-");
+  const key = descending ? sort.slice(1) : sort;
+  const position = COLUMN_POSITION.exec(key);
+  const column = position ? Number(position[1]) : columns.indexOf(key);
+  if (columns[column] === undefined) return undefined;
+
+  return { column, direction: descending ? "descending" : "ascending" };
+}
+
+export function sortFromOrder(
+  order: RowOrder | undefined,
+  columns: readonly string[]
+): string | undefined {
+  if (!order) return undefined;
+
+  const key = columnKey(order.column, columns);
+  return order.direction === "descending" ? `-${key}` : key;
+}
+
+function columnKey(column: number, columns: readonly string[]): string {
+  const name = columns[column] ?? "";
+  const readable =
+    sortParam(name) === name && !name.startsWith("-") && !COLUMN_POSITION.test(name);
+
+  return readable && columns.indexOf(name) === column ? name : `c${column}`;
 }
 
 export function nextOrder(

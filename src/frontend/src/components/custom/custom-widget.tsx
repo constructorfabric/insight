@@ -34,6 +34,8 @@ export interface CustomWidgetProps {
   onRetry?: () => void;
   fillHeight?: boolean;
   onPointClick?: () => void;
+  sort?: string;
+  onSort?: (sort: string | undefined) => void;
 }
 
 export function CustomWidget({
@@ -46,6 +48,8 @@ export function CustomWidget({
   onRetry,
   fillHeight = false,
   onPointClick,
+  sort,
+  onSort,
 }: CustomWidgetProps) {
   const { isAdmin, isPending } = useIsAdmin();
   const member = !isPending && !isAdmin;
@@ -107,7 +111,7 @@ export function CustomWidget({
 
   switch (widget.type) {
     case "table":
-      return <CustomTable result={result} />;
+      return <CustomTable result={result} sort={sort} onSort={onSort} />;
     case "line":
       return (
         <CustomLineChart
@@ -172,7 +176,13 @@ export function CustomWidget({
         />
       );
     case "heatmap":
-      return <CustomTable result={projected(result, drawnColumns(widget))} />;
+      return (
+        <CustomTable
+          result={projected(result, drawnColumns(widget))}
+          sort={sort}
+          onSort={onSort}
+        />
+      );
     case "funnel":
       return (
         <CustomBarChart
@@ -198,7 +208,11 @@ export function CustomWidget({
       );
     case "scatter":
       return result.rows.length > SCATTER_POINTS ? (
-        <CustomTable result={projected(result, drawnColumns(widget))} />
+        <CustomTable
+          result={projected(result, drawnColumns(widget))}
+          sort={sort}
+          onSort={onSort}
+        />
       ) : (
         <CustomScatterChart
           result={result}

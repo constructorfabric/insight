@@ -9,7 +9,9 @@ import {
 } from "@/components/custom/chart-format";
 import {
   nextOrder,
+  orderFromSort,
   orderedThenCapped,
+  sortFromOrder,
   type RowOrder,
 } from "@/lib/custom/row-order";
 import { formatTableDate } from "@/lib/format";
@@ -26,6 +28,8 @@ import {
 
 export interface CustomTableProps {
   result: MetricResult;
+  sort?: string;
+  onSort?: (sort: string | undefined) => void;
 }
 
 const SHOWN = 200;
@@ -100,8 +104,10 @@ function Sortable({
   );
 }
 
-export function CustomTable({ result }: CustomTableProps) {
-  const [order, setOrder] = useState<RowOrder | undefined>(undefined);
+export function CustomTable({ result, sort, onSort }: CustomTableProps) {
+  const [held, setHeld] = useState<string | undefined>(undefined);
+  const order = orderFromSort(onSort ? sort : held, result.columns);
+  const setSort = onSort ?? setHeld;
   const rows = orderedThenCapped(result.rows, order, SHOWN);
 
   return (
@@ -122,7 +128,7 @@ export function CustomTable({ result }: CustomTableProps) {
                 column={column}
                 index={index}
                 order={order}
-                onOrder={setOrder}
+                onOrder={(next) => setSort(sortFromOrder(next, result.columns))}
               />
             ))}
           </TableRow>

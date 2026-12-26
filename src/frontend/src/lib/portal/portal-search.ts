@@ -174,7 +174,7 @@ export function validateDashboardSearch(raw: Record<string, unknown>): Dashboard
 const SORT_KEY = /^-?[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
 const GRAINS = new Set(["day", "week", "month", "quarter", "year"]);
 
-function sortParam(raw: unknown): string | undefined {
+export function sortParam(raw: unknown): string | undefined {
   const sort = str(raw);
   return sort && SORT_KEY.test(sort) ? sort : undefined;
 }

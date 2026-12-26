@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
 import * as identityClient from "@/api/identity-client";
+import { QUEUE_FIRST_PAGE, QUEUE_MAX_ITEMS } from "@/api/identity-client";
 import { accountKey } from "@/lib/identities/account-key";
 import { encodePathValue } from "@/lib/portal/path-value";
 
@@ -106,6 +107,78 @@ describe("identity account paths", () => {
     expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
     expect(router.state.location.search).not.toHaveProperty("kind");
     expect(history.length).toBe(1);
+  });
+});
+
+describe("a review link to a row past the first queue page", () => {
+  function queueOf(length: number) {
+    const items = Array.from({ length }, (_, index) => ({
+      kind: "no_source_id" as const,
+      source: "github",
+      source_id: "host",
+      account_id: `acct-${index + 1}`,
+      email: `user${index + 1}@example.com`,
+      username: null,
+      candidates: [],
+    }));
+    vi.mocked(identityClient.getAttention).mockImplementation(async (limit = QUEUE_FIRST_PAGE) => ({
+      items: items.slice(0, limit),
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+      items_truncated: items.length > limit,
+    }));
+    return items;
+  }
+
+  function reviewPath(account: typeof ACCOUNT): string {
+    return accountPath(account).replace("/accounts/", "/review/");
+  }
+
+  it("opens the row", async () => {
+    signedInAs(ANN, { admin: true });
+    const last = queueOf(QUEUE_FIRST_PAGE + 1).at(-1)!;
+    const { router } = renderAt(reviewPath(last));
+
+    expect(await screen.findByRole("heading", { name: last.email })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(reviewPath(last));
+  });
+
+  it("opens the row again when the longer queue is already in the cache", async () => {
+    signedInAs(ANN, { admin: true });
+    const last = queueOf(QUEUE_FIRST_PAGE + 1).at(-1)!;
+    const first = renderAt(reviewPath(last));
+    expect(await screen.findByRole("heading", { name: last.email })).toBeInTheDocument();
+    first.unmount();
+
+    renderAt(reviewPath(last), first.queryClient);
+    expect(await screen.findByRole("heading", { name: last.email })).toBeInTheDocument();
+  });
+
+  it("opens the account when the complete queue does not hold it", async () => {
+    signedInAs(ANN, { admin: true });
+    queueOf(QUEUE_MAX_ITEMS + 1);
+    accountExists(ACCOUNT);
+    const { router } = renderAt(reviewPath(ACCOUNT));
+
+    await waitForPath(router, ACCOUNT_PATH);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+  });
+
+  it("returns to the list, with no longer read, when an open row leaves the queue", async () => {
+    signedInAs(ANN, { admin: true });
+    const [first, ...others] = queueOf(QUEUE_FIRST_PAGE + 1);
+    const { router, queryClient } = renderAt(reviewPath(first!));
+    expect(await screen.findByRole("heading", { name: first!.email })).toBeInTheDocument();
+
+    vi.mocked(identityClient.getAttention).mockImplementation(async () => ({
+      items: others,
+      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+      items_truncated: true,
+    }));
+    await queryClient.invalidateQueries({ queryKey: ["identity", "resolution", "attention"] });
+    await waitForPath(router, "/manage/identities");
+    expect(vi.mocked(identityClient.getAttention).mock.calls.map(([limit]) => limit)).not.toContain(
+      QUEUE_MAX_ITEMS,
+    );
   });
 });
 

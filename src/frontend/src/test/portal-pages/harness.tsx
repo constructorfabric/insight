@@ -16,7 +16,6 @@ import { authStore } from "@/auth/auth-store";
 import { headlineMetricKeys } from "@/lib/insight/groups";
 import { directionMetricKeys } from "@/lib/portal/lens-configs";
 import { DEFAULT_METRIC_KEYS } from "@/lib/portal/metrics-view";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 import { routeTree } from "@/routeTree.gen";
 import { makeSession } from "@/test/session";
@@ -177,11 +176,7 @@ export function renderAt(
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createRouter({
-    routeTree,
-    history,
-    pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS,
-  });
+  const router = createRouter({ routeTree, history });
   const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

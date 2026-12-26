@@ -16,7 +16,6 @@ import * as customClient from "@/api/custom-client";
 import * as identityClient from "@/api/identity-client";
 import { ADMIN_ROLE_ID } from "@/queries/identity-me";
 import { setPortalShowPlanned } from "@/lib/portal/portal-store";
-import { PATH_PARAMS_ALLOWED_CHARACTERS } from "@/lib/portal/path-value";
 
 vi.mock("@/api/custom-client");
 vi.mock("@/api/identity-client");
@@ -68,7 +67,6 @@ function renderAt(path: string) {
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
-    pathParamsAllowedCharacters: PATH_PARAMS_ALLOWED_CHARACTERS,
   });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -364,12 +362,14 @@ describe("the /dashboards routes, through the real router", () => {
     renderAt(path);
 
     expect(
-      await screen.findByText(
-        "You cannot open this page.",
-        undefined,
-        { timeout: 10000 }
-      )
+      await screen.findByText("You cannot open this page.", undefined, {
+        timeout: 10000,
+      })
     ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute(
+      "href",
+      "/home"
+    );
     expect(customClient.fetchMetrics).not.toHaveBeenCalled();
     expect(customClient.fetchOrphanedDashboards).not.toHaveBeenCalled();
     expect(customClient.fetchDefinition).not.toHaveBeenCalled();

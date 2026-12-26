@@ -124,6 +124,7 @@ export function keysReadByPath(pathname: string): string[] {
 
   if (path.startsWith("/dashboards/metrics/") || path.startsWith("/dashboards/widgets/")) {
     keys.add("range");
+    keys.add("sort");
   }
 
   if (path === "/reports" || path.startsWith("/reports/")) {

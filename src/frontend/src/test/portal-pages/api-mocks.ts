@@ -12,5 +12,9 @@ export async function customClientMock(importOriginal: ImportOriginal) {
     fetchPins: vi.fn(),
     fetchTags: vi.fn(),
     fetchDashboardRead: vi.fn(),
+    fetchMetric: vi.fn(),
+    fetchWidget: vi.fn(),
+    fetchDependents: vi.fn(),
+    runMetric: vi.fn(),
   };
 }

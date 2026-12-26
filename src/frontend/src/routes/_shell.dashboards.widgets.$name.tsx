@@ -21,6 +21,7 @@ import { metricQuery, metricResultQuery, widgetQuery } from "@/queries/custom";
 import { useViewer } from "@/auth";
 import { RANGE_PRESETS } from "@/lib/custom/time-range";
 import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { useTableSort } from "@/lib/custom/use-table-sort";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -114,6 +115,7 @@ function Drawn({ name, widget }: { name: string; widget: Widget }) {
     setSearch({ range: next }, { replace: true });
     rememberChoice(personId, "range", next, pageKey(path));
   };
+  const { sort, onSort } = useTableSort();
   const metric = useQuery(metricQuery(widget.metric));
   const clocked = metric.data?.clock !== undefined;
   const options: RunOptions | undefined =
@@ -161,6 +163,8 @@ function Drawn({ name, widget }: { name: string; widget: Widget }) {
           error={result.error ?? metric.error}
           windowed={Boolean(options)}
           pending={metric.isPending || result.isPending || result.isFetching}
+          sort={sort}
+          onSort={onSort}
         />
       </CardContent>
     </Card>

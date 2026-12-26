@@ -16,4 +16,8 @@ describe("a path value from data", () => {
     expect(encoded.toLowerCase()).not.toContain("%2e");
     expect(decodePathValue(encoded)).toBe(value);
   });
+
+  it("encodes a colon, a percent sign and a space, and leaves a slash as a slash", () => {
+    expect(encodePathValue("acme/web:api.v1 100%")).toBe("acme/web%3Aapi.v1%20100%25");
+  });
 });

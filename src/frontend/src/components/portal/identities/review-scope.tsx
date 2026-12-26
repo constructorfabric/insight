@@ -69,7 +69,7 @@ function LoadFailed({ queue }: { queue: ReviewQueue }) {
 export function ReviewScope(props: ScopeProps) {
   const [picks, setPicks] = useState<Picks>(new Map());
   const { queue, rows, shown, sources } = props;
-  const drawer = useRowDrawer(rows, shown, queue.data !== undefined);
+  const drawer = useRowDrawer(rows, shown, queue);
   const kept = queue.data ? livePicks(picks, new Set(rows.map(accountSetKey))) : null;
   const sourcesKey = sources.join(",");
   const [pickedSources, setPickedSources] = useState(sourcesKey);
@@ -80,6 +80,7 @@ export function ReviewScope(props: ScopeProps) {
     setPicks(kept);
   }
 
+  if (drawer.looking) return <Loading />;
   if (queue.data) {
     return (
       <Workspace

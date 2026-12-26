@@ -138,4 +138,20 @@ describe("the stored team", () => {
     expect(router.state.location.pathname.startsWith(path)).toBe(true);
     expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
   });
+
+  it("keeps the stored team for the menu when the roster read fails", async () => {
+    rememberChoice(ANN, "team", BOB);
+    signedInAs(ANN);
+    vi.mocked(identityClient.listPeople).mockRejectedValue(new Error("roster"));
+    const { router } = renderAt("/home");
+
+    await openFromMenu("People");
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
+
+    signedInAs(ANN);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await userEvent.click(await screen.findByText("My team"));
+    await waitForPath(router, `/people/${BOB}/team`);
+  });
 });

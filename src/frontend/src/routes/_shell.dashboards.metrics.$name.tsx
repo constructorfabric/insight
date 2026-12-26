@@ -2,6 +2,7 @@ import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import { CustomTable } from "@/components/custom/custom-table";
+import { useTableSort } from "@/lib/custom/use-table-sort";
 import { MetricSummary } from "@/components/custom/definition-summary";
 import { EditLink } from "@/components/custom/editor/edit-link";
 import { HeldBy } from "@/components/custom/held-by";
@@ -113,6 +114,7 @@ function Run({ id, windowed }: { id: string; windowed: boolean }) {
     setSearch({ range: next }, { replace: true });
     rememberChoice(personId, "range", next, pageKey(path));
   };
+  const { sort, onSort } = useTableSort();
   const result = useQuery(
     metricResultQuery(id, range ? { range } : undefined)
   );
@@ -156,7 +158,7 @@ function Run({ id, windowed }: { id: string; windowed: boolean }) {
               {result.data.rows.length}{" "}
               {result.data.rows.length === 1 ? "row" : "rows"}
             </p>
-            <CustomTable result={result.data} />
+            <CustomTable result={result.data} sort={sort} onSort={onSort} />
           </>
         )}
       </CardContent>
