@@ -12,6 +12,7 @@ import {
   validateGlobalSearch,
   validateIdentitiesSearch,
   validateMetricsViewSearch,
+  validatePageChoiceSearch,
 } from "./portal-search";
 
 function asMatched(raw: Record<string, unknown>): Record<string, unknown> {
@@ -288,5 +289,27 @@ describe("the dashboard ownership param", () => {
   it("rides only on the link that names it, never into another zone", () => {
     expect(keysReadByPath("/dashboards")).toContain("owned");
     expect(keysReadByPath("/home")).not.toContain("owned");
+  });
+});
+
+describe("the keys of a table and of the member filter", () => {
+  it.each(["author", "-author", "_id", "-_id", "1st_day"])("keeps the sort %s", (sort) => {
+    expect(validatePageChoiceSearch({ sort }).sort).toBe(sort);
+  });
+
+  it.each(["", "-", "a b", "--author"])("drops the sort %j", (sort) => {
+    expect(validatePageChoiceSearch({ sort }).sort).toBeUndefined();
+  });
+
+  const ID = "aaaaaaaa-1111-4111-8111-111111111111";
+  it.each([
+    ["none", "none"],
+    [ID, ID],
+    [`-${ID.toUpperCase()}`, `-${ID}`],
+    [`-${ID},a b`, `-${ID}`],
+    ["-", undefined],
+    ["a b", undefined],
+  ])("reads the members %s as %s", (raw, members) => {
+    expect(validatePageChoiceSearch({ members: raw }).members).toBe(members);
   });
 });

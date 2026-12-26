@@ -19,7 +19,7 @@ import {
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
 import { useViewer } from "@/auth";
-import { folderFromPath } from "@/lib/portal/identities-path";
+import { folderFromPath } from "@/lib/portal/thing-on-path";
 import { knownChoicesFromCache } from "@/lib/portal/known-choices";
 import { rememberChoice, storedSearchForPath } from "@/lib/portal/portal-choices";
 import { usePortalSearch } from "@/lib/portal/portal-search";
@@ -40,10 +40,10 @@ export function CustomNav() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const routeId = useRouterState({ select: (s) => s.matches.at(-1)?.routeId });
   const folder = folderFromPath(pathname);
-  const { tag, owned } = usePortalSearch();
+  const { owned } = usePortalSearch();
   const listSearch = useDashboardListSearch();
   const { personId } = useViewer();
-  const browse = useDashboardBrowse(tag);
+  const browse = useDashboardBrowse(listSearch.tag);
   const onDashboards = routeId != null && DASHBOARD_ROUTES.has(routeId);
 
   return (
@@ -58,7 +58,7 @@ export function CustomNav() {
                   isActive={onDashboards && !folder && owned === narrowed}
                   onClick={() => rememberChoice(personId, "owned", narrowed, "dashboards")}
                   render={
-                    <Link to="/dashboards" search={listSearch({ owned: narrowed })} />
+                    <Link to="/dashboards" search={{ ...listSearch, owned: narrowed }} />
                   }
                 >
                   <Icon />
@@ -129,7 +129,7 @@ export function HomeDashboardsGroup() {
   const { t } = useTranslation();
   const listSearch = useDashboardListSearch();
   const { personId } = useViewer();
-  const mine = useDashboardBrowse().find((row) => row.owned === "me");
+  const mine = useDashboardBrowse(listSearch.tag).find((row) => row.owned === "me");
 
   if (!mine) return null;
 
@@ -141,7 +141,7 @@ export function HomeDashboardsGroup() {
           <SidebarMenuItem>
             <SidebarMenuButton
               onClick={() => rememberChoice(personId, "owned", "me", "dashboards")}
-              render={<Link to="/dashboards" search={listSearch({ owned: "me" })} />}
+              render={<Link to="/dashboards" search={{ ...listSearch, owned: "me" }} />}
             >
               <mine.icon />
               <span>{resolveText(t, mine.label)}</span>

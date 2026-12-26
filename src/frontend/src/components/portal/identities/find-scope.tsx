@@ -17,7 +17,7 @@ import { personDetail, personName } from "@/lib/identities/person-display";
 import { useDecide } from "@/lib/identities/use-decide";
 import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities/use-linked";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { identitiesSubject } from "@/lib/portal/identities-path";
+import { identitiesSubject } from "@/lib/portal/thing-on-path";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import {
@@ -148,10 +148,12 @@ export function FindScope({
   const failed = roster.isError || search.isError;
   const nothing = settled && !failed && people.length === 0 && accounts.length === 0;
 
-  if (linkedPerson?.state === "gone" || linkedAccount?.state === "gone") return <NoAccessPage />;
+  const gone = linkedPerson?.state === "gone" || linkedAccount?.state === "gone";
+  if (gone && !debounced.trim()) return <NoAccessPage />;
 
   return (
     <div className="flex flex-1 flex-col gap-4">
+      {gone ? <NoAccessPage /> : null}
       {nothing && debounced.trim() ? (
         <IdentitiesEmpty
           icon={<SearchX />}

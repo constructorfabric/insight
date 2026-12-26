@@ -1,7 +1,7 @@
 import { Navigate } from "@tanstack/react-router";
 
 import { LoadError } from "@/components/portal/load-error";
-import { NoAccessPage } from "@/components/portal/no-access-page";
+import { NoTeamAccess } from "@/components/portal/no-team-access";
 import { PeopleView } from "@/components/portal/people-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { useViewer } from "@/auth";
@@ -41,7 +41,7 @@ export function TeamPage({
   if (!isFlat && person) {
     if (access === "wait") return <CenteredSpinner className="min-h-40" />;
     if (access === "error") return <LoadError onRetry={roster.retry} />;
-    if (access === "deny") return <NoAccessPage />;
+    if (access === "deny") return <NoTeamAccess />;
   }
 
   return <PeopleView item={item} />;

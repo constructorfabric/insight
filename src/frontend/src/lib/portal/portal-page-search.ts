@@ -5,7 +5,8 @@ import {
   type PortalSearch,
 } from "@/lib/portal/portal-search";
 
-const PERIOD_KEYS = ["slice", "period", "from", "to"] as const;
+const RANGE_KEYS = ["period", "from", "to"] as const;
+const PERIOD_KEYS = ["slice", ...RANGE_KEYS] as const;
 const SCOPE_KEYS = ["scope", "direct"] as const;
 const IDENTITY_KEYS = ["src", "find"] as const;
 const DASHBOARD_LIST_KEYS = ["tag", "owned"] as const;
@@ -95,7 +96,7 @@ export function keysReadByPath(pathname: string): string[] {
   }
 
   if (path === "/manage/usage") {
-    for (const key of PERIOD_KEYS) keys.add(key);
+    for (const key of RANGE_KEYS) keys.add(key);
     keys.add("q");
     keys.add("sort");
     keys.add("actions");
@@ -184,6 +185,22 @@ export function searchKeptOnPath(
   }
 
   return next;
+}
+
+export function searchOverStored(
+  stored: Record<string, unknown>,
+  link: Record<string, unknown>,
+): Record<string, unknown> {
+  const own = definedSearch(link);
+  const next = { ...stored };
+  for (const choice of [RANGE_KEYS, SCOPE_KEYS]) {
+    if (choice.some((key) => own[key] !== undefined)) for (const key of choice) delete next[key];
+  }
+  return { ...next, ...own };
+}
+
+export function searchForOtherTeam(search: object): Record<string, unknown> {
+  return { ...search, members: undefined, compare: undefined, direct: undefined };
 }
 
 export function definedSearch(raw: Record<string, unknown>): Record<string, unknown> {

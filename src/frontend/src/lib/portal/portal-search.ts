@@ -171,12 +171,20 @@ export function validateDashboardSearch(raw: Record<string, unknown>): Dashboard
   };
 }
 
-const SORT_KEY = /^-?[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
+const SORT_KEY = /^-?[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
 const GRAINS = new Set(["day", "week", "month", "quarter", "year"]);
 
 function sortParam(raw: unknown): string | undefined {
   const sort = str(raw);
   return sort && SORT_KEY.test(sort) ? sort : undefined;
+}
+
+function membersParam(raw: unknown): string | undefined {
+  const value = str(raw)?.toLowerCase();
+  if (!value || value === "none") return value;
+  const without = value.startsWith("-") ? "-" : "";
+  const ids = list(value.slice(without.length), PERSON_ID);
+  return ids && `${without}${ids}`;
 }
 
 export function validatePageChoiceSearch(raw: Record<string, unknown>): PageChoiceSearch {
@@ -188,8 +196,7 @@ export function validatePageChoiceSearch(raw: Record<string, unknown>): PageChoi
     actions: sortParam(raw.actions),
     pages: sortParam(raw.pages),
     feedback: sortParam(raw.feedback),
-    members:
-      str(raw.members) === "none" ? "none" : list(str(raw.members)?.toLowerCase(), PERSON_ID),
+    members: membersParam(raw.members),
     subject: subject === "people" || subject === "tenant" ? subject : undefined,
     grain: grain && GRAINS.has(grain) ? (grain as PageChoiceSearch["grain"]) : undefined,
   };
@@ -242,6 +249,7 @@ export function useSetPortalSearch(): (
         },
         replace: opts?.replace ?? false,
         resetScroll: false,
+        state: true,
       });
     },
     [navigate],

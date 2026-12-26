@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import { type ReviewRow, rowHoldingAccount } from "@/lib/identities/review-rows";
-import { identitiesSubject } from "@/lib/portal/identities-path";
+import { identitiesSubject } from "@/lib/portal/thing-on-path";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
+import { rememberChoice } from "@/lib/portal/portal-choices";
 
 import { ANN, FOLDER } from "./fixtures";
 import { installPortalPages, renderAt, sectionPane, signedInAs, waitForPath } from "./harness";
@@ -54,5 +55,16 @@ describe("dashboard folder paths", () => {
     await userEvent.click(await pane.findByRole("link", { name: "Platform" }));
     await waitForPath(router, `/dashboards/folders/${FOLDER}`);
     expect(router.state.location.search).not.toHaveProperty("q");
+  });
+
+  it("opens the dashboards list with the stored tag from another page of the section", async () => {
+    rememberChoice(ANN, "tag", JSON.stringify(["Ops"]), "dashboards");
+    signedInAs(ANN, { admin: true });
+    const { router } = renderAt("/dashboards/metrics");
+
+    const pane = await sectionPane();
+    await userEvent.click(await pane.findByRole("link", { name: "All dashboards" }));
+    await waitForPath(router, "/dashboards");
+    expect({ ...router.state.location.search }).toStrictEqual({ tag: ["Ops"] });
   });
 });

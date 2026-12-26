@@ -22,7 +22,7 @@ import { ComingSoon } from "@/components/widgets/coming-soon";
 import { useDefinitionCatalogue } from "@/hooks/use-definition-catalogue";
 import { useTagPicks } from "@/hooks/use-tag-picks";
 import type { FolderShown } from "@/lib/custom/dashboards-empty";
-import { folderFromPath } from "@/lib/portal/identities-path";
+import { folderFromPath } from "@/lib/portal/thing-on-path";
 import { useAssistantAvailable } from "@/lib/portal/use-assistant-available";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { foldersQuery } from "@/queries/custom";

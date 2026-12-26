@@ -2,6 +2,7 @@ import { EmployeesView } from "@/components/portal/employees-view";
 import { MetricsView } from "@/components/portal/metrics-view";
 import { TeamStateView } from "@/components/portal/team-state-view";
 import { ComingSoon } from "@/components/widgets/coming-soon";
+import { isMetricsViewItem } from "@/lib/portal/nav-model";
 
 export function PeopleView({ item }: { item: string | null }) {
   if (item === "median-by-role") {
@@ -12,7 +13,7 @@ export function PeopleView({ item }: { item: string | null }) {
   if (item === "employees") {
     return <EmployeesView />;
   }
-  if (item === "metrics" || item === "over-time") {
+  if (isMetricsViewItem(item)) {
     return <MetricsView />;
   }
   return <TeamStateView />;

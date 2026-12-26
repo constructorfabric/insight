@@ -4,7 +4,7 @@ import {
   folderFromPath,
   identitiesSubject,
   repositoryFromPath,
-} from "./identities-path";
+} from "./thing-on-path";
 
 describe("a named thing in the path", () => {
   it("reads a repository whose name has a slash", () => {

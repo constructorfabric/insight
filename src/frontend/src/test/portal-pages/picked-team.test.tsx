@@ -50,6 +50,18 @@ describe("the Scoped chip", () => {
     await loadedPage("page-people-roster");
     expect(screen.queryByText("Scoped:")).not.toBeInTheDocument();
   });
+
+  it("shows the own team after its close, with no filter of the other team", async () => {
+    signedInAs(ANN);
+    const { router } = renderAt(`/people/${BOB}/team?direct=true&members=${DEV}&period=quarter`);
+
+    await userEvent.click(await screen.findByRole("button", { name: /Clear scope Bob Lead/ }));
+    await waitForPath(router, `/people/${ANN}/team`);
+    expect({ ...router.state.location.search }).toStrictEqual({ period: "quarter" });
+    const team = await loadedPage("page-people-roster");
+    expect(await team.findByRole("link", { name: "Ann Lead" })).toBeInTheDocument();
+    expect(team.getByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+  });
 });
 
 describe("Direct reports only", () => {

@@ -365,7 +365,7 @@ describe("the /dashboards routes, through the real router", () => {
 
     expect(
       await screen.findByText(
-        "This page is open to administrators only.",
+        "You cannot open this page.",
         undefined,
         { timeout: 10000 }
       )

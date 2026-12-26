@@ -107,6 +107,7 @@ describe("the stored choices of Report builder", () => {
 
     const copied = `${first.router.state.location.pathname}?${new URLSearchParams(chosen)}`;
     first.unmount();
+    signedInAs(BOB);
     renderAt(copied);
     expect(await screen.findByRole("checkbox", { name: "Commits" })).toBeChecked();
     expect(screen.getByRole("button", { name: "Weekly" })).toHaveAttribute("aria-pressed", "true");

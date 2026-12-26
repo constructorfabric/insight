@@ -13,7 +13,11 @@ import {
   storedSearchForPath,
 } from "@/lib/portal/portal-choices";
 import { knownChoicesFromCache } from "@/lib/portal/known-choices";
-import { searchKeptOnPath, teamPersonOnPath } from "@/lib/portal/portal-page-search";
+import {
+  searchKeptOnPath,
+  searchOverStored,
+  teamPersonOnPath,
+} from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
@@ -51,7 +55,7 @@ export function usePortalScope(): OrgScope {
 
 export function useGo(): (
   target: NavTarget,
-  opts?: { replace?: boolean; stored?: boolean },
+  opts?: { stored?: true | "under-url" },
 ) => void {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -61,13 +65,20 @@ export function useGo(): (
   return useCallback(
     (target, opts) => {
       const path = filledPath(target);
-      const search = opts?.stored
-        ? storedSearchForPath(path, personId, visibleIds(roster), {
-            ...knownChoicesFromCache(queryClient),
-            people: peopleOnPath(path, roster),
-          })
-        : searchKeptOnPath(path, current as Record<string, unknown>, personId);
-      void navigate({ ...linkTo(target), search, replace: opts?.replace ?? false });
+      const kept = searchKeptOnPath(path, current as Record<string, unknown>, personId);
+      if (!opts?.stored) {
+        void navigate({ ...linkTo(target), search: kept });
+        return;
+      }
+      const stored = storedSearchForPath(path, personId, visibleIds(roster), {
+        ...knownChoicesFromCache(queryClient),
+        people: peopleOnPath(path, roster),
+      });
+      void navigate({
+        ...linkTo(target),
+        search: opts.stored === "under-url" ? searchOverStored(stored, kept) : stored,
+        state: { fromMenu: true },
+      });
     },
     [navigate, personId, current, roster, queryClient],
   );
@@ -126,7 +137,8 @@ export function usePortalNavActions(): PortalNavActions {
         }
       },
       openItem: (target, item) => go({ zone: target, item }, { stored: true }),
-      openDirection: (dir, lens) => go({ zone: "directions", dir: dir || undefined, lens }),
+      openDirection: (dir, lens) =>
+        go({ zone: "directions", dir: dir || undefined, lens }, { stored: "under-url" }),
       openRepository: (repo) => {
         if (repo) go({ zone: "directions", dir, lens, repo });
         else go({ zone: "directions", dir, lens });

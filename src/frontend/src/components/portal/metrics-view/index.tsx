@@ -42,6 +42,7 @@ import {
 import { useViewer } from "@/auth";
 import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
 import { usePickTeam } from "@/lib/portal/portal-nav";
+import { searchForOtherTeam } from "@/lib/portal/portal-page-search";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
@@ -248,7 +249,11 @@ export function MetricsView() {
         person: isFlat ? undefined : teamId,
         item: "over-time",
       }),
-      search: (prev) => ({ ...prev, compare: undefined, change, weeks }),
+      search: (prev) => ({
+        ...(teamId === person ? { ...prev, compare: undefined } : searchForOtherTeam(prev)),
+        change,
+        weeks,
+      }),
     });
   };
 

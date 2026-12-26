@@ -8,6 +8,7 @@ import { readStoredChoices, rememberChoice } from "@/lib/portal/portal-choices";
 import { ANN, ANN_ROSTER, BOB, DEV, ZOE } from "./fixtures";
 import {
   installPortalPages,
+  NO_ACCESS,
   openFromMenu,
   renderAt,
   sectionPane,
@@ -109,5 +110,32 @@ describe("the stored team", () => {
     await openFromMenu("Explore");
     await waitForExplore(page);
     expect(page.router.state.location.search).toMatchObject({ scope: BOB, direct: true });
+  });
+
+  it.each([
+    ["My team", "People", "My team", `/people/${ANN}/team`],
+    ["Explore", "Explore", undefined, "/explore"],
+  ])("opens %s on the own team when the roster shows later that the stored team is not visible", async (_page, zone, item, path) => {
+    rememberChoice(ANN, "team", ZOE);
+    signedInAs(ANN);
+    let release: (() => void) | undefined;
+    vi.mocked(identityClient.listPeople).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ items: ANN_ROSTER, next_cursor: null });
+        }),
+    );
+    const { router } = renderAt("/home");
+
+    await openFromMenu(zone, item);
+    await waitFor(() => {
+      expect(router.state.location.href).toContain(ZOE);
+    });
+    release?.();
+    await waitFor(() => {
+      expect(router.state.location.href).not.toContain(ZOE);
+    });
+    expect(router.state.location.pathname.startsWith(path)).toBe(true);
+    expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
   });
 });

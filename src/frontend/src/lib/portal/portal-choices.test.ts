@@ -182,6 +182,11 @@ describe("stored choices", () => {
       storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members,
     ).toBeUndefined();
 
+    rememberChoice(ANN, "members", `-${BOB},${CY}`, "my-team");
+    expect(storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members).toBe(
+      `-${BOB}`,
+    );
+
     rememberChoice(ANN, "members", "none", "my-team");
     expect(storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members).toBe(
       "none",

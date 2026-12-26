@@ -2,8 +2,15 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { ANN, BOB } from "./fixtures";
-import { installPortalPages, loadedPage, renderAt, signedInAs, waitForPath } from "./harness";
+import { ANN, BOB, DEV } from "./fixtures";
+import {
+  installPortalPages,
+  loadedPage,
+  renderAt,
+  sectionPane,
+  signedInAs,
+  waitForPath,
+} from "./harness";
 
 vi.mock("@/api/custom-client", async (importOriginal) =>
   (await import("./api-mocks")).customClientMock(importOriginal),
@@ -80,11 +87,30 @@ describe("the team in the path", () => {
       period: "quarter",
     });
   });
+
+  it("shows and hides the section menu with its button on Team over time", async () => {
+    signedInAs(ANN);
+    renderAt(`/people/${BOB}/team/over-time`);
+
+    await loadedPage("page-people-metrics");
+    expect(screen.queryByRole("navigation", { name: "Section navigation" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show menu" }));
+    const pane = await sectionPane();
+    expect(pane.getByText("Metrics view")).toBeInTheDocument();
+    expect(pane.queryByRole("link", { name: "Bob Lead" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Hide menu" }));
+    expect(screen.queryByRole("navigation", { name: "Section navigation" })).not.toBeInTheDocument();
+  });
 });
 
 describe("a flat install", () => {
-  it("lists every person on Roster with no person id in the path", async () => {
-    signedInAs(ANN, { policy: "flat" });
+  it.each([
+    ["a lead", ANN],
+    ["a person with no reports", DEV],
+  ])("lists every person on Roster to %s, with no person id in the path", async (_reader, reader) => {
+    signedInAs(reader, { policy: "flat" });
     const { router } = renderAt("/people/team/roster");
 
     const roster = await loadedPage("page-people-employees");

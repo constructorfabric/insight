@@ -11,6 +11,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { personName } from "@/lib/identities/person-display";
 import { usePickTeam } from "@/lib/portal/portal-nav";
+import { searchForOtherTeam } from "@/lib/portal/portal-page-search";
 import { linkTo } from "@/lib/portal/portal-routes";
 import {
   filterOrgTree,
@@ -66,7 +67,10 @@ function PersonNode({
   const label = personName(node) ?? UNNAMED_PERSON;
   const link =
     hasReports && leadsToTeam ? (
-      <Link {...linkTo({ zone: "people", person: node.person_id, item: "roster" })} search />
+      <Link
+        {...linkTo({ zone: "people", person: node.person_id, item: "roster" })}
+        search={searchForOtherTeam}
+      />
     ) : (
       <Link {...linkTo({ zone: "person", person: node.person_id })} search />
     );

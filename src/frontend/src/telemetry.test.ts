@@ -53,6 +53,8 @@ describe("screenPath", () => {
     ["/people/team/roster", "/people/team/roster"],
     ["/people/cccccccc-0000-0000-0000-000000000001/team/over-time", "/people/:id/team/over-time"],
     ["/explore/dev/repositories/acme/web.api", "/explore/dev/repositories/:id"],
+    ["/explore/dev/delivery/acme/web.api", "/explore/dev/delivery/:id"],
+    ["/explore/ai/cost", "/explore/ai/cost"],
     ["/manage/identities/accounts/github:1:dev", "/manage/identities/accounts/:id"],
     ["/manage/identities/people/cccccccc-0000-0000-0000-000000000001", "/manage/identities/people/:id"],
     ["/manage/identities/review/github:1:dev", "/manage/identities/review/:id"],

@@ -6,6 +6,8 @@ import { MemberFilter } from "@/components/portal/member-filter";
 import {
   selectedMembers,
   type MemberSelection,
+  paramFromSelection,
+  selectionFromParam,
 } from "@/components/portal/member-selection";
 import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { orgScopeGate } from "@/components/portal/org-scope-gate";
@@ -49,28 +51,15 @@ import { cn } from "@/lib/utils";
 
 const EMPTY_COLLECTION: MetricCollectionConfig = { metrics: [] };
 
-function selectionFromMembers(
-  membersParam: string | undefined,
-  members: readonly { entityId: string }[],
-): MemberSelection {
-  if (membersParam == null) return { kind: "all" };
-  if (membersParam === "none") return { kind: "selected", ids: new Set() };
-  const known = new Set(members.map((member) => member.entityId));
-  const ids = membersParam.split(",").filter((id) => known.has(id));
-  if (ids.length === 0) return { kind: "all" };
-  return { kind: "selected", ids: new Set(ids) };
-}
-
 function TeamMembersSection({ members, ...gridProps }: MembersGridProps) {
   const { t } = useTranslation();
   const { personId } = useViewer();
   const path = usePagePath();
   const membersParam = usePortalSearch().members;
   const setSearch = useSetPortalSearch();
-  const selection = selectionFromMembers(membersParam, members);
+  const selection = selectionFromParam(membersParam, members);
   const setSelection = (next: MemberSelection) => {
-    const value =
-      next.kind === "all" ? undefined : next.ids.size === 0 ? "none" : [...next.ids].join(",");
+    const value = paramFromSelection(next, members);
     setSearch({ members: value }, { replace: true });
     rememberChoice(personId, "members", value, pageKey(path));
   };

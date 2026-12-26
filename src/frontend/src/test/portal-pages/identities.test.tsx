@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import * as customClient from "@/api/custom-client";
 import * as identityClient from "@/api/identity-client";
 import { accountKey } from "@/lib/identities/account-key";
 import { encodePathValue } from "@/lib/portal/path-value";
@@ -10,6 +11,7 @@ import { ANN, ANN_ROSTER, person } from "./fixtures";
 import {
   accountExists,
   installPortalPages,
+  NO_ACCESS,
   renderAt,
   signedInAs,
   waitForPath,
@@ -145,5 +147,21 @@ describe("identity find text in the URL", () => {
     });
     expect(await screen.findByText("Bob Example")).toBeInTheDocument();
     expect(screen.queryByText("Alice Example")).not.toBeInTheDocument();
+  });
+
+  it("lists the matches below the message when the account in the path is missing", async () => {
+    signedInAs(ANN, { admin: true });
+    accountExists(ACCOUNT);
+    vi.mocked(identityClient.getAccountBinding).mockRejectedValue(
+      new customClient.CustomApiError(404, {}),
+    );
+    const missing = accountPath({ ...ACCOUNT, account_id: "missing" });
+    renderAt(missing);
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^dev@example.com/ })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole("searchbox", { name: /Search people and accounts/ }), "dev");
+    expect(await screen.findByRole("button", { name: /^dev@example.com/ })).toBeInTheDocument();
+    expect(screen.getByText(NO_ACCESS)).toBeInTheDocument();
   });
 });

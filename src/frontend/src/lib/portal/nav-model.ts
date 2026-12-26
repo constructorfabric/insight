@@ -361,6 +361,10 @@ export function teamViewItem(
   return resolveZoneItem("people", null, policy);
 }
 
+export function isMetricsViewItem(item: string | null): boolean {
+  return item === "metrics" || item === "over-time";
+}
+
 export function manageLandingItem(
   gates: ManageGates,
   policy: InstanceNavPolicy = navPolicy(),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 
 import { CustomApiError } from "@/api/custom-client";
 import { useViewer } from "@/auth";
@@ -26,6 +26,7 @@ export function ScoringScreen({ person }: { person?: string }) {
     list.error.status === 404;
 
   const { personId } = useViewer();
+  const listSort = useRouterState({ select: (state) => state.location.state.listSort });
   const chooseRole = useCallback(
     (role: string | undefined) => {
       rememberChoice(personId, "role", role, pageKey("/people/work-profiles"));
@@ -38,22 +39,19 @@ export function ScoringScreen({ person }: { person?: string }) {
     (id: string) => {
       void navigate({
         ...linkTo({ zone: "people", person: id, item: "scoring" }),
-        search: (prev) => {
-          const next = { ...prev, role: search.role };
-          delete next.sort;
-          return next;
-        },
+        search: (prev) => ({ ...prev, role: search.role, sort: undefined }),
+        state: { listSort: search.sort },
       });
     },
-    [navigate, search.role],
+    [navigate, search.role, search.sort],
   );
 
   const openList = useCallback(() => {
     void navigate({
       ...linkTo({ zone: "people", item: "scoring" }),
-      search: (prev) => ({ ...prev, role: search.role }),
+      search: (prev) => ({ ...prev, role: search.role, sort: listSort }),
     });
-  }, [navigate, search.role]);
+  }, [navigate, search.role, listSort]);
 
   useEffect(() => {
     if (filterEmpty || missingRole) void setSearch({ role: undefined }, { replace: true });

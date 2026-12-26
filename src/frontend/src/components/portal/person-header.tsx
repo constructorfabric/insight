@@ -15,7 +15,7 @@ import { useIcPerson } from "@/queries/ic-dashboard";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { personDisplayName, personName } from "@/lib/identities/person-display";
 import { usePickTeam } from "@/lib/portal/portal-nav";
-import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { searchForOtherTeam, searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { useViewer } from "@/auth";
@@ -84,7 +84,7 @@ export function PersonHeader({ person }: { person: string }) {
     const target = { zone: "people" as const, person: personId, item: "roster" };
     void navigate({
       ...linkTo(target),
-      search: searchKeptOnPath(filledPath(target), search as Record<string, unknown>, viewerId),
+      search: searchKeptOnPath(filledPath(target), searchForOtherTeam(search), viewerId),
     });
   }
 

@@ -224,8 +224,11 @@ function stillKnown(key: string, value: string, known: KnownChoices): string | u
       return knownEntries(value, known.roles, 1);
     case "metrics":
       return knownEntries(value, known.metrics, 1);
-    case "members":
-      return knownEntries(value, known.people, 1);
+    case "members": {
+      const without = value.startsWith("-") ? "-" : "";
+      const kept = knownEntries(value.slice(without.length), known.people, 1);
+      return kept && `${without}${kept}`;
+    }
     case "compare":
       return knownEntries(value, known.people, 2);
     default:

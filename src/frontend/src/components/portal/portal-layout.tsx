@@ -38,6 +38,7 @@ import { useZoneNav } from "@/lib/portal/use-zone-nav";
 import { TOOLTIP_DELAY_MS } from "@/lib/tooltip-delay";
 import { LoadError } from "@/components/portal/load-error";
 import { NoAccessPage } from "@/components/portal/no-access-page";
+import { NoTeamAccess } from "@/components/portal/no-team-access";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { canSeePerson } from "@/lib/portal/page-access";
 import { usePortalScope } from "@/lib/portal/portal-nav";
@@ -183,6 +184,6 @@ function ScopedTeamGuard({ children }: { children: ReactNode }) {
   if (!personId || roster.isPending) return <CenteredSpinner className="min-h-40" />;
   if (roster.isError) return <LoadError onRetry={roster.retry} />;
   const visible = roster.roster.map((person) => person.person_id);
-  if (!canSeePerson(personId, scope.root, visible)) return <NoAccessPage />;
+  if (!canSeePerson(personId, scope.root, visible)) return <NoTeamAccess />;
   return children;
 }

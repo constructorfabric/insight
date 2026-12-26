@@ -93,6 +93,16 @@ describe("the role and the sort of Work profiles", () => {
     await openFromMenu("People", "Work profiles");
     await waitForList(page, { sort: "name" });
   });
+
+  it("stay when a profile returns to the list of a link", async () => {
+    signedInAs(ANN);
+    const page = renderAt(`/people/work-profiles?role=${ENGINEER}&sort=name`);
+
+    expect(await screen.findByText("Dev Report")).toBeInTheDocument();
+    await openDevProfile(page);
+    await userEvent.click(await screen.findByRole("button", { name: /All profiles/ }));
+    await waitForList(page, { role: ENGINEER, sort: "name" });
+  });
 });
 
 describe("a stored role that does not exist", () => {

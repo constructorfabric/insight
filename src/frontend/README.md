@@ -257,6 +257,8 @@ Paths use short names; the zone and item ids the install's `frontend.nav`
 policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
 
 `sort` holds a column name. `-` before the name sorts that column descending.
+`members` holds the people that My team shows. `-` before the list removes
+those people instead.
 
 A repository name can contain `/`. The path keeps that slash as `/`, because
 the authenticator rejects `%2F` in `return_to` (`sanitize_return_to`). An

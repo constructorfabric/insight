@@ -78,7 +78,7 @@ export function screenPath(path: string): ScreenPath {
 }
 
 function collapseThing(segments: string[]): string[] {
-  if (segments[1] === "explore" && segments[3] === "repositories" && segments.length > 4) {
+  if (segments[1] === "explore" && segments.length > 4) {
     return [...segments.slice(0, 4), ":id"];
   }
   if (

@@ -38,7 +38,7 @@ import {
 import { PaneGroupLabel } from "@/components/portal/pane-group-label";
 import { folderAllows, type FolderAllows } from "@/lib/custom/dashboard-access";
 import { useDashboardListSearch } from "@/lib/custom/dashboard-list-search";
-import { folderFromPath } from "@/lib/portal/identities-path";
+import { folderFromPath } from "@/lib/portal/thing-on-path";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { useIsAdmin } from "@/queries/identity-me";
 import {
@@ -94,7 +94,7 @@ export function FoldersGroup() {
                   render={
                     <Link
                       {...linkTo({ zone: "custom", folder: folder.id })}
-                      search={listSearch({})}
+                      search={listSearch}
                     />
                   }
                 >
@@ -123,7 +123,7 @@ export function FoldersGroup() {
                 render={
                   <Link
                     {...linkTo({ zone: "custom", folder: "unfiled" })}
-                    search={listSearch({})}
+                    search={listSearch}
                   />
                 }
               >

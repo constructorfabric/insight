@@ -33,7 +33,7 @@ import {
   metricsViewMatrix,
 } from "@/lib/portal/metrics-view-export";
 import { usePickTeam } from "@/lib/portal/portal-nav";
-import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { searchForOtherTeam, searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
@@ -228,7 +228,7 @@ export function PeopleBody({
               ...linkTo(target),
               search: searchKeptOnPath(
                 filledPath(target),
-                search as Record<string, unknown>,
+                searchForOtherTeam(search),
                 personId,
               ),
             });

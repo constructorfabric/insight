@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { sameSearch, searchKeptOnPath } from "./portal-page-search";
+import { sameSearch, searchKeptOnPath, searchOverStored } from "./portal-page-search";
 
 const ANN = "aaaaaaaa-1111-4111-8111-111111111111";
 const BOB = "bbbbbbbb-2222-4222-8222-222222222222";
@@ -19,7 +19,7 @@ describe("searchKeptOnPath", () => {
     ["/people/work-profiles", { role: "00000000-0000-4000-8000-0000000000a1", period: "quarter", scope: ANN }, { role: "00000000-0000-4000-8000-0000000000a1" }],
     [`/people/${BOB}/work-profile`, { role: "00000000-0000-4000-8000-0000000000a1", sort: "name", period: "month" }, { role: "00000000-0000-4000-8000-0000000000a1" }],
     ["/people/work-profiles", { role: "00000000-0000-4000-8000-0000000000a1", sort: "name" }, { role: "00000000-0000-4000-8000-0000000000a1", sort: "name" }],
-    ["/manage/usage", { q: "ann", sort: "last_seen", pages: "views", actions: "opens", feedback: "-ts", period: "week" }, { q: "ann", sort: "last_seen", pages: "views", actions: "opens", feedback: "-ts", period: "week" }],
+    ["/manage/usage", { q: "ann", sort: "last_seen", pages: "views", actions: "opens", feedback: "-ts", period: "week", slice: "division" }, { q: "ann", sort: "last_seen", pages: "views", actions: "opens", feedback: "-ts", period: "week" }],
     ["/manage/news", { period: "quarter", scope: BOB }, {}],
     ["/manage/identities/find", { src: "github", find: "dev", period: "month", acct: "github:1:dev" }, { src: "github", find: "dev", acct: "github:1:dev" }],
     ["/manage/identities/find", { src: "github", find: "dev", kind: "no_match" }, { src: "github", find: "dev" }],
@@ -71,5 +71,19 @@ describe("searchKeptOnPath", () => {
         ANN,
       ),
     ).toEqual({ team: BOB, weeks: 2, change: "2026-10-15" });
+  });
+});
+
+describe("searchOverStored", () => {
+  const DATES = { from: "2026-10-01", to: "2026-10-15" };
+
+  it.each([
+    ["the stored choices when the link has none", { period: "quarter", scope: BOB }, {}, { period: "quarter", scope: BOB }],
+    ["the period of the link and no stored dates", DATES, { period: "quarter" }, { period: "quarter" }],
+    ["the dates of the link and no stored period", { period: "quarter" }, DATES, DATES],
+    ["the team of the link and not the direct choice of the stored team", { scope: BOB, direct: true }, { scope: ANN }, { scope: ANN }],
+    ["the stored team when the link has only a period", { scope: BOB, direct: true, period: "week" }, { period: "year" }, { scope: BOB, direct: true, period: "year" }],
+  ])("gives %s", (_case, stored, link, expected) => {
+    expect(searchOverStored(stored, link)).toStrictEqual(expected);
   });
 });

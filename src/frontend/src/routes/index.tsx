@@ -6,7 +6,7 @@ import { getPortalShowPlanned } from "@/lib/portal/portal-store";
 import { storedSearchForPath } from "@/lib/portal/portal-choices";
 import { knownChoicesFromCache } from "@/lib/portal/known-choices";
 import { queryClient } from "@/query-client";
-import { definedSearch } from "@/lib/portal/portal-page-search";
+import { searchOverStored } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { validateGlobalSearch } from "@/lib/portal/portal-search";
 
@@ -19,24 +19,19 @@ export const Route = createFileRoute("/")({
     if (!target) {
       throw redirect({
         to: "/dashboards",
-        search: {
-          ...storedSearchForPath(
-            "/dashboards",
-            person,
-            undefined,
-            knownChoicesFromCache(queryClient),
-          ),
-          ...definedSearch(search),
-        },
+        search: searchOverStored(
+          storedSearchForPath("/dashboards", person, undefined, knownChoicesFromCache(queryClient)),
+          { ...search },
+        ),
       });
     }
     const path = filledPath(target);
     throw redirect({
       ...linkTo(target),
-      search: {
-        ...storedSearchForPath(path, person, undefined, knownChoicesFromCache(queryClient)),
-        ...definedSearch(search),
-      },
+      search: searchOverStored(
+        storedSearchForPath(path, person, undefined, knownChoicesFromCache(queryClient)),
+        { ...search },
+      ),
     });
   },
 });

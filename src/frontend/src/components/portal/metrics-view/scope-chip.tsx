@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { usePickTeam } from "@/lib/portal/portal-nav";
-import { searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { searchForOtherTeam, searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
@@ -45,7 +45,7 @@ export function ScopeChip({ label }: { label: string }) {
             ...linkTo(target),
             search: searchKeptOnPath(
               filledPath(target),
-              search as Record<string, unknown>,
+              searchForOtherTeam(search),
               personId,
             ),
           });
