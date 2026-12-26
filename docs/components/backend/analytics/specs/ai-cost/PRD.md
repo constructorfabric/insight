@@ -63,11 +63,10 @@ that are routinely conflated:
 | **Seat / credit** | what the seat fee already covers, and what was spent above it at API rates |
 | **Invoiced** | what the vendor actually billed |
 
-Today one metric exists, `ai.cost`, which is the first layer only. Its own description says
-so: consumption priced at vendor rates, including usage a seat already covered, excluding
-seat fees — *"not the amount invoiced"*. A reader who assumes it is the bill will be wrong by
-an order of magnitude: a person's usage-priced figure can exceed their consumed seat credits
-by one to two orders, and the ratio is not constant.
+Today one metric exists, `ai.cost`, which is the first layer only. Its own description says so:
+consumption priced at vendor rates, including usage a seat already covered, excluding seat fees
+— *"not the invoiced amount"*. A reader who assumes it is the bill will be wrong: it also
+prices the usage that the seat fee covers.
 
 The second layer exists in silver (`class_ai_overage`) but reaches no client, because it has
 no metric key. The third does not exist.
@@ -88,11 +87,11 @@ no metric key. The third does not exist.
 |---|---|
 | **Usage-priced cost** | consumption valued at the vendor's published per-unit rates, regardless of what was billed |
 | **Per-token billing** | the vendor charges per unit consumed; consumption and invoice coincide |
-| **Per-seat billing** | a fixed fee per person per month, with an included usage allowance |
+| **Per-seat billing** | a fixed fee per person for each billing period, with an included usage allowance |
 | **Included allowance** | the consumption a seat fee already covers. The vendor publishes no per-tier figure and no ingested source carries it |
-| **Extra usage** | consumption billed above the included allowance, at API rates — `used_credits`. This is the overage |
-| **Extra-usage ceiling** | the admin-set cap on extra usage — `credit_limit_cents`. Reaching it blocks the seat |
-| **Extra-usage utilisation** | `used_credits / credit_limit_cents` — how close a seat is to being blocked |
+| **Extra usage** | usage cost on top of the seat fee. For Claude Team: consumption billed above the included allowance, at API rates — `used_credits`. For Codex: an estimate from the credits used and the configured price. This is the overage |
+| **Extra-usage ceiling** | the admin-set cap on extra usage — `credit_limit_cents`. At the ceiling, the vendor stops the extra usage. The person can still use what the seat includes |
+| **Extra-usage utilisation** | `used_credits / credit_limit_cents` — how close a seat is to the stop of its extra usage. If a person has a ceiling on one seat, the extra usage of the other seats counts too, Codex included |
 | **Price card** | reference data mapping `(tenant, model, token type, tier)` to a per-unit rate |
 | **Attribution mode** | `direct` / `derived` / `allocated`, per `#1674` |
 | **Honest-NULL** | absence of a measurement rendered as absent, never as `0` |
@@ -154,9 +153,9 @@ view since June, still cannot be read through the API.
 ### 3.1 Module-Specific Environment Constraints
 
 - **Provider coverage is uneven and permanent in places.** Two providers deliver per-person
-  cost today (Cursor, Claude Team). Two deliver cost at org grain only (Claude Admin,
-  OpenAI). Four deliver none (Claude Enterprise and ChatGPT by API design; Copilot;
-  JetBrains). The first four can improve; the last four cannot without a vendor change.
+  cost today (Cursor, Claude Team), and the Codex credits give an estimate. Claude Admin
+  and OpenAI report cost at org grain only. The Claude Enterprise connector reads no per-user
+  cost. Copilot and JetBrains deliver none and cannot without a vendor change.
 - **The metric registry supports `entity_type: person` only.** Team and role figures must be
   produced by cohort aggregation, not by new entity types.
 - **Arbitrary query windows.** `/v1/metric-results` accepts any period, including historical
@@ -214,11 +213,10 @@ a row does not determine its model.
 
 - [ ] `p1` - **ID**: `cpt-insightspec-aicost-fr-aicost-keeps-its-present-meaning`
 
-Consumption priced at vendor rates, including what a seat already covered, excluding seat
-fees. Not an invoiced amount, and not to be relabelled as one. Verified suppliers: Cursor
-(`chargedCents`, every event kind, seat-covered usage included) and Claude Team
-(`total_cost`, confirmed against seat credits to be API-rate pricing, not credit
-consumption).
+Consumption priced at vendor rates, including what a seat already covered, excluding seat fees.
+Not an invoiced amount, and not to be relabelled as one. Suppliers: Cursor (`chargedCents`,
+every event kind, seat-covered usage included) and Claude Team (`total_cost`, usage at API
+rates, not credit consumption).
 
 #### FR-5 — Models are never summed
 
@@ -259,17 +257,18 @@ comparable line items only, and divergence beyond tolerance raises a data-qualit
 
 - [ ] `p1` - **ID**: `cpt-insightspec-aicost-fr-seat-economics-is-readable-through-the-metrics-a`
 
-Extra usage and its ceiling are exposed as metric keys over `class_ai_overage`. **Extra usage
-is `used_credits` itself** — the vendor bills it only once a seat has exhausted the usage
-included in its fee — not the excess over `credit_limit_cents`, which is an enforced cap on
-that spend rather than the included allowance. The two differ by orders of magnitude over the
-same month.
+Extra usage and its ceiling are exposed as metric keys. For Codex, extra usage is an estimate
+from the credits used and the configured price. **For Claude Team, extra usage is
+`used_credits` itself** — the vendor bills it only once a seat has exhausted the usage included
+in its fee — not the excess over `credit_limit_cents`, which is an enforced cap on that spend
+rather than the included allowance. The two are different quantities.
 
 Their grain is **person × month** and they are **not pro-rated**: a seat's month is a fact
-about that month, not a rate to be sliced. A window covering whole months returns their sum;
-a window covering part of a month returns that month's value in full, not a fraction. A seat
-with no ceiling yields no utilisation figure rather than a zero; its extra usage is
-unaffected, because the money does not read the ceiling.
+about that month, not a rate to be sliced. A window covering whole months returns their sum; a
+window that contains the first day of a month returns that month's value in full, not a
+fraction, and a window without that day returns no value for the month. A seat with no ceiling
+yields no utilisation figure rather than a zero; its extra usage is unaffected, because the
+money does not read the ceiling.
 
 A seat also costs its fee whether or not anyone uses it. That fee comes from the invoice, and
 `ai.seat_underuse` reports it against the seat's observed activity — the only figure in this
@@ -387,8 +386,7 @@ existing counter-example is recorded in §11.
 - **Access control** is not extended. Cost metrics use the same authorisation path as every
   other metric; no cost-specific visibility rule is introduced.
 - **Retention** of cost rows follows the existing silver and gold retention policy.
-- **Scale targets** are not restated: cost volumes are daily and monthly aggregates, orders
-  of magnitude below the activity measures already served.
+- **Scale targets** are not restated: cost rows are daily and monthly aggregates.
 
 ## 7. Public Library Interfaces
 
@@ -445,7 +443,7 @@ whose activity is unmeasured are absent rather than shown at zero, so the lead i
 seat is idle when it is simply not tracked.
 
 `ai.extra_usage_utilisation` answers a different question on the same screen — how close a
-seat is to the ceiling that would block it. A low ratio is not waste: the room under a
+seat is to the ceiling that stops its extra usage. A low ratio is not waste: the room under a
 ceiling was never purchased.
 
 ### UC-2 — A lead explains an unexpected bill
@@ -492,8 +490,8 @@ list prices, and no other tenant is affected.
 5. Providers with no ingested cost source render as not tracked; an empty window returns
    `null`.
 6. Coverage is reported per provider **per layer**, not as a single value per provider.
-7. Extra usage and its ceiling are queryable per person and month; extra usage is
-   `used_credits`, not the excess over the ceiling; a seat with no ceiling returns no
+7. Extra usage and its ceiling are queryable per person and month; the extra usage of Claude
+   Team is `used_credits`, not the excess over the ceiling; a seat with no ceiling returns no
    utilisation row; no seat figure is pro-rated.
 8. Claude Code cost appears once.
 9. Org-grain cost is not attributed to a person without an explicit mapping; OpenAI cost does
@@ -514,7 +512,7 @@ list prices, and no other tenant is affected.
 | `#1660` attribution levels | the L2 grain and the L7 ceiling |
 | `#1455` functional-role cohorts | role-based grouping for FR-10 |
 | `#1986` catalog coverage keys | FR-6 — scope split to settle (OD-3) |
-| `#1901`, `#1902` | Claude Admin ingestion; code merged, unverified on data |
+| `#1901`, `#1902` | Claude Admin ingestion; connector removed in `#2437` |
 | `#1517` honest-NULL | FR-7 |
 
 ## 11. Assumptions
@@ -542,9 +540,10 @@ than configured. Everything that needs no price — extra usage and its utilisat
 ahead of that and does not wait.*
 
 **OD-2 — Seat metric aggregation.** *(resolved — recorded for traceability)* The registry
-offers `Sum`, `Ratio`, `Median`, `DistinctCount` — no "latest value". Seat figures are
-emitted once per person-month and summed. A multi-month window is exact; a partial window
-returns the month in full (FR-4). No new computation type is required.
+offers `Sum`, `Ratio`, `Median`, `DistinctCount` — no "latest value". Seat figures are emitted
+once per person-month and summed. A multi-month window is exact; a partial window returns the
+month in full if it contains the first day, and nothing if it does not (FR-4). No new
+computation type is required.
 
 **OD-3 — Scope boundary with `#1986`.** Both target the same release. `#1986` asks for
 catalog keys and the coverage flag; this PRD covers the data beneath them, and FR-6 widens
@@ -552,26 +551,26 @@ the flag from one enum per provider to one per layer. Either the seat keys and c
 here, or this work narrows to the data layer. *Blocks nothing technically; determines who
 ships what.*
 
-**OD-4 — Billing-model classification values.** The vendor cost report carries a type per
-row. Two values are known to be token-related and attributable; the rest are not, and at
-least one is undocumented. The adopted rule attributes only what is understood and leaves the
-rest classified but unattributed. *Confirming the real value distribution on production data
-would make the rule exhaustive rather than defensive.*
+**OD-4 — Billing-model classification values.** The vendor cost report carries a type per row.
+Two values are known to be token-related and attributable; the rest are not, and at least one
+is undocumented. The adopted rule attributes only what is understood and leaves the rest
+classified but unattributed. *A vendor list of all values would make the rule exhaustive rather
+than defensive.*
 
 **OD-5 — Seat state filter.** *(resolved — recorded for traceability)* A deactivated person
 keeps an overage row and, since the seat status became a carried column rather than a filter,
 keeps their activity rows too. The filter must still live inside the overage branch, because a
-seat with no usage has no activity row to inherit a state from. `is_enabled` was the candidate; its semantics
-remain undocumented and one observation cannot separate "extra usage is disabled" from "the
-seat is not assigned", so it is carried as a dimension and never used as a filter. Seat state
-gates on `credit_limit_cents IS NOT NULL` instead.
+seat with no usage has no activity row to inherit a state from. `is_enabled` was the candidate;
+its semantics remain undocumented, and the field cannot separate "extra usage is disabled" from
+"the seat is not assigned", so it is carried as a dimension and never used as a filter. Seat
+state gates on `credit_limit_cents IS NOT NULL` instead.
 
 ## 13. Risks
 
 | Risk | Consequence | Mitigation |
 |---|---|---|
 | Price card drifts from a tenant's effective rates | cost is wrong and nobody notices | reconciliation as a data-quality signal (FR-13); tenant-scoped derivation (ADR-0003) |
-| A cost figure is read as the invoice | decisions taken on a number 13–198× off | distinct keys per model (FR-5); meaning stated on the metric itself |
+| A cost figure is read as the invoice | decisions taken on a wrong number | distinct keys per model (FR-5); meaning stated on the metric itself |
 | A zero is read as "free" | an unmeasured provider looks costless | honest-NULL (FR-7) and per-layer coverage (FR-6) |
 | **An unauthorised source is indistinguishable from an empty one** | seat economics silently absent where a permission is missing | a permission failure must surface as a data-quality signal rather than an empty green sync — tracked as its own defect |
 | Vendors revise cost data for ~30 days; the incremental window is 3 days | late revisions never reach silver | pre-existing, affects all incremental models; tracked separately, not solved here |
