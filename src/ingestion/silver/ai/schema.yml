@@ -17,14 +17,14 @@ models:
   - name: class_ai_dev_usage
     description: >
       Unified per-person per-day AI developer tool usage across Cursor,
-      Claude Code (from Claude Enterprise for Enterprise orgs; from Claude Admin
-      for Admin-only orgs), GitHub Copilot, and future sources (Windsurf, Codex).
+      Claude Code (from Claude Enterprise and Claude Team), Codex (from ChatGPT
+      Team), and future sources.
       One row per (tenant, email, day, tool).
       CONTRACT — activity invariant: a row exists ONLY when the person had real
       activity with the tool that day. Every staging model in the
       silver:class_ai_dev_usage tag must gate emission on a source-appropriate
       activity signal (cursor: isActive=true;
-      claude-team/claude-enterprise/copilot/chatgpt-team: activity-counter
+      claude-team/claude-enterprise/chatgpt-team: activity-counter
       filters). Seat lifecycle state is NOT an activity signal: it describes
       the seat as of the last read, so gating on it deletes the history of
       whoever left — carry it in seat_status instead.
@@ -103,16 +103,21 @@ models:
           - not_null
       - name: lines_added
         description: >
-          Lines of code added and accepted from AI. For Cursor: acceptedLinesAdded.
-          For Claude Code: lines_added from claude_admin_code_usage. Summed by
+          Lines of code that the AI tool added and the person accepted, as each
+          vendor counts them. For Cursor: acceptedLinesAdded. For Claude
+          Enterprise: code_lines_added. For Claude Team: total_lines_accepted,
+          which also includes the removed lines, because the vendor gives only
+          one total. For Codex: lines_added, which contains all added lines,
+          because Codex does not report acceptance. Summed by
           insight.ai_metric_observations as the accepted_lines measure.
         tests:
           - not_null
       - name: lines_removed
         description: >
-          Lines removed / accepted-to-remove from AI. NULL for sources that
-          do not expose AI-removed lines (Claude Team, Claude Admin). Zero
-          is not used — NULL-policy: structural absence = NULL, not 0.
+          Lines that the AI tool removed and the person accepted, as each vendor
+          counts them. NULL for sources that give no separate count (Claude
+          Team, Codex). For Claude Team, lines_added contains them. Zero is not
+          used — NULL-policy: structural absence = NULL, not 0.
       - name: total_lines_added
         description: >
           Total lines added by the user that day (AI-accepted + manual keystrokes).
@@ -147,9 +152,9 @@ models:
           covered is included, and seat/subscription fees are excluded.
 
           Populated by Cursor (sum of the day's priced events) and Claude Team
-          (total_cost). NULL for Claude Code via Enterprise (no per-user
-          billing — cost exists only per API key / workspace), for Copilot (no
-          cost surface), and for ChatGPT Team (credits are not currency).
+          (total_cost). NULL for Claude Code via Enterprise (the connector
+          reads no per-user cost), for Copilot (no cost surface), and for
+          ChatGPT Team (credits are not currency).
 
           Cash actually spent is a different quantity and lives elsewhere:
           per-seat overage in class_ai_overage, token-metered invoices at
@@ -167,17 +172,20 @@ models:
           Cursor, and Copilot.
       - name: prs_with_cc_count
         description: >
-          PRs where Claude Code was active at least once in the measurement
-          window. Populated for Claude Team only (prs_with_cc from the web
-          API; requires Anthropic GitHub-app to be connected — NULL / 0 on
-          orgs without it). NULL for all other sources.
+          Merged pull requests with at least one line that Claude Code wrote,
+          as Anthropic counts them. Populated for Claude Team only (prs_with_cc
+          from the web API). Requires the Claude GitHub app; the vendor sends 0
+          for orgs without it, and an absent field stays NULL. NULL for all other
+          sources.
       - name: prs_total_count
         description: >
-          Total PRs in the measurement window. Populated for Claude Team only
-          (total_prs from the web API). Denominator for a PRs-with-assistant
-          share downstream. ⚠️ May be a period-aggregate (cumulative across the
-          billing window), not a daily count — verify against a tenant with
-          the Anthropic GitHub-app connected. NULL for all other sources.
+          All merged pull requests that Anthropic saw for the person through the
+          Claude GitHub app. Populated for Claude Team only (total_prs from the
+          web API); the vendor sends 0 for orgs without the app, and an absent
+          field stays NULL. Denominator for a PRs-with-assistant share
+          downstream. ⚠️ May be a period-aggregate (cumulative across the
+          billing window), not a daily count — verify against a tenant with the
+          app connected. NULL for all other sources.
       - name: tool_action_breakdown_json
         description: >
           Raw JSON breakdown of tool actions per tool type.
@@ -212,19 +220,19 @@ models:
 
   - name: class_ai_assistant_usage
     description: >
-      Unified per-person per-day AI assistant surface usage. Covers
-      Claude Enterprise chat, office (Excel/PowerPoint), cowork, and cross
+      Unified per-person per-day AI assistant surface usage. Covers Claude
+      Enterprise chat, office (Excel/PowerPoint), cowork, and cross
       (surface-agnostic counters, currently web_search) surfaces, Claude Team
-      chat and cowork, and ChatGPT Team chat.
-      One row per (tenant, email, day, surface).
-      CONTRACT — activity invariant: a row exists ONLY when the person had real
-      activity on the surface that day. Every staging model in the
+      chat and cowork, and ChatGPT Team chat. One row per (tenant, email, day,
+      surface). CONTRACT — activity invariant: a row exists ONLY when the person
+      had real activity on the surface that day. Every staging model in the
       silver:class_ai_assistant_usage tag must gate emission on its surface
       counters (claude-enterprise: per-surface counter filters; claude-team:
       chat and cowork counter filters; chatgpt-team: chat counter filter).
-      Downstream consumers
-      (insight.ai_metric_observations active_day) rely on row existence and
-      must NOT re-derive activity from counters.
+      Downstream consumers (insight.ai_metric_observations active_day) rely on
+      row existence and must NOT re-derive activity from counters. The counters
+      do not contain most activity of the combined Chat and Cowork mode of
+      Claude.
     columns:
       - name: insight_tenant_id
         description: "Tenant isolation field"
@@ -281,7 +289,7 @@ models:
           cross → NULL.
       - name: conversation_count
         description: >
-          Number of distinct conversations.
+          Number of distinct conversations on this day.
           chat → chat_conversation_count (Enterprise), chat_count (Team).
           excel / powerpoint / cowork / cross → NULL.
       - name: message_count
@@ -326,9 +334,8 @@ models:
         description: >
           Assistant usage priced at the vendor's token/usage rates, in cents —
           same meaning as class_ai_dev_usage.cost_cents, not an invoiced amount.
-          NULL for Claude Enterprise (cost is org-level subscription, not
-          per-user / per-surface). Reserved for future providers that surface
-          assistant cost per-user.
+          NULL for Claude Enterprise (the connector reads no per-user cost).
+          Reserved for future providers that surface assistant cost per-user.
       - name: surface_metrics_json
         description: >
           Raw JSON blob for the surface (chat_metrics_json / office_metrics_json /
@@ -396,15 +403,16 @@ models:
   - name: class_ai_overage
     description: >
       Unified per-person per-month AI spend-vs-limit (overage) across vendors.
-      Grain: one row per (tenant, source, seat, billing month). Answers "how
-      much did each person spend above their monthly limit". Homogeneous
-      monetary contract in minor units (cents) + ISO currency so seats from
-      Claude Team and future sources (OpenAI / ChatGPT) are directly
-      comparable. overage_cents = max(0, used_amount_cents - credit_limit_cents),
-      NULL when no limit is known (honest-NULL). First/only source today:
-      Claude Team (claude_team__ai_overage, from /overage_spend_limits via the
-      claude-team-proxy, billing:view/Owner-gated). OpenAI joins later by
-      emitting the same 19 columns under tag silver:class_ai_overage.
+      Grain: one row per (tenant, source, seat, billing month). The extra usage
+      cost is used_amount_cents; credit_limit_cents is the ceiling on it.
+      Homogeneous monetary contract in minor units (cents) + ISO currency so
+      seats from Claude Team and future sources are directly comparable.
+      overage_cents = max(0, used_amount_cents - credit_limit_cents), NULL when
+      no limit is known (honest-NULL). First/only source today: Claude Team
+      (claude_team__ai_overage, from /overage_spend_limits via the
+      claude-team-proxy, billing:view/Owner-gated). Codex credits are in
+      class_ai_credit_usage. A future source emits the same 19 columns under tag
+      silver:class_ai_overage.
     columns:
       - name: insight_tenant_id
         description: "Tenant isolation field"

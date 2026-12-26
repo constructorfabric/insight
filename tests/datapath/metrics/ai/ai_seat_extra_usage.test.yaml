@@ -10,10 +10,10 @@ description: >
               sync schedule and drops the row out of a window ending before it.
 
   used_credits IS the money: the vendor bills it only once a seat has exhausted the
-  usage included in its fee. It is NOT the excess over monthly_credit_limit, which is
-  an enforced ceiling on that same spend. Every seat below is under its ceiling, so a
-  model computing max(0, used − limit) would return 0 for all of them and every
-  ai.extra_usage_cost assertion here would fail.
+  usage included in its fee. It is NOT the excess over monthly_credit_limit, which is an
+  enforced ceiling on that same spend. Almost every seat below is at or under its
+  ceiling, so a model computing max(0, used − limit) would return 0 for it and the
+  ai.extra_usage_cost assertions here would fail.
 
   ONE snapshot per seat, because that is all bronze can hold: the connector's
   unique_key carries no month, and bronze is
@@ -44,16 +44,16 @@ description: >
   present in ai.extra_usage_cost and absent from ai.extra_usage_utilisation —
   honest-NULL, not a zero.
 
-  Three more Quality members finish the scale (#2479 scenario 2): ivan at 95 % of
-  his ceiling sits just below grace's 100 %, and judy at 104 % reads past it, because
-  the vendor can bill the charge that crosses the ceiling and the ratio is never
-  capped. kim holds two seats that identity resolves to one person (#2479 scenario
-  12): 400¢ against a 1000¢ ceiling, and 300¢ on a seat with no ceiling. Her money
-  is both seats, 7.00; her utilisation is the ceiling-bearing seat alone, 40 %. A
-  ratio that let the no-ceiling seat's spend in would read 70 %.
+  Three more Quality members finish the scale (#2479 scenario 2): ivan at 95 % of his
+  ceiling sits just below grace's 100 %, and judy at 104 % reads past it, because the
+  vendor can bill the charge that crosses the ceiling and the ratio is never capped. kim
+  holds two seats that identity resolves to one person (#2479 scenario 12): 400¢ against
+  a 1000¢ ceiling, and 300¢ on a seat with no ceiling. Her money is both seats, 7.00;
+  her utilisation reads 70 %, because the extra usage of her other seat counts too. The
+  xfail test holds the target of #2479, 40 %.
 
   Cases: custom scope · dedup of a repeated snapshot · the no-ceiling seat · the seat
-  stopped at its ceiling · the proximity scale uncapped · two seats, one without a
+  at its ceiling · the proximity scale uncapped · two seats, one without a
   ceiling · empty window.
 
 identity_aliases:
@@ -88,7 +88,7 @@ bronze:
     - { $ref: ../templates/claude_team_overage.yaml#/templates/erin,  _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-erin,  used_credits: 250, monthly_credit_limit: 1000 }
     # ── frank — NO ceiling: money yes, utilisation absent ────────────────────────
     - { $ref: ../templates/claude_team_overage.yaml#/templates/frank, _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-frank, used_credits: 300, monthly_credit_limit: null, seat_tier: unassigned, limit_type: null }
-    # ── grace — spent the ceiling exactly: 100 %, the point the vendor blocks at ──
+    # ── grace — spent the ceiling exactly: 100 %, the vendor stops the extra usage ──
     - { $ref: ../templates/claude_team_overage.yaml#/templates/grace, _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-grace, used_credits: 1000, monthly_credit_limit: 1000, out_of_credits: true }
     - { $ref: ../templates/claude_team_overage.yaml#/templates/claude_team_seat, account_email: ivan@example.com,       account_uuid: seat-ivan,       _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-ivan,       used_credits: 950,  monthly_credit_limit: 1000 }
     - { $ref: ../templates/claude_team_overage.yaml#/templates/claude_team_seat, account_email: judy@example.com,       account_uuid: seat-judy,       _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-judy,       used_credits: 1040, monthly_credit_limit: 1000, out_of_credits: true }

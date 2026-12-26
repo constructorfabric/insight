@@ -124,13 +124,16 @@ models:
           (code_pull_request_count). Claude Team PR counts use prs_total_count.
       - name: prs_with_cc_count
         description: >
-          prs_with_cc — PRs where Claude Code was active at least once.
-          Requires Anthropic GitHub-app to be connected; NULL / 0 on orgs without it.
+          prs_with_cc — merged pull requests with at least one line that Claude
+          Code wrote, as Anthropic counts them. Requires the Claude GitHub app;
+          the vendor sends 0 for orgs without it. An absent field stays NULL.
       - name: prs_total_count
         description: >
-          total_prs — total PRs in the measurement window. Denominator for
-          prs_with_cc_percentage. ⚠️ May be period-aggregate (cumulative),
-          not daily — verify against a tenant with the GitHub-app connected.
+          total_prs — all merged pull requests that Anthropic saw for the person
+          through the Claude GitHub app; the vendor sends 0 for orgs without it.
+          An absent field stays NULL. Denominator for prs_with_cc_percentage. ⚠️
+          May be period-aggregate (cumulative), not daily — verify against a
+          tenant with the app connected.
       - name: tool_action_breakdown_json
         description: "Always NULL — per-tool-type breakdown not exposed by the web API"
       - name: source

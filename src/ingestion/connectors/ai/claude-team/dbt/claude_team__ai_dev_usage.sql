@@ -22,8 +22,9 @@
 --
 -- cost_cents: `total_cost` (decimal-as-string, e.g. "1.23") cast to cents.
 --
--- prs_with_cc_count / prs_total_count: Anthropic GitHub-app attribution.
---   Populated only on tenants with the app connected; zero on orgs without it.
+-- prs_with_cc_count: merged PRs with at least one line from Claude Code.
+-- prs_total_count: all merged PRs that Anthropic saw for the person.
+--   Both need the Claude GitHub app; zero on orgs without it.
 --   ⚠️ prs_total_count may be a period-aggregate (cumulative), not daily.
 {{ config(
     materialized='incremental',

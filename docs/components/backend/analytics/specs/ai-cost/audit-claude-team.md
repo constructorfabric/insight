@@ -25,8 +25,8 @@ parity gap, but worth recording: `members` is the only place carrying `role` and
 **Where we are wider.** `overage_spend` additionally persists `monthly_credit_limit`,
 `currency`, `out_of_credits`, `used_credits_basis` and `limit_type`, none of which the
 reference stores. The limit is the ceiling on extra usage, not the included allowance (§16 of
-the research notes); it is what makes proximity-to-blocking computable.
-`code_metrics` carries thirteen fields against the reference's eight.
+the research notes); it is what makes the distance to the stop of the extra usage
+computable. `code_metrics` carries thirteen fields against the reference's eight.
 
 **The single real gap is invoices** (DECOMPOSITION 2.5).
 
@@ -125,20 +125,18 @@ Anthropic populates both counters only for organisations that have connected its
 
 **Consequences:**
 
-1. **Honest-NULL would be mandatory, not a nicety.** Emitting `0` would assert "no pull
-   requests were made with Claude Code", which is false when the vendor simply is not
-   reporting.
+1. **A zero is ambiguous.** Without the app, the vendor sends `0`. It reads as "no merged pull
+   request has code from Claude Code", but it shows only that there is no data.
 2. **The feature cannot be demonstrated without a connected app.** It could be built and
    covered by e2e with seeded fixtures, but a live demonstration needs a tenant that has one.
 3. Together with the absence of any requirement calling for these counters — they answer
-   whether a pull request involved Claude Code, which is `#1660`'s subject, not cost — the
-   entry was removed from the decomposition and recorded as a candidate for `#1660`.
+   whether a merged pull request has code from Claude Code, which is `#1660`'s subject, not
+   cost — the entry was removed from the decomposition and recorded as a candidate for `#1660`.
 
 **Revised on the counters.** Leaving them in silver unread meant nobody could see them at all,
 which is a worse position than serving them with the vendor's own caveat attached. Both now
-reach gold as `ai.prs_with_assistant` and `ai.prs_total`, emitted only where the vendor
-supplies a value, so an organisation without the app returns no value rather than a zero —
-consequence 1 above, honoured by construction. Consequence 2 stands: a live demonstration
+reach gold as `ai.prs_with_assistant` and `ai.prs_total`. An organisation without the app
+shows `0` for both, and the metric texts say so. Consequence 2 stands: a live demonstration
 still needs a tenant with the app connected. `ai.prs_total` is served as context for the other
 measure and not as a goal of its own, because the vendor's window may not be the day the row
 is dated.
@@ -178,7 +176,7 @@ The properties the demonstration rests on, each visible in that query:
 | D2 | Seat-state gate is `credit_limit_cents IS NOT NULL` alone; `is_enabled` is carried as a dimension, never as a filter | 2.6; closes PRD OD-5 |
 | D3 | Do not carry `api_key_name`, `avg_cost_per_day`, `avg_lines_accepted_per_day`, `prs_with_cc_percentage` | 2.1 → closed |
 | D4 | Do not carry `last_active` yet; record as a candidate for an "idle seat" signal | 2.6 |
-| D5 | PR attribution leaves this decomposition. Superseded on the counters themselves: the two counts already in silver now reach gold as `ai.prs_with_assistant` / `ai.prs_total`, honest-NULL where the vendor does not report. The per-PR cost figure FR-9 forbids stays out, and the "did this PR involve the assistant" question remains `#1660`'s | — |
+| D5 | PR attribution leaves this decomposition. Superseded on the counters themselves: the two counts already in silver now reach gold as `ai.prs_with_assistant` / `ai.prs_total`, with the `0` that the vendor sends for an organisation without its GitHub app. The per-PR cost figure FR-9 forbids stays out, and the "did this PR involve the assistant" question remains `#1660`'s | — |
 | D6 | Guard `used_credits_basis` — the used-vs-limit comparison is only valid while every row shares one basis | 2.3 |
 | D7 | `members` and `invites` stop at bronze in both implementations; no parity gap, no action | — |
 | D8 | Invoices are the only genuine extraction gap against the reference | 2.5 |
@@ -194,7 +192,7 @@ null meaning "no ceiling". The money billed beyond the seat fee is `used_credits
 
 Consequence: `max(0, used − limit)` reports a figure orders of magnitude smaller than the
 extra usage actually billed. Every seat metric in 2.3 and 2.6 is defined from `used_credits`,
-and the ceiling serves only proximity-to-blocking.
+and the ceiling serves only to show how close a seat is to the stop of its extra usage.
 
 | # | Decision | Affects |
 |---|---|---|

@@ -36,12 +36,11 @@ describes the first two. The gap is deliberate to flag, not an oversight to pape
 | `ai.token_cost` *(new)* | real cost under per-token billing | per-token | Claude Admin `tokens × price card`; Cursor `chargedCents WHERE isChargeable`. OpenAI cost is project-grain and stays in `class_ai_cost` — no project-to-person mapping exists |
 | `ai.seat_cost` *(new)* | base price of a seat, per tier | per-seat | invoices — `hosted_invoice_unit_amount` on non-proration `subscriptions` lines; **not** `num_seats`, **not** amount/quantity (§19, §20) |
 | `ai.extra_usage_cost` *(new)* | spend above the usage included in the seat fee | per-seat | `class_ai_overage.used_amount_cents` — see §17, this was originally recorded as `overage_cents` |
-| `ai.extra_usage_utilisation` *(new)* | how close a seat is to the ceiling that blocks it | per-seat | `class_ai_overage` |
+| `ai.extra_usage_utilisation` *(new)* | how close a seat is to the ceiling that stops its extra usage | per-seat | `class_ai_overage` |
 | `ai.seat_underuse` *(new)* | a seat's price against its observed activity — waste in money | per-seat | invoices + `class_ai_dev_usage` |
 
-`ai.seat_cost` cannot use `Sum` over a date window — a seat costs the same whether the
-window is 3 days or 30. Confirm the metric registry supports a non-additive computation
-before committing to it.
+`ai.seat_cost` is a `Sum` over prices dated at the first day of the month. A window without
+that day shows no value.
 
 ---
 
@@ -88,7 +87,7 @@ on both sides. Settled by comparing the two meters for the same person and billi
 The two meters diverge by a large factor, and the factor is **not constant across people** —
 so it is not a unit conversion. The magnitudes are consistent with `total_cost` pricing
 consumed tokens at Anthropic's published API rates, while `used_credits` is bounded by the
-seat's allowance and measures a different meter.
+seat's ceiling (§17) and measures a different meter.
 
 **Conclusion: `total_cost` is usage priced at API rates.** Claude Team belongs in
 `ai.cost` as it stands. No supplier needs redirecting.
@@ -423,8 +422,8 @@ gap independent of #1607 and should be tracked separately.
    territory; no requirement here needed them, and the vendor populates them only where
    Anthropic's GitHub app is connected — everywhere else both counters read zero without
    meaning it. Reversed on the counters alone: they are served as `ai.prs_with_assistant` and
-   `ai.prs_total`, emitted only where the vendor supplies a value so that the zeros never
-   become assertions. Anything per-PR remains `#1660`'s and FR-9's.
+   `ai.prs_total`, and the metric texts say that the value is 0 without the app. Anything
+   per-PR remains `#1660`'s and FR-9's.
 7. **#1986 "Verified state" corrections** — the Cursor hard-NULL claim is stale, and
    `ai_cost_person_period` is described as the grain the catalog could read, though the
    unified registry reads `ai_metric_observations`.
@@ -553,8 +552,8 @@ extra usage actually billed, and a majority of seats spend nothing extra at all.
 - `ai.extra_usage_cost` as `max(0, used − limit)` reports a figure orders of magnitude below
   the extra usage billed. The per-person overage figure is `used_credits` itself.
 - `ai.seat_underuse` as `limit − used` is not wasted money: unused room under a spend cap was
-  never purchased. `used / limit` remains meaningful as headroom against throttling — seats do
-  reach the cap — but it is an operational signal, not a cost one.
+  never purchased. `used / limit` remains meaningful as headroom before the extra usage stops —
+  seats do reach the cap — but it is an operational signal, not a cost one.
 - Genuine seat waste needs the seat's **price** against its **activity**, which is why it
   depends on invoices rather than on this stream.
 - This also explains §5's ratio: `total_cost` from `code_metrics` values all consumption at

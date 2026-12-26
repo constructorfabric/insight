@@ -1,4 +1,4 @@
-"""AI daily approximate extra usage cost: billed seat spend placed on the days it was spent.
+"""AI daily approximate extra usage cost: billed seat spend on the day of the reading that shows it.
 
 Bronze: one per-seat spend snapshot per day the vendor was read, used_credits the
 month-to-date total already in cents. Silver: `class_ai_overage_daily`, one reading per

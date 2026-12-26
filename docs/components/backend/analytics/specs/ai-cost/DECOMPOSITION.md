@@ -72,11 +72,12 @@ rows deleted the whole history of whoever left. See `audit-claude-team.md` D1. `
 still stops at bronze (D4).
 
 **Deferred out of this issue, then revised.** `prs_with_cc_count` and `prs_total_count` answer
-whether a pull request involved Claude Code — the subject of `#1660`, not of cost — and FR-9
-forbids the per-PR cost figure they would invite. That still holds for anything per-PR. The two
-counts themselves no longer stop in silver: they are served as `ai.prs_with_assistant` and
-`ai.prs_total`, emitted only where the vendor supplies a value, since the alternative was data
-nobody could reach. The vendor populates them only where Anthropic's GitHub app is connected.
+whether a merged pull request has code from Claude Code — the subject of `#1660`, not of cost —
+and FR-9 forbids the per-PR cost figure they would invite. That still holds for anything
+per-PR. The two counts themselves no longer stop in silver: they are served as
+`ai.prs_with_assistant` and `ai.prs_total`, since the alternative was data nobody could reach.
+The vendor populates them only where Anthropic's GitHub app is connected and sends `0`
+everywhere else.
 
 **Decomposition strategy**:
 
@@ -223,9 +224,8 @@ branch is picked up.
   - `insight.ai_cost_metric_observations` — derived from that evidence, via
     `metric_observations_table`. Measures `extra_usage_usd` (`used_credits`, the money) and
     `extra_usage_limit_usd` (the ceiling); dimensions `tool`, `seat_tier`.
-  - Date a snapshot at the day it was last read, not at the first of its billing month — the
-    convention the retired gold view used, and the reason the current month stays inside short
-    rolling windows.
+  - Date a snapshot at the first day of its billing month, so the date does not move with the
+    sync schedule.
   - Honest-NULL: a seat that spent nothing extra emits zero; a seat with no ceiling emits no
     utilisation row, the ratio having no denominator. The money is unaffected — it does not
     read the ceiling.
@@ -269,12 +269,12 @@ branch is picked up.
   measurement. The task is to pin that meaning down so it cannot drift, and to make the
   contrast with the per-seat figures legible at the point of reading.
 
-  The two figures **overlap**: `ai.cost` prices all consumption at vendor rates, including
-  the part a seat fee already covered *and* the part billed on top of it, while
-  `ai.extra_usage_cost` is only that second part. Adding them counts the extra usage twice,
-  and the overlap is large and variable — measured at 13×–198× between the two for the same
-  person-month. FR-5 and AC-3 forbid the sum, not the pair: serving both keys in one response
-  is the intended use, and the contrast is the point.
+  For Claude Code on the Claude Team plan, the two figures **overlap**: `ai.cost` prices all
+  Claude Code consumption at vendor rates, including the part a seat fee already covered *and*
+  the part billed on top of it, while `ai.extra_usage_cost` is only that second part. Adding
+  them counts the extra usage twice, and the overlap is large and variable — measured at
+  13×–198× between the two for the same person-month. FR-5 and AC-3 forbid the sum, not the
+  pair: serving both keys in one response is the intended use, and the contrast is the point.
 
 - **Depends On**: `cpt-insightspec-aicost-feature-claude-team-audit`.
 
@@ -285,9 +285,10 @@ branch is picked up.
   - Extend `ai_cost.test.yaml` with a case requesting `ai.cost` and `ai.extra_usage_cost`
     together, asserting each returns its own value from its own source — the pair is served,
     no figure blends them (AC-3).
-  - Assert the containment invariant `ai.extra_usage_cost <= ai.cost` over the same person
-    and window. It follows from one being a subset of the other, and it is what catches a
-    measure wired to the wrong source, which an equality-free test would not.
+  - Assert the containment invariant `ai.extra_usage_cost <= ai.cost` over the same person and
+    whole months, for a person who uses only Claude Code on a Claude Team seat. It follows from
+    one being a subset of the other, and it is what catches a measure wired to the wrong source,
+    which an equality-free test would not.
 
 - **Out of scope**: changing any supplier or any value.
 
@@ -321,7 +322,7 @@ branch is picked up.
   - Category from the **structural** Stripe signal — a subscription-item parent means
     `subscriptions`, an invoice-item parent means `overusage` — never from description text.
     A mixed invoice splits into two rows.
-  - **The seat price is the line's `hosted_invoice_unit_amount`** — a monthly invoice states
+  - **The seat price is the line's `hosted_invoice_unit_amount`** — the invoice states
     it directly, so nothing is divided. `quantity` is carried alongside as the seat count for
     that tier. The wrapper's `num_seats` is read by nothing: it is sparsely populated, and
     where it is populated it reports one line's quantity while the invoice covers several
@@ -450,10 +451,10 @@ would make temporal pricing a later improvement, not a reason to build one now.
 
 No pricing row yields no money measure at all, never a zero.
 
-**`extra_usage_utilisation` does not appear for this vendor.** It needs a per-seat limit as of
+**A person with only Codex shows no `extra_usage_utilisation`.** It needs a per-seat limit as of
 the day spent, and the workspace settings endpoint reports current state only, so no historical
 limit is recoverable. The ratio has no denominator here and is left absent rather than
-fabricated.
+fabricated. If the person also has a Claude Team ceiling, the Codex cost counts in the ratio.
 
 **Seat and subscription cost stay out.** They need the billing endpoints, which answer only to a
 workspace role above the one the collection identity holds. That is 2.13, below.

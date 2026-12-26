@@ -59,7 +59,7 @@ exist because that decision requires them.
 
 | Driver | Source | Consequence for the design |
 |---|---|---|
-| Per-person cost where the vendor bills per token | FR-3 | A pricing component, because no vendor endpoint reports cost at person grain |
+| Per-person cost where the vendor bills per token | FR-3 | A pricing component, because no Claude API endpoint reports cost at person grain |
 | Billing models never summed | FR-5 | Distinct metric keys, plus `billing_model` carried on each cost row |
 | Seat economics readable through the API | FR-4 | A gold pair over the existing `class_ai_overage`, at month grain |
 | Coverage stated per layer, not per provider | FR-6 | A four-layer coverage projection derived from the connector registry |
@@ -231,9 +231,9 @@ platform-wide gap, tracked separately.
 
 ##### Why this component exists
 
-No vendor endpoint reports cost at person grain. Rates are the bridge from per-key tokens to
-money, and they must be storable, datable and tenant-scoped to keep historical windows
-reproducible.
+The Claude API bills per token, and none of its endpoints reports cost at person grain. Rates
+are the bridge from per-key tokens to money, and they must be storable, datable and
+tenant-scoped to keep historical windows reproducible.
 
 ##### Responsibility scope
 
@@ -391,11 +391,13 @@ the vendor prices one seat; a billing month with a single priced tier prices eve
 in it, and where several are priced the seat's own tier has to name one of them.
 `ai.seat_underuse` carries that price against observed activity and is not defined yet.
 
-`ai.extra_usage_cost` reads `extra_usage_usd`, which is `used_credits` as the vendor reports it —
+`ai.extra_usage_cost` reads `extra_usage_usd`. For Codex this is an estimate from the credits used
+and the configured price. For Claude Team it is `used_credits` as the vendor reports it —
 the spend that begins once a seat exhausts the usage included in its fee. It is **not** the
 excess over `extra_usage_limit_usd`: that field is an enforced ceiling on the same spend, and
 subtracting it would report a rounding artefact instead of the money. `ai.extra_usage_utilisation`
-therefore measures how close a seat is to the stop of its extra usage, not waste.
+therefore measures how close a seat is to the stop of its extra usage, not waste. If a person has a
+ceiling on one seat, the extra usage of the other seats counts too, Codex included.
 
 `explanation` is part of the contract: each key states its billing model, whether it is an
 invoiced amount, and its attribution mode (`derived` for `ai.token_cost`). Until `#1674`
@@ -563,11 +565,11 @@ straight from bronze, where both are already present.
 Seat × month, minor units plus currency, vendor extras in a JSON blob, assembled by tag.
 It needs gold models and registry entries, not a change to its shape.
 
-Its `overage_cents` column, `max(0, used − limit)`, is **not** what `ai.extra_usage_cost` reads:
-the limit is an enforced ceiling on extra usage rather than the allowance included in the
-seat fee, so that difference is a rounding artefact and not the money. The measure reads
-`used_amount_cents`. The column is left in place — it is the input to
-`ai.extra_usage_utilisation` and to the over-ceiling signal — but nothing sums it as cost.
+Its `overage_cents` column, `max(0, used − limit)`, is **not** what `ai.extra_usage_cost`
+reads: the limit is an enforced ceiling on extra usage rather than the allowance included in
+the seat fee, so that difference is a rounding artefact and not the money. The measure reads
+`used_amount_cents`. The column is left in place, but no metric reads it. The over-ceiling
+signal is `is_over_limit`.
 
 Monthly history lives in this class, not in bronze. The connector's `unique_key` carries no
 month, so the bronze table — `ReplacingMergeTree(_airbyte_extracted_at)`
@@ -589,10 +591,10 @@ macros, which own materialisation, storage keys and monthly partitioning.
 | measure | record | granularity |
 |---|---|---|
 | `token_cost_usd` | one row per `(person, day, model, token_type)` | `source_summary` |
-| `extra_usage_usd` | one row per `(seat, month)` snapshot | `source_summary` |
+| `extra_usage_usd` | one row per `(seat, month)` snapshot; for Codex, one row per `(person, day)`, dated at the first day of the month | `source_summary` |
 | `extra_usage_limit_usd` | one row per `(seat, month)` snapshot carrying a ceiling | `source_summary` |
 | `seat_cost_usd` | one row per `(seat, month)` snapshot the invoice priced | `source_summary` |
-| `daily_extra_usage_usd` | one row per `(seat, read day)` step | `source_summary` |
+| `daily_extra_usage_usd` | one row per `(seat, read day)` step; for Codex, one row per `(person, day)` | `source_summary` |
 
 `details` carries what a reader needs without leaving the drilldown: for token cost the
 model, token type, token count and rate applied; for seat rows the seat tier, the ceiling,

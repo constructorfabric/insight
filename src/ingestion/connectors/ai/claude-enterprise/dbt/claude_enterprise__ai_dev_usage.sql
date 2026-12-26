@@ -54,13 +54,13 @@ SELECT
     -- covers Claude.ai chat turns (a different product surface than Code chat in IDEs/CLI),
     -- so attributing it here would mix surfaces.
     CAST(NULL AS Nullable(UInt32))                                     AS chat_requests,
-    -- Cost is not surfaced per-user in Enterprise; tied to org subscription, not consumption.
+    -- The connector reads no per-user cost.
     CAST(NULL AS Nullable(UInt32))                                     AS cost_cents,
     toNullable(toUInt32(coalesce(code_commit_count, 0)))               AS commits_count,
     toNullable(toUInt32(coalesce(code_pull_request_count, 0)))         AS pull_requests_count,
     -- prs_with_cc_count / prs_total_count: Claude Team-only (Anthropic GitHub-app attribution).
     -- Enterprise exposes code_pull_request_count (above, → pull_requests_count) but not the
-    -- GitHub-app split between "PRs with CC active" and "total PRs in window".
+    -- GitHub-app split between merged PRs with code from Claude Code and all merged PRs.
     CAST(NULL AS Nullable(UInt32))                                     AS prs_with_cc_count,
     CAST(NULL AS Nullable(UInt32))                                     AS prs_total_count,
     -- Full tool-action breakdown (edit/write/multi_edit/notebook_edit accepted+rejected).

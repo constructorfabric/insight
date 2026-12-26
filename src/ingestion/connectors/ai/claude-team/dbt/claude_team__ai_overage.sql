@@ -141,7 +141,7 @@ SELECT
         'out_of_credits',     ifNull(toString(out_of_credits), ''),
         'seat_tier',          ifNull(toString(seat_tier), ''),
         -- Why extra usage is off for a seat, and until when: without these a
-        -- zero spend cannot be told apart from a seat the vendor blocked.
+        -- zero spend does not show if the vendor stopped the extra usage.
         'disabled_reason',    ifNull(toString(disabled_reason), ''),
         'disabled_until',     ifNull(toString(disabled_until), ''),
         'account_name',       ifNull(toString(account_name), '')
