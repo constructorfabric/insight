@@ -21,7 +21,9 @@ export function useRowDrawer(
   shown: readonly ReviewRow[],
   queue: ReviewQueue,
 ): RowDrawer {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useRouterState({
+    select: (state) => state.matches.at(-1)?.pathname ?? state.location.pathname,
+  });
   const acct = identitiesSubject(pathname).review;
   const search = usePortalSearch();
   const navigate = useNavigate();

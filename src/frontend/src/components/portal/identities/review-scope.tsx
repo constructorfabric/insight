@@ -82,6 +82,7 @@ export function ReviewScope(props: ScopeProps) {
 
   if (drawer.looking) return <Loading />;
   if (queue.data) {
+    if (drawer.linked && drawer.row === null) return <Loading />;
     return (
       <Workspace
         {...props}
