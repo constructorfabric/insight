@@ -1,0 +1,96 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { ANN, BOB } from "./fixtures";
+import { installPortalPages, loadedPage, renderAt, signedInAs, waitForPath } from "./harness";
+
+vi.mock("@/api/custom-client", async (importOriginal) =>
+  (await import("./api-mocks")).customClientMock(importOriginal),
+);
+vi.mock("@/api/identity-client");
+vi.mock("@/api/metric-definitions-client");
+vi.mock("@/api/metric-results-client");
+vi.mock("@/api/personal-metrics-client");
+vi.mock("@/api/scoring-client");
+
+installPortalPages();
+
+describe("the team in the path", () => {
+  it("lists Bob and Dev on Bob's team page and not Ann", async () => {
+    signedInAs(ANN);
+    renderAt(`/people/${BOB}/team`);
+
+    const team = await loadedPage("page-people-roster");
+    expect(await team.findByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(team.getByRole("link", { name: "Dev Report" })).toBeInTheDocument();
+    expect(team.queryByRole("link", { name: "Ann Lead" })).not.toBeInTheDocument();
+  });
+
+  it("lists Bob and Dev on Bob's Roster and not Ann", async () => {
+    signedInAs(ANN);
+    renderAt(`/people/${BOB}/team/roster`);
+
+    const roster = await loadedPage("page-people-employees");
+    expect(await roster.findByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(roster.getByRole("link", { name: "Dev Report" })).toBeInTheDocument();
+    expect(roster.queryByRole("link", { name: "Ann Lead" })).not.toBeInTheDocument();
+  });
+
+  it("lists Bob and Dev on Bob's Metrics view and not Ann, with no scope in the URL", async () => {
+    signedInAs(ANN);
+    const { router } = renderAt(`/people/${BOB}/team/metrics`);
+
+    expect(await screen.findByRole("heading", { name: "Metrics view" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/people/${BOB}/team/metrics`);
+    expect(router.state.location.search).not.toHaveProperty("scope");
+    expect(await screen.findByText("Scoped:")).toBeInTheDocument();
+    const metrics = await loadedPage("page-people-metrics");
+    expect(await metrics.findByRole("button", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(metrics.getByRole("button", { name: "Dev Report" })).toBeInTheDocument();
+    expect(metrics.queryByRole("button", { name: "Ann Lead" })).not.toBeInTheDocument();
+  });
+
+  it("offers Bob and Dev on Bob's Team over time and not Ann", async () => {
+    signedInAs(ANN);
+    renderAt(`/people/${BOB}/team/over-time`);
+
+    const metrics = await loadedPage("page-people-metrics");
+    expect(
+      await metrics.findByText(/Bob Lead's team · Current roster · 2 people/),
+    ).toBeInTheDocument();
+    await userEvent.click(await metrics.findByRole("button", { name: "Compare" }));
+    await userEvent.click(await screen.findByText("People and teams"));
+    const picker = within(await screen.findByRole("dialog"));
+    expect((await picker.findAllByText("Bob Lead")).length).toBeGreaterThan(0);
+    expect(picker.getByText("Dev Report")).toBeInTheDocument();
+    expect(picker.queryByText("Ann Lead")).not.toBeInTheDocument();
+  });
+
+  it("returns to the team of the reader when the Scoped chip closes, and keeps metrics and period", async () => {
+    signedInAs(ANN);
+    const { router } = renderAt(
+      `/people/${BOB}/team/metrics?metrics=git.default_branch_prs_merged&period=quarter`,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: /Clear scope/ }));
+    await waitForPath(router, `/people/${ANN}/team/metrics`);
+    expect(router.state.location.search).toMatchObject({
+      metrics: "git.default_branch_prs_merged",
+      period: "quarter",
+    });
+  });
+});
+
+describe("a flat install", () => {
+  it("lists every person on Roster with no person id in the path", async () => {
+    signedInAs(ANN, { policy: "flat" });
+    const { router } = renderAt("/people/team/roster");
+
+    const roster = await loadedPage("page-people-employees");
+    expect(router.state.location.pathname).toBe("/people/team/roster");
+    expect(await roster.findByRole("link", { name: "Ann Lead" })).toBeInTheDocument();
+    expect(roster.getByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(roster.getByRole("link", { name: "Dev Report" })).toBeInTheDocument();
+  });
+});

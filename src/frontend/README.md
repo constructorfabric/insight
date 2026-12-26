@@ -256,10 +256,11 @@ those choices into the URL.
 Paths use short names; the zone and item ids the install's `frontend.nav`
 policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
 
-A repository name and an account key can contain `/`. The path keeps that
-slash as `/` and does not write `%2F`. The authenticator rejects `%2F` in
-`return_to` (`sanitize_return_to`). After sign-in the reader returns to the
-same path.
+`sort` holds a column name. `-` before the name sorts that column descending.
+
+A repository name can contain `/`. The path keeps that slash as `/`, because
+the authenticator rejects `%2F` in `return_to` (`sanitize_return_to`). An
+account key is already encoded, and its `/` becomes `%252F` in the path.
 
 ## Theming
 

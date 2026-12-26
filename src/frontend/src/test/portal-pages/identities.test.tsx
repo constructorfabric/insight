@@ -1,0 +1,149 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import * as identityClient from "@/api/identity-client";
+import { accountKey } from "@/lib/identities/account-key";
+import { encodePathValue } from "@/lib/portal/path-value";
+
+import { ANN, ANN_ROSTER, person } from "./fixtures";
+import {
+  accountExists,
+  installPortalPages,
+  renderAt,
+  signedInAs,
+  waitForPath,
+} from "./harness";
+
+vi.mock("@/api/custom-client", async (importOriginal) =>
+  (await import("./api-mocks")).customClientMock(importOriginal),
+);
+vi.mock("@/api/identity-client");
+vi.mock("@/api/metric-definitions-client");
+vi.mock("@/api/metric-results-client");
+vi.mock("@/api/personal-metrics-client");
+vi.mock("@/api/scoring-client");
+
+vi.mock("@tanstack/react-virtual", async () =>
+  (await import("@/test/identity-workbench")).virtualizerMock(),
+);
+
+installPortalPages();
+
+const ACCOUNT = { source: "github", source_id: "host", account_id: "acme/web" };
+const ACCOUNT_PATH = accountPath(ACCOUNT);
+
+function accountPath(account: typeof ACCOUNT): string {
+  return `/manage/identities/accounts/${encodePathValue(accountKey(account))}`;
+}
+
+describe("identity account paths", () => {
+  it("opens one account from its path, with no account key in the search", async () => {
+    signedInAs(ANN, { admin: true });
+    accountExists(ACCOUNT);
+    const { router } = renderAt(ACCOUNT_PATH);
+
+    expect(await screen.findByTestId("page-manage-identities")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(ACCOUNT_PATH);
+    expect(router.state.location.search).not.toHaveProperty("acct");
+  });
+
+  it("opens an account with reserved characters from its path, after a reload and after Back", async () => {
+    const account = { source: "github", source_id: "host:1", account_id: "acme/web:api.v1 100%" };
+    const path = accountPath(account);
+    signedInAs(ANN, { admin: true });
+    accountExists(account);
+    const first = renderAt(path);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    first.unmount();
+
+    const { router, history } = renderAt(path);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    history.push("/manage/identities/find");
+    await waitForPath(router, "/manage/identities/find");
+    history.back();
+    await waitForPath(router, path);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+  });
+
+  it("keeps find and src and drops kind when an account opens", async () => {
+    signedInAs(ANN, { admin: true });
+    accountExists(ACCOUNT);
+    const { router } = renderAt("/manage/identities/find?find=dev&src=github&kind=no_match");
+
+    expect(await screen.findByTestId("page-manage-identities")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /^dev@example.com/ }));
+    await waitForPath(router, ACCOUNT_PATH);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    expect(router.state.location.search).toMatchObject({ find: "dev", src: "github" });
+    expect(router.state.location.search).not.toHaveProperty("kind");
+  });
+
+  it("returns from an opened account to the list with Back", async () => {
+    signedInAs(ANN, { admin: true });
+    accountExists(ACCOUNT);
+    const { router, history } = renderAt("/manage/identities/find");
+
+    expect(await screen.findByTestId("page-manage-identities")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /^dev@example.com/ }));
+    await waitForPath(router, ACCOUNT_PATH);
+    history.back();
+    await waitForPath(router, "/manage/identities/find");
+    expect(await screen.findByRole("button", { name: /^dev@example.com/ })).toBeInTheDocument();
+  });
+
+  it("opens the account when a review link names an account that is not in the queue", async () => {
+    signedInAs(ANN, { admin: true });
+    accountExists(ACCOUNT);
+    const { router, history } = renderAt(
+      `${ACCOUNT_PATH.replace("/accounts/", "/review/")}?kind=no_match`,
+    );
+
+    await waitForPath(router, ACCOUNT_PATH);
+    expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+    expect(router.state.location.search).not.toHaveProperty("kind");
+    expect(history.length).toBe(1);
+  });
+});
+
+describe("identity find text in the URL", () => {
+  it("updates the search box and the list when the find text in the URL changes", async () => {
+    const people = [
+      ...ANN_ROSTER,
+      person("00000000-0000-4000-8000-0000000000b1", "Alice Example"),
+      person("00000000-0000-4000-8000-0000000000b2", "Bob Example"),
+    ];
+    signedInAs(ANN, { admin: true });
+    vi.mocked(identityClient.listPeople).mockImplementation(async (page) => {
+      const q = page?.q?.toLowerCase() ?? "";
+      const items = people.filter((entry) => entry.display_name?.toLowerCase().includes(q));
+      return { items, next_cursor: null };
+    });
+    vi.mocked(identityClient.searchAccounts).mockImplementation(async (q) => ({
+      items: ["alice", "bob"]
+        .map((name) => ({
+          source: "github",
+          source_id: "host",
+          account_id: name,
+          email: `${name}@example.com`,
+          bound_by_operator: false,
+        }))
+        .filter((account) => account.email.includes(q.toLowerCase())),
+      next_cursor: null,
+    }));
+    const { history } = renderAt("/manage/identities/find?find=Alice");
+
+    const searchBox = { name: /Search people and accounts/ };
+    expect(await screen.findByRole("searchbox", searchBox)).toHaveValue("Alice");
+    expect(await screen.findByText("Alice Example")).toBeInTheDocument();
+    expect(screen.queryByText("Bob Example")).not.toBeInTheDocument();
+
+    history.push("/manage/identities/find?find=Bob");
+    await waitFor(() => {
+      expect(screen.getByRole("searchbox", searchBox)).toHaveValue("Bob");
+    });
+    expect(await screen.findByText("Bob Example")).toBeInTheDocument();
+    expect(screen.queryByText("Alice Example")).not.toBeInTheDocument();
+  });
+});
