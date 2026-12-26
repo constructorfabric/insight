@@ -115,6 +115,22 @@ describe("a read that fails shows Retry", () => {
     expect(screen.queryByRole("heading", { name: "Development · Git output" })).not.toBeInTheDocument();
   });
 
+  it("keeps Retry in place of the Report builder while the roster read runs again", async () => {
+    signedInAs(ANN);
+    vi.mocked(identityClient.listPeople).mockRejectedValue(new Error("roster"));
+    renderAt("/reports/builder");
+    await screen.findByRole("button", { name: "Retry" });
+
+    vi.mocked(identityClient.listPeople).mockReturnValue(new Promise(() => {}));
+    const reads = vi.mocked(identityClient.listPeople).mock.calls.length;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(vi.mocked(identityClient.listPeople).mock.calls.length).toBeGreaterThan(reads);
+    });
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Weekly" })).not.toBeInTheDocument();
+  });
+
   it("opens Explore for a lead when the identity read fails", async () => {
     signedInAs(ANN);
     vi.mocked(identityClient.getMe).mockRejectedValue(new Error("me"));

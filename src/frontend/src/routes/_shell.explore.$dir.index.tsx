@@ -13,7 +13,6 @@ export const Route = createFileRoute("/_shell/explore/$dir/")({
     throw redirect({
       ...linkTo({ zone: "directions", dir: direction.id, lens }),
       search: true,
-      state: true,
       replace: true,
     });
   },

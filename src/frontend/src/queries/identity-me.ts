@@ -7,6 +7,7 @@ import {
 } from "@/api/identity-client";
 import { useAuth } from "@/auth/use-auth";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
+import { firstRead } from "@/queries/first-read";
 
 export const ADMIN_ROLE_ID = "a4d11000-0000-4000-8000-000000000001";
 
@@ -60,13 +61,10 @@ export interface VisibilityPolicyState {
 export function useVisibilityPolicy(): VisibilityPolicyState {
   const me = useMe();
   const policy: VisibilityPolicy = me.data?.visibility_policy ?? "org_chart";
-  const failed = me.data === undefined && me.errorUpdateCount > 0;
-
   return {
     policy,
     isFlat: policy === "flat",
-    isPending: me.isPending && !failed,
-    isError: failed,
+    ...firstRead(me),
     retry: () => void me.refetch(),
   };
 }

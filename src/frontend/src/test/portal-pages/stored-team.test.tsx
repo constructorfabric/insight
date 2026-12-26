@@ -181,4 +181,34 @@ describe("the stored team", () => {
     await waitForPath(router, path);
     expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
   });
+
+  it("opens Home from Explore when the identity read ends after the roster and the reader has no reports", async () => {
+    rememberChoice(DEV, "team", BOB);
+    signedInWithNoReports(DEV);
+    const me = await identityClient.getMe();
+    let releaseMe: (() => void) | undefined;
+    let releaseRoster: (() => void) | undefined;
+    vi.mocked(identityClient.getMe).mockImplementation(
+      () => new Promise((resolve) => (releaseMe = () => resolve(me))),
+    );
+    vi.mocked(identityClient.listPeople).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseRoster = () => resolve({ items: rosterOf(DEV), next_cursor: null });
+        }),
+    );
+    const { router } = renderAt("/home");
+
+    await openFromMenu("Explore");
+    await waitFor(() => {
+      expect(router.state.location.href).toContain(BOB);
+    });
+    releaseRoster?.();
+    await waitFor(() => {
+      expect(router.state.location.href).not.toContain(BOB);
+    });
+    releaseMe?.();
+    await waitForPath(router, "/home");
+    expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
+  });
 });

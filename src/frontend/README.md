@@ -257,9 +257,9 @@ Paths use short names; the zone and item ids the install's `frontend.nav`
 policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
 
 `sort` holds a column name. `-` before the name sorts that column descending.
-On a metric or widget page, `c0` is the first column, `c1` the second. The
-page writes this form when the URL cannot hold the column name, or when the
-name starts with `-`, is the name of an earlier column, or has this form itself.
+On a metric or widget page, `c0` is the first column and `c1` the second. The
+page writes this form when it cannot use the column name. Examples are a name
+with a space, a name that starts with `-`, and the second of two equal names.
 `members` holds the people that My team shows. `-` before the list removes
 those people instead.
 

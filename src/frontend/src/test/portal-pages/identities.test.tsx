@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
 import * as identityClient from "@/api/identity-client";
@@ -190,12 +190,14 @@ describe("the Find tab", () => {
           release = resolve;
         }),
     } as never);
+    onTestFinished(() => {
+      next.update({ loader: undefined } as never);
+    });
     act(() => void router.navigate({ to: "/people/work-profiles" }));
     await waitForPath(router, "/people/work-profiles");
     expect(findTab).toBeInTheDocument();
     expect(findTab).toHaveAttribute("aria-selected", "true");
     release?.();
-    next.update({ loader: undefined } as never);
   });
 });
 

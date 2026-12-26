@@ -42,6 +42,8 @@ const CLIENTS_TO_MOCK = {
   "@/api/scoring-client": scoringClient.fetchScoreList,
 };
 
+const openRouters: { state: { status: string } }[] = [];
+
 export function installPortalPages(): void {
   for (const [client, read] of Object.entries(CLIENTS_TO_MOCK)) {
     if (!vi.isMockFunction(read)) throw new Error(`Add vi.mock("${client}") to this test file.`);
@@ -55,7 +57,10 @@ export function installPortalPages(): void {
     answerReads();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    for (const router of openRouters.splice(0)) {
+      await waitFor(() => expect(router.state.status).toBe("idle"));
+    }
     authStore.reset();
     vi.unstubAllGlobals();
   });
@@ -177,6 +182,7 @@ export function renderAt(
 ) {
   const history = createMemoryHistory({ initialEntries: [path] });
   const router = createRouter({ routeTree, history });
+  openRouters.push(router);
   const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

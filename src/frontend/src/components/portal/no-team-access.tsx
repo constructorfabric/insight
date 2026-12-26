@@ -21,6 +21,7 @@ export function NoTeamAccess() {
     <Navigate
       {...target}
       search={(prev: object) => ({ ...searchForOtherTeam(prev), scope: undefined })}
+      state
       replace
     />
   );
