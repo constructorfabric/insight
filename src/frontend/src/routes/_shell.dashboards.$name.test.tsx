@@ -234,7 +234,7 @@ describe("/dashboards/$name", () => {
     ).toBeInTheDocument();
   });
 
-  it("says a dashboard it cannot read is not there, with no retry offered", async () => {
+  it("shows the no-access page when a dashboard is missing, with no retry offered", async () => {
     vi.mocked(customClient.fetchDashboardRead).mockRejectedValue(
       new customClient.CustomApiError(404, { title: "not found" })
     );
@@ -243,8 +243,11 @@ describe("/dashboards/$name", () => {
     render(<Component />, { wrapper });
 
     expect(
-      await screen.findByText("That dashboard is not there.")
+      await screen.findByText("You cannot open this page.")
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("That dashboard is not there.")
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /retry/i })
     ).not.toBeInTheDocument();

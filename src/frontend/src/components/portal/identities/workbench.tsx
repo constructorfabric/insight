@@ -24,7 +24,7 @@ import {
 } from "@/lib/identities/review-rows";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
 import { useViewer } from "@/auth";
-import { rememberVisitSearch, usePagePath } from "@/lib/portal/portal-choices";
+import { pageKey, rememberChoice, rememberVisitSearch, usePagePath } from "@/lib/portal/portal-choices";
 import { useReviewQueue } from "@/lib/identities/use-review-queue";
 import { DEFAULT_SCOPE, parseScope, SCOPES } from "@/lib/portal/identity-scopes";
 import {
@@ -73,6 +73,7 @@ export function Workbench({ scope }: { scope?: string }) {
           description: t("identities.review.no_matches_sources"),
           run: () => {
             setSearch({ src: undefined });
+            rememberChoice(personId, "src", undefined, pageKey(path));
             searchField.current?.focus();
           },
         }
@@ -87,6 +88,7 @@ export function Workbench({ scope }: { scope?: string }) {
             description: t("identities.review.no_matches_reason"),
             run: () => {
               setSearch({ kind: undefined }, { replace: true });
+              rememberChoice(personId, "kind", undefined, pageKey(path));
               searchField.current?.focus();
             },
           };
@@ -126,9 +128,11 @@ export function Workbench({ scope }: { scope?: string }) {
           <KindChips
             counts={queue.data ? reviewKindCounts(searched) : null}
             active={kind}
-            onChange={(next) =>
-              setSearch({ kind: next === "all" ? undefined : next }, { replace: true })
-            }
+            onChange={(next) => {
+              const kind = next === "all" ? undefined : next;
+              setSearch({ kind }, { replace: true });
+              rememberChoice(personId, "kind", kind, pageKey(path));
+            }}
           />
         ) : null}
         <div className="flex w-full items-center gap-2 @3xl:ms-auto @3xl:w-auto">
@@ -153,7 +157,11 @@ export function Workbench({ scope }: { scope?: string }) {
             sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
             picked={sources}
             failed={observedSources.isError}
-            onChange={(next) => setSearch({ src: formatSources(next) })}
+            onChange={(next) => {
+              const src = formatSources(next);
+              setSearch({ src });
+              rememberChoice(personId, "src", src, pageKey(path));
+            }}
           />
         </div>
       </div>

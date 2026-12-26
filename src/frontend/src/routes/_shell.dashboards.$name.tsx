@@ -18,6 +18,7 @@ import {
   validateDashboardSearch,
 } from "@/lib/portal/portal-search";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
@@ -144,13 +145,7 @@ function CustomDashboardBody({
     );
   if (isError) {
     if (error instanceof CustomApiError && error.status === 404) {
-      return (
-        <ComingSoon
-          variant="card"
-          state="empty"
-          label="That dashboard is not there."
-        />
-      );
+      return <NoAccessPage />;
     }
     return (
       <ComingSoon

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
@@ -16,7 +17,10 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
+import { useViewer } from "@/auth";
 import { folderFromPath } from "@/lib/portal/identities-path";
+import { knownChoicesFromCache } from "@/lib/portal/known-choices";
+import { rememberChoice, storedSearchForPath } from "@/lib/portal/portal-choices";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -36,6 +40,7 @@ export function CustomNav() {
   const routeId = useRouterState({ select: (s) => s.matches.at(-1)?.routeId });
   const folder = folderFromPath(pathname);
   const { tag, owned } = usePortalSearch();
+  const { personId } = useViewer();
   const browse = useDashboardBrowse(tag);
   const onDashboards = routeId != null && DASHBOARD_ROUTES.has(routeId);
 
@@ -49,6 +54,7 @@ export function CustomNav() {
               <SidebarMenuItem key={narrowed ?? "all"}>
                 <SidebarMenuButton
                   isActive={onDashboards && !folder && owned === narrowed}
+                  onClick={() => rememberChoice(personId, "owned", narrowed, "dashboards")}
                   render={
                     <Link
                       to="/dashboards"
@@ -82,6 +88,8 @@ function CatalogueGroup({
   showPlanned: boolean;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const { personId } = useViewer();
   return (
     <SidebarGroup>
       <PaneGroupLabel>{t("nav.groups.catalogue")}</PaneGroupLabel>
@@ -93,7 +101,17 @@ function CatalogueGroup({
                 <SidebarMenuButton
                   data-planned={planned || undefined}
                   isActive={pathname.startsWith(to)}
-                  render={<Link to={to} search />}
+                  render={
+                    <Link
+                      to={to}
+                      search={storedSearchForPath(
+                        to,
+                        personId,
+                        undefined,
+                        knownChoicesFromCache(queryClient),
+                      )}
+                    />
+                  }
                   className={planned ? "" : undefined}
                 >
                   <Icon />
@@ -110,6 +128,7 @@ function CatalogueGroup({
 
 export function HomeDashboardsGroup() {
   const { t } = useTranslation();
+  const { personId } = useViewer();
   const mine = useDashboardBrowse().find((row) => row.owned === "me");
 
   if (!mine) return null;
@@ -121,6 +140,7 @@ export function HomeDashboardsGroup() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
+              onClick={() => rememberChoice(personId, "owned", "me", "dashboards")}
               render={<Link to="/dashboards" search={(prev) => ({ ...prev, owned: "me" })} />}
             >
               <mine.icon />

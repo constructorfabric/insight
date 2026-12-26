@@ -18,10 +18,12 @@ export function TeamPage({
   item: string | null;
 }) {
   const { personId } = useViewer();
-  const { isFlat, isPending: policyPending } = useVisibilityPolicy();
+  const { isFlat, isPending: policyPending, isError: policyError, retry: retryPolicy } =
+    useVisibilityPolicy();
   const access = usePersonAccess(person ?? personId ?? "");
   const roster = useVisibleRoster(true);
   if (policyPending) return <CenteredSpinner className="min-h-40" />;
+  if (policyError) return <LoadError onRetry={retryPolicy} />;
 
   if (isFlat && person) {
     return <Navigate {...linkTo({ zone: "people", item: item ?? "roster" })} search replace />;

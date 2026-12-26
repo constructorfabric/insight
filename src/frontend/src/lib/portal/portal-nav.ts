@@ -5,7 +5,12 @@ import { useCallback, useMemo } from "react";
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
-import { rememberChoice, storedPeopleTeam, storedSearchForPath } from "@/lib/portal/portal-choices";
+import {
+  pageKey,
+  rememberChoice,
+  storedPeopleTeam,
+  storedSearchForPath,
+} from "@/lib/portal/portal-choices";
 import { knownChoicesFromCache } from "@/lib/portal/known-choices";
 import { searchKeptOnPath, teamPersonOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
@@ -72,6 +77,7 @@ export function usePortalNavActions(): PortalNavActions {
   const { isFlat } = useVisibilityPolicy();
   const { personId } = useViewer();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const current = usePortalSearch();
   const roster = useVisibleRoster(true);
   const visible = useMemo(() => visibleIds(roster), [roster]);
   const peopleTeam =
@@ -122,6 +128,19 @@ export function usePortalNavActions(): PortalNavActions {
           "root" in patch &&
           normalizePersonId(patch.root ?? "") === normalizePersonId(personId ?? "");
         if ("root" in patch && patch.root) rememberChoice(personId, "team", patch.root);
+        if ("directOnly" in patch) {
+          rememberChoice(
+            personId,
+            "direct",
+            patch.directOnly ? "true" : undefined,
+            pageKey(pathname),
+          );
+        } else if (
+          "root" in patch &&
+          normalizePersonId(patch.root ?? "") !== normalizePersonId(current.scope ?? "")
+        ) {
+          rememberChoice(personId, "direct", undefined, pageKey(pathname));
+        }
         return setSearch((prev) => ({
           ...("root" in patch ? { scope: ownTeam ? undefined : (patch.root ?? undefined) } : {}),
           ...("directOnly" in patch ? { direct: patch.directOnly } : {}),
@@ -133,6 +152,6 @@ export function usePortalNavActions(): PortalNavActions {
         }));
       },
     }),
-    [setSearch, go, zone, person, dir, lens, isFlat, personId, peopleTeam],
+    [setSearch, go, zone, person, dir, lens, isFlat, personId, peopleTeam, pathname, current.scope],
   );
 }

@@ -146,4 +146,41 @@ describe("stored choices", () => {
       to: "2026-07-15",
     });
   });
+
+  it("restores stored Team over time weeks and change", () => {
+    rememberChoice(ANN, "weeks", "4", "over-time");
+    rememberChoice(ANN, "change", "2026-10-15", "over-time");
+    expect(storedSearchForPath(`/people/${ANN}/team/over-time`, ANN)).toMatchObject({
+      weeks: 4,
+      change: "2026-10-15",
+    });
+  });
+
+  it("restores a stored Metrics view compare list", () => {
+    rememberChoice(ANN, "compare", `${ANN},${BOB}`, "metrics");
+    expect(storedSearchForPath(`/people/${ANN}/team/metrics`, ANN).compare).toBe(`${ANN},${BOB}`);
+  });
+
+  it("restores a stored direct-reports choice on Explore", () => {
+    rememberChoice(ANN, "direct", "true", "explore");
+    expect(storedSearchForPath("/explore/dev/git-output", ANN).direct).toBe(true);
+  });
+
+  it("restores stored dashboard tags and ownership", () => {
+    rememberChoice(ANN, "tag", JSON.stringify(["Ops", "2026"]), "dashboards");
+    rememberChoice(ANN, "owned", "me", "dashboards");
+    expect(storedSearchForPath("/dashboards", ANN)).toMatchObject({
+      tag: ["Ops", "2026"],
+      owned: "me",
+    });
+  });
+
+  it("restores stored identities source and kind", () => {
+    rememberChoice(ANN, "src", "github", "identities");
+    rememberChoice(ANN, "kind", "confirm", "identities");
+    expect(storedSearchForPath("/manage/identities", ANN)).toMatchObject({
+      src: "github",
+      kind: "confirm",
+    });
+  });
 });

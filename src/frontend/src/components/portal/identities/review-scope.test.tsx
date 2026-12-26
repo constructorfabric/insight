@@ -796,14 +796,15 @@ describe("the row drawer", () => {
     expect(within(drawer()).getByRole("heading", { name: "ann@example.com" })).toBeInTheDocument();
   });
 
-  it("opens an account outside the review list in find", () => {
+  it("shows the no-access page when a review key is absent after the queue loads", () => {
     portalRouter.go(`/manage/identities/review/${encodePathValue("github:s1:zz")}`);
     portalRouter.set({ find: "zz" });
     render(<Workbench />);
 
-    expect(portalRouter.pathname).toBe("/manage/identities/accounts/github:s1:zz");
-    expect(portalRouter.search).toEqual({ find: "zz" });
-    expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+    expect(portalRouter.pathname).toBe(
+      `/manage/identities/review/${encodePathValue("github:s1:zz")}`,
+    );
   });
 
   it("closes after a decision in it and moves the focus to the row in its place", async () => {

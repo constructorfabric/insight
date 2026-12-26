@@ -151,14 +151,14 @@ function PaneStateForLayout() {
 function ZoneGuard({ children }: { children: ReactNode }) {
   const { zone, person } = useNavLocation();
   const { personId } = useViewer();
-  const { canSeeOthers, isPending } = useViewerReach();
+  const { canSeeOthers, isPending, isError } = useViewerReach();
   const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
   const { isAdmin, isPending: adminPending, isError: adminError } = useIsAdmin();
   const adminUnknown = adminPending || adminError;
   const homeShown = bareLandingZone(usePortalShowPlanned()) === "overview";
   const decision = landingDecision({
     zone,
-    mgrPending: isPending,
+    mgrPending: isPending || isError,
     canSeeOthers,
     adminPending: adminUnknown,
     isAdmin,

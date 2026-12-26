@@ -89,8 +89,11 @@ export function PeopleBody({
   const { personId } = useViewer();
   const path = usePagePath();
   const comparing = compareParam ? compareParam.split(",") : null;
-  const setComparing = (ids: string[] | null) =>
-    setSearch({ ...LEAVE_TEAM_TIME, compare: ids?.length ? ids.join(",") : undefined });
+  const setComparing = (ids: string[] | null) => {
+    const value = ids?.length ? ids.join(",") : undefined;
+    setSearch({ ...LEAVE_TEAM_TIME, compare: value });
+    rememberChoice(personId, "compare", value, pageKey(path));
+  };
   const sort = sortFromParam(sortParam);
   const setSort = (next: MetricsSort | null) => {
     const value = next ? (next.direction === "descending" ? `-${next.key}` : next.key) : undefined;

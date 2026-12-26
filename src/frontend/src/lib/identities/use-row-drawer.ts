@@ -9,6 +9,7 @@ import { usePortalSearch } from "@/lib/portal/portal-search";
 
 export interface RowDrawer {
   row: ReviewRow | null;
+  denied: boolean;
   open: (accounts: readonly AccountRef[]) => void;
   close: () => void;
 }
@@ -28,17 +29,9 @@ export function useRowDrawer(
   if (acct && row && seen !== acct) setSeen(acct);
   const missing = loaded && acct !== undefined && row === null;
   const listed = acct !== undefined && rowHoldingAccount(rows, acct) !== undefined;
-  const outside = missing && !listed && seen !== acct;
-  const hidden = missing && !outside;
+  const denied = missing && !listed && seen !== acct;
+  const hidden = missing && !denied;
 
-  useEffect(() => {
-    if (!outside || !acct) return;
-    void navigate({
-      ...linkTo({ zone: "manage", item: "identities", account: acct }),
-      search: { find: search.find, src: search.src },
-      replace: true,
-    });
-  }, [outside, navigate, acct, search.find, search.src]);
   useEffect(() => {
     if (!hidden) return;
     void navigate({
@@ -50,6 +43,7 @@ export function useRowDrawer(
 
   return {
     row,
+    denied,
     open: (accounts) => {
       const [first] = accounts;
       if (first) {

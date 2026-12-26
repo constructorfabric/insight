@@ -194,7 +194,7 @@ export function storedSearchForPath(
     next.scope = stored.team;
   }
   const page = stored.pages?.[pageKey(pathname)] ?? {};
-  const parsed = validatePortalSearch(page);
+  const parsed = validatePortalSearch({ ...page, tag: storedTag(page.tag) });
   for (const key of allowed) {
     const value = parsed[key as keyof typeof parsed];
     if (value === undefined || value === "") continue;
@@ -217,6 +217,21 @@ export function storedSearchForPath(
   if (visit && allowed.has("q")) next.q = visit;
   if (visit && allowed.has("find")) next.find = visit;
   return next;
+}
+
+function storedTag(value: string | undefined): string[] | undefined {
+  if (!value) return undefined;
+  if (value.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string" && item !== "")) {
+        return parsed.length > 0 ? parsed : undefined;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return [value];
 }
 
 export function storedPeopleTeam(

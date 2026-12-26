@@ -17,7 +17,7 @@ export function useViewerIsManager(): {
 
   return {
     isManager,
-    isPending: roster.isPending || roster.isError,
+    isPending: roster.isPending,
     isError: roster.isError,
   };
 }

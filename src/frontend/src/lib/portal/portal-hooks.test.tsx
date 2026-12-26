@@ -179,6 +179,18 @@ describe("useViewerIsManager", () => {
       isError: false,
     });
   });
+
+  it("reports a roster error without treating it as pending", () => {
+    mocks.roster.roster = [];
+    mocks.roster.isPending = false;
+    mocks.roster.isError = true;
+    const { result } = renderHook(() => useViewerIsManager());
+    expect(result.current).toEqual({
+      isManager: false,
+      isPending: false,
+      isError: true,
+    });
+  });
 });
 
 describe("usePortalSlice", () => {

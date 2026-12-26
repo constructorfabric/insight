@@ -152,5 +152,8 @@ describe("useVisibilityPolicy", () => {
     await waitFor(() => expect(result.current.isPending).toBe(false));
     expect(result.current.policy).toBe("org_chart");
     expect(result.current.isFlat).toBe(false);
+    expect(result.current.isError).toBe(true);
+    result.current.retry();
+    expect(getMe).toHaveBeenCalledTimes(2);
   });
 });
