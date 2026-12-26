@@ -894,7 +894,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: edits
 - Formula: sum(edits)
 - Shape: integer, higher_is_better, unit edits
-- Notes: Logical wiki edits the person made during the period. Consecutive saves of the same page within a short window count as one edit, so autosaves do not inflate the number.
+- Notes: The number of times that the person edited a wiki page. Saves of the same page at most 30 minutes apart count as one edit, so autosaves do not raise the number. An edit that continues after midnight counts on both days. The first save of a new page counts too. If several people edit a page together, each save counts for only one of them.
 
 ## wiki.pages_edited — Pages edited
 
@@ -902,7 +902,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pages_edited
 - Formula: sum(pages_edited)
 - Shape: integer, higher_is_better, unit pages
-- Notes: Distinct wiki pages the person edited during the period, counted per day the page was touched.
+- Notes: Wiki pages that the person edited, each counted once per day. A page edited on five days counts five times. A new page counts too. If several people edit a page together, it sometimes counts for only one of them.
 
 ## wiki.comments — Comments received
 
@@ -910,4 +910,4 @@ is an order statistic instead, and always answers with one that did.
 - Reads: comments
 - Formula: sum(comments)
 - Shape: integer, higher_is_better, unit comments
-- Notes: Comments and replies other people left on wiki pages the person authored — a signal of how much their documentation is read and discussed.
+- Notes: Comments and replies on the wiki pages that the person created, by the day of the comment. The person's own comments count too. On Confluence, a reply to a reply does not count. An edited Confluence comment counts on the day of its last edit, and sometimes also on the earlier day.

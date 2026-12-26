@@ -73,7 +73,7 @@ FROM (
                 i -> (
                     (e.evs[i]).1,
                     if(i = length(e.evs),
-                       if(s.status_category = 'done', (e.evs[i]).1, now()),
+                       if(s.status_category = 'done', (e.evs[i]).1, {{ reference_now() }}),
                        (e.evs[i + 1]).1),
                     (e.evs[i]).2
                 ),
@@ -92,4 +92,4 @@ LEFT JOIN {{ ref('class_task_statuses') }} AS st FINAL
     AND st.status_id = iv.status_id
 WHERE iv.interval_start >= ifNull(iv.issue_created_at, toDateTime('1970-01-02'))
   AND iv.interval_end >= iv.interval_start
-  AND iv.interval_end <= now() + INTERVAL 1 DAY
+  AND iv.interval_end <= {{ reference_now() }} + INTERVAL 1 DAY
