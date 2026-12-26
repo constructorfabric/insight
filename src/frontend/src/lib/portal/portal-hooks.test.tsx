@@ -155,7 +155,7 @@ describe("useNavLocation", () => {
 
 describe("useViewerIsManager", () => {
   it("is a manager when a roster person reports to the viewer", () => {
-    expect(renderHook(() => useViewerIsManager()).result.current).toEqual({
+    expect(renderHook(() => useViewerIsManager()).result.current).toMatchObject({
       isManager: true,
       isPending: false,
       isError: false,
@@ -173,7 +173,7 @@ describe("useViewerIsManager", () => {
     mocks.roster.roster = [];
     mocks.roster.isPending = true;
     const { result } = renderHook(() => useViewerIsManager());
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       isManager: false,
       isPending: true,
       isError: false,
@@ -185,7 +185,7 @@ describe("useViewerIsManager", () => {
     mocks.roster.isPending = false;
     mocks.roster.isError = true;
     const { result } = renderHook(() => useViewerIsManager());
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       isManager: false,
       isPending: false,
       isError: true,

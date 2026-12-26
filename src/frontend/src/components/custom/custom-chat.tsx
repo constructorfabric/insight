@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { SendHorizontal, Sparkles } from "lucide-react";
 
+import { searchForOtherTable } from "@/lib/portal/portal-page-search";
 import { cn } from "@/lib/utils";
 
 import type { ChatCreated, ChatReply } from "@/api/custom-client";
@@ -252,7 +253,7 @@ function WrittenLink({ item }: { item: Written }) {
         <Link
           to="/dashboards/metrics/$name"
           params={{ name: item.id }}
-          search
+          search={searchForOtherTable}
           className={LINK_CLASS}
         >
           {item.name}
@@ -263,7 +264,7 @@ function WrittenLink({ item }: { item: Written }) {
         <Link
           to="/dashboards/widgets/$name"
           params={{ name: item.id }}
-          search
+          search={searchForOtherTable}
           className={LINK_CLASS}
         >
           {item.name}

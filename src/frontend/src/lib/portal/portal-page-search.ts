@@ -204,6 +204,10 @@ export function searchForOtherTeam(search: object): Record<string, unknown> {
   return { ...search, members: undefined, compare: undefined, direct: undefined };
 }
 
+export function searchForOtherTable<Search extends object>(search: Search): Search {
+  return { ...search, sort: undefined };
+}
+
 export function definedSearch(raw: Record<string, unknown>): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {

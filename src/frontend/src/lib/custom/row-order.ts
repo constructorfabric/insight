@@ -1,4 +1,5 @@
 import { sortParam } from "@/lib/portal/portal-search";
+import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
 
 export interface RowOrder {
   column: number;
@@ -11,15 +12,14 @@ export function orderFromSort(
   sort: string | undefined,
   columns: readonly string[]
 ): RowOrder | undefined {
-  if (!sort) return undefined;
+  const parsed = parseSortParam(sort);
+  if (!parsed) return undefined;
 
-  const descending = sort.startsWith("-");
-  const key = descending ? sort.slice(1) : sort;
-  const position = COLUMN_POSITION.exec(key);
-  const column = position ? Number(position[1]) : columns.indexOf(key);
+  const position = COLUMN_POSITION.exec(parsed.key);
+  const column = position ? Number(position[1]) : columns.indexOf(parsed.key);
   if (columns[column] === undefined) return undefined;
 
-  return { column, direction: descending ? "descending" : "ascending" };
+  return { column, direction: parsed.descending ? "descending" : "ascending" };
 }
 
 export function sortFromOrder(
@@ -28,8 +28,10 @@ export function sortFromOrder(
 ): string | undefined {
   if (!order) return undefined;
 
-  const key = columnKey(order.column, columns);
-  return order.direction === "descending" ? `-${key}` : key;
+  return formatSortParam({
+    key: columnKey(order.column, columns),
+    descending: order.direction === "descending",
+  });
 }
 
 function columnKey(column: number, columns: readonly string[]): string {

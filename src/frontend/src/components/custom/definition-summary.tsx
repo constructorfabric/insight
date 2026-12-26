@@ -9,6 +9,7 @@ import type {
 } from "@/api/custom-client";
 import { MetricName } from "@/components/custom/metric-name";
 import { Badge } from "@gears-frontx/ui-kit";
+import { searchForOtherTable } from "@/lib/portal/portal-page-search";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
 import { valueColumns } from "@/lib/custom/draws-bucket";
 import { detailMetrics } from "@/lib/custom/drilldown";
@@ -181,7 +182,7 @@ export function WidgetSummary({
             <Link
               to="/dashboards/metrics/$name"
               params={{ name: widget.metric }}
-              search
+              search={searchForOtherTable}
               className="underline decoration-dotted underline-offset-4"
             >
               <MetricName id={widget.metric} />

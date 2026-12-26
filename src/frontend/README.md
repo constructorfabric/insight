@@ -258,7 +258,8 @@ policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
 
 `sort` holds a column name. `-` before the name sorts that column descending.
 On a metric or widget page, `c0` is the first column, `c1` the second. The
-page writes this form when the column name cannot be in the URL.
+page writes this form when the URL cannot hold the column name, or when the
+name is not unique, starts with `-`, or has this form itself.
 `members` holds the people that My team shows. `-` before the list removes
 those people instead.
 

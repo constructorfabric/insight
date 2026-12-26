@@ -6,7 +6,7 @@ import * as customClient from "@/api/custom-client";
 import type { Widget } from "@/api/custom-client";
 
 import { ANN } from "./fixtures";
-import { installPortalPages, renderAt, signedInAs } from "./harness";
+import { installPortalPages, renderAt, signedInAs, waitForPath } from "./harness";
 
 vi.mock("@/api/custom-client", async (importOriginal) =>
   (await import("./api-mocks")).customClientMock(importOriginal),
@@ -108,5 +108,20 @@ describe("the sort of a result table", () => {
     await userEvent.click(screen.getByRole("button", { name: "Order by lines" }));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ sort: "lines" }));
     expect(await authors()).toEqual(["linus", "grace", "ada"]);
+  });
+
+  it("stays on its page when the reader opens a widget that uses the metric", async () => {
+    signedInAs(ANN, { admin: true });
+    widgetIs({ type: "table", columns: ["author", "team", "lines"] });
+    vi.mocked(customClient.fetchDependents).mockResolvedValue({
+      holders: [{ kind: "widgets", id: "table", name: "Lines table" }],
+      hidden: 0,
+    } as never);
+    const { router } = renderAt("/dashboards/metrics/lines?sort=-lines&range=P30D");
+
+    await userEvent.click(await screen.findByRole("link", { name: "Lines table" }));
+    await waitForPath(router, "/dashboards/widgets/table");
+    expect({ ...router.state.location.search }).toStrictEqual({ range: "P30D" });
+    expect(await authors()).toEqual(["grace", "ada", "linus"]);
   });
 });

@@ -115,7 +115,7 @@ function Drawn({ name, widget }: { name: string; widget: Widget }) {
     setSearch({ range: next }, { replace: true });
     rememberChoice(personId, "range", next, pageKey(path));
   };
-  const { sort, onSort } = useTableSort();
+  const sorting = useTableSort();
   const metric = useQuery(metricQuery(widget.metric));
   const clocked = metric.data?.clock !== undefined;
   const options: RunOptions | undefined =
@@ -163,8 +163,7 @@ function Drawn({ name, widget }: { name: string; widget: Widget }) {
           error={result.error ?? metric.error}
           windowed={Boolean(options)}
           pending={metric.isPending || result.isPending || result.isFetching}
-          sort={sort}
-          onSort={onSort}
+          sorting={sorting}
         />
       </CardContent>
     </Card>

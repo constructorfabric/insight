@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as identityClient from "@/api/identity-client";
 import { readStoredChoices, rememberChoice } from "@/lib/portal/portal-choices";
 
-import { ANN, ANN_ROSTER, BOB, DEV, ZOE } from "./fixtures";
+import { ANN, ANN_ROSTER, BOB, DEV, rosterOf, ZOE } from "./fixtures";
 import {
   installPortalPages,
   NO_ACCESS,
@@ -13,6 +13,7 @@ import {
   renderAt,
   sectionPane,
   signedInAs,
+  signedInWithNoReports,
   waitForPath,
 } from "./harness";
 
@@ -153,5 +154,29 @@ describe("the stored team", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await userEvent.click(await screen.findByText("My team"));
     await waitForPath(router, `/people/${BOB}/team`);
+  });
+
+  it.each([
+    ["the own team from My team", "People", "My team", BOB, `/people/${DEV}/team`],
+    ["Home from Explore", "Explore", undefined, undefined, "/home"],
+  ])("opens %s when the roster shows later that the reader has no reports", async (_page, zone, item, team, path) => {
+    if (team) rememberChoice(DEV, "team", team);
+    signedInWithNoReports(DEV);
+    let release: (() => void) | undefined;
+    vi.mocked(identityClient.listPeople).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ items: rosterOf(DEV), next_cursor: null });
+        }),
+    );
+    const { router } = renderAt("/home");
+
+    await openFromMenu(zone, item);
+    await waitFor(() => {
+      expect(router.state.location.pathname).not.toBe("/home");
+    });
+    release?.();
+    await waitForPath(router, path);
+    expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
   });
 });

@@ -11,6 +11,7 @@ import { usePortalSearch } from "@/lib/portal/portal-search";
 export interface RowDrawer {
   row: ReviewRow | null;
   looking: boolean;
+  linked: boolean;
   open: (accounts: readonly AccountRef[]) => void;
   close: () => void;
 }
@@ -60,6 +61,7 @@ export function useRowDrawer(
   return {
     row,
     looking,
+    linked: acct !== undefined && seen !== acct,
     open: (accounts) => {
       const [first] = accounts;
       if (first) {

@@ -20,6 +20,7 @@ import { Route as ShellHomeIndexRouteImport } from './routes/_shell.home.index'
 import { Route as ShellHomeViewRouteImport } from './routes/_shell.home.$view'
 import { Route as ShellManageIndexRouteImport } from './routes/_shell.manage.index'
 import { Route as ShellManageSurfaceRouteImport } from './routes/_shell.manage.$surface'
+import { Route as ShellManageIdentitiesRouteImport } from './routes/_shell.manage.identities'
 import { Route as ShellPeopleIndexRouteImport } from './routes/_shell.people.index'
 import { Route as ShellPeoplePersonRouteImport } from './routes/_shell.people.$person'
 import { Route as ShellPeopleWorkProfilesRouteImport } from './routes/_shell.people.work-profiles'
@@ -113,6 +114,11 @@ const ShellManageIndexRoute = ShellManageIndexRouteImport.update({
 const ShellManageSurfaceRoute = ShellManageSurfaceRouteImport.update({
   id: '/manage/$surface',
   path: '/manage/$surface',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellManageIdentitiesRoute = ShellManageIdentitiesRouteImport.update({
+  id: '/manage/identities',
+  path: '/manage/identities',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellPeopleIndexRoute = ShellPeopleIndexRouteImport.update({
@@ -227,15 +233,15 @@ const ShellExploreAiViewRoute = ShellExploreAiViewRouteImport.update({
 } as any)
 const ShellManageIdentitiesIndexRoute =
   ShellManageIdentitiesIndexRouteImport.update({
-    id: '/manage/identities/',
-    path: '/manage/identities/',
-    getParentRoute: () => ShellRoute,
+    id: '/',
+    path: '/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellManageIdentitiesModeRoute =
   ShellManageIdentitiesModeRouteImport.update({
-    id: '/manage/identities/$mode',
-    path: '/manage/identities/$mode',
-    getParentRoute: () => ShellRoute,
+    id: '/$mode',
+    path: '/$mode',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellPeoplePersonIndexRoute = ShellPeoplePersonIndexRouteImport.update({
   id: '/',
@@ -296,39 +302,39 @@ const ShellExploreDirLensSplatRoute =
   } as any)
 const ShellManageIdentitiesAccountsIndexRoute =
   ShellManageIdentitiesAccountsIndexRouteImport.update({
-    id: '/manage/identities/accounts/',
-    path: '/manage/identities/accounts/',
-    getParentRoute: () => ShellRoute,
+    id: '/accounts/',
+    path: '/accounts/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellManageIdentitiesAccountsSplatRoute =
   ShellManageIdentitiesAccountsSplatRouteImport.update({
-    id: '/manage/identities/accounts/$',
-    path: '/manage/identities/accounts/$',
-    getParentRoute: () => ShellRoute,
+    id: '/accounts/$',
+    path: '/accounts/$',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellManageIdentitiesPeopleIndexRoute =
   ShellManageIdentitiesPeopleIndexRouteImport.update({
-    id: '/manage/identities/people/',
-    path: '/manage/identities/people/',
-    getParentRoute: () => ShellRoute,
+    id: '/people/',
+    path: '/people/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellManageIdentitiesPeoplePersonRoute =
   ShellManageIdentitiesPeoplePersonRouteImport.update({
-    id: '/manage/identities/people/$person',
-    path: '/manage/identities/people/$person',
-    getParentRoute: () => ShellRoute,
+    id: '/people/$person',
+    path: '/people/$person',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellManageIdentitiesReviewIndexRoute =
   ShellManageIdentitiesReviewIndexRouteImport.update({
-    id: '/manage/identities/review/',
-    path: '/manage/identities/review/',
-    getParentRoute: () => ShellRoute,
+    id: '/review/',
+    path: '/review/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellManageIdentitiesReviewSplatRoute =
   ShellManageIdentitiesReviewSplatRouteImport.update({
-    id: '/manage/identities/review/$',
-    path: '/manage/identities/review/$',
-    getParentRoute: () => ShellRoute,
+    id: '/review/$',
+    path: '/review/$',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellPeoplePersonTeamIndexRoute =
   ShellPeoplePersonTeamIndexRouteImport.update({
@@ -350,6 +356,7 @@ export interface FileRoutesByFullPath {
   '/dashboards/$name': typeof ShellDashboardsNameRoute
   '/home/$view': typeof ShellHomeViewRoute
   '/manage/$surface': typeof ShellManageSurfaceRoute
+  '/manage/identities': typeof ShellManageIdentitiesRouteWithChildren
   '/people/$person': typeof ShellPeoplePersonRouteWithChildren
   '/people/work-profiles': typeof ShellPeopleWorkProfilesRoute
   '/reports/$view': typeof ShellReportsViewRoute
@@ -453,6 +460,7 @@ export interface FileRoutesById {
   '/_shell/dashboards/$name': typeof ShellDashboardsNameRoute
   '/_shell/home/$view': typeof ShellHomeViewRoute
   '/_shell/manage/$surface': typeof ShellManageSurfaceRoute
+  '/_shell/manage/identities': typeof ShellManageIdentitiesRouteWithChildren
   '/_shell/people/$person': typeof ShellPeoplePersonRouteWithChildren
   '/_shell/people/work-profiles': typeof ShellPeopleWorkProfilesRoute
   '/_shell/reports/$view': typeof ShellReportsViewRoute
@@ -507,6 +515,7 @@ export interface FileRouteTypes {
     | '/dashboards/$name'
     | '/home/$view'
     | '/manage/$surface'
+    | '/manage/identities'
     | '/people/$person'
     | '/people/work-profiles'
     | '/reports/$view'
@@ -609,6 +618,7 @@ export interface FileRouteTypes {
     | '/_shell/dashboards/$name'
     | '/_shell/home/$view'
     | '/_shell/manage/$surface'
+    | '/_shell/manage/identities'
     | '/_shell/people/$person'
     | '/_shell/people/work-profiles'
     | '/_shell/reports/$view'
@@ -738,6 +748,13 @@ declare module '@tanstack/react-router' {
       path: '/manage/$surface'
       fullPath: '/manage/$surface'
       preLoaderRoute: typeof ShellManageSurfaceRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/manage/identities': {
+      id: '/_shell/manage/identities'
+      path: '/manage/identities'
+      fullPath: '/manage/identities'
+      preLoaderRoute: typeof ShellManageIdentitiesRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/people/': {
@@ -882,17 +899,17 @@ declare module '@tanstack/react-router' {
     }
     '/_shell/manage/identities/': {
       id: '/_shell/manage/identities/'
-      path: '/manage/identities'
+      path: '/'
       fullPath: '/manage/identities/'
       preLoaderRoute: typeof ShellManageIdentitiesIndexRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/manage/identities/$mode': {
       id: '/_shell/manage/identities/$mode'
-      path: '/manage/identities/$mode'
+      path: '/$mode'
       fullPath: '/manage/identities/$mode'
       preLoaderRoute: typeof ShellManageIdentitiesModeRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/people/$person/': {
       id: '/_shell/people/$person/'
@@ -966,45 +983,45 @@ declare module '@tanstack/react-router' {
     }
     '/_shell/manage/identities/accounts/': {
       id: '/_shell/manage/identities/accounts/'
-      path: '/manage/identities/accounts'
+      path: '/accounts'
       fullPath: '/manage/identities/accounts/'
       preLoaderRoute: typeof ShellManageIdentitiesAccountsIndexRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/manage/identities/accounts/$': {
       id: '/_shell/manage/identities/accounts/$'
-      path: '/manage/identities/accounts/$'
+      path: '/accounts/$'
       fullPath: '/manage/identities/accounts/$'
       preLoaderRoute: typeof ShellManageIdentitiesAccountsSplatRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/manage/identities/people/': {
       id: '/_shell/manage/identities/people/'
-      path: '/manage/identities/people'
+      path: '/people'
       fullPath: '/manage/identities/people/'
       preLoaderRoute: typeof ShellManageIdentitiesPeopleIndexRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/manage/identities/people/$person': {
       id: '/_shell/manage/identities/people/$person'
-      path: '/manage/identities/people/$person'
+      path: '/people/$person'
       fullPath: '/manage/identities/people/$person'
       preLoaderRoute: typeof ShellManageIdentitiesPeoplePersonRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/manage/identities/review/': {
       id: '/_shell/manage/identities/review/'
-      path: '/manage/identities/review'
+      path: '/review'
       fullPath: '/manage/identities/review/'
       preLoaderRoute: typeof ShellManageIdentitiesReviewIndexRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/manage/identities/review/$': {
       id: '/_shell/manage/identities/review/$'
-      path: '/manage/identities/review/$'
+      path: '/review/$'
       fullPath: '/manage/identities/review/$'
       preLoaderRoute: typeof ShellManageIdentitiesReviewSplatRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/people/$person/team/': {
       id: '/_shell/people/$person/team/'
@@ -1065,6 +1082,36 @@ const ShellDashboardsRouteWithChildren = ShellDashboardsRoute._addFileChildren(
   ShellDashboardsRouteChildren,
 )
 
+interface ShellManageIdentitiesRouteChildren {
+  ShellManageIdentitiesModeRoute: typeof ShellManageIdentitiesModeRoute
+  ShellManageIdentitiesIndexRoute: typeof ShellManageIdentitiesIndexRoute
+  ShellManageIdentitiesAccountsSplatRoute: typeof ShellManageIdentitiesAccountsSplatRoute
+  ShellManageIdentitiesPeoplePersonRoute: typeof ShellManageIdentitiesPeoplePersonRoute
+  ShellManageIdentitiesReviewSplatRoute: typeof ShellManageIdentitiesReviewSplatRoute
+  ShellManageIdentitiesAccountsIndexRoute: typeof ShellManageIdentitiesAccountsIndexRoute
+  ShellManageIdentitiesPeopleIndexRoute: typeof ShellManageIdentitiesPeopleIndexRoute
+  ShellManageIdentitiesReviewIndexRoute: typeof ShellManageIdentitiesReviewIndexRoute
+}
+
+const ShellManageIdentitiesRouteChildren: ShellManageIdentitiesRouteChildren = {
+  ShellManageIdentitiesModeRoute: ShellManageIdentitiesModeRoute,
+  ShellManageIdentitiesIndexRoute: ShellManageIdentitiesIndexRoute,
+  ShellManageIdentitiesAccountsSplatRoute:
+    ShellManageIdentitiesAccountsSplatRoute,
+  ShellManageIdentitiesPeoplePersonRoute:
+    ShellManageIdentitiesPeoplePersonRoute,
+  ShellManageIdentitiesReviewSplatRoute: ShellManageIdentitiesReviewSplatRoute,
+  ShellManageIdentitiesAccountsIndexRoute:
+    ShellManageIdentitiesAccountsIndexRoute,
+  ShellManageIdentitiesPeopleIndexRoute: ShellManageIdentitiesPeopleIndexRoute,
+  ShellManageIdentitiesReviewIndexRoute: ShellManageIdentitiesReviewIndexRoute,
+}
+
+const ShellManageIdentitiesRouteWithChildren =
+  ShellManageIdentitiesRoute._addFileChildren(
+    ShellManageIdentitiesRouteChildren,
+  )
+
 interface ShellPeoplePersonRouteChildren {
   ShellPeoplePersonSectionRoute: typeof ShellPeoplePersonSectionRoute
   ShellPeoplePersonWorkProfileRoute: typeof ShellPeoplePersonWorkProfileRoute
@@ -1101,6 +1148,7 @@ interface ShellRouteChildren {
   ShellDashboardsRoute: typeof ShellDashboardsRouteWithChildren
   ShellHomeViewRoute: typeof ShellHomeViewRoute
   ShellManageSurfaceRoute: typeof ShellManageSurfaceRoute
+  ShellManageIdentitiesRoute: typeof ShellManageIdentitiesRouteWithChildren
   ShellPeoplePersonRoute: typeof ShellPeoplePersonRouteWithChildren
   ShellPeopleWorkProfilesRoute: typeof ShellPeopleWorkProfilesRoute
   ShellReportsViewRoute: typeof ShellReportsViewRoute
@@ -1111,24 +1159,17 @@ interface ShellRouteChildren {
   ShellReportsIndexRoute: typeof ShellReportsIndexRoute
   ShellExploreDirLensRoute: typeof ShellExploreDirLensRouteWithChildren
   ShellExploreAiViewRoute: typeof ShellExploreAiViewRoute
-  ShellManageIdentitiesModeRoute: typeof ShellManageIdentitiesModeRoute
   ShellPeopleTeamViewRoute: typeof ShellPeopleTeamViewRoute
   ShellExploreDirIndexRoute: typeof ShellExploreDirIndexRoute
   ShellExploreAiIndexRoute: typeof ShellExploreAiIndexRoute
-  ShellManageIdentitiesIndexRoute: typeof ShellManageIdentitiesIndexRoute
   ShellPeopleTeamIndexRoute: typeof ShellPeopleTeamIndexRoute
-  ShellManageIdentitiesAccountsSplatRoute: typeof ShellManageIdentitiesAccountsSplatRoute
-  ShellManageIdentitiesPeoplePersonRoute: typeof ShellManageIdentitiesPeoplePersonRoute
-  ShellManageIdentitiesReviewSplatRoute: typeof ShellManageIdentitiesReviewSplatRoute
-  ShellManageIdentitiesAccountsIndexRoute: typeof ShellManageIdentitiesAccountsIndexRoute
-  ShellManageIdentitiesPeopleIndexRoute: typeof ShellManageIdentitiesPeopleIndexRoute
-  ShellManageIdentitiesReviewIndexRoute: typeof ShellManageIdentitiesReviewIndexRoute
 }
 
 const ShellRouteChildren: ShellRouteChildren = {
   ShellDashboardsRoute: ShellDashboardsRouteWithChildren,
   ShellHomeViewRoute: ShellHomeViewRoute,
   ShellManageSurfaceRoute: ShellManageSurfaceRoute,
+  ShellManageIdentitiesRoute: ShellManageIdentitiesRouteWithChildren,
   ShellPeoplePersonRoute: ShellPeoplePersonRouteWithChildren,
   ShellPeopleWorkProfilesRoute: ShellPeopleWorkProfilesRoute,
   ShellReportsViewRoute: ShellReportsViewRoute,
@@ -1139,21 +1180,10 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellReportsIndexRoute: ShellReportsIndexRoute,
   ShellExploreDirLensRoute: ShellExploreDirLensRouteWithChildren,
   ShellExploreAiViewRoute: ShellExploreAiViewRoute,
-  ShellManageIdentitiesModeRoute: ShellManageIdentitiesModeRoute,
   ShellPeopleTeamViewRoute: ShellPeopleTeamViewRoute,
   ShellExploreDirIndexRoute: ShellExploreDirIndexRoute,
   ShellExploreAiIndexRoute: ShellExploreAiIndexRoute,
-  ShellManageIdentitiesIndexRoute: ShellManageIdentitiesIndexRoute,
   ShellPeopleTeamIndexRoute: ShellPeopleTeamIndexRoute,
-  ShellManageIdentitiesAccountsSplatRoute:
-    ShellManageIdentitiesAccountsSplatRoute,
-  ShellManageIdentitiesPeoplePersonRoute:
-    ShellManageIdentitiesPeoplePersonRoute,
-  ShellManageIdentitiesReviewSplatRoute: ShellManageIdentitiesReviewSplatRoute,
-  ShellManageIdentitiesAccountsIndexRoute:
-    ShellManageIdentitiesAccountsIndexRoute,
-  ShellManageIdentitiesPeopleIndexRoute: ShellManageIdentitiesPeopleIndexRoute,
-  ShellManageIdentitiesReviewIndexRoute: ShellManageIdentitiesReviewIndexRoute,
 }
 
 const ShellRouteWithChildren = ShellRoute._addFileChildren(ShellRouteChildren)

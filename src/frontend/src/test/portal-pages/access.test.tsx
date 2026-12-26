@@ -113,16 +113,16 @@ describe("access to a team", () => {
   });
 
   it.each([
-    ["/explore/dev/git-output", "Development · Git output"],
-    ["/explore/ai", "AI & Cost"],
-    ["/reports/builder", "Report builder"],
-  ])("shows the no-access page for a missing scope on %s and asks for no metrics", async (path, heading) => {
+    ["/explore/dev/git-output", "heading", "Development · Git output"],
+    ["/explore/ai", "heading", "AI & Cost"],
+    ["/reports/builder", "button", "Weekly"],
+  ])("shows the no-access page for a missing scope on %s and asks for no metrics", async (path, role, name) => {
     signedInAs(ANN);
     const { router } = renderAt(`${path}?scope=${MISSING}`);
 
     expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(path);
-    expect(screen.queryByRole("heading", { name: heading })).not.toBeInTheDocument();
+    expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
     expect(metricResults.queryMetricResults).not.toHaveBeenCalled();
   });
 

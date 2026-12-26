@@ -70,9 +70,20 @@ const routes = import.meta.glob(
   { component?: () => React.ReactNode }
 >;
 
+function paintedByItsLayout(path: string): boolean {
+  return routeSources.some(
+    ([layout, source]) =>
+      path.startsWith(layout.replace(/tsx$/, "")) &&
+      source.includes("component:") &&
+      !source.includes("Outlet"),
+  );
+}
+
 describe("every route", () => {
-  it.each(routeSources)("%s paints something or sends the reader on", (_path, source) => {
-    expect(source.includes("component:") || source.includes("redirect(")).toBe(true);
+  it.each(routeSources)("%s paints something or sends the reader on", (path, source) => {
+    expect(
+      source.includes("component:") || source.includes("redirect(") || paintedByItsLayout(path),
+    ).toBe(true);
   });
 });
 
@@ -109,10 +120,10 @@ describe.each([
   ],
   ["/reports/builder", "./_shell.reports.$view.tsx", ["reports", { item: "report-builder" }]],
   ["/manage/news", "./_shell.manage.$surface.tsx", ["manage", { item: "whats-new" }]],
-  ["/manage/identities", "./_shell.manage.identities.index.tsx", ["manage", { item: "identities" }]],
+  ["/manage/identities", "./_shell.manage.identities.tsx", ["manage", { item: "identities", mode: "review" }]],
   [
     "/manage/identities/find",
-    "./_shell.manage.identities.$mode.tsx",
+    "./_shell.manage.identities.tsx",
     ["manage", { item: "identities", mode: "find" }],
   ],
   ["/people/work-profiles", "./_shell.people.work-profiles.tsx", ["people", { item: "scoring" }]],
@@ -136,18 +147,18 @@ describe.each([
   ],
   [
     "/manage/identities/accounts/github:1:dev",
-    "./_shell.manage.identities.accounts.$.tsx",
+    "./_shell.manage.identities.tsx",
     ["manage", { item: "identities", mode: "find" }],
   ],
   [
     `/manage/identities/people/${PERSON}`,
-    "./_shell.manage.identities.people.$person.tsx",
+    "./_shell.manage.identities.tsx",
     ["manage", { item: "identities", mode: "find" }],
   ],
   [
     "/manage/identities/review/github:1:dev",
-    "./_shell.manage.identities.review.$.tsx",
-    ["manage", { item: "identities" }],
+    "./_shell.manage.identities.tsx",
+    ["manage", { item: "identities", mode: "review" }],
   ],
   ["/dashboards/folders/f1", "./_shell.dashboards.folders.$folder.tsx", ["custom", { folder: true }]],
 ])("%s", (path, file, expected) => {

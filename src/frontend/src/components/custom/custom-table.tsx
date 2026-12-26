@@ -14,6 +14,7 @@ import {
   sortFromOrder,
   type RowOrder,
 } from "@/lib/custom/row-order";
+import type { TableSort } from "@/lib/custom/use-table-sort";
 import { formatTableDate } from "@/lib/format";
 import { TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -28,8 +29,7 @@ import {
 
 export interface CustomTableProps {
   result: MetricResult;
-  sort?: string;
-  onSort?: (sort: string | undefined) => void;
+  sorting?: TableSort;
 }
 
 const SHOWN = 200;
@@ -104,10 +104,10 @@ function Sortable({
   );
 }
 
-export function CustomTable({ result, sort, onSort }: CustomTableProps) {
+export function CustomTable({ result, sorting }: CustomTableProps) {
   const [held, setHeld] = useState<string | undefined>(undefined);
-  const order = orderFromSort(onSort ? sort : held, result.columns);
-  const setSort = onSort ?? setHeld;
+  const { sort, onSort } = sorting ?? { sort: held, onSort: setHeld };
+  const order = orderFromSort(sort, result.columns);
   const rows = orderedThenCapped(result.rows, order, SHOWN);
 
   return (
@@ -128,7 +128,7 @@ export function CustomTable({ result, sort, onSort }: CustomTableProps) {
                 column={column}
                 index={index}
                 order={order}
-                onOrder={(next) => setSort(sortFromOrder(next, result.columns))}
+                onOrder={(next) => onSort(sortFromOrder(next, result.columns))}
               />
             ))}
           </TableRow>

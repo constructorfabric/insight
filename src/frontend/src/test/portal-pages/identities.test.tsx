@@ -110,29 +110,47 @@ describe("identity account paths", () => {
   });
 });
 
+function queueOf(length: number) {
+  const items = Array.from({ length }, (_, index) => ({
+    kind: "no_source_id" as const,
+    source: "github",
+    source_id: "host",
+    account_id: `acct-${index + 1}`,
+    email: `user${index + 1}@example.com`,
+    username: null,
+    candidates: [],
+  }));
+  vi.mocked(identityClient.getAttention).mockImplementation(async (limit = QUEUE_FIRST_PAGE) => ({
+    items: items.slice(0, limit),
+    rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
+    items_truncated: items.length > limit,
+  }));
+  return items;
+}
+
+function reviewPath(account: typeof ACCOUNT): string {
+  return accountPath(account).replace("/accounts/", "/review/");
+}
+
+describe("the review list", () => {
+  it("keeps the selected rows when the reader opens a row and closes it", async () => {
+    signedInAs(ANN, { admin: true });
+    const [, second] = queueOf(3);
+    const { router } = renderAt("/manage/identities");
+    const firstRow = { name: /user1@example.com/ };
+    await userEvent.click(await screen.findByRole("checkbox", firstRow));
+    expect(screen.getByRole("checkbox", firstRow)).toBeChecked();
+
+    await userEvent.click(screen.getByRole("button", { name: /^user2@example.com/ }));
+    await waitForPath(router, reviewPath(second!));
+    expect(await screen.findByRole("heading", { name: second!.email })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitForPath(router, "/manage/identities");
+    expect(screen.getByRole("checkbox", firstRow)).toBeChecked();
+  });
+});
+
 describe("a review link to a row past the first queue page", () => {
-  function queueOf(length: number) {
-    const items = Array.from({ length }, (_, index) => ({
-      kind: "no_source_id" as const,
-      source: "github",
-      source_id: "host",
-      account_id: `acct-${index + 1}`,
-      email: `user${index + 1}@example.com`,
-      username: null,
-      candidates: [],
-    }));
-    vi.mocked(identityClient.getAttention).mockImplementation(async (limit = QUEUE_FIRST_PAGE) => ({
-      items: items.slice(0, limit),
-      rates: { observed: 0, bound: 0, pending: 0, no_source_id: 0, no_evidence: 0, excluded: 0 },
-      items_truncated: items.length > limit,
-    }));
-    return items;
-  }
-
-  function reviewPath(account: typeof ACCOUNT): string {
-    return accountPath(account).replace("/accounts/", "/review/");
-  }
-
   it("opens the row", async () => {
     signedInAs(ANN, { admin: true });
     const last = queueOf(QUEUE_FIRST_PAGE + 1).at(-1)!;
@@ -161,6 +179,24 @@ describe("a review link to a row past the first queue page", () => {
 
     await waitForPath(router, ACCOUNT_PATH);
     expect(await screen.findByRole("heading", { name: "dev@example.com" })).toBeInTheDocument();
+  });
+
+  it("opens the row after Retry when the longer read failed", async () => {
+    signedInAs(ANN, { admin: true });
+    const last = queueOf(QUEUE_FIRST_PAGE + 1).at(-1)!;
+    const answer = vi.mocked(identityClient.getAttention).getMockImplementation()!;
+    vi.mocked(identityClient.getAttention).mockImplementation(async (limit, ...rest) => {
+      if (limit === QUEUE_MAX_ITEMS) throw new Error("attention");
+      return answer(limit, ...rest);
+    });
+    renderAt(reviewPath(last));
+    expect(
+      await screen.findByText("The list of accounts to review did not load."),
+    ).toBeInTheDocument();
+
+    vi.mocked(identityClient.getAttention).mockImplementation(answer);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: last.email })).toBeInTheDocument();
   });
 
   it("returns to the list, with no longer read, when an open row leaves the queue", async () => {

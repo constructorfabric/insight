@@ -114,7 +114,7 @@ function Run({ id, windowed }: { id: string; windowed: boolean }) {
     setSearch({ range: next }, { replace: true });
     rememberChoice(personId, "range", next, pageKey(path));
   };
-  const { sort, onSort } = useTableSort();
+  const sorting = useTableSort();
   const result = useQuery(
     metricResultQuery(id, range ? { range } : undefined)
   );
@@ -158,7 +158,7 @@ function Run({ id, windowed }: { id: string; windowed: boolean }) {
               {result.data.rows.length}{" "}
               {result.data.rows.length === 1 ? "row" : "rows"}
             </p>
-            <CustomTable result={result.data} sort={sort} onSort={onSort} />
+            <CustomTable result={result.data} sorting={sorting} />
           </>
         )}
       </CardContent>

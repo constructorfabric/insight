@@ -1,5 +1,5 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import { Navigate, Outlet } from "@tanstack/react-router";
+import { Navigate, Outlet, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { useViewer } from "@/auth";
@@ -149,10 +149,13 @@ function PaneStateForLayout() {
   return null;
 }
 
+const TEAM_SCOPED_ZONES: ReadonlySet<string> = new Set(["directions", "aicost", "reports"]);
+
 function ZoneGuard({ children }: { children: ReactNode }) {
   const { zone, person } = useNavLocation();
   const { personId } = useViewer();
-  const { canSeeOthers, isPending, isError } = useViewerReach();
+  const { canSeeOthers, isPending, isError, retry } = useViewerReach();
+  const fromMenu = useRouterState({ select: (state) => state.location.state.fromMenu });
   const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
   const { isAdmin, isPending: adminPending, isError: adminError } = useIsAdmin();
   const adminUnknown = adminPending || adminError;
@@ -167,8 +170,11 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     ownPage: zone === "people" && ownPage,
   });
 
+  if (isError && TEAM_SCOPED_ZONES.has(zone)) return <LoadError onRetry={retry} />;
   if (decision.kind === "reset") {
-    return zone === "overview" ? <Navigate to="/" search replace /> : <NoAccessPage />;
+    if (fromMenu && zone === "people") return <NoTeamAccess />;
+    if (fromMenu || zone === "overview") return <Navigate to="/" search replace />;
+    return <NoAccessPage />;
   }
   return <ScopedTeamGuard>{children}</ScopedTeamGuard>;
 }
@@ -177,7 +183,7 @@ function ScopedTeamGuard({ children }: { children: ReactNode }) {
   const { zone } = useNavLocation();
   const { personId } = useViewer();
   const scope = usePortalScope();
-  const scoped = zone === "directions" || zone === "aicost" || zone === "reports";
+  const scoped = TEAM_SCOPED_ZONES.has(zone);
   const roster = useVisibleRoster(scoped && Boolean(scope.root));
 
   if (!scoped || !scope.root) return children;

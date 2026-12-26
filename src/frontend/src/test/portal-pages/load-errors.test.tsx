@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
 import * as identityClient from "@/api/identity-client";
+import * as metricResults from "@/api/metric-results-client";
 
-import { ANN, BOB, DEV, FOLDER } from "./fixtures";
+import { ANN, ANN_ROSTER, BOB, DEV, FOLDER } from "./fixtures";
 import {
   installPortalPages,
   loadedPage,
@@ -79,6 +80,49 @@ describe("a read that fails shows Retry", () => {
 
     expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Metrics view" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Explore", "/explore/dev/git-output", "heading", "Development · Git output"],
+    ["AI & Cost", "/explore/ai", "heading", "AI & Cost"],
+    ["Reports", "/reports/builder", "button", "Weekly"],
+  ])("shows Retry and no page on %s when the identity read fails", async (_page, path, role, name) => {
+    signedInAs(DEV);
+    vi.mocked(identityClient.getMe).mockRejectedValue(new Error("me"));
+    renderAt(path);
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
+
+    signedInAs(DEV, { policy: "flat" });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole(role, { name })).toBeInTheDocument();
+  });
+
+  it("asks for no Home metrics before the roster shows who the reader sees", async () => {
+    signedInAs(ANN);
+    vi.mocked(identityClient.getMe).mockRejectedValue(new Error("me"));
+    let release: (() => void) | undefined;
+    vi.mocked(identityClient.listPeople).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ items: ANN_ROSTER, next_cursor: null });
+        }),
+    );
+    const { queryClient } = renderAt("/home");
+    await waitFor(() => {
+      const failed = queryClient.getQueryCache().getAll().filter((query) => query.state.status === "error");
+      expect(failed.length).toBeGreaterThan(0);
+    });
+    expect(metricResults.queryMetricResults).not.toHaveBeenCalled();
+
+    release?.();
+    await waitFor(() => {
+      expect(metricResults.queryMetricResults).toHaveBeenCalled();
+    });
+    for (const [body] of vi.mocked(metricResults.queryMetricResults).mock.calls) {
+      expect(body.entity).toMatchObject({ ids: expect.arrayContaining([DEV]) as string[] });
+    }
   });
 
   it("shows Retry and not the no-access page on a folder when the folder read fails", async () => {

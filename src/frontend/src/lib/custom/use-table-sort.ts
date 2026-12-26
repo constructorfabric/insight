@@ -2,10 +2,12 @@ import { useViewer } from "@/auth";
 import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 
-export function useTableSort(): {
+export interface TableSort {
   sort: string | undefined;
   onSort: (sort: string | undefined) => void;
-} {
+}
+
+export function useTableSort(): TableSort {
   const { personId } = useViewer();
   const path = usePagePath();
   const { sort } = usePortalSearch();
