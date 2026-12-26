@@ -31,6 +31,11 @@ describe("searchKeptOnPath", () => {
     ["/dashboards", { tag: ["Ops"], owned: "me", folder: "f1", period: "month" }, { tag: ["Ops"], owned: "me", folder: "f1" }],
     ["/dashboards/folders/f1", { tag: ["Ops"], owned: "shared", period: "week" }, { tag: ["Ops"], owned: "shared" }],
     ["/dashboards/board-1", { range: "P30D", tag: ["Ops"], period: "month" }, { range: "P30D" }],
+    [
+      "/dashboards/board-1",
+      { range: "P30D", "sort.w1": "author", "sort.w2": "-lines", "q.w1": "ada", "q.w2": "web" },
+      { range: "P30D", "sort.w1": "author", "sort.w2": "-lines", "q.w1": "ada", "q.w2": "web" },
+    ],
     ["/dashboards/metrics/lines", { range: "P30D", sort: "author", q: "x" }, { range: "P30D", sort: "author" }],
     ["/dashboards/widgets/table", { range: "P30D", sort: "-lines" }, { range: "P30D", sort: "-lines" }],
   ] as const)("keeps only the keys that %s reads", (path, raw, kept) => {

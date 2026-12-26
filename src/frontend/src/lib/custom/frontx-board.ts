@@ -741,6 +741,7 @@ function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
       columns,
       column_widths: "content",
       page_sizes: [TABLE_ROWS],
+      search: true,
       ...(widget.row_numbers !== false ? { row_numbers: true } : {}),
     },
     transform: `{'rows': response.shownRows.map(r, [${cells.join(", ")}]), 'total_rows': size(response.rows)}`,

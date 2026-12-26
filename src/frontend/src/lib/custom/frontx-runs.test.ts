@@ -7,6 +7,7 @@ import type {
   MetricResult,
   StatWidget,
 } from "@/api/custom-client";
+import { setDashboardTableSearch } from "@/lib/custom/dashboard-table-url";
 import { frontxBoard } from "@/lib/custom/frontx-board";
 import { bucketGrain, type Grain } from "@/lib/custom/time-range";
 import {
@@ -726,5 +727,19 @@ describe("a chart answer", () => {
       "api",
       "All other repos",
     ]);
+  });
+
+  it("keeps each dashboard table on its own URL sort and search", () => {
+    const widget: DashboardWidget = {
+      id: "w1",
+      name: "Authors",
+      body: { type: "table", metric: "m", columns: ["author"] },
+    };
+    setDashboardTableSearch({ "sort.w1": "-author", "q.w1": "a" });
+    const answer = cellAnswer(widget, {
+      drawn: { columns: ["author"], rows: [["Ada"], ["Bob"], ["Cara"]] },
+    });
+    setDashboardTableSearch({});
+    expect(answer.shownRows).toEqual([["Cara"], ["Ada"]]);
   });
 });

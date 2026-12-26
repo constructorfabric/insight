@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 
 import { useViewer } from "@/auth";
@@ -16,7 +17,7 @@ import { storedPeopleTeam } from "@/lib/portal/portal-choices";
 import { teamPersonOnPath } from "@/lib/portal/portal-page-search";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import { useIsAdmin, useVisibilityPolicy } from "@/queries/identity-me";
-import { useVisibleRoster } from "@/queries/visible-roster";
+import { settledVisibleIds, useVisibleRoster } from "@/queries/visible-roster";
 
 export interface ZoneNav {
   zones: Zone[];
@@ -36,14 +37,13 @@ export function useZoneNav(): ZoneNav {
   const orgZonesVisible = canSeeOthers || reachPending;
   const { isAdmin } = useIsAdmin();
   const { isFlat } = useVisibilityPolicy();
+  const queryClient = useQueryClient();
   const visibleRoster = useVisibleRoster(true);
   const visible =
     visibleRoster.isPending || visibleRoster.isError
       ? undefined
       : new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
-  const storedTeam = storedPeopleTeam(viewerPersonId, visible);
   const teamOnPath = teamPersonOnPath(pathname);
-  const peopleTeam = teamOnPath ?? storedTeam ?? me;
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;
@@ -54,31 +54,35 @@ export function useZoneNav(): ZoneNav {
   });
 
   function selectZone(zone: Zone, item?: string) {
-    switch (zone.id) {
-      case "person":
-        if (me) go({ zone: "person", person: me, section: item }, { stored: true });
-        return;
-      case "people":
-        if (item === "scoring") {
-          if (canSeeOthers) go({ zone: "people", item: "scoring" }, { stored: true });
-          else if (me) go({ zone: "people", person: me, item: "scoring" }, { stored: true });
+    void (async () => {
+      const seen = visible === undefined ? await settledVisibleIds(queryClient) : visible;
+      const team = teamOnPath ?? storedPeopleTeam(viewerPersonId, seen) ?? me;
+      switch (zone.id) {
+        case "person":
+          if (me) go({ zone: "person", person: me, section: item }, { stored: true });
           return;
-        }
-        if (isFlat) go({ zone: "people", item }, { stored: true });
-        else if (peopleTeam) go({ zone: "people", person: peopleTeam, item }, { stored: true });
-        return;
-      case "directions":
-        go({ zone: "directions" }, { stored: true });
-        return;
-      case "custom":
-        go({ zone: "custom" }, { stored: true });
-        return;
-      case "overview":
-      case "aicost":
-      case "reports":
-      case "manage":
-        go({ zone: zone.id, item }, { stored: true });
-    }
+        case "people":
+          if (item === "scoring") {
+            if (canSeeOthers) go({ zone: "people", item: "scoring" }, { stored: true });
+            else if (me) go({ zone: "people", person: me, item: "scoring" }, { stored: true });
+            return;
+          }
+          if (isFlat) go({ zone: "people", item }, { stored: true });
+          else if (team) go({ zone: "people", person: team, item }, { stored: true });
+          return;
+        case "directions":
+          go({ zone: "directions" }, { stored: true });
+          return;
+        case "custom":
+          go({ zone: "custom" }, { stored: true });
+          return;
+        case "overview":
+        case "aicost":
+        case "reports":
+        case "manage":
+          go({ zone: zone.id, item }, { stored: true });
+      }
+    })();
   }
 
   return { zones, activeZone, me, selectZone };

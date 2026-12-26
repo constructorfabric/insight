@@ -165,13 +165,34 @@ export function validateDashboardListSearch(raw: Record<string, unknown>): Dashb
   };
 }
 
+const SORT_KEY = /^-?[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
+const TABLE_CHOICE_KEY = /^(?:sort|q)\.[A-Za-z0-9_.:~-]{1,128}$/;
+
+export function isDashboardTableKey(key: string): boolean {
+  return TABLE_CHOICE_KEY.test(key);
+}
+
+export function dashboardTableSearch(
+  raw: Record<string, unknown>,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isDashboardTableKey(key)) continue;
+    const text = str(value);
+    if (!text) continue;
+    if (key.startsWith("sort.") && !SORT_KEY.test(text)) continue;
+    next[key] = text;
+  }
+  return next;
+}
+
 export function validateDashboardSearch(raw: Record<string, unknown>): DashboardSearch {
   return {
     range: isRangeToken(str(raw.range) ?? "") ? str(raw.range) : undefined,
-  };
+    ...dashboardTableSearch(raw),
+  } as DashboardSearch;
 }
 
-const SORT_KEY = /^-?[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
 const GRAINS = new Set(["day", "week", "month", "quarter", "year"]);
 
 function sortParam(raw: unknown): string | undefined {
@@ -204,6 +225,7 @@ export function validatePortalSearch(raw: Record<string, unknown>): PortalSearch
     ...validateDashboardListSearch(raw),
     ...validateDashboardSearch(raw),
     ...validatePageChoiceSearch(raw),
+    ...dashboardTableSearch(raw),
   };
 }
 
@@ -213,11 +235,12 @@ export function usePortalSearch(): PortalSearch {
 
 export type PortalSearchPatch =
   | Partial<PortalSearch>
-  | ((prev: PortalSearch) => Partial<PortalSearch>);
+  | Record<string, unknown>
+  | ((prev: PortalSearch) => Partial<PortalSearch> | Record<string, unknown>);
 
 export function applySearchPatch(
   prev: Record<string, unknown>,
-  patch: Partial<PortalSearch>,
+  patch: Partial<PortalSearch> | Record<string, unknown>,
 ): Record<string, unknown> {
   const next = { ...prev };
   for (const [key, value] of Object.entries(patch)) {

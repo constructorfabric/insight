@@ -1,8 +1,12 @@
 import { useRouterState } from "@tanstack/react-router";
 
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { keysReadByPath } from "@/lib/portal/portal-page-search";
-import { validatePortalSearch } from "@/lib/portal/portal-search";
+import { isDashboardPage, keysReadByPath } from "@/lib/portal/portal-page-search";
+import {
+  dashboardTableSearch,
+  isDashboardTableKey,
+  validatePortalSearch,
+} from "@/lib/portal/portal-search";
 import type { PeriodValue } from "@/types/insight";
 
 export interface StoredChoices {
@@ -217,7 +221,64 @@ export function storedSearchForPath(
   const visit = readVisitSearch(personId, pathname);
   if (visit && allowed.has("q")) next.q = visit;
   if (visit && allowed.has("find")) next.find = visit;
+  if (isDashboardPage(pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname)) {
+    for (const [key, value] of Object.entries(dashboardTableSearch(page))) {
+      if (key.startsWith("sort.")) next[key] = value;
+    }
+    for (const [key, value] of Object.entries(readTableVisitSearches(personId, pathname))) {
+      next[key] = value;
+    }
+  }
   return next;
+}
+
+function tableVisitKey(personId: string, path: string): string {
+  return `${visitKey(personId, path)}.tables`;
+}
+
+export function rememberTableVisitSearch(
+  personId: string | null,
+  path: string,
+  table: string,
+  q: string,
+): void {
+  if (!personId) return;
+  const store = sessionStore();
+  if (!store) return;
+  try {
+    const current = readTableVisitSearches(personId, path);
+    const key = `q.${table}`;
+    if (q) current[key] = q;
+    else delete current[key];
+    if (Object.keys(current).length === 0) store.removeItem(tableVisitKey(personId, path));
+    else store.setItem(tableVisitKey(personId, path), JSON.stringify(current));
+  } catch {
+    return;
+  }
+}
+
+export function readTableVisitSearches(
+  personId: string | null,
+  path: string,
+): Record<string, string> {
+  if (!personId) return {};
+  const store = sessionStore();
+  if (!store) return {};
+  try {
+    const raw = store.getItem(tableVisitKey(personId, path));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const next: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isDashboardTableKey(key) && key.startsWith("q.") && typeof value === "string" && value) {
+        next[key] = value;
+      }
+    }
+    return next;
+  } catch {
+    return {};
+  }
 }
 
 function storedTag(value: string | undefined): string[] | undefined {

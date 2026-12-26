@@ -34,6 +34,11 @@ import {
   readsLastPeriod,
   runOptions,
 } from "@/lib/custom/board-range";
+import {
+  dashboardPathSearch,
+  useDashboardTableUrl,
+} from "@/lib/custom/dashboard-table-url";
+import type { PortalSearchPatch } from "@/lib/portal/portal-search";
 import { dashboardAllows } from "@/lib/custom/dashboard-access";
 import {
   frontxBoard,
@@ -272,12 +277,31 @@ interface FrontxBoardProps {
   id: string;
   read: DashboardRead;
   range: string | undefined;
+  path?: string;
+  search?: Record<string, unknown>;
+  setSearch?: (patch: PortalSearchPatch, opts?: { replace?: boolean }) => void;
 }
 
-export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
+export default function FrontxBoard({
+  id,
+  read,
+  range,
+  path,
+  search,
+  setSearch,
+}: FrontxBoardProps) {
   const { t, i18n } = useTranslation();
   const { isAdmin } = useIsAdmin();
   const widgets = useQuery(dashboardWidgetsQuery(id));
+  const [boardHost, setBoardHost] = useState<HTMLDivElement | null>(null);
+  const fallback = dashboardPathSearch();
+  useDashboardTableUrl(
+    boardHost,
+    widgets.data ?? [],
+    path ?? fallback.path,
+    search ?? fallback.search,
+    setSearch ?? (() => undefined),
+  );
   const theme = useAppliedTheme();
   const [drilldown, setDrilldown] = useState<{
     widget: DashboardWidget;
@@ -385,6 +409,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
 
   return (
     <>
+      <div ref={setBoardHost}>
       <Dashboard
         root={appRoot()}
         dashboardId={board.dashboardId}
@@ -410,6 +435,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         cellActions={(target) => [...details(target), ...more(target)]}
         onMarkPick={openMark}
       />
+      </div>
       {widgetMenu.menu}
       {drilldown ? (
         <WidgetDrilldown

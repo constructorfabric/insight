@@ -377,25 +377,24 @@ describe("round 5 review fixes", () => {
     expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
   });
 
-  it("ignores a stored foreign team on Explore while the roster is still pending", async () => {
+  it("waits for the roster, then opens Explore on the stored team", async () => {
     rememberChoice(ANN, "team", BOB);
     signedInAs(ANN);
     let release: (() => void) | undefined;
-    vi.mocked(identityClient.listPeople).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          release = () => resolve({ items: ANN_ROSTER, next_cursor: null });
-        }),
-    );
+    const pending = new Promise<{ items: PeopleListItem[]; next_cursor: null }>((resolve) => {
+      release = () => resolve({ items: ANN_ROSTER, next_cursor: null });
+    });
+    vi.mocked(identityClient.listPeople).mockImplementation(() => pending);
     const user = userEvent.setup();
     const { router } = renderAt("/home");
 
     await user.click(await screen.findByRole("button", { name: "Explore" }));
+    expect(router.state.location.pathname).toBe("/home");
+    expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
+    release?.();
     await waitFor(() => {
       expect(router.state.location.pathname.startsWith("/explore")).toBe(true);
     });
-    expect(router.state.location.search).not.toMatchObject({ scope: BOB });
-    expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
-    release?.();
+    expect(router.state.location.search).toMatchObject({ scope: BOB });
   });
 });

@@ -956,6 +956,7 @@ describe("frontxBoard", () => {
       ],
       column_widths: "content",
       page_sizes: [500],
+      search: true,
       row_numbers: true,
     });
   });

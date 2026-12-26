@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import {
   listPeople,
@@ -6,6 +6,7 @@ import {
 } from "@/api/identity-client";
 import { useAuth } from "@/auth/use-auth";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
+import { normalizePersonId } from "@/lib/metrics/entity";
 
 const ROSTER_PAGE_SIZE = 500;
 
@@ -60,4 +61,37 @@ export function useVisibleRoster(enabled: boolean): VisibleRoster {
     isError: query.isError,
     retry: () => void query.refetch(),
   };
+}
+
+export async function settledVisibleIds(
+  queryClient: QueryClient,
+): Promise<ReadonlySet<string> | undefined> {
+  const queries = queryClient.getQueryCache().findAll({
+    queryKey: ["identity", "visible-roster"],
+  });
+  if (queries.length > 0) {
+    await Promise.all(
+      queries.map(async (query) => {
+        if (query.state.status === "pending" || query.state.fetchStatus === "fetching") {
+          await queryClient
+            .ensureQueryData({
+              queryKey: query.queryKey,
+              queryFn: ({ signal }) => collectRoster(signal),
+            })
+            .catch(() => undefined);
+        }
+      }),
+    );
+    const settled = queries
+      .map((query) => queryClient.getQueryData<PeopleListItem[]>(query.queryKey))
+      .find((rows) => rows !== undefined);
+    if (!settled) return undefined;
+    return new Set(settled.map((person) => normalizePersonId(person.person_id)));
+  }
+  try {
+    const rows = await collectRoster(new AbortController().signal);
+    return new Set(rows.map((person) => normalizePersonId(person.person_id)));
+  } catch {
+    return undefined;
+  }
 }

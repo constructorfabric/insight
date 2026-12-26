@@ -38,6 +38,10 @@ if (typeof window !== "undefined" && !window.localStorage) {
 
 await import("@/i18n");
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await Promise.resolve();
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 });

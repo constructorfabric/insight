@@ -11,6 +11,11 @@ import {
   readsLastPeriod,
   type ComparedChart,
 } from "@/lib/custom/board-range";
+import {
+  dashboardTableChoice,
+  filterTableRows,
+  sortTableRows,
+} from "@/lib/custom/dashboard-table-url";
 import { sparklineColumns } from "@/lib/custom/draws-bucket";
 import {
   earlier,
@@ -50,7 +55,7 @@ export function cellAnswer(
     };
   }
   if (body.type === "table")
-    return withTrends(answer(results.drawn), results, widget);
+    return withTableChoices(withTrends(answer(results.drawn), results, widget), widget);
   if (body.type !== "stat") return answer(results.drawn);
 
   if (readsLastPeriod(widget)) {
@@ -282,5 +287,14 @@ function withTrends(
       ...shown,
       ...((key && trends.get(key(answer.rows[index]))) ?? none),
     ]),
+  };
+}
+
+function withTableChoices(answer: FrontxAnswer, widget: DashboardWidget): FrontxAnswer {
+  const chosen = dashboardTableChoice(widget.id);
+  const filtered = filterTableRows(answer.shownRows, chosen.q);
+  return {
+    ...answer,
+    shownRows: sortTableRows(filtered, answer.columns, chosen.sort),
   };
 }

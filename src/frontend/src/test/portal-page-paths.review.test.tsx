@@ -249,9 +249,10 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => {
+afterEach(async () => {
   authStore.reset();
   vi.unstubAllGlobals();
+  await Promise.resolve();
 });
 
 describe("review fixes", () => {
@@ -508,6 +509,9 @@ describe("legacy links open the target with one history entry", () => {
       expect(router.state.location.search).not.toHaveProperty(key);
     }
     expect(history.length).toBe(1);
+    await waitFor(() => {
+      expect(router.state.status).toBe("idle");
+    });
   });
 
   it.each([
@@ -539,5 +543,8 @@ describe("legacy links open the target with one history entry", () => {
     expect(router.state.location.search).toMatchObject(search);
     expect(router.state.location.search).not.toHaveProperty("scope");
     expect(history.length).toBe(1);
+    await waitFor(() => {
+      expect(router.state.status).toBe("idle");
+    });
   });
 });

@@ -4,6 +4,7 @@ import {
   readStoredChoices,
   readVisitSearch,
   rememberChoice,
+  rememberTableVisitSearch,
   rememberVisitSearch,
   storedPeopleTeam,
   storedSearchForPath,
@@ -82,6 +83,26 @@ describe("stored choices", () => {
     rememberChoice(ANN, "team", BOB);
     expect(storedSearchForPath("/explore/dev/git-output", ANN, undefined).scope).toBeUndefined();
     expect(storedPeopleTeam(ANN, undefined)).toBeUndefined();
+  });
+
+  it("keeps each dashboard table sort as its own stored choice", () => {
+    rememberChoice(ANN, "sort.w1", "author", "/dashboards/board-1");
+    rememberChoice(ANN, "sort.w2", "-lines", "/dashboards/board-1");
+    expect(storedSearchForPath("/dashboards/board-1", ANN)).toMatchObject({
+      "sort.w1": "author",
+      "sort.w2": "-lines",
+    });
+  });
+
+  it("keeps dashboard table search for Back and the menu, but not for the next visit", () => {
+    rememberTableVisitSearch(ANN, "/dashboards/board-1", "w1", "ada");
+    rememberTableVisitSearch(ANN, "/dashboards/board-1", "w2", "web");
+    expect(storedSearchForPath("/dashboards/board-1", ANN)).toMatchObject({
+      "q.w1": "ada",
+      "q.w2": "web",
+    });
+    window.sessionStorage.clear();
+    expect(storedSearchForPath("/dashboards/board-1", ANN)["q.w1"]).toBeUndefined();
   });
 
   it("drops a stored foreign team once the settled roster does not list it", () => {

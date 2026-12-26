@@ -16,6 +16,7 @@ import {
   useSetPortalSearch,
   usePortalSearch,
   validateDashboardSearch,
+  type PortalSearchPatch,
 } from "@/lib/portal/portal-search";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { NoAccessPage } from "@/components/portal/no-access-page";
@@ -78,6 +79,9 @@ function CustomDashboardPage() {
       range={range}
       offered={offered}
       onSelectRange={(token) => setSearch({ range: token })}
+      path={pathname}
+      search={search as Record<string, unknown>}
+      setSearch={setSearch}
     />
   );
 }
@@ -125,6 +129,9 @@ function CustomDashboardBody({
   range,
   offered,
   onSelectRange,
+  path,
+  search,
+  setSearch,
 }: {
   read: DashboardRead | undefined;
   isLoading: boolean;
@@ -135,6 +142,9 @@ function CustomDashboardBody({
   range: string | undefined;
   offered: string[] | undefined;
   onSelectRange: (token: string) => void;
+  path: string;
+  search: Record<string, unknown>;
+  setSearch: (patch: PortalSearchPatch, opts?: { replace?: boolean }) => void;
 }) {
   if (isLoading)
     return (
@@ -211,7 +221,14 @@ function CustomDashboardBody({
         />
       ) : (
         <Suspense fallback={<CenteredSpinner className="min-h-40" />}>
-          <FrontxBoard id={id} read={read} range={range} />
+          <FrontxBoard
+            id={id}
+            read={read}
+            range={range}
+            path={path}
+            search={search}
+            setSearch={setSearch}
+          />
         </Suspense>
       )}
     </>

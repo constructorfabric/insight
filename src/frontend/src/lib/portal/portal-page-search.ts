@@ -1,8 +1,5 @@
 import { normalizePersonId } from "@/lib/metrics/entity";
-import {
-  validatePortalSearch,
-  type PortalSearch,
-} from "@/lib/portal/portal-search";
+import { dashboardTableSearch, validatePortalSearch } from "@/lib/portal/portal-search";
 
 const PERIOD_KEYS = ["slice", "period", "from", "to"] as const;
 const SCOPE_KEYS = ["scope", "direct"] as const;
@@ -42,7 +39,7 @@ export function teamPersonOnPath(pathname: string): string | undefined {
   return match?.[1];
 }
 
-function isDashboardPage(path: string): boolean {
+export function isDashboardPage(path: string): boolean {
   const match = /^\/dashboards\/([^/]+)$/.exec(path);
   return match != null && !RESERVED_DASHBOARD.has(match[1] ?? "");
 }
@@ -164,6 +161,9 @@ export function searchKeptOnPath(
 ): Record<string, unknown> {
   const parsed = validatePortalSearch(raw);
   const allowed = new Set(keysReadByPath(pathname));
+  if (isDashboardPage(trimPath(pathname))) {
+    for (const key of Object.keys(dashboardTableSearch(raw))) allowed.add(key);
+  }
   const path = trimPath(pathname);
   if (/^\/people\/[^/]+\/team\/metrics$/.test(path) && parsed.team) {
     allowed.add("weeks");
@@ -174,7 +174,7 @@ export function searchKeptOnPath(
   const reader = viewerId ? normalizePersonId(viewerId) : "";
 
   for (const key of allowed) {
-    const value = parsed[key as keyof PortalSearch];
+    const value = parsed[key as keyof typeof parsed];
     if (value === undefined) continue;
     if (
       key === "scope" &&

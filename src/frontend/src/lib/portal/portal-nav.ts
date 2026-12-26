@@ -17,7 +17,11 @@ import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useVisibilityPolicy } from "@/queries/identity-me";
-import { useVisibleRoster, type VisibleRoster } from "@/queries/visible-roster";
+import {
+  settledVisibleIds,
+  useVisibleRoster,
+  type VisibleRoster,
+} from "@/queries/visible-roster";
 import { recordUsageEvent, scopeLabel } from "@/telemetry";
 
 function visibleIds(roster: VisibleRoster): ReadonlySet<string> | undefined {
@@ -50,11 +54,17 @@ export function useGo(): (
   const visible = useMemo(() => visibleIds(roster), [roster]);
   return useCallback(
     (target, opts) => {
-      const path = filledPath(target);
-      const search = opts?.stored
-        ? storedSearchForPath(path, personId, visible, knownChoicesFromCache(queryClient))
-        : searchKeptOnPath(path, current as Record<string, unknown>, personId);
-      void navigate({ ...linkTo(target), search, replace: opts?.replace ?? false });
+      void (async () => {
+        const seen =
+          opts?.stored && visible === undefined
+            ? await settledVisibleIds(queryClient)
+            : visible;
+        const path = filledPath(target);
+        const search = opts?.stored
+          ? storedSearchForPath(path, personId, seen, knownChoicesFromCache(queryClient))
+          : searchKeptOnPath(path, current as Record<string, unknown>, personId);
+        void navigate({ ...linkTo(target), search, replace: opts?.replace ?? false });
+      })();
     },
     [navigate, personId, current, visible, queryClient],
   );
@@ -78,27 +88,31 @@ export function usePortalNavActions(): PortalNavActions {
   const { personId } = useViewer();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const current = usePortalSearch();
+  const queryClient = useQueryClient();
   const roster = useVisibleRoster(true);
   const visible = useMemo(() => visibleIds(roster), [roster]);
-  const peopleTeam =
-    teamPersonOnPath(pathname) ?? storedPeopleTeam(personId, visible) ?? personId ?? person;
-
   return useMemo(
     () => ({
       setItem: (item) => {
         const picked = item ?? undefined;
-        if (zone === "person") go({ zone, person, section: picked }, { stored: true });
-        else if (zone === "people") {
-          if (picked === "scoring") {
-            go({ zone: "people", item: "scoring" }, { stored: true });
-            return;
+        void (async () => {
+          const seen =
+            visible === undefined ? await settledVisibleIds(queryClient) : visible;
+          const team =
+            teamPersonOnPath(pathname) ?? storedPeopleTeam(personId, seen) ?? personId ?? person;
+          if (zone === "person") go({ zone, person, section: picked }, { stored: true });
+          else if (zone === "people") {
+            if (picked === "scoring") {
+              go({ zone: "people", item: "scoring" }, { stored: true });
+              return;
+            }
+            if (isFlat) go({ zone, item: picked }, { stored: true });
+            else if (team) go({ zone, person: team, item: picked }, { stored: true });
           }
-          if (isFlat) go({ zone, item: picked }, { stored: true });
-          else if (peopleTeam) go({ zone, person: peopleTeam, item: picked }, { stored: true });
-        }
-        else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
-          go({ zone, item: picked }, { stored: true });
-        }
+          else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
+            go({ zone, item: picked }, { stored: true });
+          }
+        })();
       },
       openItem: (target, item) => go({ zone: target, item }, { stored: true }),
       setAcct: (acct) => {
@@ -152,6 +166,6 @@ export function usePortalNavActions(): PortalNavActions {
         }));
       },
     }),
-    [setSearch, go, zone, person, dir, lens, isFlat, personId, peopleTeam, pathname, current.scope],
+    [setSearch, go, zone, person, dir, lens, isFlat, personId, pathname, current.scope, visible, queryClient],
   );
 }
