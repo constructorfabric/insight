@@ -82,7 +82,7 @@ models:
       - name: chat_requests
         description: "NULL — chat is reported separately in claude_enterprise__ai_assistant_usage"
       - name: cost_cents
-        description: "NULL — Enterprise cost is org-level, not per-user"
+        description: "NULL — the connector reads no per-user cost"
       - name: commits_count
         description: "code_commit_count — git commits attributed to Claude Code sessions"
       - name: pull_requests_count
@@ -196,7 +196,7 @@ models:
           cross → web_search_count.
           chat, excel, powerpoint, cowork → NULL.
       - name: cost_cents
-        description: "Always NULL — Enterprise cost is org-level, not per-user."
+        description: "Always NULL — the connector reads no per-user cost."
       - name: surface_metrics_json
         description: >
           Raw JSON for the surface.

@@ -1,12 +1,10 @@
 # AI cost analytics (#1607) — verified research notes
 
-Working notes for the AI development-cost work. Every claim here was checked against code or
-against a populated instance; the source of each check is named inline so it can be re-run.
-Results of the instance checks are deliberately not reproduced here.
+Working notes for the AI development-cost work. The source of each claim is named inline, so it
+can be checked again.
 
 Checked against:
 - `constructorfabric/insight@main` = `6e354f34` (2026-08-06)
-- a populated ClickHouse instance, read through a read-only account
 - `data_collector` @ `54e6892` (gitlab.constr.dev/frontend/data_collector)
 - Anthropic public pricing, 2026-06-24 snapshot
 
@@ -36,12 +34,11 @@ describes the first two. The gap is deliberate to flag, not an oversight to pape
 | `ai.token_cost` *(new)* | real cost under per-token billing | per-token | Claude Admin `tokens × price card`; Cursor `chargedCents WHERE isChargeable`. OpenAI cost is project-grain and stays in `class_ai_cost` — no project-to-person mapping exists |
 | `ai.seat_cost` *(new)* | base price of a seat, per tier | per-seat | invoices — `hosted_invoice_unit_amount` on non-proration `subscriptions` lines; **not** `num_seats`, **not** amount/quantity (§19, §20) |
 | `ai.extra_usage_cost` *(new)* | spend above the usage included in the seat fee | per-seat | `class_ai_overage.used_amount_cents` — see §17, this was originally recorded as `overage_cents` |
-| `ai.extra_usage_utilisation` *(new)* | how close a seat is to the ceiling that blocks it | per-seat | `class_ai_overage` |
+| `ai.extra_usage_utilisation` *(new)* | how close a seat is to the ceiling that stops its extra usage | per-seat | `class_ai_overage` |
 | `ai.seat_underuse` *(new)* | a seat's price against its observed activity — waste in money | per-seat | invoices + `class_ai_dev_usage` |
 
-`ai.seat_cost` cannot use `Sum` over a date window — a seat costs the same whether the
-window is 3 days or 30. Confirm the metric registry supports a non-additive computation
-before committing to it.
+`ai.seat_cost` is a `Sum` over prices dated at the first day of the month. A window without
+that day shows no value.
 
 ---
 
@@ -76,22 +73,14 @@ bronze_claude_team.claude_team_code_metrics ────────────
 filters. Applying `isChargeable` would produce the amount actually billed — that is the
 input for `ai.token_cost`, not `ai.cost`.
 
-### Claude Team — matches, confirmed by data
+### Claude Team — matches
 
 `claude_team__ai_dev_usage.sql` maps `total_cost` (from
-`GET /api/claude_code/metrics_aggs/users`, decimal-as-string) to `cost_cents`.
-Whether that field is API-rate pricing or consumed subscription credits was undocumented
-on both sides. Settled by comparing the two meters for the same person and billing month:
-`Σ cost_cents` from `class_ai_dev_usage` against `used_amount_cents` and
-`credit_limit_cents` from `class_ai_overage`.
+`GET /api/claude_code/metrics_aggs/users`, decimal-as-string) to `cost_cents`. The vendor does
+not document whether that field is API-rate pricing or consumed subscription credits.
 
-The two meters diverge by a large factor, and the factor is **not constant across people** —
-so it is not a unit conversion. The magnitudes are consistent with `total_cost` pricing
-consumed tokens at Anthropic's published API rates, while `used_credits` is bounded by the
-seat's allowance and measures a different meter.
-
-**Conclusion: `total_cost` is usage priced at API rates.** Claude Team belongs in
-`ai.cost` as it stands. No supplier needs redirecting.
+**Decision: read `total_cost` as usage priced at API rates**, and `used_credits` as the extra
+usage only (§17). Claude Team belongs in `ai.cost` as it stands. No supplier needs redirecting.
 
 ---
 
@@ -106,8 +95,7 @@ SELECT count(), countIf(cost_cents IS NOT NULL) FROM silver.class_ai_dev_usage F
 
 What the answers settle:
 
-- **Whether `class_ai_overage` is populated at all.** Reports of "0 rows" in the issue history
-  refer to particular installs and cannot be generalised; each install has to be counted.
+- **Whether `class_ai_overage` is populated at all.** Each install has to be counted.
 - **Whether the 403 `billing:view` hypothesis applies.** A non-zero
   `claude_team_overage_spend` means the stream is authorized and returning data, so emptiness
   elsewhere has another cause. Independently of the answer, the handler in
@@ -118,8 +106,6 @@ What the answers settle:
   gives a non-zero `overage_cents`, a seat without a ceiling gives NULL rather than zero.
 - **Whether cost is attached to activity rows**, and whether a second tool (Cursor)
   contributes cost on the same install.
-
-Access to a populated instance is an operator matter and is not recorded here.
 
 ---
 
@@ -148,7 +134,7 @@ From `openspec/changes/same-day-cost/design.md`:
 
 > The effective per-token price `computeKeyCosts` back-derives from `cost_report` is a
 > **static constant** equal to Anthropic's published price card, constant across days *and*
-> context tiers … Stored per-key costs reproduce the Anthropic Console figures to the cent.
+> context tiers […]
 
 So `per_key_cost = tokens × price_card`, and `cost_report` becomes a reconciliation
 signal rather than the source. The arithmetic identity: the old allocation was
@@ -202,8 +188,7 @@ Two algorithms exist in `data_collector`; only the second should be ported:
 
 > Known limitation: prices are aggregated across context_window tiers and stored with
 > context_window NULL, which is exact only while a model charges one per-token rate for
-> every context tier (true for every model in traffic today — verified against the
-> 1M-context line items). A model that prices long context differently would land here as
+> every context tier […]. A model that prices long context differently would land here as
 > a blended average and needs explicit per-tier rows instead; the prefer-exact-then-NULL
 > ordering in price-card-sql.ts already resolves those.
 
@@ -368,7 +353,7 @@ Declared in `connector.yaml:168-210`:
 
 | Field | Meaning | Landing place |
 |---|---|---|
-| `monthly_credit_limit` | **superseded — see §17.** Recorded here as the included monthly allowance; measurement shows it is the admin-set ceiling on extra usage. Already in cents (`10000` ⇒ $100.00) | `credit_limit_cents`, no ×100 |
+| `monthly_credit_limit` | **superseded — see §17.** Recorded here as the included monthly allowance; it is the admin-set ceiling on extra usage. Already in cents (`10000` ⇒ $100.00) | `credit_limit_cents`, no ×100 |
 | `used_credits` | extra usage billed this month once the seat's included usage was exhausted — the money (§17), also cents | `used_amount_cents` |
 | `currency` | ISO currency of both money fields | `currency`, `coalesce(…,'USD')` |
 | `out_of_credits` | hard exhaustion flag; distinct from the soft `used > limit` | `overage_metrics_json` |
@@ -423,8 +408,8 @@ gap independent of #1607 and should be tracked separately.
    territory; no requirement here needed them, and the vendor populates them only where
    Anthropic's GitHub app is connected — everywhere else both counters read zero without
    meaning it. Reversed on the counters alone: they are served as `ai.prs_with_assistant` and
-   `ai.prs_total`, emitted only where the vendor supplies a value so that the zeros never
-   become assertions. Anything per-PR remains `#1660`'s and FR-9's.
+   `ai.prs_total`, and the metric texts say that the value is 0 without the app. Anything
+   per-PR remains `#1660`'s and FR-9's.
 7. **#1986 "Verified state" corrections** — the Cursor hard-NULL claim is stale, and
    `ai_cost_person_period` is described as the grain the catalog could read, though the
    unified registry reads `ai_metric_observations`.
@@ -457,7 +442,7 @@ deployed environment (`dbt test --selector data_quality`), which is the only pla
 checks execute today. The e2e schema fixture for `claude_team_overage_spend` now exists.
 
 **Coverage check** — people with Claude Team activity but no seat row for the same billing
-month. Months that predate the connector show a shortfall; months it covered show none.
+month. Months that predate the connector can have no seat row.
 `overage_spend_limits` is a snapshot of the month in progress and is never backfilled, so a
 completed month holds only the seats captured while it was current. Any coverage check must
 therefore be bounded to the current billing month.
@@ -481,28 +466,26 @@ state explicitly that the effective row must be read to tell unlimited from incl
 
 This is a live risk to our treatment of `monthly_credit_limit IS NULL` as *unknown*: on the
 vendor's own model the same shape can mean *unlimited*, under which overage is definitionally
-zero rather than unmeasurable. Where a NULL allowance co-occurs with an `unassigned` tier,
-`is_enabled = false` and zero consumption, "unlimited" is implausible — but the
-ambiguity is real, is acknowledged by Anthropic for its own API, and should be resolved
-before any seat metric depends on it.
+zero rather than unmeasurable. The field alone cannot separate the two. Anthropic acknowledges
+the ambiguity for its own API, and it should be resolved before any seat metric depends on it.
 
-**On the meaning of `is_enabled`, the documentation now points the other way from §3's
-reading.** Anthropic's help centre describes extra usage as admin-gated per person — an owner
-"enables extra usage" and can "enable usage credits for specific users or the entire
+**On the meaning of `is_enabled`, the documentation now points the other way from the audit's
+§3 reading.** Anthropic's help centre describes extra usage as admin-gated per person — an
+owner "enables extra usage" and can "enable usage credits for specific users or the entire
 organization". That vocabulary matches the original `schema.yml` description ("whether
 overage/extra-usage is enabled for the seat") more directly than the audit's "the seat is
-assigned and active". The single observed `false` row is consistent with both.
+assigned and active". The field alone cannot separate the two.
 
 **The reference implementation cannot settle it either.** `data_collector` persists the field
 (`claude_spending.is_enabled INTEGER NOT NULL DEFAULT 1`, written at
 `apps/claude/src/usage-sync.ts:153`) and never reads, filters or reports on it.
 
 **A third reading, reported.** The author of the reference implementation reads the field as
-*whether a limit is set at all*. That is consistent with the shape a disabled seat takes here —
-no allowance alongside it — and it would make the field equivalent to
-`credit_limit_cents IS NOT NULL`, which is the gate D2 already chose. It is a reading offered by
-someone who stores the field and never reads it, not vendor documentation, so it corroborates
-the decision rather than settling the question; `disabled_reason` is what will settle it.
+*whether a limit is set at all*. It would make the field equivalent to
+`credit_limit_cents IS NOT NULL`, which is the gate D2 already chose. It is a reading offered
+by someone who stores the field and never reads it, not vendor documentation, so it
+corroborates the decision rather than settling the question; `disabled_reason` is what will
+settle it.
 
 **Consequence.** Do not use `is_enabled` as a seat-state filter. Under the enablement reading
 a seat can be assigned, active and simply barred from overspending, and excluding it would
@@ -515,19 +498,17 @@ Sources: [Spend Limits API](https://platform.claude.com/docs/en/manage-claude/sp
 
 ## 17. `monthly_credit_limit` is a spend cap, not an included allowance
 
-This contradicts 12, which recorded the field as the
-"included monthly allowance", and it changes what the seat metrics in 2.3 should compute.
+This contradicts §12, which recorded the field as the "included monthly allowance", and it
+changes what the seat metrics in 2.3 should compute.
 
-**The limit behaves as an enforced ceiling.** Most seat-months where `used` exceeds `limit`
-exceed it by a few cents — spending piling up exactly at a boundary and overshooting only by
-the request that crossed it. The larger excesses read as caps lowered part-way through a
-month. An included allowance would produce a smooth distribution of overspend; a cap produces
-this one.
+**The limit is an enforced ceiling.** The vendor stops the extra usage at the limit
+([help centre](https://support.claude.com/en/articles/12005970-manage-usage-credits-for-team-and-seat-based-enterprise-plans)).
+`used` can exceed `limit` when one request crosses it, or when the limit is lowered part-way
+through a month.
 
-**The vendor's documented model matches, value for value.** In the Spend Limits API, `amount`
+**The vendor's documented model agrees.** On an effective row of the Spend Limits API, `amount`
 is the ceiling on a member's spend, `"0"` means the member may not spend beyond the plan's
-included usage, and `null` means no ceiling — both shapes occur in practice. The two APIs are
-the same model.
+included usage, and `null` means no ceiling. `monthly_credit_limit` is read the same way.
 
 **What the money actually is.** `used_credits` is extra usage already beyond the seat's
 included allowance, billed at API rates — that *is* the overage. The limit only caps it.
@@ -545,22 +526,20 @@ GROUP BY period_month
 ORDER BY period_month
 ```
 
-The two right-hand columns are the point: the excess over the cap is a small fraction of the
-extra usage actually billed, and a majority of seats spend nothing extra at all.
+The query separates the extra usage billed from the excess over the cap.
 
 **Consequences for the planned metrics.**
 
-- `ai.extra_usage_cost` as `max(0, used − limit)` reports a figure orders of magnitude below
-  the extra usage billed. The per-person overage figure is `used_credits` itself.
+- `ai.extra_usage_cost` as `max(0, used − limit)` reports only the excess over the cap, not the
+  extra usage billed. The per-person overage figure is `used_credits` itself.
 - `ai.seat_underuse` as `limit − used` is not wasted money: unused room under a spend cap was
-  never purchased. `used / limit` remains meaningful as headroom against throttling — seats do
-  reach the cap — but it is an operational signal, not a cost one.
+  never purchased. `used / limit` remains meaningful as headroom before the extra usage stops,
+  but it is an operational signal, not a cost one.
 - Genuine seat waste needs the seat's **price** against its **activity**, which is why it
   depends on invoices rather than on this stream.
-- This also explains §5's ratio: `total_cost` from `code_metrics` values all consumption at
-  API rates including what the included allowance covers, while `used_credits` counts only
-  what is billed beyond it. Both are real; they measure different things and must never be
-  summed (FR-5).
+- The two meters of §3 measure different things: `total_cost` from `code_metrics` values all
+  consumption at API rates including what the included allowance covers, while `used_credits`
+  counts only what is billed beyond it. They must never be summed (FR-5).
 - The honest-NULL question from §16 mostly dissolves: the money figure does not read the
   limit at all. A null limit only leaves headroom undefined.
 
@@ -568,7 +547,7 @@ extra usage actually billed, and a majority of seats spend nothing extra at all.
 
 A retired gold view, `insight.ai_bullet_rows`, served `cc_overage` from
 `class_ai_overage.overage_cents` — that is, `max(0, used − limit)`. By §17 that is not the
-money, so the figure it showed and `ai.extra_usage_cost` differ by orders of magnitude while
+money, so the figure it showed and `ai.extra_usage_cost` are different quantities, although
 both are called overage.
 
 **The surface is no longer created.** `refactor(ingestion): remove the superseded gold metric
@@ -612,7 +591,7 @@ The line-level rules are in the connector README with the rest of the chain cont
 consequences shape `ai.seat_cost` itself and are recorded here because the metric, not the
 connector, carries them:
 
-1. **A tenant runs several tiers at once**, and one invoice prices each of them separately. A
+1. **A tenant can run several tiers at once**, and one invoice prices each of them separately. A
    seat price is therefore per tier, never per organisation, and reaches a person through
    `class_ai_overage.seat_tier` rather than by dividing an invoice total.
 2. **Proration lines carry no unit price.** A mid-period seat-count change emits a credit for
@@ -636,10 +615,10 @@ Stripe documents the lifetime of a `hosted_invoice_url` plainly:
 and adds that a URL *retrieved through the API* stays valid for at least 10 days even past
 that point.
 
-This is why an invoice far older than that window is still reachable through a URL taken
-from the list call: **claude.ai re-issues a fresh URL on every list call.** The reference
-implementation noticed the rotation without connecting it to expiry — its comment reads
-"raw hosted_invoice_url can't be used directly (it rotates)".
+**claude.ai re-issues a fresh URL on every list call**, so an invoice older than that window
+stays reachable through the list. The reference implementation noticed the rotation without
+connecting it to expiry — its comment reads "raw hosted_invoice_url can't be used directly (it
+rotates)".
 
 **The operational rule this fixes:** follow the URL inside the run that fetched it, never
 store one and follow it later. Storing it works in every test — the URL is fresh — and then
@@ -648,7 +627,7 @@ failure mode that reads as "old invoices stopped enriching" rather than as a def
 
 **The bootstrap host is undocumented.** `invoicedata.stripe.com` appears in no Stripe
 documentation and in no public discussion; it is what the hosted page's own front end calls.
-There is no supported alternative: the official Invoice API authenticates as the merchant,
-and for these invoices the merchant is Anthropic. The same documentation notes that Stripe
-detects non-browser clients on PDF download URLs and answers them 400 — evidence that client
-discrimination exists on that surface, though it did not appear on the path used here.
+There is no supported alternative: the official Invoice API authenticates as the merchant, and
+for these invoices the merchant is Anthropic. The same documentation notes that Stripe detects
+non-browser clients on PDF download URLs and answers them 400 — evidence that client
+discrimination exists on that surface.
