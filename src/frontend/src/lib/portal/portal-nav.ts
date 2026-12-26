@@ -1,12 +1,44 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 
+import { useViewer } from "@/auth";
+import { flattenSubordinates, rosterTree } from "@/lib/insight/identity-tree";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
-import { linkTo, type NavTarget } from "@/lib/portal/portal-routes";
+import {
+  forgetStoredTeam,
+  rememberChoice,
+  storedPeopleTeam,
+  storedSearchForPath,
+} from "@/lib/portal/portal-choices";
+import { knownChoicesFromCache } from "@/lib/portal/known-choices";
+import {
+  searchKeptOnPath,
+  searchOverStored,
+  teamPersonOnPath,
+} from "@/lib/portal/portal-page-search";
+import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
+import { useVisibilityPolicy } from "@/queries/identity-me";
+import { useVisibleRoster, type VisibleRoster } from "@/queries/visible-roster";
 import { recordUsageEvent, scopeLabel } from "@/telemetry";
+
+function visibleIds(roster: VisibleRoster): ReadonlySet<string> | undefined {
+  if (roster.isPending || roster.isError) return undefined;
+  return new Set(roster.roster.map((person) => normalizePersonId(person.person_id)));
+}
+
+function peopleOnPath(path: string, roster: VisibleRoster): ReadonlySet<string> | undefined {
+  const team = teamPersonOnPath(path);
+  if (!team || roster.isPending || roster.isError) return visibleIds(roster);
+  const pivot = rosterTree(roster.roster, team);
+  if (!pivot) return new Set();
+  return new Set(
+    [pivot, ...flattenSubordinates(pivot)].map((person) => normalizePersonId(person.person_id)),
+  );
+}
 
 export function usePortalSlice(): string {
   const slice = usePortalSearch().slice ?? "";
@@ -21,75 +53,107 @@ export function usePortalScope(): OrgScope {
   );
 }
 
-export function useGo(): (target: NavTarget, opts?: { replace?: boolean }) => void {
+export function useGo(): (
+  target: NavTarget,
+  opts?: { stored?: true | "under-url" },
+) => void {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { personId } = useViewer();
+  const current = usePortalSearch();
+  const roster = useVisibleRoster(true);
   return useCallback(
     (target, opts) => {
-      void navigate({ ...linkTo(target), replace: opts?.replace ?? false });
+      const path = filledPath(target);
+      const kept = searchKeptOnPath(path, current as Record<string, unknown>, personId);
+      if (!opts?.stored) {
+        void navigate({ ...linkTo(target), search: kept });
+        return;
+      }
+      const stored = storedSearchForPath(path, personId, visibleIds(roster), {
+        ...knownChoicesFromCache(queryClient),
+        people: peopleOnPath(path, roster),
+      });
+      void navigate({
+        ...linkTo(target),
+        search: opts.stored === "under-url" ? searchOverStored(stored, kept) : stored,
+        state: { fromMenu: true },
+      });
     },
-    [navigate],
+    [navigate, personId, current, roster, queryClient],
+  );
+}
+
+export function usePickTeam(): (team: string | null) => void {
+  const { personId } = useViewer();
+  return useCallback(
+    (team) => {
+      recordUsageEvent("scope", scopeLabel({ root: team, directOnly: false }));
+      if (team) rememberChoice(personId, "team", team);
+      else forgetStoredTeam(personId);
+    },
+    [personId],
   );
 }
 
 export interface PortalNavActions {
   setItem: (item: string | null) => void;
   openItem: (zone: "overview" | "aicost" | "reports" | "manage", item: string) => void;
-  setAcct: (acct: string | null) => void;
   openDirection: (dir: string, lens?: string) => void;
   openRepository: (repo: string) => void;
   setSlice: (slice: string) => void;
-  setScope: (patch: Partial<OrgScope>) => void;
-  replaceScope: (patch: Partial<OrgScope>) => void;
+  setDirectOnly: (directOnly: boolean) => void;
 }
 
 export function usePortalNavActions(): PortalNavActions {
   const setSearch = useSetPortalSearch();
   const go = useGo();
-  const { zone, person } = useNavLocation();
+  const { zone, person, dir, lens } = useNavLocation();
+  const { isFlat } = useVisibilityPolicy();
+  const { personId } = useViewer();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const roster = useVisibleRoster(true);
+  const peopleTeam =
+    teamPersonOnPath(pathname) ??
+    storedPeopleTeam(personId, visibleIds(roster)) ??
+    personId ??
+    person;
 
   return useMemo(
     () => ({
       setItem: (item) => {
         const picked = item ?? undefined;
-        if (zone === "person") go({ zone, person, section: picked });
-        else if (zone === "people") go({ zone, person, item: picked });
+        if (zone === "person") go({ zone, person, section: picked }, { stored: true });
+        else if (zone === "people") {
+          if (picked === "scoring") {
+            go({ zone: "people", item: "scoring" }, { stored: true });
+            return;
+          }
+          if (isFlat) go({ zone, item: picked }, { stored: true });
+          else if (peopleTeam) go({ zone, person: peopleTeam, item: picked }, { stored: true });
+        }
         else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
-          go({ zone, item: picked });
+          go({ zone, item: picked }, { stored: true });
         }
       },
-      openItem: (target, item) => go({ zone: target, item }),
-      setAcct: (acct) => setSearch({ acct: acct ?? undefined }),
-      openDirection: (dir, lens) => go({ zone: "directions", dir: dir || undefined, lens }),
-      openRepository: (repo) => setSearch({ repo: repo || undefined }),
+      openItem: (target, item) => go({ zone: target, item }, { stored: true }),
+      openDirection: (dir, lens) =>
+        go({ zone: "directions", dir: dir || undefined, lens }, { stored: "under-url" }),
+      openRepository: (repo) => {
+        if (repo) go({ zone: "directions", dir, lens, repo });
+        else go({ zone: "directions", dir, lens });
+      },
       setSlice: (slice) => {
         recordUsageEvent("cohort", slice || "none");
-        setSearch({ slice: slice || undefined });
+        rememberChoice(personId, "slice", slice || undefined);
+        void setSearch({ slice: slice || undefined });
       },
-      replaceScope: (patch) =>
-        setSearch(
-          { ...("root" in patch ? { scope: patch.root ?? undefined } : {}) },
-          { replace: true },
-        ),
-      setScope: (patch) => {
-        recordUsageEvent(
-          "scope",
-          scopeLabel({
-            root: patch.root ?? null,
-            directOnly: patch.directOnly ?? false,
-            attrFilter: patch.attrFilter,
-          }),
-        );
-        return setSearch((prev) => ({
-          ...("root" in patch ? { scope: patch.root ?? undefined } : {}),
-          ...("directOnly" in patch ? { direct: patch.directOnly } : {}),
-          ...("root" in patch &&
-          !("directOnly" in patch) &&
-          normalizePersonId(patch.root ?? "") !== normalizePersonId(prev.scope ?? "")
-            ? { direct: undefined }
-            : {}),
-        }));
+      setDirectOnly: (directOnly) => {
+        recordUsageEvent("scope", scopeLabel({ root: peopleTeam, directOnly }));
+        rememberChoice(personId, "direct", directOnly ? normalizePersonId(peopleTeam) : undefined);
+        void setSearch({ direct: directOnly });
       },
     }),
-    [setSearch, go, zone, person],
+    [setSearch, go, zone, person, dir, lens, isFlat, personId, peopleTeam],
   );
 }

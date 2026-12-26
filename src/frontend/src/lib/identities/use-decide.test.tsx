@@ -212,12 +212,12 @@ describe("useDecide", () => {
     expect(shown.actionProps?.["aria-label"]).toBe("View person Carol Chen");
     shown.actionProps?.onClick();
 
-    const [[target]] = verbs.navigate.mock.calls as [[{ params: unknown; search: (prev: object) => object }]];
-    expect(target.params).toEqual({ mode: "find" });
+    const [[target]] = verbs.navigate.mock.calls as [[{ to: string; params: unknown; search: (prev: object) => object }]];
+    expect(target.to).toBe("/manage/identities/people/$person");
+    expect(target.params).toEqual({ person: CAROL.person_id });
     expect(target.search({ find: "carol", src: "github", acct: "github:s1:a1" })).toEqual({
       find: "carol",
       src: "github",
-      person: CAROL.person_id,
     });
   });
 
@@ -251,7 +251,10 @@ describe("useDecide", () => {
     (verbs.toast.add.mock.calls[0]?.[0] as Followed).actionProps?.onClick();
 
     const [[target]] = verbs.navigate.mock.calls as [[{ search: (prev: object) => object }]];
-    expect(target.search({})).toMatchObject({ person: created });
+    expect(target).toMatchObject({
+      to: "/manage/identities/people/$person",
+      params: { person: created },
+    });
   });
 
   it("offers no follow-up when no single person comes out of the decision", async () => {

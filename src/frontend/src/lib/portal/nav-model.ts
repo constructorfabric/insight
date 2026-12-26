@@ -353,11 +353,16 @@ export function teamViewItem(
   showPlanned: boolean,
   policy: InstanceNavPolicy = navPolicy(),
 ): string | null {
+  if (item === "over-time") return "over-time";
   const resolved = resolveZoneItem("people", item, policy);
   if (resolved == null || showPlanned || !itemPlanned("people", resolved, policy)) {
     return resolved;
   }
   return resolveZoneItem("people", null, policy);
+}
+
+export function isMetricsViewItem(item: string | null): boolean {
+  return item === "metrics" || item === "over-time";
 }
 
 export function manageLandingItem(

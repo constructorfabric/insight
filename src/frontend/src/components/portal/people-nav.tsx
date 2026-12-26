@@ -20,6 +20,7 @@ import { visibleGroups } from "@/lib/insight/groups";
 import {
   orderByReadiness,
   peopleItemsFor,
+  isMetricsViewItem,
   teamViewItem,
   zoneIsPlanned,
 } from "@/lib/portal/nav-model";
@@ -46,7 +47,7 @@ export function PeopleNav({ nav }: { nav: ZoneNav }) {
     <>
       <PeopleViews nav={nav} />
       {nav.activeZone === "person" ? <PersonSectionsNav /> : null}
-      {nav.activeZone === "people" && view !== "metrics" && view !== "scoring" ? <WorkChart /> : null}
+      {nav.activeZone === "people" && !isMetricsViewItem(view) && view !== "scoring" ? <WorkChart /> : null}
     </>
   );
 }
@@ -100,7 +101,10 @@ function PeopleViews({ nav }: { nav: ZoneNav }) {
                 <ItemButton
                   key={view.id}
                   item={view}
-                  active={activeZone === "people" && item === view.id}
+                  active={
+                    activeZone === "people" &&
+                    (item === view.id || (view.id === "metrics" && isMetricsViewItem(item)))
+                  }
                   onPick={() =>
                     activeZone === "people"
                       ? setItem(view.id)

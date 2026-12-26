@@ -16,6 +16,7 @@ import {
   type SequenceReport,
 } from "@/lib/identities/use-correction-sequence";
 import { normalizePersonId } from "@/lib/metrics/entity";
+import { linkTo } from "@/lib/portal/portal-routes";
 import type { IdentitiesSearch } from "@/lib/portal/portal-search";
 import {
   useBindAccounts,
@@ -97,9 +98,8 @@ export function useDecide() {
     name: name ? t("identities.decisions.view_named", { name }) : undefined,
     onClick: () =>
       void navigate({
-        to: "/manage/identities/$mode",
-        params: { mode: "find" },
-        search: (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src, person: personId }),
+        ...linkTo({ zone: "manage", item: "identities", person: personId }),
+        search: (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src }),
       }),
   });
 

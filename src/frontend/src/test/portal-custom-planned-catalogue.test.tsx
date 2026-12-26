@@ -133,7 +133,7 @@ describe("a catalogue the install marks planned", () => {
       WAIT
     );
     expect(
-      screen.queryByText("This page is open to administrators only.")
+      screen.queryByText("You cannot open this page.")
     ).toBeNull();
   });
 

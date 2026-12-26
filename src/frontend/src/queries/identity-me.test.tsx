@@ -152,5 +152,24 @@ describe("useVisibilityPolicy", () => {
     await waitFor(() => expect(result.current.isPending).toBe(false));
     expect(result.current.policy).toBe("org_chart");
     expect(result.current.isFlat).toBe(false);
+    expect(result.current.isError).toBe(true);
+    result.current.retry();
+    expect(getMe).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the policy it has when a later read fails", async () => {
+    getMe.mockResolvedValueOnce({ ...me([]), visibility_policy: "flat" });
+    const { result } = renderHook(
+      () => ({ policy: useVisibilityPolicy(), admin: useIsAdmin() }),
+      harness(),
+    );
+    await waitFor(() => expect(result.current.policy.isFlat).toBe(true));
+
+    getMe.mockRejectedValue(new Error("identity unreachable"));
+    result.current.policy.retry();
+
+    await waitFor(() => expect(result.current.admin.isError).toBe(true));
+    expect(result.current.policy.isFlat).toBe(true);
+    expect(result.current.policy.isError).toBe(false);
   });
 });

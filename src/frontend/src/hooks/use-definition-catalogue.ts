@@ -1,8 +1,8 @@
-import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 import type { EditableKind } from "@/api/custom-client";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useSearchText } from "@/lib/portal/use-search-text";
 import { definitionPagesQuery, type Narrowing } from "@/queries/custom";
 
 const SEARCH_DEBOUNCE_MS = 400;
@@ -11,7 +11,7 @@ export function useDefinitionCatalogue<K extends EditableKind>(
   kind: K,
   { enabled = true, ...narrowing }: Narrowing & { enabled?: boolean } = {}
 ) {
-  const [needle, setNeedle] = useState("");
+  const [needle, setNeedle] = useSearchText("q");
   const searching = useDebouncedValue(needle, SEARCH_DEBOUNCE_MS).trim();
   const catalogue = useInfiniteQuery({
     ...definitionPagesQuery(kind, searching, narrowing),

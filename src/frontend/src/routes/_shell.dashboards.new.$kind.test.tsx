@@ -89,6 +89,7 @@ describe("/dashboards/new/$kind", () => {
       expect(portalRouter.navigations).toContainEqual({
         to: "/dashboards/datasets/$name",
         params: { name: "deployments" },
+        search: true,
       })
     );
   });
@@ -124,6 +125,7 @@ describe("/dashboards/new/$kind", () => {
       expect(portalRouter.navigations).toContainEqual({
         to: page,
         params: { name: "0192f0aa-0000-7000-8000-000000000004" },
+        search: true,
       })
     );
   });

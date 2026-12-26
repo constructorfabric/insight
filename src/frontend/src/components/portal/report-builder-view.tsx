@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -23,7 +23,10 @@ import {
   type OfferedReportMetric,
 } from "@/components/portal/report-builder-metrics";
 import { ReportPreviewDialog } from "@/components/portal/report-builder-preview";
+import { useViewer } from "@/auth";
 import { usePortalPeriod } from "@/hooks/use-portal-period";
+import { pageKey, rememberChoice } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { offeredMetricFilter } from "@/lib/insight/groups";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { isPersonalKey } from "@/lib/portal/personal-metrics";
@@ -71,10 +74,29 @@ export function ReportBuilderView() {
   const showPlanned = usePortalShowPlanned();
   const abort = useRef<AbortController | null>(null);
 
-  const [selected, setSelected] = useState<string[]>([]);
-  const [subject, setSubject] = useState<ReportSubjectKind>("people");
-  const [pickedGranularity, setPickedGranularity] =
-    useState<ReportGranularity>("month");
+  const { personId } = useViewer();
+  const search = usePortalSearch();
+  const setSearch = useSetPortalSearch();
+  const selected = useMemo(
+    () => (search.metrics ? search.metrics.split(",") : []),
+    [search.metrics],
+  );
+  const setSelected = (action: SetStateAction<string[]>) => {
+    const next = typeof action === "function" ? action(selected) : action;
+    const value = next.length > 0 ? next.join(",") : undefined;
+    setSearch({ metrics: value }, { replace: true });
+    rememberChoice(personId, "metrics", value, pageKey("/reports"));
+  };
+  const subject: ReportSubjectKind = search.subject ?? "people";
+  const setSubject = (next: ReportSubjectKind) => {
+    setSearch({ subject: next === "people" ? undefined : next }, { replace: true });
+    rememberChoice(personId, "subject", next === "people" ? undefined : next, pageKey("/reports"));
+  };
+  const pickedGranularity: ReportGranularity = search.grain ?? "month";
+  const setPickedGranularity = (next: ReportGranularity) => {
+    setSearch({ grain: next === "month" ? undefined : next }, { replace: true });
+    rememberChoice(personId, "grain", next === "month" ? undefined : next, pageKey("/reports"));
+  };
   const granularity = clampGranularity(pickedGranularity, dateRange);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);

@@ -68,6 +68,9 @@ vi.mock("@/hooks/use-portal-period", () => ({
     compareTo: { from: "2026-06-01", to: "2026-06-30" },
   }),
 }));
+vi.mock("@/lib/portal/use-person-access", () => ({
+  usePersonAccess: () => "allow",
+}));
 
 import {
   usePersonSectionCollection,

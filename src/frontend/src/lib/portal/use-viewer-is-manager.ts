@@ -5,6 +5,7 @@ export function useViewerIsManager(): {
   isManager: boolean;
   isPending: boolean;
   isError: boolean;
+  retry: () => void;
 } {
   const { personId } = useViewer();
   const roster = useVisibleRoster(true);
@@ -17,7 +18,8 @@ export function useViewerIsManager(): {
 
   return {
     isManager,
-    isPending: roster.isPending || roster.isError,
+    isPending: roster.isPending,
     isError: roster.isError,
+    retry: roster.retry,
   };
 }

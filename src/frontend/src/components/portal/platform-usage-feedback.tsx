@@ -13,7 +13,7 @@ import { TEXT_NAME } from "@/lib/type-scale";
 import { useFeedbackList } from "@/queries/feedback";
 
 export function FeedbackTable({ range }: { range: FeedbackRange }) {
-  const order = useUsageOrder("ts");
+  const order = useUsageOrder("ts", "feedback");
   const feedback = useFeedbackList(range, order.chosen?.direction ?? null);
 
   return (

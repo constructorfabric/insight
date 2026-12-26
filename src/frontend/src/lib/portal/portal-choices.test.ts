@@ -1,0 +1,240 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  readStoredChoices,
+  readVisitSearch,
+  rememberChoice,
+  rememberVisitSearch,
+  storedPeopleTeam,
+  storedSearchForPath,
+} from "./portal-choices";
+
+const ANN = "aaaaaaaa-1111-4111-8111-111111111111";
+const BOB = "bbbbbbbb-2222-4222-8222-222222222222";
+const CY = "cccccccc-3333-4333-8333-333333333333";
+
+afterEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  vi.restoreAllMocks();
+});
+
+describe("stored choices", () => {
+  it("keeps each signed-in person on a separate key", () => {
+    rememberChoice(ANN, "period", "quarter");
+    rememberChoice(BOB, "period", "week");
+
+    expect(readStoredChoices(ANN).period).toBe("quarter");
+    expect(readStoredChoices(BOB).period).toBe("week");
+  });
+
+  it("opens every page when the browser blocks storage", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+
+    expect(() => rememberChoice(ANN, "period", "quarter")).not.toThrow();
+    expect(readStoredChoices(ANN)).toEqual({});
+    expect(storedSearchForPath("/home", ANN)).toEqual({});
+  });
+
+  it("opens every page when the storage getter itself throws", () => {
+    const local = Object.getOwnPropertyDescriptor(window, "localStorage");
+    const session = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    try {
+      expect(() => rememberChoice(ANN, "period", "quarter")).not.toThrow();
+      expect(readStoredChoices(ANN)).toEqual({});
+      expect(storedSearchForPath("/home", ANN)).toEqual({});
+    } finally {
+      if (local) Object.defineProperty(window, "localStorage", local);
+      if (session) Object.defineProperty(window, "sessionStorage", session);
+    }
+  });
+
+  it("ignores a stored page value that is not a string", () => {
+    window.localStorage.setItem(
+      `insight.choices.${ANN}`,
+      JSON.stringify({ pages: { "work-profiles": { sort: { bad: true }, role: ["x"] } } }),
+    );
+    expect(storedSearchForPath("/people/work-profiles", ANN)).toEqual({});
+  });
+
+  it("drops a stored team that the reader cannot see from Explore", () => {
+    rememberChoice(ANN, "team", BOB);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, new Set([ANN]))).toEqual({});
+  });
+
+  it("keeps a stored foreign team while the visible set is still unknown", () => {
+    rememberChoice(ANN, "team", BOB);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, undefined)).toMatchObject({
+      scope: BOB,
+    });
+    expect(storedPeopleTeam(ANN, undefined)).toBe(BOB);
+  });
+
+  it("drops a stored foreign team once the settled roster does not list it", () => {
+    rememberChoice(ANN, "team", BOB);
+    expect(storedPeopleTeam(ANN, new Set([ANN]))).toBeUndefined();
+  });
+
+  it("drops a stored role that is not a role id", () => {
+    rememberChoice(ANN, "role", "not-a-role", "work-profiles");
+    expect(storedSearchForPath("/people/work-profiles", ANN).role).toBeUndefined();
+  });
+
+  it("drops a stored role UUID that the live roles do not offer", () => {
+    rememberChoice(ANN, "role", "00000000-0000-4000-8000-00000000dead", "work-profiles");
+    expect(
+      storedSearchForPath("/people/work-profiles", ANN, undefined, {
+        roles: new Set(["00000000-0000-4000-8000-0000000000a1"]),
+      }).role,
+    ).toBeUndefined();
+  });
+
+  it("drops a stored metric that is not a metric key", () => {
+    rememberChoice(ANN, "metrics", "not-a-metric", "metrics");
+    expect(storedSearchForPath(`/people/${ANN}/team/metrics`, ANN).metrics).toBeUndefined();
+  });
+
+  it("drops a stored metric key that the catalogue does not offer", () => {
+    rememberChoice(ANN, "metrics", "git.not_a_real_metric", "metrics");
+    expect(
+      storedSearchForPath(`/people/${ANN}/team/metrics`, ANN, undefined, {
+        metrics: new Set(["git.commits"]),
+      }).metrics,
+    ).toBeUndefined();
+  });
+
+  it("does not keep search text for the next visit", () => {
+    rememberVisitSearch(ANN, "/people/team/roster", "ann");
+    expect(readVisitSearch(ANN, "/people/team/roster")).toBe("ann");
+    expect(storedSearchForPath("/people/team/roster", ANN).q).toBe("ann");
+
+    window.sessionStorage.clear();
+    expect(storedSearchForPath("/people/team/roster", ANN).q).toBeUndefined();
+  });
+
+  it("puts the stored team on Explore as scope when it is not the reader", () => {
+    rememberChoice(ANN, "team", BOB);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN)).toMatchObject({ scope: BOB });
+  });
+
+  it("leaves Explore without scope when the stored team is the reader", () => {
+    rememberChoice(ANN, "team", ANN);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN).scope).toBeUndefined();
+  });
+
+  it("puts stored custom dates on the next visit", () => {
+    rememberChoice(ANN, "from", "2026-07-01");
+    rememberChoice(ANN, "to", "2026-07-15");
+    expect(storedSearchForPath("/home", ANN)).toMatchObject({
+      from: "2026-07-01",
+      to: "2026-07-15",
+    });
+  });
+
+  it("restores stored Team over time weeks and change", () => {
+    rememberChoice(ANN, "weeks", "4", "over-time");
+    rememberChoice(ANN, "change", "2026-10-15", "over-time");
+    expect(storedSearchForPath(`/people/${ANN}/team/over-time`, ANN)).toMatchObject({
+      weeks: 4,
+      change: "2026-10-15",
+    });
+  });
+
+  it("restores a stored Metrics view compare list", () => {
+    rememberChoice(ANN, "compare", `${ANN},${BOB}`, "metrics");
+    expect(storedSearchForPath(`/people/${ANN}/team/metrics`, ANN).compare).toBe(`${ANN},${BOB}`);
+  });
+
+  it.each([
+    { stored: `${ANN},${BOB},${CY}`, kept: `${ANN},${BOB}`, reason: "drops the person who is not in the team" },
+    { stored: `${ANN},${CY}`, kept: undefined, reason: "drops a list with fewer than two people of the team" },
+  ])("$reason from the stored compare list", ({ stored, kept }) => {
+    rememberChoice(ANN, "compare", stored, "metrics");
+
+    expect(
+      storedSearchForPath(`/people/${ANN}/team/metrics`, ANN, undefined, {
+        people: new Set([ANN, BOB]),
+      }).compare,
+    ).toBe(kept);
+  });
+
+  it("drops the stored members of a different team from My team, and keeps an empty choice", () => {
+    const people = new Set([ANN, BOB]);
+    rememberChoice(ANN, "members", CY, "my-team");
+    expect(
+      storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members,
+    ).toBeUndefined();
+
+    rememberChoice(ANN, "members", `-${BOB},${CY}`, "my-team");
+    expect(storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members).toBe(
+      `-${BOB}`,
+    );
+
+    rememberChoice(ANN, "members", "none", "my-team");
+    expect(storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members).toBe(
+      "none",
+    );
+  });
+
+  it("restores the direct-reports choice of a team on My team and on the sections that follow the team", () => {
+    rememberChoice(ANN, "team", BOB);
+    rememberChoice(ANN, "direct", BOB);
+
+    expect(storedSearchForPath(`/people/${BOB}/team`, ANN).direct).toBe(true);
+    expect(storedSearchForPath("/explore/dev/git-output", ANN)).toMatchObject({
+      scope: BOB,
+      direct: true,
+    });
+    expect(storedSearchForPath("/explore/ai", ANN).direct).toBe(true);
+    expect(storedSearchForPath("/reports/builder", ANN).direct).toBe(true);
+  });
+
+  it("does not put the direct-reports choice of one team on a different team", () => {
+    rememberChoice(ANN, "direct", BOB);
+
+    expect(storedSearchForPath(`/people/${ANN}/team`, ANN).direct).toBeUndefined();
+    expect(storedSearchForPath("/explore/dev/git-output", ANN).direct).toBeUndefined();
+  });
+
+  it("does not put the direct-reports choice of a team that the reader cannot see any more on Explore", () => {
+    rememberChoice(ANN, "team", BOB);
+    rememberChoice(ANN, "direct", BOB);
+
+    expect(storedSearchForPath("/explore/dev/git-output", ANN, new Set([ANN]))).toEqual({});
+  });
+
+  it("restores stored dashboard tags and ownership", () => {
+    rememberChoice(ANN, "tag", JSON.stringify(["Ops", "2026"]), "dashboards");
+    rememberChoice(ANN, "owned", "me", "dashboards");
+    expect(storedSearchForPath("/dashboards", ANN)).toMatchObject({
+      tag: ["Ops", "2026"],
+      owned: "me",
+    });
+  });
+
+  it("restores stored identities source and kind", () => {
+    rememberChoice(ANN, "src", "github", "identities");
+    rememberChoice(ANN, "kind", "confirm", "identities");
+    expect(storedSearchForPath("/manage/identities", ANN)).toMatchObject({
+      src: "github",
+      kind: "confirm",
+    });
+  });
+});

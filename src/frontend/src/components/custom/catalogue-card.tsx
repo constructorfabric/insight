@@ -86,6 +86,7 @@ export function CardFrame({
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <Link
             {...open}
+            search
             className="flex min-w-0 items-start gap-3 transition-opacity hover:opacity-80"
           >
             <Icon
@@ -120,6 +121,7 @@ export function CardFrame({
           {menu}
           <Link
             {...open}
+            search
             aria-label={`Open ${title}`}
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -162,7 +164,7 @@ function CatalogueMenu({
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuItem
             onClick={() =>
-              void navigate({ to: PREVIEWED[kind], params: { name: id } })
+              void navigate({ to: PREVIEWED[kind], params: { name: id }, search: true })
             }
           >
             <Eye />
@@ -173,6 +175,7 @@ function CatalogueMenu({
               void navigate({
                 to: "/dashboards/edit/$kind/$name",
                 params: { kind, name: id },
+                search: true,
               })
             }
           >

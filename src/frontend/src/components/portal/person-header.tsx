@@ -12,14 +12,21 @@ import {
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
 import { useIcPerson } from "@/queries/ic-dashboard";
-import { recordUsageEvent, scopeLabel } from "@/telemetry";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { personDisplayName, personName } from "@/lib/identities/person-display";
+import { usePickTeam } from "@/lib/portal/portal-nav";
+import { searchForOtherTeam, searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { filledPath, linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useViewer } from "@/auth";
 import { useVisibleRoster } from "@/queries/visible-roster";
 import { cn } from "@/lib/utils";
 
 export function PersonHeader({ person }: { person: string }) {
   const navigate = useNavigate();
+  const { personId: viewerId } = useViewer();
+  const pickTeam = usePickTeam();
+  const search = usePortalSearch();
   const { data } = useIcPerson(person);
   const { roster } = useVisibleRoster(true);
   const supervisorPersonId = data?.parent_person_id ?? null;
@@ -66,14 +73,18 @@ export function PersonHeader({ person }: { person: string }) {
   const hasPeers = peers.length > 1;
 
   function goPerson(personId: string) {
-    void navigate({ to: "/people/$person", params: { person: personId } });
+    const target = { zone: "person" as const, person: personId };
+    void navigate({
+      ...linkTo(target),
+      search: searchKeptOnPath(filledPath(target), search as Record<string, unknown>, viewerId),
+    });
   }
   function goTeam(personId: string) {
-    recordUsageEvent("scope", scopeLabel({ root: personId, directOnly: false }));
+    pickTeam(personId);
+    const target = { zone: "people" as const, person: personId, item: "roster" };
     void navigate({
-      to: "/people/$person/team",
-      params: { person: personId },
-      search: (prev) => ({ ...prev, scope: personId, direct: undefined }),
+      ...linkTo(target),
+      search: searchKeptOnPath(filledPath(target), searchForOtherTeam(search), viewerId),
     });
   }
 

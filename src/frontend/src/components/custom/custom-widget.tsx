@@ -17,6 +17,7 @@ import { CustomScatterChart } from "@/components/custom/custom-scatter-chart";
 import { CustomStat } from "@/components/custom/custom-stat";
 import { CustomTable } from "@/components/custom/custom-table";
 import { drawnColumns, valueColumns } from "@/lib/custom/draws-bucket";
+import type { TableSort } from "@/lib/custom/use-table-sort";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -34,6 +35,7 @@ export interface CustomWidgetProps {
   onRetry?: () => void;
   fillHeight?: boolean;
   onPointClick?: () => void;
+  sorting?: TableSort;
 }
 
 export function CustomWidget({
@@ -46,6 +48,7 @@ export function CustomWidget({
   onRetry,
   fillHeight = false,
   onPointClick,
+  sorting,
 }: CustomWidgetProps) {
   const { isAdmin, isPending } = useIsAdmin();
   const member = !isPending && !isAdmin;
@@ -107,7 +110,7 @@ export function CustomWidget({
 
   switch (widget.type) {
     case "table":
-      return <CustomTable result={result} />;
+      return <CustomTable result={result} sorting={sorting} />;
     case "line":
       return (
         <CustomLineChart
@@ -172,7 +175,12 @@ export function CustomWidget({
         />
       );
     case "heatmap":
-      return <CustomTable result={projected(result, drawnColumns(widget))} />;
+      return (
+        <CustomTable
+          result={projected(result, drawnColumns(widget))}
+          sorting={sorting}
+        />
+      );
     case "funnel":
       return (
         <CustomBarChart
@@ -198,7 +206,10 @@ export function CustomWidget({
       );
     case "scatter":
       return result.rows.length > SCATTER_POINTS ? (
-        <CustomTable result={projected(result, drawnColumns(widget))} />
+        <CustomTable
+          result={projected(result, drawnColumns(widget))}
+          sorting={sorting}
+        />
       ) : (
         <CustomScatterChart
           result={result}

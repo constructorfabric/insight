@@ -63,19 +63,42 @@ const CUSTOM_PAGES = new Set([
   "destinations",
   "edit",
   "new",
+  "folders",
 ]);
+
+const PEOPLE_FIXED = new Set(["work-profiles", "team"]);
+const IDENTITY_THING = new Set(["accounts", "people", "review"]);
 
 export function screenPath(path: string): ScreenPath {
   const segments = path.split("/");
-  return segments
-    .map((segment, i) =>
-      segments[i - 1] === "people" ||
-      isDashboardId(segments, i) ||
-      isIdentifier(segment)
-        ? ":id"
-        : segment,
-    )
+  const collapsed = collapseThing(segments);
+  return collapsed
+    .map((segment, i) => (hideSegment(collapsed, i, segment) ? ":id" : segment))
     .join("/") as ScreenPath;
+}
+
+function collapseThing(segments: string[]): string[] {
+  if (segments[1] === "explore" && segments.length > 4) {
+    return [...segments.slice(0, 4), ":id"];
+  }
+  if (
+    segments[1] === "manage" &&
+    segments[2] === "identities" &&
+    IDENTITY_THING.has(segments[3] ?? "") &&
+    segments.length > 4
+  ) {
+    return [...segments.slice(0, 4), ":id"];
+  }
+  if (segments[1] === "dashboards" && segments[2] === "folders" && segments.length > 3) {
+    return [...segments.slice(0, 3), ":id"];
+  }
+  return segments;
+}
+
+function hideSegment(segments: readonly string[], i: number, segment: string): boolean {
+  if (segment === "" || segment === ":id") return false;
+  if (segments[1] === "people" && i === 2) return !PEOPLE_FIXED.has(segment);
+  return isDashboardId(segments, i) || isIdentifier(segment);
 }
 
 function isDashboardId(segments: readonly string[], i: number): boolean {

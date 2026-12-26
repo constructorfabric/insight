@@ -107,6 +107,7 @@ beforeEach(() => {
       }) as unknown as MediaQueryList
   );
   signedInAs({ admin: true });
+  vi.mocked(identityClient.listPeople).mockResolvedValue({ items: [], next_cursor: null });
   authStore.setAuthenticated(makeSession({ personId: "" }));
 });
 
@@ -361,12 +362,14 @@ describe("the /dashboards routes, through the real router", () => {
     renderAt(path);
 
     expect(
-      await screen.findByText(
-        "This page is open to administrators only.",
-        undefined,
-        { timeout: 10000 }
-      )
+      await screen.findByText("You cannot open this page.", undefined, {
+        timeout: 10000,
+      })
     ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute(
+      "href",
+      "/home"
+    );
     expect(customClient.fetchMetrics).not.toHaveBeenCalled();
     expect(customClient.fetchOrphanedDashboards).not.toHaveBeenCalled();
     expect(customClient.fetchDefinition).not.toHaveBeenCalled();
@@ -398,14 +401,16 @@ describe("the portal shell, through the real router", () => {
     expect(screen.getByTestId("lens-rail")).toBe(rail);
   });
 
-  it("carries scope and period to the next page, and nothing else", async () => {
+  it("keeps only the keys the open page reads", async () => {
     withDashboards();
     const { router } = renderAt(`/dashboards?period=quarter&scope=${PERSON}&owned=me`);
     await screen.findByTestId("lens-rail", {}, { timeout: 10000 });
 
+    expect(router.state.location.search).toEqual({ owned: "me" });
+
     await act(() => router.navigate({ to: "/manage/$surface", params: { surface: "news" } }));
 
-    expect(router.state.location.search).toEqual({ period: "quarter", scope: PERSON });
+    expect(router.state.location.search).toEqual({});
   });
 
   it.each([

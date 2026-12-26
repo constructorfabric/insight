@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type SetStateAction } from "react";
+import { useEffect, useMemo, type SetStateAction } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Columns3 } from "lucide-react";
 
@@ -38,10 +39,16 @@ import {
   withCombinedColumns,
   withCombinedResults,
 } from "@/lib/portal/metrics-view-combined";
-import { readStoredMetricsPick, storeMetricsPick } from "@/lib/portal/metrics-view-pick";
+import { useViewer } from "@/auth";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { usePickTeam } from "@/lib/portal/portal-nav";
+import { searchForOtherTeam } from "@/lib/portal/portal-page-search";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
+import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
+import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { byFamily } from "@/lib/reports/families";
 import { useMetricDefinitionsResponse } from "@/queries/metric-definitions";
@@ -113,29 +120,48 @@ export function MetricsView() {
   const {
     metrics: metricsParam,
     compare: compareParam,
-    team: teamParam,
     change: changeParam,
     weeks: weeksParam,
   } = usePortalSearch();
   const setSearch = useSetPortalSearch();
-  const [storedPick, setStoredPick] = useState(readStoredMetricsPick);
-  if (metricsParam != null && metricsParam !== storedPick) setStoredPick(metricsParam);
-  const pickParam = metricsParam ?? storedPick;
+  const navigate = useNavigate();
+  const { item, person } = useNavLocation();
+  const { isFlat } = useVisibilityPolicy();
+  const overTime = item === "over-time";
+  const { personId } = useViewer();
+  const pickTeam = usePickTeam();
+  const path = usePagePath();
   const picked = useMemo(
-    () => (pickParam == null ? null : pickParam === "none" ? [] : pickParam.split(",")),
-    [pickParam],
+    () => (metricsParam == null ? null : metricsParam === "none" ? [] : metricsParam.split(",")),
+    [metricsParam],
   );
-  useEffect(() => {
-    if (metricsParam != null) storeMetricsPick(metricsParam);
-  }, [metricsParam]);
   const setPicked = (next: string[] | null) => {
     const value = next == null ? null : next.length === 0 ? "none" : next.join(",");
     setSearch({ metrics: value ?? undefined }, { replace: true });
-    storeMetricsPick(value);
-    setStoredPick(value);
+    rememberChoice(personId, "metrics", value ?? undefined, pageKey(path));
   };
   const defaultKeys = useMemo(() => defaultMetricKeys(catalogKeys), [catalogKeys]);
-  const selected = picked ?? defaultKeys;
+  const offered = useMemo(() => new Set(catalogKeys), [catalogKeys]);
+  const pickedKnown = useMemo(() => {
+    if (picked == null) return null;
+    if (catalogKeys.length === 0) return picked;
+    return picked.filter((key) => offered.has(key));
+  }, [picked, catalogKeys.length, offered]);
+  const selected =
+    pickedKnown == null ||
+    (picked != null &&
+      picked.length > 0 &&
+      pickedKnown.length === 0 &&
+      catalogKeys.length > 0)
+      ? defaultKeys
+      : pickedKnown;
+  useEffect(() => {
+    if (metricsParam == null || metricsParam === "none" || catalogKeys.length === 0) return;
+    const keys = metricsParam.split(",");
+    const kept = keys.filter((key) => offered.has(key));
+    if (kept.length === keys.length) return;
+    setSearch({ metrics: kept.length > 0 ? kept.join(",") : undefined }, { replace: true });
+  }, [metricsParam, catalogKeys.length, offered, setSearch]);
   const setSelected = (action: SetStateAction<string[]>) =>
     setPicked(typeof action === "function" ? action(selected) : action);
   const metricKeys = useMemo(() => {
@@ -168,12 +194,21 @@ export function MetricsView() {
     : [];
 
   const teams = useMemo(() => compareTeams(pivot), [pivot]);
-  const timeTeam = teamParam ? (teams.find((team) => team.id === teamParam) ?? null) : null;
+  const timeTeam = overTime ? (teams.find((team) => team.id === person) ?? null) : null;
   const treeLoaded = !orgScope.isLoading && !orgScope.isError;
-  const teamOutOfScope = treeLoaded && teamParam != null && timeTeam == null;
+  const teamOutOfScope = treeLoaded && overTime && timeTeam == null;
   useEffect(() => {
-    if (teamOutOfScope) setSearch(LEAVE_TEAM_TIME, { replace: true });
-  }, [teamOutOfScope, setSearch]);
+    if (!teamOutOfScope) return;
+    void navigate({
+      ...linkTo({
+        zone: "people",
+        person: isFlat ? undefined : person,
+        item: "metrics",
+      }),
+      search: (prev) => ({ ...prev, ...LEAVE_TEAM_TIME }),
+      replace: true,
+    });
+  }, [teamOutOfScope, navigate, isFlat, person]);
 
   const weeks = weeksParam ?? DEFAULT_TEAM_TIME_WEEKS;
   const today = localToday();
@@ -206,8 +241,21 @@ export function MetricsView() {
   );
   const byKey = useMemo(() => withCombinedResults(data.byKey), [data.byKey]);
   const beforeByKey = useMemo(() => withCombinedResults(before.byKey), [before.byKey]);
-  const compareTeamOverTime = (teamId: string) =>
-    setSearch({ compare: undefined, team: teamId, change, weeks });
+  const compareTeamOverTime = (teamId: string) => {
+    if (!isFlat) pickTeam(teamId);
+    void navigate({
+      ...linkTo({
+        zone: "people",
+        person: isFlat ? undefined : teamId,
+        item: "over-time",
+      }),
+      search: (prev) => ({
+        ...(teamId === person ? { ...prev, compare: undefined } : searchForOtherTeam(prev)),
+        change,
+        weeks,
+      }),
+    });
+  };
 
   const gate = orgScopeGate({
     "data-testid": TEST_ID,

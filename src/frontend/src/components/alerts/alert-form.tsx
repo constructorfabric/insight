@@ -120,11 +120,11 @@ const CANCEL = cn(
 
 function Cancel({ id }: { id?: string }) {
   return id ? (
-    <Link to="/dashboards/alerts/$id" params={{ id }} className={CANCEL}>
+    <Link to="/dashboards/alerts/$id" params={{ id }} search className={CANCEL}>
       Cancel
     </Link>
   ) : (
-    <Link to="/dashboards/alerts" className={CANCEL}>
+    <Link to="/dashboards/alerts" search className={CANCEL}>
       Cancel
     </Link>
   );
@@ -287,6 +287,7 @@ function AlertEditor({
       void navigate({
         to: "/dashboards/alerts/$id",
         params: { id: alert.id },
+        search: true,
       });
     const refused = (error: unknown) => refuse(savingRefusal(error).fields);
 

@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PeopleListItem } from "@/api/identity-client";
@@ -16,9 +16,14 @@ import {
   TableHeader,
   TableRow,
 } from "@gears-frontx/ui-kit";
+import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { personName } from "@/lib/identities/person-display";
+import { linkTo } from "@/lib/portal/portal-routes";
+import { useSearchText } from "@/lib/portal/use-search-text";
+import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
+import type { TeamMember } from "@/types/insight";
 
 interface EmployeeRow {
   personId: string;
@@ -31,19 +36,24 @@ interface EmployeeRow {
 }
 
 function rosterEmployees(
+  members: readonly TeamMember[],
   roster: readonly PeopleListItem[],
   unnamed: string,
 ): EmployeeRow[] {
-  return roster
-    .map((person) => ({
-      personId: person.person_id,
-      displayName: personName(person) ?? unnamed,
-      jobTitle: person.attributes.job_title ?? "",
-      department: person.attributes.department ?? "",
-      division: person.attributes.division ?? "",
-      supervisorName: person.manager_name ?? "",
-      status: person.attributes.status ?? "",
-    }))
+  const byId = new Map(roster.map((person) => [person.person_id.toLowerCase(), person]));
+  return members
+    .map((member) => {
+      const person = byId.get(member.person_id.toLowerCase());
+      return {
+        personId: member.person_id,
+        displayName: (person ? personName(person) : member.name) || unnamed,
+        jobTitle: person?.attributes.job_title ?? "",
+        department: person?.attributes.department ?? "",
+        division: person?.attributes.division ?? "",
+        supervisorName: person?.manager_name ?? "",
+        status: person?.attributes.status ?? "",
+      };
+    })
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
@@ -51,12 +61,13 @@ export function EmployeesView() {
   const { t } = useTranslation();
   const { isFlat } = useVisibilityPolicy();
   const visibleRoster = useVisibleRoster(true);
-  const [query, setQuery] = useState("");
+  const orgScope = useOrgScope();
+  const [query, setQuery] = useSearchText("q");
 
   const unnamed = t("identities.person.unnamed");
   const employees = useMemo(
-    () => rosterEmployees(visibleRoster.roster, unnamed),
-    [visibleRoster.roster, unnamed],
+    () => rosterEmployees(orgScope.members, visibleRoster.roster, unnamed),
+    [orgScope.members, visibleRoster.roster, unnamed],
   );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,8 +80,8 @@ export function EmployeesView() {
     );
   }, [employees, query]);
 
-  const loading = visibleRoster.isPending;
-  const failed = visibleRoster.isError;
+  const loading = orgScope.isLoading;
+  const failed = orgScope.isError;
   if (loading) return <CenteredSpinner data-testid="page-people-employees" className="min-h-[60vh]" />;
   if (failed)
     return (
@@ -78,7 +89,7 @@ export function EmployeesView() {
         <ComingSoon
           variant="card"
           state="error"
-          onRetry={visibleRoster.retry}
+          onRetry={orgScope.refetch}
         />
       </div>
     );
@@ -90,6 +101,7 @@ export function EmployeesView() {
           <h1 className="text-lg font-semibold tracking-tight">
             {isFlat ? t("people.roster") : t("people.employees")}
           </h1>
+          <ScopeChip label={orgScope.label} />
           <p className="text-sm text-muted-foreground">
             {filtered.length === employees.length
               ? t("people.people_live", { count: filtered.length })
@@ -130,8 +142,8 @@ export function EmployeesView() {
               <TableRow key={e.personId}>
                 <TableCell>
                   <Link
-                    to="/people/$person"
-                    params={{ person: e.personId }}
+                    {...linkTo({ zone: "person", person: e.personId })}
+                    search
                     className="font-medium hover:underline"
                   >
                     {e.displayName}

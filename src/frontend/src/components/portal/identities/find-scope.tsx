@@ -1,3 +1,4 @@
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +9,7 @@ import { FindPeople } from "@/components/portal/identities/find-people";
 import { IdentitiesEmpty } from "@/components/portal/identities/identities-empty";
 import { type DrawerContent, IdentityDrawer } from "@/components/portal/identities/identity-drawer";
 import { PersonPanel } from "@/components/portal/identities/person-panel";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountLabel, sourceLabel } from "@/lib/identities/account-display";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
@@ -15,7 +17,9 @@ import { personDetail, personName } from "@/lib/identities/person-display";
 import { useDecide } from "@/lib/identities/use-decide";
 import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities/use-linked";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { identitiesSubject } from "@/lib/portal/thing-on-path";
+import { linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import {
   SEARCH_DEBOUNCE_MS,
   useAccountList,
@@ -26,12 +30,10 @@ const UNRESOLVED = {
   person: {
     loading: "identities.people.loading",
     failed: "identities.people.load_failed",
-    gone: "identities.people.not_found",
   },
   account: {
     loading: "identities.account.loading",
     failed: "identities.account.load_failed",
-    gone: "identities.account.not_found",
   },
 } as const;
 
@@ -47,9 +49,11 @@ export function FindScope({
   onClearSearch: () => void;
 }) {
   const { t } = useTranslation();
-  const link = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const subject = identitiesSubject(pathname);
   const decision = useDecide();
+  const filters = usePortalSearch();
 
   const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
   const roster = usePersonList(debounced, "browse", "roster");
@@ -58,21 +62,38 @@ export function FindScope({
   const accountPages = search.data?.pages ?? [];
   const accounts = accountPages.flatMap((page) => page.items);
 
-  const linkedPerson = useLinkedPerson(link.person, people, roster.isPending);
+  const linkedPerson = useLinkedPerson(subject.person, people, roster.isPending);
   const linkedAccount = useLinkedAccount(
-    link.person ? undefined : link.acct,
+    subject.person ? undefined : subject.account,
     accounts,
     search.isPending,
   );
 
+  const kept = { find: filters.find, src: filters.src };
   const openPerson = (person: PersonSummary) =>
-    setSearch({ person: normalizePersonId(person.person_id), acct: undefined }, { replace: true });
+    void navigate({
+      ...linkTo({
+        zone: "manage",
+        item: "identities",
+        person: normalizePersonId(person.person_id),
+      }),
+      search: kept,
+    });
   const openAccount = (key: string) =>
-    setSearch({ acct: key, person: undefined }, { replace: true });
-  const close = () => setSearch({ person: undefined, acct: undefined }, { replace: true });
+    void navigate({
+      ...linkTo({ zone: "manage", item: "identities", account: key }),
+      search: kept,
+    });
+  const close = () =>
+    void navigate({
+      to: "/manage/identities/$mode",
+      params: { mode: "find" },
+      search: kept,
+      replace: true,
+    });
 
   const unresolved = (kind: keyof typeof UNRESOLVED, linked: Linked<unknown>, title: string) =>
-    linked.state === "ready"
+    linked.state === "ready" || linked.state === "gone"
       ? null
       : {
           title,
@@ -115,7 +136,7 @@ export function FindScope({
       : unresolved(
           "account",
           linked,
-          parseAccountKey(link.acct)?.account_id ?? link.acct ?? "",
+          parseAccountKey(subject.account)?.account_id ?? subject.account ?? "",
         );
   const drawer = linkedPerson
     ? personDrawer(linkedPerson)
@@ -127,8 +148,12 @@ export function FindScope({
   const failed = roster.isError || search.isError;
   const nothing = settled && !failed && people.length === 0 && accounts.length === 0;
 
+  const gone = linkedPerson?.state === "gone" || linkedAccount?.state === "gone";
+  if (gone && !debounced.trim()) return <NoAccessPage />;
+
   return (
     <div className="flex flex-1 flex-col gap-4">
+      {gone ? <NoAccessPage /> : null}
       {nothing && debounced.trim() ? (
         <IdentitiesEmpty
           icon={<SearchX />}
@@ -146,14 +171,14 @@ export function FindScope({
             people={people}
             list={roster}
             query={debounced}
-            opened={link.person ? normalizePersonId(link.person) : null}
+            opened={subject.person ? normalizePersonId(subject.person) : null}
             onOpen={openPerson}
           />
           <FindAccounts
             accounts={accounts}
             list={search}
             withheld={accountPages.some((page) => page.address_holders_withheld === true)}
-            selected={link.person ? null : (link.acct ?? null)}
+            selected={subject.person ? null : (subject.account ?? null)}
             running={decision.running}
             decide={decision.decide}
             searchRef={searchRef}

@@ -580,8 +580,6 @@
       "loading_more": "Loading…"
     },
     "gate": {
-      "title": "Identities is an admin surface",
-      "description": "Managing identity resolution needs the administrator role. Ask an existing administrator to grant it if this is part of your job.",
       "unverified": "Could not verify the administrator role"
     },
     "sources": {
@@ -796,15 +794,13 @@
       "nobody": "No person has this account.",
       "has_email": "Has this email",
       "loading": "Loading the account…",
-      "load_failed": "The account did not load.",
-      "not_found": "This account was not found. The link may be old."
+      "load_failed": "The account did not load."
     },
     "people": {
       "list": "People",
       "failed": "The list of people did not load.",
       "loading": "Loading the person…",
-      "load_failed": "The person did not load.",
-      "not_found": "This person was not found. The link may be old."
+      "load_failed": "The person did not load."
     }
   },
   "settings": {
@@ -916,6 +912,10 @@
     "overview_title": "Overview · Worth a look",
     "nothing_stands_out": "Nothing stands out this period."
   },
+  "portal": {
+    "no_access": "You cannot open this page.",
+    "no_access_help": "Go to Home to open a page you can see."
+  },
   "nav": {
     "home": "Home",
     "portal": "Portal",
@@ -993,6 +993,7 @@
       "widgets": "Widgets",
       "datasets": "Datasets",
       "alerts": "Alerts",
+      "folder": "Folder",
       "dashboard": "Dashboard",
       "metric": "Metric",
       "widget": "Widget",
@@ -1605,7 +1606,6 @@
     "not_scored": "Not scored",
     "not_scored_why": "No main role, or this role has no formula.",
     "empty": "No score yet. An administrator saves a config and recalculates.",
-    "cannot_see": "You cannot see this person's score.",
     "all_scores": "All profiles",
     "context_only": "context, not scored",
     "person": "Person",

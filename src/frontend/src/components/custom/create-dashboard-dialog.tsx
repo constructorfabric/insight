@@ -151,7 +151,7 @@ export function CreateDashboardDialog({
   function handToAssistant() {
     close();
     askAssistant(assistantPrompt(title));
-    if (!inDashboards) void navigate({ to: "/dashboards" });
+    if (!inDashboards) void navigate({ to: "/dashboards", search: true });
   }
 
   async function submit() {
@@ -174,7 +174,7 @@ export function CreateDashboardDialog({
           title: refusal(made.shareFailure.refused, "Created, but couldn't share it."),
         });
       }
-      void navigate({ to: "/dashboards/$name", params: { name: made.id } });
+      void navigate({ to: "/dashboards/$name", params: { name: made.id }, search: true });
     } catch (failure) {
       setError(refusal(failure, "Couldn't create the dashboard."));
     }

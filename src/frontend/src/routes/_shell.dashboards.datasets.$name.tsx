@@ -27,6 +27,10 @@ import {
   metricQuery,
   ASSUMED_FIRST_PAGE_ROWS,
 } from "@/queries/custom";
+import { useViewer } from "@/auth";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +63,7 @@ function DatasetPage() {
         </p>
         <Link
           to="/dashboards/datasets"
+          search
           className={cn(
             TEXT_BODY,
             "underline decoration-dotted underline-offset-4"
@@ -79,6 +84,7 @@ function DatasetPage() {
           <h1 className={cn(TEXT_HEADING, "font-mono")}>{name}</h1>
           <Link
             to="/dashboards/datasets"
+            search
             className={cn(
               TEXT_BODY,
               "self-start underline decoration-dotted underline-offset-4"
@@ -165,10 +171,11 @@ function Records({
   fields: readonly DeclaredField[];
 }) {
   const [page, setPage] = useState(0);
-  const [ordering, setOrdering] = useState<Ordering>({
-    by: ARRIVED,
-    descending: true,
-  });
+  const { personId } = useViewer();
+  const path = usePagePath();
+  const sortParam = usePortalSearch().sort;
+  const setSearch = useSetPortalSearch();
+  const ordering = orderingFromSort(sortParam);
   const [shown, setShown] = useLocalStorageState<string[]>({
     key: `insight.custom.dataset.${name}.columns`,
     defaultValue: fields.slice(0, COLUMNS_AT_FIRST).map((field) => field.name),
@@ -191,7 +198,9 @@ function Records({
   if (held !== undefined && held !== servedPageSize) setServedPageSize(held);
 
   const order = (next: Ordering) => {
-    setOrdering(next);
+    const value = sortFromOrdering(next);
+    setSearch({ sort: value }, { replace: true });
+    rememberChoice(personId, "sort", value, pageKey(path));
     setPage(0);
   };
 
@@ -325,4 +334,16 @@ function Dependents({ name }: { name: string }) {
       }))}
     />
   );
+}
+
+function orderingFromSort(raw: string | undefined): Ordering {
+  const sort = parseSortParam(raw);
+  return sort
+    ? { by: sort.key, descending: sort.descending }
+    : { by: ARRIVED, descending: true };
+}
+
+function sortFromOrdering(next: Ordering): string | undefined {
+  if (next.by === ARRIVED && next.descending) return undefined;
+  return formatSortParam({ key: next.by, descending: next.descending });
 }

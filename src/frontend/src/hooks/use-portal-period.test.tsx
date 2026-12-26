@@ -10,18 +10,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { portalRouter } from "@/test/portal-router";
 
-import { writePeriodPreference } from "./use-period";
 import { usePortalPeriod } from "./use-portal-period";
 
 beforeEach(() => {
   window.localStorage.clear();
   act(() => {
     portalRouter.reset();
-    writePeriodPreference("week");
   });
 });
 
 describe("usePortalPeriod", () => {
+  it("uses the month when the URL has no period", () => {
+    window.localStorage.setItem("insight.period", "week");
+    const { result } = renderHook(() => usePortalPeriod());
+    expect(result.current.period).toBe("month");
+  });
+
   it("puts a chosen preset in the URL and clears any custom range", () => {
     const { result } = renderHook(() => usePortalPeriod());
     act(() => result.current.setPeriod("month"));
@@ -47,9 +51,11 @@ describe("usePortalPeriod", () => {
   });
 
   it.each(["week", "quarter"] as const)(
-    "compares a custom range with the same number of days before it, not with the remembered %s",
+    "compares a custom range with the same number of days before it, not with the URL %s",
     (preset) => {
-      act(() => writePeriodPreference(preset));
+      act(() => {
+        portalRouter.search = { ...portalRouter.search, period: preset };
+      });
       const { result } = renderHook(() => usePortalPeriod());
       act(() => result.current.setCustomRange({ from: "2026-10-01", to: "2026-10-31" }));
       expect(result.current.compareTo).toEqual({ from: "2026-08-31", to: "2026-09-30" });

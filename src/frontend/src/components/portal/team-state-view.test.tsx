@@ -6,8 +6,10 @@ vi.mock("@tanstack/react-router", async () => {
 
 import { portalRouter } from "@/test/portal-router";
 
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
@@ -96,6 +98,11 @@ function metric(
   } as unknown as NormalizedMetricResult;
 }
 
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 const LABELS = ["d", "a", "c", "b"];
 const MEMBER_LABELS = ["boss", ...LABELS];
 const MEMBER_IDS = MEMBER_LABELS.map(pid);
@@ -118,6 +125,7 @@ beforeEach(() => {
   ]);
   mocks.grid.previousByKey = new Map();
   act(() => {
+    portalRouter.reset();
     portalRouter.set({ slice: undefined });
     portalRouter.set({ scope: undefined, direct: false });
   });
@@ -215,7 +223,7 @@ describe("TeamStateView", () => {
     ).toEqual(["c"]);
   });
 
-  it("resets the selection when direct reports mode changes", async () => {
+  it("keeps the selected people who stay in the team when direct reports mode changes", async () => {
     mocks.tree = person("boss", [
       person("a", [person("c")]),
       person("b"),
@@ -233,13 +241,13 @@ describe("TeamStateView", () => {
     act(() => portalRouter.set({ direct: true }));
 
     expect(
-      screen.getByRole("button", { name: "Filter people, all 3 shown" }),
+      screen.getByRole("button", { name: "Filter people, 1 of 3 shown" }),
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole("table"))
         .getAllByRole("rowheader")
         .map((header) => header.textContent),
-    ).toEqual(["boss", "a", "b"]);
+    ).toEqual(["boss"]);
   });
 
   it("sums counters into a team total and medians ratios — never the reverse", () => {

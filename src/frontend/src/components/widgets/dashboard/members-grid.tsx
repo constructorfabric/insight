@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp } from "lucide-react";
@@ -45,6 +45,12 @@ import {
   type PeerStatusWithNeutral,
 } from "@/lib/peers";
 import { STATUS_TEXT_CLASS } from "@/lib/status";
+import {
+  useLocalSort,
+  useUrlSort,
+  type GridSort,
+  type SortKey,
+} from "@/components/widgets/dashboard/members-grid-sort";
 import { TEXT_FIGURE } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 import { evidenceSelection } from "@/api/metric-drilldown-client";
@@ -91,6 +97,7 @@ export interface MembersGridProps {
   caption: string;
   cohortLabel?: PeerCohortLabel;
   className?: string;
+  persistSort?: boolean;
 }
 
 interface Column {
@@ -135,13 +142,6 @@ interface RowShape {
   worstLabel: string | null;
 }
 
-type SortKey = "name" | "issues" | string;
-type SortDirection = "ascending" | "descending";
-
-type SortState =
-  | { key: null }
-  | { key: SortKey; direction: SortDirection };
-
 function cellDisplay(value: number | null, col: Column): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const unit = isDurationUnit(col.unit) ? col.unit : null;
@@ -157,7 +157,19 @@ function cellMissing(cell: CellShape | undefined): boolean {
   return !cell?.observed || cell.value == null || !Number.isFinite(cell.value);
 }
 
-export function MembersGrid({
+export function MembersGrid(props: MembersGridProps) {
+  return props.persistSort ? <UrlMembersGrid {...props} /> : <LocalMembersGrid {...props} />;
+}
+
+function LocalMembersGrid(props: MembersGridProps) {
+  return <MembersGridBody {...props} {...useLocalSort()} />;
+}
+
+function UrlMembersGrid(props: MembersGridProps) {
+  return <MembersGridBody {...props} {...useUrlSort()} />;
+}
+
+function MembersGridBody({
   members,
   defaultSort = "issues",
   metricKeys,
@@ -169,26 +181,10 @@ export function MembersGrid({
   caption,
   cohortLabel = "department",
   className,
-}: MembersGridProps) {
+  sort,
+  toggleSort,
+}: MembersGridProps & GridSort) {
   const hasIssuesFacet = showIssues ?? countsByMember != null;
-  const [sort, setSort] = useState<SortState>({ key: null });
-
-  const toggleSort = (
-    key: SortKey,
-    firstDirection: SortDirection = "ascending",
-  ) => {
-    setSort((current) => {
-      if (current.key !== key) return { key, direction: firstDirection };
-      if (current.direction === firstDirection) {
-        return {
-          key,
-          direction:
-            firstDirection === "ascending" ? "descending" : "ascending",
-        };
-      }
-      return { key: null };
-    });
-  };
 
   const columns = useMemo(
     () =>
@@ -434,6 +430,7 @@ function MemberRow({
             <Link
               to="/people/$person"
               params={{ person: member.entityId }}
+              search
               className="min-w-0 truncate text-sm leading-tight font-medium hover:underline"
             >
               {member.displayName}

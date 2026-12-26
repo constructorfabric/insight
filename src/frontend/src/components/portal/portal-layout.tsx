@@ -1,5 +1,5 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import { Navigate, Outlet } from "@tanstack/react-router";
+import { Navigate, Outlet, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { useViewer } from "@/auth";
@@ -36,7 +36,14 @@ import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import { useZoneNav } from "@/lib/portal/use-zone-nav";
 import { TOOLTIP_DELAY_MS } from "@/lib/tooltip-delay";
+import { LoadError } from "@/components/portal/load-error";
+import { NoAccessPage } from "@/components/portal/no-access-page";
+import { NoTeamAccess } from "@/components/portal/no-team-access";
+import { CenteredSpinner } from "@/components/widgets/centered-spinner";
+import { canSeePerson } from "@/lib/portal/page-access";
+import { usePortalScope } from "@/lib/portal/portal-nav";
 import { useIsAdmin } from "@/queries/identity-me";
+import { useVisibleRoster } from "@/queries/visible-roster";
 
 export function PortalLayout() {
   const paneHidden = useMetricsViewHidesPane();
@@ -142,17 +149,20 @@ function PaneStateForLayout() {
   return null;
 }
 
+const TEAM_SCOPED_ZONES: ReadonlySet<string> = new Set(["directions", "aicost", "reports"]);
+
 function ZoneGuard({ children }: { children: ReactNode }) {
   const { zone, person } = useNavLocation();
   const { personId } = useViewer();
-  const { canSeeOthers, isPending } = useViewerReach();
+  const { canSeeOthers, isPending, isError, retry } = useViewerReach();
+  const fromMenu = useRouterState({ select: (state) => state.location.state.fromMenu });
   const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
   const { isAdmin, isPending: adminPending, isError: adminError } = useIsAdmin();
   const adminUnknown = adminPending || adminError;
   const homeShown = bareLandingZone(usePortalShowPlanned()) === "overview";
   const decision = landingDecision({
     zone,
-    mgrPending: isPending,
+    mgrPending: isPending || isError,
     canSeeOthers,
     adminPending: adminUnknown,
     isAdmin,
@@ -160,6 +170,26 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     ownPage: zone === "people" && ownPage,
   });
 
-  if (decision.kind === "reset") return <Navigate to="/" search replace />;
+  if (isError && !canSeeOthers && TEAM_SCOPED_ZONES.has(zone)) return <LoadError onRetry={retry} />;
+  if (decision.kind === "reset") {
+    if (fromMenu && zone === "people") return <NoTeamAccess />;
+    if (fromMenu || zone === "overview") return <Navigate to="/" search replace />;
+    return <NoAccessPage />;
+  }
+  return <ScopedTeamGuard>{children}</ScopedTeamGuard>;
+}
+
+function ScopedTeamGuard({ children }: { children: ReactNode }) {
+  const { zone } = useNavLocation();
+  const { personId } = useViewer();
+  const scope = usePortalScope();
+  const scoped = TEAM_SCOPED_ZONES.has(zone);
+  const roster = useVisibleRoster(scoped && Boolean(scope.root));
+
+  if (!scoped || !scope.root) return children;
+  if (!personId || roster.isPending) return <CenteredSpinner className="min-h-40" />;
+  if (roster.isError) return <LoadError onRetry={roster.retry} />;
+  const visible = roster.roster.map((person) => person.person_id);
+  if (!canSeePerson(personId, scope.root, visible)) return <NoTeamAccess />;
   return children;
 }

@@ -26,7 +26,7 @@ function harness() {
   });
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);
-  return { wrapper };
+  return { wrapper, queryClient };
 }
 
 function person(id: string): identityClient.PeopleListItem {
@@ -102,5 +102,22 @@ describe("useVisibleRoster", () => {
     renderHook(() => useVisibleRoster(false), harness());
 
     expect(listPeople).not.toHaveBeenCalled();
+  });
+
+  it("keeps the people it has when a later read fails", async () => {
+    listPeople.mockResolvedValueOnce({ items: [person("a")], next_cursor: null });
+    const options = harness();
+    const { result, rerender } = renderHook(() => useVisibleRoster(true), options);
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+
+    listPeople.mockRejectedValueOnce(new Error("identity is down"));
+    result.current.retry();
+
+    await waitFor(() =>
+      expect(options.queryClient.getQueryCache().getAll()[0]?.state.status).toBe("error"),
+    );
+    rerender();
+    expect(result.current.roster).toHaveLength(1);
+    expect(result.current.isError).toBe(false);
   });
 });

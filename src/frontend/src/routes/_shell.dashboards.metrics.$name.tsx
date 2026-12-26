@@ -1,8 +1,8 @@
 import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 
 import { CustomTable } from "@/components/custom/custom-table";
+import { useTableSort } from "@/lib/custom/use-table-sort";
 import { MetricSummary } from "@/components/custom/definition-summary";
 import { EditLink } from "@/components/custom/editor/edit-link";
 import { HeldBy } from "@/components/custom/held-by";
@@ -16,7 +16,10 @@ import {
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { metricQuery, metricResultQuery } from "@/queries/custom";
+import { useViewer } from "@/auth";
 import { RANGE_PRESETS } from "@/lib/custom/time-range";
+import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +51,7 @@ function MetricPage() {
         </p>
         <Link
           to="/dashboards/metrics"
+          search
           className={cn(
             TEXT_BODY,
             "underline decoration-dotted underline-offset-4"
@@ -66,6 +70,7 @@ function MetricPage() {
           <h1 className={TEXT_HEADING}>{metric.data.name}</h1>
           <Link
             to="/dashboards/metrics"
+            search
             className={cn(
               TEXT_BODY,
               "self-start underline decoration-dotted underline-offset-4"
@@ -101,7 +106,15 @@ function MetricPage() {
 }
 
 function Run({ id, windowed }: { id: string; windowed: boolean }) {
-  const [range, setRange] = useState<string | undefined>(undefined);
+  const { personId } = useViewer();
+  const path = usePagePath();
+  const range = usePortalSearch().range;
+  const setSearch = useSetPortalSearch();
+  const setRange = (next: string | undefined) => {
+    setSearch({ range: next }, { replace: true });
+    rememberChoice(personId, "range", next, pageKey(path));
+  };
+  const sorting = useTableSort();
   const result = useQuery(
     metricResultQuery(id, range ? { range } : undefined)
   );
@@ -145,7 +158,7 @@ function Run({ id, windowed }: { id: string; windowed: boolean }) {
               {result.data.rows.length}{" "}
               {result.data.rows.length === 1 ? "row" : "rows"}
             </p>
-            <CustomTable result={result.data} />
+            <CustomTable result={result.data} sorting={sorting} />
           </>
         )}
       </CardContent>

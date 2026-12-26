@@ -319,6 +319,7 @@ beforeEach(() => {
     ],
   ]);
   act(() => {
+    portalRouter.reset(`/people/${pid("boss")}/team/metrics`);
     portalRouter.set({
       scope: undefined,
       direct: false,
@@ -568,6 +569,15 @@ describe("MetricsView", () => {
     expect(screen.getByText("3 selected")).toBeInTheDocument();
   });
 
+  it("drops a metric key that the catalogue does not offer", async () => {
+    act(() => portalRouter.set({ metrics: "git.not_a_real_metric" }));
+    render(<MetricsView />);
+
+    await waitFor(() => expect(portalRouter.search.metrics).toBeUndefined());
+    expect(screen.getByRole("button", { name: "Metrics: 1 of 3" })).toBeInTheDocument();
+    expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
+  });
+
   it("restores the default set when Reset to defaults is pressed", async () => {
     act(() => portalRouter.set({ metrics: "collab.messages_sent" }));
     const user = userEvent.setup();
@@ -577,7 +587,6 @@ describe("MetricsView", () => {
     await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
 
     expect(portalRouter.search.metrics).toBeUndefined();
-    expect(window.localStorage.getItem("insight.metricsView.metrics")).toBeNull();
     expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
@@ -626,17 +635,17 @@ describe("MetricsView", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "a" }));
 
-    expect(portalRouter.search).toMatchObject({ scope: pid("a") });
+    expect(portalRouter.pathname).toBe(`/people/${pid("a")}/team/metrics`);
   });
 
   it("names the scoped person and clears the scope from that chip", async () => {
-    act(() => portalRouter.set({ scope: pid("a") }));
+    act(() => portalRouter.go(`/people/${pid("a")}/team/metrics`));
     render(<MetricsView />);
 
     expect(rowHeaders()).toEqual(["a", "c"]);
     await userEvent.click(screen.getByRole("button", { name: "Clear scope a" }));
 
-    expect(portalRouter.search.scope).toBeFalsy();
+    expect(portalRouter.pathname).toBe(`/people/${pid("boss")}/team/metrics`);
   });
 
   it("ranks everyone in scope by a metric when its header is clicked", async () => {
@@ -824,6 +833,7 @@ describe("MetricsView", () => {
   it("asks only for the viewer when the visible roster holds that person", () => {
     mocks.personId = pid("ada");
     mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
+    act(() => portalRouter.go(`/people/${pid("ada")}/team/metrics`));
     render(<MetricsView />);
 
     expect([...mocks.requestedIds]).toEqual([pid("ada")]);
@@ -833,6 +843,7 @@ describe("MetricsView", () => {
   it("omits Compare when the visible set holds one person", () => {
     mocks.personId = pid("ada");
     mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
+    act(() => portalRouter.go(`/people/${pid("ada")}/team/metrics`));
     render(<MetricsView />);
 
     expect(screen.queryByRole("button", { name: "Compare" })).not.toBeInTheDocument();
@@ -841,7 +852,7 @@ describe("MetricsView", () => {
   it("omits Compare on a team link when the visible set holds one person", () => {
     mocks.personId = pid("ada");
     mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
-    act(() => portalRouter.set({ team: pid("ada") }));
+    act(() => portalRouter.go(`/people/${pid("ada")}/team/over-time`));
     render(<MetricsView />);
 
     expect(screen.queryByRole("button", { name: "Compare" })).not.toBeInTheDocument();
@@ -853,14 +864,14 @@ describe("MetricsView", () => {
     expect(screen.getByRole("button", { name: "Compare" })).toBeInTheDocument();
   });
 
-  it("does not follow a scope outside the visible roster", () => {
+  it("does not show the reader under another person's Metrics path", () => {
     mocks.personId = pid("ada");
     mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
-    act(() => portalRouter.set({ scope: pid("boss") }));
+    act(() => portalRouter.go(`/people/${pid("boss")}/team/metrics`));
     render(<MetricsView />);
 
-    expect([...mocks.requestedIds]).toEqual([pid("ada")]);
-    expect(rowHeaders()).toEqual(["ada"]);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("rowheader", { name: "ada" })).not.toBeInTheDocument();
   });
 
   it("asks for everyone under the scope even with direct reports only on", () => {
@@ -1023,24 +1034,29 @@ describe("MetricsView", () => {
     expect(screen.getByRole("checkbox", { name: "Lines" })).not.toBeChecked();
   });
 
-  it("opens on the pick saved in this browser when the link names no metrics", () => {
-    window.localStorage.setItem("insight.metricsView.metrics", "collab.messages_sent");
+  it("opens on the default metrics when the link names no metrics", () => {
+    window.localStorage.setItem(
+      `insight.choices.${pid("boss")}`,
+      JSON.stringify({ pages: { metrics: { metrics: "collab.messages_sent" } } }),
+    );
     act(() => portalRouter.set({ metrics: undefined }));
     render(<MetricsView />);
 
-    expect(mocks.requestedKeys).toEqual(["collab.messages_sent"]);
+    expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
   it("lets the link's metrics win over the pick saved in this browser", () => {
-    window.localStorage.setItem("insight.metricsView.metrics", "collab.messages_sent");
+    window.localStorage.setItem(
+      `insight.choices.${pid("boss")}`,
+      JSON.stringify({ pages: { metrics: { metrics: "collab.messages_sent" } } }),
+    );
     act(() => portalRouter.set({ metrics: "tasks.closed" }));
     render(<MetricsView />);
 
     expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
-  it("falls back to the pick the link saved when the link drops its metrics", () => {
-    window.localStorage.setItem("insight.metricsView.metrics", "collab.messages_sent");
+  it("opens on the default metrics when the link drops its metrics", () => {
     act(() => portalRouter.set({ metrics: "tasks.closed" }));
     render(<MetricsView />);
 
@@ -1049,11 +1065,11 @@ describe("MetricsView", () => {
     expect(mocks.requestedKeys).toEqual(["tasks.closed"]);
   });
 
-  it("saves the link's metrics in this browser", () => {
+  it("does not save the metrics of a link the reader only opened", () => {
     act(() => portalRouter.set({ metrics: "tasks.closed" }));
     render(<MetricsView />);
 
-    expect(window.localStorage.getItem("insight.metricsView.metrics")).toBe("tasks.closed");
+    expect(window.localStorage.getItem(`insight.choices.${pid("boss")}`)).toBeNull();
   });
 
   it("saves the reader's pick in this browser", async () => {
@@ -1063,9 +1079,11 @@ describe("MetricsView", () => {
     await user.click(screen.getByRole("button", { name: "Metrics: 3 of 3" }));
     await user.click(screen.getByRole("checkbox", { name: "Messages" }));
 
-    expect(window.localStorage.getItem("insight.metricsView.metrics")).toBe(
-      "git.default_branch_commits,tasks.closed",
-    );
+    expect(
+      JSON.parse(window.localStorage.getItem(`insight.choices.${pid("boss")}`) ?? "{}"),
+    ).toMatchObject({
+      pages: { metrics: { metrics: "git.default_branch_commits,tasks.closed" } },
+    });
   });
 
   it("opens on the stand's default metrics when the deploy sets them", () => {
@@ -1300,7 +1318,12 @@ describe("MetricsView", () => {
   });
 
   describe("a team over time", () => {
-    const TEAM_A = { team: pid("a"), change: "2026-10-15", weeks: 2 } as const;
+    const TEAM_A = { change: "2026-10-15", weeks: 2 } as const;
+
+    function openTeamA() {
+      portalRouter.go(`/people/${pid("a")}/team/over-time`);
+      portalRouter.set(TEAM_A);
+    }
 
     function teamPeriods() {
       mocks.byPeriod.set(
@@ -1347,8 +1370,8 @@ describe("MetricsView", () => {
         await user.click(screen.getByRole("radio", { name: "a's team" }));
         await user.click(screen.getByRole("button", { name: "Open" }));
 
+        expect(portalRouter.pathname).toBe(`/people/${pid("a")}/team/over-time`);
         expect(portalRouter.search).toMatchObject({
-          team: pid("a"),
           change: "2026-11-14",
           weeks: 2,
         });
@@ -1360,7 +1383,7 @@ describe("MetricsView", () => {
     });
 
     it("asks for the team's people once for each period", () => {
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       render(<MetricsView />);
 
       const periods = mocks.requestedPeriods.map(({ ids, from, to }) => ({
@@ -1376,7 +1399,7 @@ describe("MetricsView", () => {
 
     it("compares the team's totals After and Before the change date", () => {
       teamPeriods();
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       render(<MetricsView />);
 
       expect(
@@ -1395,7 +1418,10 @@ describe("MetricsView", () => {
       mocks.byPeriod.set("2026-10-01", load([[pid("a"), 8]]));
       mocks.teamByPeriod.set("2026-10-15", new Map([["personal.load", 4]]));
       mocks.teamByPeriod.set("2026-10-01", new Map([["personal.load", 3]]));
-      act(() => portalRouter.set({ ...TEAM_A, metrics: "personal.load" }));
+      act(() => {
+        openTeamA();
+        portalRouter.set({ metrics: "personal.load" });
+      });
       render(<MetricsView />);
 
       const cells = within(
@@ -1411,7 +1437,10 @@ describe("MetricsView", () => {
       mocks.personal = [personalDefinition(personalMetric())];
       teamPeriods();
       mocks.data.personalPending = new Set(["personal.load"]);
-      act(() => portalRouter.set({ ...TEAM_A, metrics: "git.default_branch_commits,personal.load" }));
+      act(() => {
+        openTeamA();
+        portalRouter.set({ metrics: "git.default_branch_commits,personal.load" });
+      });
       render(<MetricsView />);
 
       expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -1420,7 +1449,7 @@ describe("MetricsView", () => {
     });
 
     it("puts the Compare button first and Exit compare and Download last", () => {
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       render(<MetricsView />);
 
       const order = [
@@ -1435,18 +1464,19 @@ describe("MetricsView", () => {
     });
 
     it("moves the change date to the day clicked in the side panel", async () => {
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       const user = userEvent.setup();
       render(<MetricsView />);
 
       expect(screen.getByRole("heading", { name: "Change date · 15 Oct" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: /October 8th, 2026/ }));
 
-      expect(portalRouter.search).toMatchObject({ team: pid("a"), change: "2026-10-08", weeks: 2 });
+      expect(portalRouter.pathname).toBe(`/people/${pid("a")}/team/over-time`);
+      expect(portalRouter.search).toMatchObject({ change: "2026-10-08", weeks: 2 });
     });
 
     it("sets the weeks on each side from the side panel", async () => {
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       const user = userEvent.setup();
       render(<MetricsView />);
 
@@ -1461,29 +1491,27 @@ describe("MetricsView", () => {
     });
 
     it("clears the team, the change date and the weeks from the link on Exit compare", async () => {
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       const user = userEvent.setup();
       render(<MetricsView />);
 
       await user.click(screen.getByRole("button", { name: "Exit compare" }));
 
-      expect(portalRouter.search.team).toBeUndefined();
+      expect(portalRouter.pathname).toBe(`/people/${pid("a")}/team/metrics`);
       expect(portalRouter.search.change).toBeUndefined();
       expect(portalRouter.search.weeks).toBeUndefined();
-      expect(rowHeaders()).toEqual(["boss", "a", "b"]);
+      expect(rowHeaders()).toEqual(["a", "c"]);
     });
 
-    it("clears a team outside the new scope from the link, in place of the current entry", () => {
-      act(() => portalRouter.set(TEAM_A));
+    it("leaves Team over time when the path team is outside the visible tree", () => {
+      act(() => {
+        portalRouter.go(`/people/${pid("stranger")}/team/over-time`);
+        portalRouter.set(TEAM_A);
+      });
       render(<MetricsView />);
 
-      act(() => portalRouter.set({ scope: pid("b") }));
-
-      expect(portalRouter.search.team).toBeUndefined();
-      expect(portalRouter.search.change).toBeUndefined();
-      expect(portalRouter.search.weeks).toBeUndefined();
+      expect(portalRouter.pathname).toBe(`/people/${pid("stranger")}/team/metrics`);
       expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
-      expect(rowHeaders()).toEqual(["b"]);
     });
 
     it.each([
@@ -1492,26 +1520,25 @@ describe("MetricsView", () => {
     ] as const)("keeps the team in the link while the org tree %s", (_case, flag) => {
       mocks[flag] = true;
       mocks.roster = [];
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       render(<MetricsView />);
 
       expect(portalRouter.search).toMatchObject(TEAM_A);
     });
 
     it("leaves the team for a comparison of people picked in the Compare picker", async () => {
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       const user = userEvent.setup();
       render(<MetricsView />);
 
       await user.click(screen.getByRole("button", { name: "Compare" }));
       await user.click(screen.getByRole("button", { name: "People and teams" }));
       await user.click(screen.getByRole("checkbox", { name: "a" }));
-      await user.click(screen.getByRole("checkbox", { name: "b" }));
+      await user.click(screen.getByRole("checkbox", { name: "c" }));
       await user.click(screen.getByRole("button", { name: "Compare (2)" }));
 
-      expect(portalRouter.search).toMatchObject({ compare: `${pid("a")},${pid("b")}` });
-      expect(portalRouter.search.team).toBeUndefined();
-      expect(screen.getByText("Comparing a and b")).toBeInTheDocument();
+      expect(portalRouter.search).toMatchObject({ compare: `${pid("a")},${pid("c")}` });
+      expect(screen.getByText("Comparing a and c")).toBeInTheDocument();
     });
 
     it("sums the team's lines added and removed apart in each period, in one Lines row", () => {
@@ -1534,7 +1561,10 @@ describe("MetricsView", () => {
         ]);
       mocks.byPeriod.set("2026-10-15", lines([[pid("a"), 1500], [pid("c"), 900]], [[pid("a"), 200]]));
       mocks.byPeriod.set("2026-10-01", lines([[pid("a"), 300]], [[pid("c"), 100]]));
-      act(() => portalRouter.set({ ...TEAM_A, metrics: "git.default_branch_lines" }));
+      act(() => {
+        openTeamA();
+        portalRouter.set({ metrics: "git.default_branch_lines" });
+      });
       render(<MetricsView />);
 
       expect(mocks.requestedKeys).toEqual([
@@ -1550,7 +1580,7 @@ describe("MetricsView", () => {
 
     it("downloads the table on screen, one row per metric", async () => {
       teamPeriods();
-      act(() => portalRouter.set(TEAM_A));
+      act(() => openTeamA());
       const user = userEvent.setup();
       render(<MetricsView />);
 

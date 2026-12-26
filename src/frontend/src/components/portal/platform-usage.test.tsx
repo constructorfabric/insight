@@ -1,4 +1,9 @@
 // @vitest-environment jsdom
+vi.mock("@tanstack/react-router", async () => {
+  const { portalRouterMock } = await import("@/test/portal-router");
+  return portalRouterMock();
+});
+
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -160,6 +165,8 @@ vi.mock("@/components/widgets/period-selector-bar", () => ({
 
 import { resolveDateRange } from "@/api/period-to-date-range";
 
+import { portalRouter } from "@/test/portal-router";
+
 import { PlatformUsage } from "./platform-usage";
 
 const VISITOR = {
@@ -197,6 +204,7 @@ describe("PlatformUsage", () => {
     mocks.pagesAsked.length = 0;
     mocks.actionsAsked.length = 0;
     mocks.feedbackAsked.length = 0;
+    portalRouter.reset("/manage/usage");
     mocks.feedbackDirection.length = 0;
   });
 
@@ -348,6 +356,7 @@ describe("PlatformUsage", () => {
 
     clickHeader("Who opened it", /Last seen/);
     expect(mocks.peopleAsked.at(-1)).toEqual({ sort: "last_seen", direction: "desc" });
+    expect(portalRouter.search).toMatchObject({ sort: "-last_seen" });
     expect(header("Who opened it", /Last seen/)).toHaveAttribute("aria-sort", "descending");
 
     clickHeader("Who opened it", /Last seen/);
@@ -356,7 +365,16 @@ describe("PlatformUsage", () => {
 
     clickHeader("Who opened it", /Last seen/);
     expect(mocks.peopleAsked.at(-1)).toBeNull();
+    expect(portalRouter.search).not.toHaveProperty("sort");
     expect(header("Who opened it", /Visits/)).toHaveAttribute("aria-sort", "descending");
+  });
+
+  it("keeps the visitor sort from the URL", () => {
+    portalRouter.set({ sort: "-last_seen" });
+    render(<PlatformUsage />);
+
+    expect(mocks.peopleAsked.at(-1)).toEqual({ sort: "last_seen", direction: "desc" });
+    expect(header("Who opened it", /Last seen/)).toHaveAttribute("aria-sort", "descending");
   });
 
   it("flips the default column before returning to it", () => {
@@ -378,6 +396,16 @@ describe("PlatformUsage", () => {
     expect(mocks.pagesAsked.at(-1)).toEqual({ sort: "visitors", direction: "desc" });
     expect(mocks.actionsAsked.at(-1)).toEqual({ sort: "people", direction: "desc" });
     expect(mocks.peopleAsked.at(-1)).toBeNull();
+    expect(portalRouter.search).toMatchObject({ pages: "-visitors", actions: "-people" });
+    expect(portalRouter.search).not.toHaveProperty("sort");
+  });
+
+  it("keeps the pages and actions sorts from the URL", () => {
+    portalRouter.set({ pages: "-visitors", actions: "-people" });
+    render(<PlatformUsage />);
+
+    expect(mocks.pagesAsked.at(-1)).toEqual({ sort: "visitors", direction: "desc" });
+    expect(mocks.actionsAsked.at(-1)).toEqual({ sort: "people", direction: "desc" });
   });
 
   it("reads feedback newest first until the reader asks for the oldest", () => {

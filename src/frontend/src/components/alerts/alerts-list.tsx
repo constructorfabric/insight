@@ -4,6 +4,7 @@ import { Bell, Ellipsis, Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import type { AlertSummary } from "@/api/alerts-client";
+import { useSearchText } from "@/lib/portal/use-search-text";
 import { AlertSwitch } from "@/components/alerts/alert-switch";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CardFrame } from "@/components/custom/catalogue-card";
@@ -24,7 +25,7 @@ import { alertPagesQuery, useDeleteAlert } from "@/queries/alerts";
 const SEARCH_DEBOUNCE_MS = 400;
 
 export function AlertsList() {
-  const [needle, setNeedle] = useState("");
+  const [needle, setNeedle] = useSearchText("q");
   const searching = useDebouncedValue(needle, SEARCH_DEBOUNCE_MS).trim();
   const pages = useInfiniteQuery(alertPagesQuery(searching));
   const alerts = pages.data?.pages.flatMap((page) => page.alerts);
@@ -55,7 +56,7 @@ export function AlertsList() {
           size="sm"
           icon={<Plus />}
           nativeButton={false}
-          render={<Link to="/dashboards/alerts/new" />}
+          render={<Link to="/dashboards/alerts/new" search />}
         >
           New alert
         </Button>
@@ -109,7 +110,7 @@ function AlertMenu({ alert }: { alert: AlertSummary }) {
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuItem
             onClick={() =>
-              void navigate({ to: "/dashboards/alerts/$id", params })
+              void navigate({ to: "/dashboards/alerts/$id", params, search: true })
             }
           >
             <Eye />
@@ -117,7 +118,7 @@ function AlertMenu({ alert }: { alert: AlertSummary }) {
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() =>
-              void navigate({ to: "/dashboards/alerts/$id/edit", params })
+              void navigate({ to: "/dashboards/alerts/$id/edit", params, search: true })
             }
           >
             <Pencil />

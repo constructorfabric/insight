@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 vi.mock("@tanstack/react-router", async () => {
   const { portalRouterMock, portalRouter, matchesFor } = await import("@/test/portal-router");
+  const { defaultStringifySearch } =
+    await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
   return {
     ...portalRouterMock(),
+    defaultStringifySearch,
     redirect: (options: unknown) => ({ redirect: options }),
     createFileRoute: () => (options: Record<string, unknown>) => ({
       ...options,
@@ -25,11 +28,23 @@ vi.mock("@/components/portal/person-view", () => ({
 vi.mock("@/components/portal/people-view", () => ({
   PeopleView: (props: object) => <output>{JSON.stringify(["people", props])}</output>,
 }));
+vi.mock("@/components/portal/team-page", () => ({
+  TeamPage: (props: object) => <output>{JSON.stringify(["people", props])}</output>,
+}));
 vi.mock("@/components/portal/reports-view", () => ({
   ReportsView: (props: object) => <output>{JSON.stringify(["reports", props])}</output>,
 }));
 vi.mock("@/components/portal/manage-view", () => ({
   ManageView: (props: object) => <output>{JSON.stringify(["manage", props])}</output>,
+}));
+vi.mock("@/components/portal/work-profiles-page", () => ({
+  WorkProfilesPage: () => <output>{JSON.stringify(["people", { item: "scoring" }])}</output>,
+}));
+vi.mock("@/components/portal/work-profile-page", () => ({
+  WorkProfilePage: (props: object) => <output>{JSON.stringify(["people", props])}</output>,
+}));
+vi.mock("@/components/custom/dashboards-index", () => ({
+  DashboardsIndex: () => <output>{JSON.stringify(["custom", { folder: true }])}</output>,
 }));
 
 import { act, render, screen } from "@testing-library/react";
@@ -48,16 +63,22 @@ const routeSources = Object.entries(sources).filter(
 );
 
 const routes = import.meta.glob(
-  ["./_shell.{home,explore,people,reports,manage}.*.tsx", "!./*.test.tsx"],
+  ["./_shell.{home,explore,people,reports,manage,dashboards}.*.tsx", "!./*.test.tsx"],
   { import: "Route", eager: true },
 ) as Record<
   string,
   { component?: () => React.ReactNode }
 >;
 
+const PAGE_WITH_CHILD_PATHS = "./_shell.manage.identities.";
+
 describe("every route", () => {
-  it.each(routeSources)("%s paints something or sends the reader on", (_path, source) => {
-    expect(source.includes("component:") || source.includes("redirect(")).toBe(true);
+  it.each(routeSources)("%s paints something or sends the reader on", (path, source) => {
+    expect(
+      source.includes("component:") ||
+        source.includes("redirect(") ||
+        path.startsWith(PAGE_WITH_CHILD_PATHS),
+    ).toBe(true);
   });
 });
 
@@ -70,7 +91,7 @@ describe.each([
   ["/explore", "./_shell.explore.index.tsx", ["directions", { dir: "", lens: "" }]],
   [
     "/explore/dev/git-output",
-    "./_shell.explore.$dir.$lens.tsx",
+    "./_shell.explore.$dir.$lens.index.tsx",
     ["directions", { dir: "dev", lens: "Git output" }],
   ],
   ["/explore/ai", "./_shell.explore.ai.index.tsx", ["aicost", { item: "overview" }]],
@@ -94,12 +115,47 @@ describe.each([
   ],
   ["/reports/builder", "./_shell.reports.$view.tsx", ["reports", { item: "report-builder" }]],
   ["/manage/news", "./_shell.manage.$surface.tsx", ["manage", { item: "whats-new" }]],
-  ["/manage/identities", "./_shell.manage.identities.index.tsx", ["manage", { item: "identities" }]],
+  ["/manage/identities", "./_shell.manage.identities.tsx", ["manage", { item: "identities", mode: "review" }]],
   [
     "/manage/identities/find",
-    "./_shell.manage.identities.$mode.tsx",
+    "./_shell.manage.identities.tsx",
     ["manage", { item: "identities", mode: "find" }],
   ],
+  ["/people/work-profiles", "./_shell.people.work-profiles.tsx", ["people", { item: "scoring" }]],
+  [
+    `/people/${PERSON}/work-profile`,
+    "./_shell.people.$person.work-profile.tsx",
+    ["people", { person: PERSON }],
+  ],
+  [
+    `/people/${PERSON}/team/over-time`,
+    "./_shell.people.$person.team.$view.tsx",
+    ["people", { person: PERSON, item: "over-time" }],
+  ],
+  ["/people/team", "./_shell.people.team.index.tsx", ["people", { item: "roster" }]],
+  ["/people/team/roster", "./_shell.people.team.$view.tsx", ["people", { item: "employees" }]],
+  ["/people/team/metrics", "./_shell.people.team.$view.tsx", ["people", { item: "metrics" }]],
+  [
+    "/explore/dev/repositories/acme/web.api",
+    "./_shell.explore.$dir.$lens.$.tsx",
+    ["directions", { dir: "dev", lens: "Repositories" }],
+  ],
+  [
+    "/manage/identities/accounts/github:1:dev",
+    "./_shell.manage.identities.tsx",
+    ["manage", { item: "identities", mode: "find" }],
+  ],
+  [
+    `/manage/identities/people/${PERSON}`,
+    "./_shell.manage.identities.tsx",
+    ["manage", { item: "identities", mode: "find" }],
+  ],
+  [
+    "/manage/identities/review/github:1:dev",
+    "./_shell.manage.identities.tsx",
+    ["manage", { item: "identities", mode: "review" }],
+  ],
+  ["/dashboards/folders/f1", "./_shell.dashboards.folders.$folder.tsx", ["custom", { folder: true }]],
 ])("%s", (path, file, expected) => {
   it("renders the page its path names", () => {
     act(() => portalRouter.reset(path));
@@ -114,12 +170,20 @@ describe.each([
 
 describe("an identities scope in the path", () => {
   const route = routes["./_shell.manage.identities.$mode.tsx"] as {
-    beforeLoad: (context: { params: { mode: string }; search: object }) => void;
+    beforeLoad: (context: {
+      params: { mode: string };
+      search: object;
+      location: { pathname: string };
+    }) => void;
   };
   const search = { acct: "github:1:dev-1" };
-  const redirectOf = (mode: string) => {
+  const redirectOf = (mode: string, nextSearch: object = search) => {
     try {
-      route.beforeLoad({ params: { mode }, search });
+      route.beforeLoad({
+        params: { mode },
+        search: nextSearch,
+        location: { pathname: `/manage/identities/${mode}` },
+      });
     } catch (thrown) {
       return (thrown as { redirect: unknown }).redirect;
     }
@@ -127,7 +191,14 @@ describe("an identities scope in the path", () => {
   };
 
   it("opens the find scope where it stands", () => {
-    expect(redirectOf("find")).toBeNull();
+    expect(redirectOf("find", {})).toBeNull();
+  });
+
+  it("sends an old find link with an account key to the account path", () => {
+    expect(redirectOf("find")).toEqual({
+      href: "/manage/identities/accounts/github%3A1%3Adev-1",
+      replace: true,
+    });
   });
 
   it.each(["review", "queue", "nope"])("sends %s to the review list and keeps the search", (mode) => {

@@ -105,7 +105,7 @@ src/
     theme-provider.tsx   #   Light/dark/system theme (localStorage-backed)
     app-error-boundary.tsx
     error-fallback.tsx
-  hooks/                 # Shared hooks (use-period, use-mobile)
+  hooks/                 # Shared hooks (use-mobile)
   lib/                   # Domain helpers (format, status, scoring, peers, …)
   mocks/                 # MSW handlers, factories, registry (dev-only, tree-shaken in prod)
   locales/en/            # i18next translation files
@@ -229,25 +229,43 @@ minified bundle rather than your code.
 ## Routes
 
 Every page sits under one shell route (`routes/_shell.tsx`), so the rail, the
-pane and the top bar stay mounted while the page changes. The path says where
-the reader is; the query string carries only that page's own settings, plus
-`scope`, `direct`, `slice`, `period`, `from` and `to`, which every page shares.
+pane and the top bar stay mounted while the page changes. The path names the
+page and the thing on it. The query holds only the keys that the page reads.
+`scope` stays on Explore, AI & Cost and Reports. It names a team that is not
+the team of the reader. The menu and `/` read the stored choices. They put
+those choices into the URL.
 
 | Path | Screen |
 |---|---|
 | `/` | Redirects to `/home`, or to the viewer's own page where the install hides Home |
 | `/home`, `/home/directions`, `/home/attention` | Home |
-| `/explore`, `/explore/$dir/$lens` | Directions and their lenses (`?repo=` on a lens) |
+| `/explore`, `/explore/$dir/$lens`, `/explore/$dir/$lens/$` | Directions, their lenses, and one repository. The splat holds the repository name |
 | `/explore/ai`, `/explore/ai/$view` | AI & Cost |
 | `/people` | Redirects to the viewer's own page |
+| `/people/work-profiles` | The list of Work profiles |
+| `/people/$person/work-profile` | One Work profile |
 | `/people/$person`, `/people/$person/$section` | One person, and one of their sections |
-| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics` | That person's team (`?metrics=&compare=` on the metrics view) |
+| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics`, `/people/$person/team/over-time` | That person's team. Metrics view reads `period`, `direct`, `sort`, `metrics` and `compare` |
+| `/people/team`, `/people/team/roster`, `/people/team/metrics` | Team pages with the `flat` policy. Metrics view reads `period`, `direct`, `sort`, `metrics` and `compare` |
 | `/reports/$view` | Reports |
 | `/manage/$surface`, `/manage/identities/$mode` | Manage |
+| `/manage/identities/accounts/$`, `/manage/identities/people/$person`, `/manage/identities/review/$` | One identity account, person, or review row. The splat holds the account key |
+| `/dashboards/folders/$folder` | One dashboard folder |
 | `/dashboards/...` | Dashboards, metrics, widgets, datasets and alerts |
 
 Paths use short names; the zone and item ids the install's `frontend.nav`
 policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
+
+`sort` holds a column name. `-` before the name sorts that column descending.
+On a metric or widget page, `c0` is the first column and `c1` the second. The
+page writes this form when it cannot use the column name. Examples are a name
+with a space, a name that starts with `-`, and the second of two equal names.
+`members` holds the people that My team shows. `-` before the list removes
+those people instead.
+
+A repository name can contain `/`. The path keeps that slash as `/`, because
+the authenticator rejects `%2F` in `return_to` (`sanitize_return_to`). An
+account key is already encoded, and its `/` becomes `%252F` in the path.
 
 ## Theming
 

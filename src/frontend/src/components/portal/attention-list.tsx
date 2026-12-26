@@ -16,6 +16,7 @@ import {
   groupFlagsByTheme,
   type AttentionFlag,
 } from "@/lib/insight/attention-flags";
+import { linkTo } from "@/lib/portal/portal-routes";
 import { cn } from "@/lib/utils";
 
 const FLAG_ICON = {
@@ -38,8 +39,8 @@ function PersonRow({ flag }: { flag: AttentionFlag }) {
   const Icon = FLAG_ICON[iconKey(flag)];
   return (
     <Link
-      to="/people/$person"
-      params={{ person: flag.personId }}
+      {...linkTo({ zone: "person", person: flag.personId })}
+      search
       className="flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm transition-colors hover:bg-muted"
     >
       <Icon

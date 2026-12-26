@@ -1,8 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 
 const mocks = vi.hoisted(() => ({
   canSeeOthers: false,
+  isManager: false,
   reachPending: false,
   isAdmin: false,
   showPlanned: false,
@@ -11,6 +14,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => mocks.navigate,
+  useSearch: () => ({}),
+  useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) =>
+    select({ location: { pathname: "/home" } }),
 }));
 vi.mock("@/auth", () => ({ useViewer: () => ({ personId: "me-1" }) }));
 vi.mock("@/lib/portal/use-nav-location", () => ({
@@ -19,7 +25,7 @@ vi.mock("@/lib/portal/use-nav-location", () => ({
 vi.mock("@/lib/portal/use-viewer-reach", () => ({
   useViewerReach: () => ({
     canSeeOthers: mocks.canSeeOthers,
-    isManager: false,
+    isManager: mocks.isManager,
     isPending: mocks.reachPending,
   }),
 }));
@@ -28,12 +34,20 @@ vi.mock("@/lib/portal/portal-store", () => ({
 }));
 vi.mock("@/queries/identity-me", () => ({
   useIsAdmin: () => ({ isAdmin: mocks.isAdmin, isPending: false }),
+  useVisibilityPolicy: () => ({ policy: "org_chart", isFlat: false, isPending: false }),
+}));
+vi.mock("@/queries/visible-roster", () => ({
+  useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
 }));
 
 import { useZoneNav } from "./use-zone-nav";
 
+function wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+}
+
 function zoneIds(): string[] {
-  const { result } = renderHook(() => useZoneNav());
+  const { result } = renderHook(() => useZoneNav(), { wrapper });
   return result.current.zones.map((z) => z.id);
 }
 
@@ -95,7 +109,7 @@ describe("useZoneNav", () => {
   });
 
   it("opens Person on the viewer's own page, not on the person on screen", () => {
-    const { result } = renderHook(() => useZoneNav());
+    const { result } = renderHook(() => useZoneNav(), { wrapper });
     const person = result.current.zones.find((z) => z.id === "person")!;
 
     result.current.selectZone(person);
@@ -106,6 +120,22 @@ describe("useZoneNav", () => {
         params: { person: "me-1" },
       })
     );
+  });
+
+  it.each([
+    { reader: "a lead", isManager: true, pending: false, to: "/people/work-profiles" },
+    { reader: "a reader whose reports still load", isManager: false, pending: true, to: "/people/work-profiles" },
+    { reader: "a reader who sees others but has no reports", isManager: false, pending: false, to: "/people/$person/work-profile" },
+  ])("opens Work profile at $to for $reader", ({ isManager, pending, to }) => {
+    mocks.canSeeOthers = true;
+    mocks.isManager = isManager;
+    mocks.reachPending = pending;
+    const { result } = renderHook(() => useZoneNav(), { wrapper });
+    const people = result.current.zones.find((zone) => zone.id === "people")!;
+
+    result.current.selectZone(people, "scoring");
+
+    expect(mocks.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ to }));
   });
 
   it("opens Manage on the admin role rather than on a cohort", () => {

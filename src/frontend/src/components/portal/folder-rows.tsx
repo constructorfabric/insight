@@ -37,7 +37,9 @@ import {
 } from "@gears-frontx/ui-kit";
 import { PaneGroupLabel } from "@/components/portal/pane-group-label";
 import { folderAllows, type FolderAllows } from "@/lib/custom/dashboard-access";
-import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useDashboardListSearch } from "@/lib/custom/dashboard-list-search";
+import { folderFromPath } from "@/lib/portal/thing-on-path";
+import { linkTo } from "@/lib/portal/portal-routes";
 import { useIsAdmin } from "@/queries/identity-me";
 import {
   foldersQuery,
@@ -46,14 +48,16 @@ import {
   useRenameFolder,
 } from "@/queries/custom";
 
-const LIST_PATH = /^\/dashboards\/?$/;
+const LIST_PATH = /^\/dashboards(?:\/folders\/[^/]+)?\/?$/;
 
 const FOLDER_ACTION = "end-10";
 
 export function FoldersGroup() {
   const { data } = useQuery(foldersQuery());
   const { isAdmin } = useIsAdmin();
-  const { folder: shown, tag } = usePortalSearch();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const shown = folderFromPath(pathname);
+  const listSearch = useDashboardListSearch();
   const onList = useRouterState({
     select: (s) => LIST_PATH.test(s.location.pathname),
   });
@@ -89,8 +93,8 @@ export function FoldersGroup() {
                   isActive={isShown(folder.id)}
                   render={
                     <Link
-                      to="/dashboards"
-                      search={{ folder: folder.id, tag }}
+                      {...linkTo({ zone: "custom", folder: folder.id })}
+                      search={listSearch}
                     />
                   }
                 >
@@ -118,8 +122,8 @@ export function FoldersGroup() {
                 isActive={isShown("unfiled")}
                 render={
                   <Link
-                    to="/dashboards"
-                    search={{ folder: "unfiled", tag }}
+                    {...linkTo({ zone: "custom", folder: "unfiled" })}
+                    search={listSearch}
                   />
                 }
               >

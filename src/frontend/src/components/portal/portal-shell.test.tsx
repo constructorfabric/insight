@@ -4,13 +4,13 @@ vi.mock("@tanstack/react-router", async () => {
   return portalRouterMock();
 });
 
-import { resetRouteScopeSyncForTests } from "@/lib/portal/route-scope-sync";
 import { pid } from "@/test/identity";
 import { portalRouter } from "@/test/portal-router";
 
-import { act, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@gears-frontx/ui-kit";
@@ -43,6 +43,12 @@ vi.mock("@/lib/portal/use-cohort-label", () => ({
 vi.mock("@/queries/ic-dashboard", () => ({
   useIcPerson: () => ({ data: undefined, isPending: false, isLoading: false, isError: false, refetch: vi.fn() }),
 }));
+vi.mock("@/queries/visible-roster", () => ({
+  useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
+}));
+vi.mock("@/lib/portal/use-person-access", () => ({
+  usePersonAccess: () => "allow",
+}));
 
 vi.mock("@/components/portal/domain-lens-view", () => ({
   DomainLensView: ({ config }: { config: { title: string | { key: string } } }) => (
@@ -70,7 +76,7 @@ vi.mock("@/components/portal/team-state-view", () => ({
 vi.mock("@/components/portal/metrics-view", () => ({
   MetricsView: () => <div data-testid="metrics-view" />,
 }));
-vi.mock("@/components/portal/scoring-view", () => ({
+vi.mock("@/components/portal/scoring-screen", () => ({
   ScoringScreen: () => <div data-testid="scoring-view" />,
 }));
 vi.mock("@/components/portal/employees-view", () => ({
@@ -114,6 +120,11 @@ import { PersonView } from "./person-view";
 import { PortalLayout } from "./portal-layout";
 import { SliceSelect } from "./slice-select";
 
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 // WORKAROUND: the kit's SidebarProvider reads a media query, and jsdom has no `matchMedia`.
 beforeEach(() => {
   window.matchMedia ??= ((query: string) => ({
@@ -130,7 +141,6 @@ beforeEach(() => {
   mocks.isPending = false;
   mocks.topBar = null;
   mocks.personId = pid("boss");
-  resetRouteScopeSyncForTests();
   act(() => {
     portalRouter.reset("/home");
     setPortalShowPlanned(true);
@@ -192,24 +202,20 @@ describe("PersonView", () => {
 
 describe("PeopleView", () => {
   it("routes items: roster (default), employees, metrics, median-by-role scaffold", () => {
-    const { rerender } = render(<PeopleView person={pid("p1")} item={null} />);
+    const { rerender } = render(<PeopleView item={null} />);
     expect(screen.getByTestId("team-state")).toBeInTheDocument();
-    rerender(<PeopleView person={pid("p1")} item="employees" />);
+    rerender(<PeopleView item="employees" />);
     expect(screen.getByTestId("employees")).toBeInTheDocument();
-    rerender(<PeopleView person={pid("p1")} item="metrics" />);
+    rerender(<PeopleView item="metrics" />);
     expect(screen.getByTestId("metrics-view")).toBeInTheDocument();
-    rerender(<PeopleView person={pid("p1")} item="median-by-role" />);
+    rerender(<PeopleView item="median-by-role" />);
     expect(screen.getByText(/Medians by role/)).toBeInTheDocument();
   });
 
-  it("syncs the route person into the org scope ONCE, then defers to the user", () => {
+  it("does not copy the route person into the org scope", () => {
     const scope = renderHook(() => usePortalScope());
-    const first = render(<PeopleView person={pid("p2")} item={null} />);
-    expect(scope.result.current.root).toBe(pid("p2"));
-    act(() => portalRouter.set({ scope: pid("other") }));
-    first.unmount();
-    render(<PeopleView person={pid("p2")} item={null} />);
-    expect(scope.result.current.root).toBe(pid("other"));
+    render(<PeopleView item={null} />);
+    expect(scope.result.current.root).toBeNull();
   });
 });
 
@@ -238,12 +244,18 @@ describe("PortalLayout zone guard", () => {
     expect(sentHome()).toBe(false);
   });
 
-  it("sends an IC off an org zone they cannot see", () => {
-    mocks.isManager = false;
-    act(() => portalRouter.go("/explore/dev/delivery"));
-    render(<PortalLayout />);
-    expect(sentHome()).toBe(true);
-  });
+  it.each(["/explore/dev/delivery", "/explore/ai", "/manage/usage"])(
+    "tells an IC that they cannot open %s, and keeps the URL",
+    (path) => {
+      mocks.isManager = false;
+      act(() => portalRouter.go(path));
+      render(<PortalLayout />);
+      expect(sentHome()).toBe(false);
+      expect(portalRouter.pathname).toBe(path);
+      expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+      expect(screen.queryByTestId("route-outlet")).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps an IC on their own Metrics view", () => {
     mocks.isManager = false;
@@ -253,12 +265,13 @@ describe("PortalLayout zone guard", () => {
     expect(sentHome()).toBe(false);
   });
 
-  it("sends an IC off another person's Metrics view", () => {
+  it("shows the no-access page when an IC opens another person's Metrics view", () => {
     mocks.isManager = false;
     mocks.personId = pid("ada");
     act(() => portalRouter.go(`/people/${pid("boss")}/team/metrics`));
     render(<PortalLayout />);
-    expect(sentHome()).toBe(true);
+    expect(sentHome()).toBe(false);
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
   });
 
   it.each(["", "/roster", "/score"])("keeps an IC on their own team page %s", (view) => {

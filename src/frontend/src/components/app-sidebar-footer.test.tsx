@@ -15,11 +15,13 @@ vi.mock("@tanstack/react-router", async () => {
     Link: ({
       to,
       params,
+      search: _search,
       children,
       ...rest
     }: {
       to: string;
       params?: Record<string, string>;
+      search?: unknown;
       children?: React.ReactNode;
     } & Record<string, unknown>) => (
       <a

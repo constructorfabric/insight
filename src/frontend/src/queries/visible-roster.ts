@@ -6,6 +6,7 @@ import {
 } from "@/api/identity-client";
 import { useAuth } from "@/auth/use-auth";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
+import { firstRead } from "@/queries/first-read";
 
 const ROSTER_PAGE_SIZE = 500;
 
@@ -18,7 +19,7 @@ export interface VisibleRoster {
   retry: () => void;
 }
 
-async function collectRoster(signal: AbortSignal): Promise<PeopleListItem[]> {
+export async function collectRoster(signal?: AbortSignal): Promise<PeopleListItem[]> {
   const roster: PeopleListItem[] = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
@@ -56,8 +57,7 @@ export function useVisibleRoster(enabled: boolean): VisibleRoster {
 
   return {
     roster: query.data ?? [],
-    isPending: query.isPending,
-    isError: query.isError,
+    ...firstRead(query),
     retry: () => void query.refetch(),
   };
 }

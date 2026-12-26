@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { hiddenHolders } from "@/lib/custom/hidden-holders";
 import { dependentsQuery } from "@/queries/custom";
+import { searchForOtherTable } from "@/lib/portal/portal-page-search";
 import { TEXT_BODY } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -79,6 +80,7 @@ export function Held({
                 <Link
                   to={PAGE[holder.kind]}
                   params={{ name: holder.id }}
+                  search={searchForOtherTable}
                   className="underline decoration-dotted underline-offset-4"
                 >
                   {holder.name}

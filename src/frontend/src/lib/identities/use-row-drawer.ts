@@ -1,16 +1,17 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import { type ReviewRow, rowHoldingAccount } from "@/lib/identities/review-rows";
-import {
-  type IdentitiesSearch,
-  usePortalSearch,
-  useSetPortalSearch,
-} from "@/lib/portal/portal-search";
+import type { ReviewQueue } from "@/lib/identities/use-review-queue";
+import { identitiesSubject } from "@/lib/portal/thing-on-path";
+import { linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 
 export interface RowDrawer {
   row: ReviewRow | null;
+  looking: boolean;
+  linked: boolean;
   open: (accounts: readonly AccountRef[]) => void;
   close: () => void;
 }
@@ -18,39 +19,65 @@ export interface RowDrawer {
 export function useRowDrawer(
   rows: readonly ReviewRow[],
   shown: readonly ReviewRow[],
-  loaded: boolean,
+  queue: ReviewQueue,
 ): RowDrawer {
-  const { acct } = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const acct = identitiesSubject(pathname).review;
+  const search = usePortalSearch();
   const navigate = useNavigate();
   const [seen, setSeen] = useState<string | null>(null);
 
+  const loaded = queue.data !== undefined;
+  const { loadAll, loadingMore } = queue;
+
   const row = loaded && acct ? (rowHoldingAccount(shown, acct) ?? null) : null;
   if (acct && row && seen !== acct) setSeen(acct);
+  if (!acct && seen) setSeen(null);
   const missing = loaded && acct !== undefined && row === null;
   const listed = acct !== undefined && rowHoldingAccount(rows, acct) !== undefined;
-  const outside = missing && !listed && seen !== acct;
-  const hidden = missing && !outside;
+  const elsewhere = missing && !listed && seen !== acct;
+  const looking = elsewhere && (loadAll !== null || loadingMore);
 
   useEffect(() => {
-    if (!outside) return;
+    if (looking) loadAll?.();
+  }, [looking, loadAll]);
+
+  useEffect(() => {
+    if (!missing || looking) return;
     void navigate({
-      to: "/manage/identities/$mode",
-      params: { mode: "find" },
-      search: (prev: IdentitiesSearch) => prev,
+      ...linkTo({
+        zone: "manage",
+        item: "identities",
+        account: elsewhere ? acct : undefined,
+      }),
+      search: {
+        find: search.find,
+        src: search.src,
+        kind: elsewhere ? undefined : search.kind,
+      },
       replace: true,
     });
-  }, [outside, navigate]);
-  useEffect(() => {
-    if (hidden) setSearch({ acct: undefined }, { replace: true });
-  }, [hidden, setSearch]);
+  }, [missing, looking, elsewhere, acct, navigate, search.find, search.src, search.kind]);
 
   return {
     row,
+    looking,
+    linked: acct !== undefined && seen !== acct,
     open: (accounts) => {
       const [first] = accounts;
-      if (first) setSearch({ acct: accountKey(first) }, { replace: true });
+      if (first) {
+        void navigate({
+          ...linkTo({ zone: "manage", item: "identities", review: accountKey(first) }),
+          search: { find: search.find, src: search.src, kind: search.kind },
+        });
+      }
     },
-    close: () => setSearch({ acct: undefined }, { replace: true }),
+    close: () => {
+      void navigate({
+        ...linkTo({ zone: "manage", item: "identities" }),
+        search: { find: search.find, src: search.src, kind: search.kind },
+        replace: true,
+      });
+    },
   };
 }
