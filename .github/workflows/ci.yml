@@ -30,6 +30,8 @@ on:
       # The ingestion-scripts component root; also holds connectors-config.yaml
       # and pins.env, inputs to the connector wiring guard and the live ClickHouse.
       - "src/ingestion/scripts/**"
+      # The toolbox Dockerfile pins bullmq beside the scripts pyproject.
+      - "src/ingestion/tools/toolbox/**"
       # The tenant guards scan every dbt model. The connector wiring guard also
       # reads the shared class_people union in silver/_shared.
       - "src/ingestion/dbt/**"
