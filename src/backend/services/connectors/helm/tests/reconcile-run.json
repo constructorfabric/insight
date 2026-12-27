@@ -13,7 +13,6 @@
   },
   "spec": {
     "workflowTemplateRef": {"name": "reconcile-instance"},
-    "serviceAccountName": "example-reconcile",
     "ttlStrategy": {"secondsAfterCompletion": 86400},
     "arguments": {
       "parameters": [

@@ -50,6 +50,25 @@ async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_absent_reconcile_loop_submits_no_run() -> R {
+    let stub = InstanceStub::start().await?;
+    let cluster = stub
+        .cluster()
+        .with_reconcile_workflow("example-absent-loop".to_owned());
+    let tenant = Tenant::parse_label(TENANT).ok_or("tenant")?;
+    let instance = Instance::parse("jira", "main")?;
+
+    let result = start(&cluster, &Semaphore::new(1), tenant, &instance).await;
+
+    assert!(
+        matches!(result, Err(RunError::NoReconcileLoop)),
+        "{result:?}"
+    );
+    assert_eq!(stub.workflows().await, Vec::<Value>::new());
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn no_free_sync_action_slot_submits_no_run() -> R {
     let stub = InstanceStub::start().await?;
