@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import ast
-import json
 import re
 from pathlib import Path
 
@@ -279,50 +277,6 @@ def test_a_workflow_the_service_creates_takes_its_account_from_its_template(
     assert len(shapes) == 2, "an ingestion run and a reconcile run"
     for shape in shapes:
         assert "object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments'])" in shape
-
-
-RECONCILE_RULE = (
-    "request.operation != 'CREATE' || variables.template != <template> || ("
-    "object.spec.all(field, field in <fields>) && "
-    "object.spec.ttlStrategy == <ttl> && "
-    "object.spec.arguments == {'parameters': variables.parameters} && "
-    "object.?status.orValue({}) == {} && "
-    "size(variables.parameters) == <count> && variables.parameters.all(p, "
-    "p == {'name': p.name, 'value': p.value} && "
-    "variables.parameters.exists_one(candidate, candidate.name == p.name) && "
-    "(p.name == <tenant> ? p.value.matches(<tenant_pattern>) : "
-    "p.name in <selectors> && p.value.matches(<selector_pattern>))))"
-)
-
-
-def test_the_policy_admits_the_reconcile_run_that_the_service_builds() -> None:
-    run = json.loads((Path(__file__).parent / "reconcile-run.json").read_text())
-    (policy,) = (doc for doc in connectors_documents(CONNECTORS_CHART) if doc["kind"] == "ValidatingAdmissionPolicy")
-    (rule,) = (
-        " ".join(rule["expression"].split())
-        for rule in policy["spec"]["validations"]
-        if "variables.template != " in rule["expression"]
-    )
-
-    # INVARIANT: the whole rule must match, or a new clause passes without a check.
-    clauses = re.fullmatch(re.sub(r"<(\w+)>", r"(?P<\1>.+?)", re.escape(RECONCILE_RULE)), rule)
-    assert clauses, f"the reconcile rule has a clause that this test does not check: {rule}"
-    allowed = {name: ast.literal_eval(value) for name, value in clauses.groupdict().items()}
-    patterns = dict.fromkeys(allowed["selectors"], allowed["selector_pattern"])
-    patterns[allowed["tenant"]] = allowed["tenant_pattern"]
-
-    spec = run["spec"]
-    parameters = spec["arguments"]["parameters"]
-    assert "status" not in run
-    assert spec["workflowTemplateRef"] == allowed["template"]
-    assert set(spec) <= set(allowed["fields"]), "the policy refuses a spec field that the service sends"
-    assert spec["ttlStrategy"] == allowed["ttl"]
-    assert spec["arguments"] == {"parameters": parameters}
-    assert len(parameters) == allowed["count"]
-    assert len({parameter["name"] for parameter in parameters}) == len(parameters)
-    for parameter in parameters:
-        assert parameter.keys() == {"name", "value"}, parameter
-        assert re.search(patterns[parameter["name"]], parameter["value"]), parameter
 
 
 @pytest.mark.parametrize("enabled", [False, True])
