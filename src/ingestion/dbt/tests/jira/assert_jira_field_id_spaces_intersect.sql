@@ -130,4 +130,4 @@ WHERE length(arrayIntersect(h.ids, c.ids)) = 0
   AND v.issues_holding_value > 0
   AND v.issues_also_changed / v.issues_holding_value
       >= {{ var('jira_id_space_coverage_min', 0.5) }}
-LIMIT 100
+LIMIT 100 BY insight_tenant_id, insight_source_id

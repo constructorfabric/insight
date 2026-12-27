@@ -183,21 +183,23 @@ jobs:
 
       - name: Transformation tests
         working-directory: src/ingestion/dbt/tests/jira/transform
-        # A module's scenarios are seeded together, built once and asserted one
-        # by one, each reading its own source id. The dbt singular tests — the
-        # round trip above all — are asserted per scenario from inside the
-        # suite, because two scenarios deliberately make the round trip fail and
-        # only the suite knows which.
+        # The session's declared scenarios are seeded together, built once and
+        # asserted one by one, each reading its own source id. The dbt singular
+        # tests — the round trip above all — run once per build with their
+        # failing rows stored, and each scenario reads the rows of its own
+        # source, because some scenarios make an invariant fail on purpose.
         run: |
           set -euo pipefail
           # The suite invokes dbt in its own process, importing it from the
           # interpreter that runs pytest — so the venv's pytest is what pins the
           # adapter, and no `dbt` needs to be on PATH.
-          # One worker per server. A module shares one build, so a module
-          # stays on one worker. A replacement for a crashed worker gets the
-          # next id, which has no server, so a crash stops the run.
+          # One worker per server. The declared scenarios share one build and
+          # each phased group shares its builds, so the suite marks each of them
+          # as one xdist group, kept on one worker by `loadgroup`. A replacement
+          # for a crashed worker gets the next id, which has no server, so a
+          # crash stops the run.
           CLICKHOUSE_HTTP_PORT="${CLICKHOUSE_WORKER_PORTS}" \
-            "${VENV}/bin/pytest" -q --durations=10 -n "${PYTEST_WORKERS}" --dist loadfile --max-worker-restart=0
+            "${VENV}/bin/pytest" -q --durations=10 -n "${PYTEST_WORKERS}" --dist loadgroup --max-worker-restart=0
 
       - name: ClickHouse logs
         if: failure()

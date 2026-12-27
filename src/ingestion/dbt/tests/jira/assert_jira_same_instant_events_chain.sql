@@ -128,4 +128,4 @@ SELECT
     length(ordered_steps)                                 AS events
 FROM same_instant_steps
 WHERE arrayExists(k -> (steps[k]).2 != (steps[k + 1]).1, range(1, length(steps)))
-LIMIT 100
+LIMIT 100 BY insight_tenant_id, insight_source_id

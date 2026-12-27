@@ -14,10 +14,13 @@ from it by design, so a pair that needed one keeps failing it.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import LATER_SYNC, OBSERVED_AT, event, field, issue, item, status
+from phased import Build, phased
 
 SEVERITY = "customfield_10003"
 PRODUCTS = "customfield_10004"
@@ -296,20 +299,21 @@ def test_long_text_is_never_contradicted_by_its_snapshot(scenario: Scenario) -> 
     assert _diff_rows(scenario, "description") == []
 
 
-def _seed_unrecorded_closure(scenario: Scenario) -> None:
+def _seed_unrecorded_closure(scenario: Scenario) -> Iterator[Build]:
     scenario.seed(
         fields=[STATUS_FIELD],
         issues=[issue("TST-1", fields={"status": {"id": "6", "name": "Closed"}})],
         events=_started(),
         statuses=STATUSES,
     )
-    scenario.build()
+    yield Build()
 
 
+@phased(group="incremental")
 def test_the_date_does_not_move_when_the_issue_is_synced_again(scenario: Scenario) -> None:
     """A later sync recomputes the issue. A date taken from that sync would move
     the closure forward on every run, into whichever period the run falls in."""
-    _seed_unrecorded_closure(scenario)
+    yield from _seed_unrecorded_closure(scenario)
     before = [r["event_at"] for r in _diff_rows(scenario, "status")]
 
     scenario.seed(
@@ -317,15 +321,16 @@ def test_the_date_does_not_move_when_the_issue_is_synced_again(scenario: Scenari
         issues=[issue("TST-1", fields={"status": {"id": "6", "name": "Closed"}}, extracted_at=LATER_SYNC)],
         events=[],
     )
-    scenario.build(full_refresh=False)
+    yield Build(full_refresh=False)
 
     assert before == [ONE_MS_AFTER_LAST_EVENT]
     assert [r["event_at"] for r in _diff_rows(scenario, "status")] == before
 
 
+@phased(group="incremental")
 def test_the_row_goes_away_once_the_event_arrives(scenario: Scenario) -> None:
     """The observed value stands in for an event only until the event exists."""
-    _seed_unrecorded_closure(scenario)
+    yield from _seed_unrecorded_closure(scenario)
 
     scenario.seed(
         fields=[],
@@ -340,7 +345,7 @@ def test_the_row_goes_away_once_the_event_arrives(scenario: Scenario) -> None:
             )
         ],
     )
-    scenario.build(full_refresh=False)
+    yield Build(full_refresh=False)
 
     assert [(r["event_kind"], r["value_ids"]) for r in scenario.journal(field="status")] == [
         ("synthetic_initial", ["1"]),

@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import event, field, issue, item
 
 COMPONENTS = "components"
