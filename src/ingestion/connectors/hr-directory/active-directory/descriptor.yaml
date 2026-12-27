@@ -1,7 +1,7 @@
 name: active-directory
 title: "Active Directory"
 type: cdk
-version: "1.40.0"
+version: "1.41.0"
 schedule: 0 5 * * *
 workflow: sync
 dbt_select: tag:active-directory+
@@ -12,7 +12,7 @@ images:
     name: source-active-directory-insight
     dockerfile: ./Dockerfile
     context: .
-    image: ghcr.io/constructorfabric/source-active-directory-insight:2026.12.24.23.02-f9cccda
+    image: ghcr.io/constructorfabric/source-active-directory-insight:2026.12.25.13.42-84b7d3c
 connection:
   namespace: bronze_active_directory
 secret:

@@ -20,6 +20,7 @@ import json
 import logging
 from collections.abc import Iterable, Iterator, Mapping, MutableMapping
 from datetime import UTC, date, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,8 @@ from source_outlook_calendar.models import CalendarConfig, Event, Kind, Mailbox,
 logger = logging.getLogger("airbyte")
 
 AHEAD_DAYS = 30
+# The CDK sends the whole state (every mailbox's delta link) after each slice, so a slice holds many mailboxes.
+MAILBOXES_PER_SLICE = 100
 CURSOR = "synced_at"
 # Answers to a stored delta link that mean "start again with a full read".
 RESYNC_STATUSES = frozenset({400, 404, 410})
@@ -104,8 +107,8 @@ class CalendarEvents(Stream, CheckpointMixin):
         for gone in set(self._rounds) - listed:
             del self._rounds[gone]
 
-        for mailbox in mailboxes:
-            yield mailbox.model_dump(by_alias=True)
+        for batch in batched(mailboxes, MAILBOXES_PER_SLICE):
+            yield {"mailboxes": [mailbox.model_dump(by_alias=True) for mailbox in batch]}
 
     def read_records(
         self,
@@ -116,15 +119,15 @@ class CalendarEvents(Stream, CheckpointMixin):
     ) -> Iterable[Mapping[str, Any]]:
         if stream_slice is None:
             return
-        mailbox = Mailbox.model_validate(stream_slice)
-
-        try:
-            yield from self._read_mailbox(mailbox, now())
-        except GraphError as error:
-            if not is_skipped_mailbox(error):
-                raise self._failure(mailbox, error) from error
-            logger.info("Mailbox %s skipped: Graph answered %s %s", mailbox.id, error.status, error.code)
-            self._rounds.pop(mailbox.id, None)
+        for raw in stream_slice["mailboxes"]:
+            mailbox = Mailbox.model_validate(raw)
+            try:
+                yield from self._read_mailbox(mailbox, now())
+            except GraphError as error:
+                if not is_skipped_mailbox(error):
+                    raise self._failure(mailbox, error) from error
+                logger.info("Mailbox %s skipped: Graph answered %s %s", mailbox.id, error.status, error.code)
+                self._rounds.pop(mailbox.id, None)
 
     def _mailboxes(self) -> Iterator[Mailbox]:
         try:

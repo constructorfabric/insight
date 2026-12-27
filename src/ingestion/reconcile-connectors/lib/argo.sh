@@ -438,12 +438,35 @@ argo_delete_superseded_cronworkflows() {
   return "$rc"
 }
 
+# WORKAROUND: Argo gives a Workflow the phase Running while its `pipeline`
+# template waits for the mutex of the connection. Only that node is Pending.
+# INVARIANT: a waiting run matches by each rendered parameter except dbt_full_refresh,
+# because a full refresh also does the work of a plain run.
+argo_waiting_sync_trigger() {
+  local connector="$1" tenant="$2" rendered="$3" requested listed
+  requested="$(python3 -c 'import json, sys, yaml
+print(json.dumps(yaml.safe_load(sys.stdin)["spec"]["arguments"]["parameters"]))' <<<"${rendered}")" || return 1
+  listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get workflows.argoproj.io \
+    -l "app.kubernetes.io/component=connector-sync-trigger,insight.cyberfabric.com/tenant=${tenant},insight.cyberfabric.com/connector=${connector},workflows.argoproj.io/completed!=true" \
+    -o json)" || return 1
+  jq -r --argjson requested "${requested}" '
+    first((.items // [])[]
+      | (.spec.arguments.parameters // []) as $waiting
+      | select(all($requested[] | select(.name != "dbt_full_refresh");
+          . as $wanted | any($waiting[]; .name == $wanted.name and (.value // "") == $wanted.value)))
+      | select((.status.phase // "Pending") == "Pending"
+          or any(.status.nodes[]?; .templateName == "pipeline" and .phase == "Pending"))
+      | .metadata.name)' <<<"${listed}"
+}
+
+# INVARIANT: status 3 is a cutover. Status 4 is a run that waits already, and stdout names it.
+# A major run never gets status 4, because no later pass submits its full refresh.
 # @cpt-begin:cpt-insightspec-algo-reconcile-render-sync-trigger:p1
 argo_submit_sync_trigger() {
   local connector="$1" connection_name="$2" tenant="$3"
   local insight_source_id="$4" dbt_select="$5"
   local bump_kind="${6:-none}"
-  local rendered create_out create_rc=0
+  local waiting="" rendered create_out create_rc=0
   rendered="$(python3 "${ARGO_PY_DIR}/render_sync_trigger.py" \
     --connector "$connector" \
     --connection-name "$connection_name" \
@@ -452,6 +475,13 @@ argo_submit_sync_trigger() {
     --dbt-select "$dbt_select" \
     --bump-kind "$bump_kind" \
     --tpl "${ARGO_TPL_DIR}/sync-trigger.yaml.tpl")" || return 1
+  if [[ "${bump_kind}" != "major" ]]; then
+    waiting="$(argo_waiting_sync_trigger "$connector" "$tenant" "$rendered")" || return 1
+  fi
+  if [[ -n "${waiting}" ]]; then
+    printf '%s' "${waiting}"
+    return 4
+  fi
   local create_command=(kubectl create -f -)
   if [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}${CONNECTOR_RESOURCE_DEFAULTS:-}" ]]; then
     create_command=(python3 "${ARGO_PY_DIR}/apply_connector_schedule.py" --create --connector "$connector" --source-id "$insight_source_id")

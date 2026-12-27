@@ -24,10 +24,12 @@ on:
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/disposable.py
       - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/git/transform/**
       - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/*.sql
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/warehouse/transform/**
@@ -61,10 +63,12 @@ on:
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/disposable.py
       - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/git/transform/**
       - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/*.sql
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/warehouse/transform/**
@@ -115,10 +119,12 @@ jobs:
               - 'src/ingestion/dbt/macros/**'
               - 'src/ingestion/dbt/tests/ai/transform/**'
               - 'src/ingestion/dbt/tests/bronze.py'
+              - 'src/ingestion/dbt/tests/disposable.py'
               - 'src/ingestion/dbt/tests/removals.py'
               - 'src/ingestion/dbt/tests/collaboration/transform/**'
               - 'src/ingestion/dbt/tests/git/transform/**'
               - 'src/ingestion/dbt/tests/hr/transform/**'
+              - 'src/ingestion/dbt/tests/quality/*.sql'
               - 'src/ingestion/dbt/tests/quality/transform/**'
               - 'src/ingestion/dbt/tests/two_tenants.py'
               - 'src/ingestion/dbt/tests/wiki/transform/**'

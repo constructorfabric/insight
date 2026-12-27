@@ -87,7 +87,8 @@ older activities may use their native filter-field ID. Missing snapshot field
 identities and activities without parent snapshots have explicit coverage tests.
 
 Use `config.task_field_roles` for field roles, `config.task_value_map` for status
-categories, and `config.field_value_map` / `field_value_defaults` for issue kinds;
+categories, and `config.field_value_map` / `field_value_defaults` for issue kinds
+and status kinds (`cancelled`, `verification`);
 all four are seeded per environment from the gitops field-value-map bundle
 (`roles.tsv`, `task-values.tsv`, `*.tsv`, `defaults.tsv`).
 Only the fixed `summary` property has a built-in role.

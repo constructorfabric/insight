@@ -645,8 +645,9 @@ def test_pipelines_row_conforms_and_an_empty_page_is_not_an_error(http_mocker: H
     assert_records_conform(output.records, _CONNECTOR, "pipelines", strict=True)
 
 
+@pytest.mark.parametrize("quota", [{}, {"x-ratelimit-remaining": "0"}], ids=["no quota header", "no quota left"])
 @freezegun.freeze_time(_FROZEN)
-def test_a_429_is_retried_rather_than_failing_the_stream(http_mocker: HttpMocker) -> None:
+def test_a_429_is_retried_rather_than_failing_the_stream(http_mocker: HttpMocker, quota: dict[str, str]) -> None:
     """Bitbucket meters the API, and a refusal is transient by nature: the
     stream must wait it out and still deliver the page."""
     config = BitbucketCloudConfigBuilder().build()
@@ -654,12 +655,7 @@ def test_a_429_is_retried_rather_than_failing_the_stream(http_mocker: HttpMocker
     http_mocker.get(
         HttpRequest(f"{BB_URL}/repositories/acme/app/pullrequests", query_params=ANY_QUERY_PARAMS),
         [
-            # A real 429 still reports the hourly budget left. Without
-            # x-ratelimit-remaining the api_budget layer reads a ratelimit-hit
-            # status as budget 0 and, with no reset header, sleeps out the rest
-            # of the one-hour window — which hangs this test for an hour
-            # instead of retrying instantly.
-            HttpResponse(body="", status_code=429, headers={"Retry-After": "0", "x-ratelimit-remaining": "999"}),
+            HttpResponse(body="", status_code=429, headers={"Retry-After": "0", **quota}),
             HttpResponse(
                 body=json.dumps({"values": [_pr(1, author={"uuid": "{u-1}", "display_name": "Alice"})]}),
                 status_code=200,
@@ -906,6 +902,29 @@ def test_a_resumed_commit_authors_sync_asks_for_changes_after_the_saved_one(http
         assert not any(r.url.startswith(_REPOS_URL) for r in resume_mocker._mocker.request_history), (
             "the author feed spans the source; it lists no repositories"
         )
+
+
+@freezegun.freeze_time(_FROZEN)
+def test_a_commit_pushed_late_with_a_date_below_the_cursor_is_read_by_the_next_sync(http_mocker: HttpMocker) -> None:
+    config = BitbucketCloudConfigBuilder().build()
+    http_mocker.get(
+        HttpRequest(_REPOS_URL, query_params=ANY_QUERY_PARAMS),
+        HttpResponse(body=json.dumps({"values": [_repo_with_clone()]}), status_code=200),
+    )
+    http_mocker.get(
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS),
+        [
+            _commits_page(_commit_row("a" * 40, "2026-06-15T10:00:00+00:00"), next_page_token=None),
+            _commits_page(_commit_row("b" * 40, "2026-06-08T10:00:00+00:00"), next_page_token=None),
+        ],
+    )
+
+    first = read_stream(_CONNECTOR, "commits", config)
+    assert not first.errors
+    resumed = read_stream(_CONNECTOR, "commits", config, state=[m.state for m in first.state_messages][-1:])
+
+    assert not resumed.errors
+    assert "b" * 40 in [r.record.data["sha"] for r in resumed.records]
 
 
 @freezegun.freeze_time(_FROZEN)

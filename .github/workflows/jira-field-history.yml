@@ -24,9 +24,11 @@ on:
       - src/ingestion/dbt/macros/silver_incremental_watermark.sql
       - src/ingestion/dbt/macros/require_tenant_key.sql
       - src/ingestion/dbt/macros/union_by_tag.sql
+      - src/ingestion/dbt/macros/field_value_decisions.sql
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/silver/task-tracking/class_task_field_history.sql
+      - src/ingestion/gold/task_*.sql
       - src/ingestion/dbt/tests/jira/**
       # The post-sync checks test_post_sync_checks.py plants defects for.
       - src/ingestion/dbt/tests/task/**
@@ -48,9 +50,11 @@ on:
       - src/ingestion/dbt/macros/silver_incremental_watermark.sql
       - src/ingestion/dbt/macros/require_tenant_key.sql
       - src/ingestion/dbt/macros/union_by_tag.sql
+      - src/ingestion/dbt/macros/field_value_decisions.sql
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/silver/task-tracking/class_task_field_history.sql
+      - src/ingestion/gold/task_*.sql
       - src/ingestion/dbt/tests/jira/**
       # The post-sync checks test_post_sync_checks.py plants defects for.
       - src/ingestion/dbt/tests/task/**
@@ -78,10 +82,10 @@ jobs:
   transformations:
     name: transformations + dbt tests
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
-    # The lane grows by a scenario with most changes and a runner varies by a
-    # third between runs; 74 scenarios took 31 to 42 minutes, so 45 was the
-    # edge, and a timeout reads as `cancelled` rather than as a failing test.
-    timeout-minutes: 75
+    # A timeout reads as `cancelled` rather than as a failing test. Four
+    # workers ran the job in about 28 min on this runner, so 60 leaves room
+    # for the suite to grow.
+    timeout-minutes: 60
     env:
       CLICKHOUSE_CONTAINER: jira-field-history-clickhouse
       CLICKHOUSE_USER: insight
@@ -89,6 +93,7 @@ jobs:
       CLICKHOUSE_DATABASE: insight
       CLICKHOUSE_HOST: 127.0.0.1
       CLICKHOUSE_HTTP_PORT: "8123"
+      PYTEST_WORKERS: "4"
       VENV: ${{ github.workspace }}/.jira-dbt-venv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,7 +114,15 @@ jobs:
           cat src/ingestion/scripts/bootstrap-db/pins.env >> "$GITHUB_ENV"
           . src/ingestion/scripts/bootstrap-db/pins.env
           export CLICKHOUSE_SERVER_IMAGE
-          .github/workflows/scripts/start-clickhouse.sh "${CLICKHOUSE_CONTAINER}"
+          # One server for each pytest worker: the models name their databases
+          # literally, so two workers cannot share one. Worker 0 uses 8123.
+          ports=""
+          for worker in $(seq 0 $((PYTEST_WORKERS - 1))); do
+            port=$((CLICKHOUSE_HTTP_PORT + worker))
+            .github/workflows/scripts/start-clickhouse.sh "${CLICKHOUSE_CONTAINER}-${worker}" "${port}"
+            ports="${ports:+${ports},}${port}"
+          done
+          echo "CLICKHOUSE_WORKER_PORTS=${ports}" >> "$GITHUB_ENV"
           # The suite creates bronze by running the connector and the Airbyte
           # destination in containers, which do not share this job's loopback.
           # The bridge gateway is the runner host as seen from inside a
@@ -170,18 +183,27 @@ jobs:
 
       - name: Transformation tests
         working-directory: src/ingestion/dbt/tests/jira/transform
-        # A module's scenarios are seeded together, built once and asserted one
-        # by one, each reading its own source id. The dbt singular tests — the
-        # round trip above all — are asserted per scenario from inside the
-        # suite, because two scenarios deliberately make the round trip fail and
-        # only the suite knows which.
+        # The session's declared scenarios are seeded together, built once and
+        # asserted one by one, each reading its own source id. The dbt singular
+        # tests — the round trip above all — run once per build with their
+        # failing rows stored, and each scenario reads the rows of its own
+        # source, because some scenarios make an invariant fail on purpose.
         run: |
           set -euo pipefail
           # The suite invokes dbt in its own process, importing it from the
           # interpreter that runs pytest — so the venv's pytest is what pins the
           # adapter, and no `dbt` needs to be on PATH.
-          "${VENV}/bin/pytest" -q --durations=10
+          # One worker per server. The declared scenarios share one build and
+          # each phased group shares its builds, so the suite marks each of them
+          # as one xdist group, kept on one worker by `loadgroup`. A replacement
+          # for a crashed worker gets the next id, which has no server, so a
+          # crash stops the run.
+          CLICKHOUSE_HTTP_PORT="${CLICKHOUSE_WORKER_PORTS}" \
+            "${VENV}/bin/pytest" -q --durations=10 -n "${PYTEST_WORKERS}" --dist loadgroup --max-worker-restart=0
 
       - name: ClickHouse logs
         if: failure()
-        run: docker logs --tail 200 "${CLICKHOUSE_CONTAINER}" || true
+        run: |
+          for worker in $(seq 0 $((PYTEST_WORKERS - 1))); do
+            docker logs --tail 200 "${CLICKHOUSE_CONTAINER}-${worker}" || true
+          done

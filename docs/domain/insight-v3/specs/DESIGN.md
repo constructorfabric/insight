@@ -127,7 +127,7 @@ TBD
 
 ### 3.2 Component Model
 
-#### insight-v3-core Service
+#### insight-v3-core Gear
 
 - [ ] `p1` - **ID**: `cpt-insightspec-v3-component-core-service`
 

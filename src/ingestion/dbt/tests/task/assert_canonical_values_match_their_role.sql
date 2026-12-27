@@ -17,8 +17,8 @@
 -- carries that constraint instead of the schema.
 --
 -- Only statuses reach `task_value_map`; issue-type decisions live in
--- `config.field_value_map`, whose domain
--- `assert_field_values_are_canonical` carries.
+-- `config.field_value_map`, whose domain the `field_value_domain` macro
+-- carries.
 
 WITH bound AS (
     SELECT

@@ -66,6 +66,10 @@
 {%- set joined_meetings = source('bronze_zoom', 'joined_meetings') %}
 {%- set joined_at = "parseDateTimeOrNull(join_time, '%m/%d/%Y %H:%i', 'UTC')" %}
 {%- set left_at = "parseDateTimeOrNull(leave_time, '%m/%d/%Y %H:%i', 'UTC')" %}
+{#- WORKAROUND: ClickHouse reads a CTE again at each IN subquery, but evaluates one scalar subquery once per query.
+    A scalar that holds such an IN is evaluated at each use, so the window CTEs keep one plain IN each. -#}
+{%- set in_rebuild_dates = "IN (SELECT arrayJoin((SELECT groupUniqArray(date) FROM dates_to_rebuild)))" %}
+{%- set in_meetings_in_scope = "IN (SELECT arrayJoin((SELECT groupUniqArray(meeting_uuid) FROM meetings_in_scope)))" %}
 WITH
 {%- if is_incremental() %}
 -- INVARIANT: the watermark is the source EXTRACT time, not the meeting date, because
@@ -86,13 +90,15 @@ recently_extracted_meetings AS (
 ),
 
 dates_to_rebuild AS (
-    SELECT DISTINCT toDate(parseDateTimeBestEffortOrNull(join_time), 'UTC') AS date
-    FROM {{ participants }}
+    SELECT DISTINCT date
+    FROM (
+        SELECT meeting_uuid, toDate(parseDateTimeBestEffortOrNull(join_time), 'UTC') AS date
+        FROM {{ participants }}
+        UNION ALL
+        SELECT uuid AS meeting_uuid, toDate(parseDateTimeBestEffortOrNull(start_time), 'UTC') AS date
+        FROM {{ meetings }}
+    )
     WHERE meeting_uuid IN (SELECT meeting_uuid FROM recently_extracted_meetings)
-    UNION DISTINCT
-    SELECT DISTINCT toDate(parseDateTimeBestEffortOrNull(start_time), 'UTC') AS date
-    FROM {{ meetings }}
-    WHERE uuid IN (SELECT meeting_uuid FROM recently_extracted_meetings)
     UNION DISTINCT
     SELECT DISTINCT toDate({{ joined_at }}, 'UTC') AS date
     FROM {{ joined_meetings }}
@@ -103,12 +109,14 @@ dates_to_rebuild AS (
 
 meetings_in_scope AS (
     SELECT DISTINCT meeting_uuid
-    FROM {{ participants }}
-    WHERE toDate(parseDateTimeBestEffortOrNull(join_time), 'UTC') IN (SELECT date FROM dates_to_rebuild)
-    UNION DISTINCT
-    SELECT DISTINCT uuid AS meeting_uuid
-    FROM {{ meetings }}
-    WHERE toDate(parseDateTimeBestEffortOrNull(start_time), 'UTC') IN (SELECT date FROM dates_to_rebuild)
+    FROM (
+        SELECT meeting_uuid, toDate(parseDateTimeBestEffortOrNull(join_time), 'UTC') AS date
+        FROM {{ participants }}
+        UNION ALL
+        SELECT uuid AS meeting_uuid, toDate(parseDateTimeBestEffortOrNull(start_time), 'UTC') AS date
+        FROM {{ meetings }}
+    )
+    WHERE date IN (SELECT date FROM dates_to_rebuild)
 ),
 {%- endif %}
 
@@ -178,7 +186,7 @@ deduped_participants AS (
           -- INVARIANT: time spent waiting to be admitted is not time in the meeting.
           AND coalesce(status, '') != 'in_waiting_room'
         {%- if is_incremental() %}
-          AND meeting_uuid IN (SELECT meeting_uuid FROM meetings_in_scope)
+          AND meeting_uuid {{ in_meetings_in_scope }}
         {%- endif %}
         -- WORKAROUND: Airbyte re-emits identical participant rows; keep the latest one.
         ORDER BY _airbyte_extracted_at DESC
@@ -415,7 +423,7 @@ external_sessions AS (
           WHERE uuid IS NOT NULL
       )
     {%- if is_incremental() %}
-      AND toDate({{ joined_at }}, 'UTC') IN (SELECT date FROM dates_to_rebuild)
+      AND toDate({{ joined_at }}, 'UTC') {{ in_rebuild_dates }}
     {%- endif %}
     -- WORKAROUND: each sync reads the report again; keep the latest row.
     ORDER BY _airbyte_extracted_at DESC
@@ -477,7 +485,7 @@ hosted_sessions AS (
       AND uuid IS NOT NULL AND uuid != ''
       AND parseDateTimeBestEffortOrNull(start_time) IS NOT NULL
     {%- if is_incremental() %}
-      AND uuid IN (SELECT meeting_uuid FROM meetings_in_scope)
+      AND uuid {{ in_meetings_in_scope }}
     {%- endif %}
     ORDER BY _airbyte_extracted_at DESC
     LIMIT 1 BY insight_tenant_id, insight_source_id, uuid
@@ -614,6 +622,6 @@ SELECT
     toUnixTimestamp64Milli(now64()) AS _version
 FROM person_days
 {%- if is_incremental() %}
-WHERE date IN (SELECT date FROM dates_to_rebuild)
+WHERE date {{ in_rebuild_dates }}
 {%- endif %}
 GROUP BY insight_tenant_id, insight_source_id, person_key, date

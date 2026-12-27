@@ -379,7 +379,7 @@ models:
     description: >
       Materialized MergeTree evidence serving table for task source measures.
       Every row is one issue's share of one measure, carrying the issue's ref
-      and title: closes and reopens per issue-day, in-progress and worklog
+      and title: closes, reopens and verification results per issue-day, in-progress and worklog
       seconds per person-day and issue, and a person-day's estimate deviation
       split equally among the issues estimated that day.
     columns: *metric_evidence_columns
@@ -510,27 +510,34 @@ models:
 
   - name: ai_cost_metric_evidence
     description: >
-      Materialized MergeTree evidence serving table for AI cost measures, all
-      at source_summary granularity. A month-grain row is one seat-month, dated
-      at the first day of the month it bills for; a day-grain row is one reading
-      of a seat, dated at the day it was read. A day-grain row carries
-      covers_days, the span from the previous reading in the same billing month
-      or from the 1st for the first one: a reading attributed to the wrong month
-      at a boundary keeps its money and loses that span. A separate family from
-      ai_metric_evidence because one evidence relation is bound per source.
+      Materialized MergeTree evidence serving table for AI cost measures, all at
+      source_summary granularity. For Claude Team, a month-grain row is one
+      seat-month, dated at the first day of the month it bills for; a day-grain
+      row is one reading of a seat, dated at the day it was read. For Codex,
+      both are one day of a person's usage: the month-grain row has the date of
+      the first day of the month, the day-grain row has the date of the usage. A
+      Claude Team day-grain row carries covers_days, the span from the previous
+      reading in the same billing month or from the 1st for the first one: a
+      reading attributed to the wrong month at a boundary keeps its money and
+      loses that span. A separate family from ai_metric_evidence because one
+      evidence relation is bound per source.
     columns: *metric_evidence_columns
 
   - name: ai_cost_metric_observations
     description: >
       Source measure observations for the unified metrics runtime, AI cost
       family. One row per (tenant, entity, metric date, measure, dimension tuple).
-      seat_cost_usd is the invoiced price of the seat itself, from the per-seat
-      amount on the invoice's subscription lines, at the tier the seat held
-      when its billing period began; extra_usage_usd is the money
-      the vendor billed once that seat exhausted the usage included in its fee;
-      extra_usage_limit_usd is the admin-set ceiling on that spend, and serves
-      only as the utilisation denominator; daily_extra_usage_usd is the same
-      billed money as extra_usage_usd, stepped across the days it was spent.
+      seat_cost_usd is the invoiced price of the seat for one billing period
+      (the full year on yearly billing), from the per-seat amount on the
+      invoice's subscription lines, at the tier the seat held when its billing
+      period began. extra_usage_usd is the usage cost on top of the seat fee.
+      For Claude Team, it is the money the vendor billed once that seat exhausted
+      the usage included in its fee. For Codex, it is an estimate from the credits
+      used and the configured price. extra_usage_limit_usd is the admin-set ceiling
+      on the Claude Team spend, and serves only as the utilisation denominator.
+      daily_extra_usage_usd is the same money by day. For Claude Team, it is the
+      increase since the last reading, so it can cover several days. For Codex, it
+      is the cost of that day.
       The month-grain measures are dated at the first day of the billing month
       they charge for, so their date never moves with the sync schedule. A
       reading taken on that month's last calendar day may raise the month but
@@ -576,7 +583,7 @@ models:
         description: >
           For a month-grain measure, the first day of the month it bills for, so
           the date does not move with the sync schedule. For daily_extra_usage_usd,
-          the day the reading was taken.
+          the day of the reading for Claude Team and the day of the usage for Codex.
         tests:
           - not_null
       - name: observed_at
@@ -943,8 +950,8 @@ models:
   - name: task_metric_observations
     description: >
       Source measure observations for the unified metrics runtime, task-delivery
-      family. Reconstructs per-issue lifecycle (status pivot, spans, close/reopen
-      transitions) from the task class contracts. Day-grain sum measures emit one
+      family. Reconstructs per-issue lifecycle (status pivot, spans, close and
+      verification outcomes) from the task class contracts. Day-grain sum measures emit one
       row per (tenant, entity, day, measure); event measures (resolution_days,
       pickup_days) emit one row per closed issue for query-time median. No distinct-count measure, so subject_key is NULL on every row. The
       column set is the same published contract the analytics service schema
@@ -998,8 +1005,8 @@ models:
           resolves to no person otherwise counts in the unattributed share.
       - name: metric_date
         description: >
-          Observation date: close date for closed-issue measures, transition
-          date for close/reopen measures, calendar day for worklog measures, and
+          Observation date: close date for closed-issue measures, outcome
+          date for close and verification measures, calendar day for worklog measures, and
           the date of the last status change for stale_in_progress.
         tests:
           - not_null
@@ -1029,6 +1036,8 @@ models:
                   - flow_lead_seconds
                   - close_events
                   - reopened_within_14d
+                  - verification_results
+                  - verification_returns
                   - worklog_seconds
                   - in_progress_seconds
                   - logged_hours
@@ -1155,7 +1164,7 @@ models:
       Per-issue status spans for the task-delivery observation pipeline: each
       status event paired with the next; the last span ends at the close for
       currently-done issues and stays live to build time otherwise. Feeds dev
-      time, close/reopen transitions, and per-day in-progress splitting.
+      time and per-day in-progress splitting.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1186,7 +1195,8 @@ models:
       changing, for example the state an issue had when it moved into the
       project. An issue that enters a status again gets a new row, so count
       distinct issue_id to count issues. Deleted and trashed issues are
-      excluded, as in task_issue_state.
+      excluded, as in task_issue_state. When a `snapshot_diff` dates the done
+      status that the creation row carries, only the `snapshot_diff` row stays.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1203,6 +1213,18 @@ models:
         description: "Raw connector source id of the assignee account"
       - name: account_id
         description: "Tracker account id of the assignee at the entry; '' when the issue had no assignee"
+      - name: worker_entity_id
+        description: "Normalized email of the worker_account_id account; '' when there is none or the account has no email"
+        tests:
+          - not_null
+      - name: worker_account_id
+        description: >
+          Tracker account id of the person whose work the entry ends. It differs
+          from account_id when one instant changes the status and the assignee:
+          then it is the assignee before that instant. It is the new assignee
+          when nobody held the issue before or when that person made the change.
+        tests:
+          - not_null
       - name: insight_source_id
         description: "Connector source instance"
         tests:
@@ -1231,6 +1253,26 @@ models:
         description: "Display name of the status from class_task_statuses"
       - name: status_category
         description: "Category of the status from class_task_statuses"
+      - name: status_kind
+        description: >
+          What the status says beside its category: `cancelled` for work that
+          stops with no result, `verification` for work that is handed over
+          and waits for a check, an approval or a release. Resolved at this build from the operator's
+          config.field_value_map row for (tenant, source, field='status_kind',
+          status id); an unmapped id falls to the tenant's
+          config.field_value_defaults row, then to 'unknown'.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['cancelled', 'verification', 'unknown']
+      - name: resolution_kind
+        description: "Kind of the resolution in force when the issue left the status, or now if it is still there, from the same decisions as task_issue_state.resolution_kind; 'unknown' when the issue had no resolution"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['fixed', 'duplicate', 'wontfix', 'unknown']
       - name: entered_at
         description: "Time of the entry"
         tests:
@@ -1239,8 +1281,80 @@ models:
         description: "Kind of the field-history event that recorded the entry: changelog, snapshot_diff or synthetic_initial"
         tests:
           - not_null
+      - name: author_account_id
+        description: "Tracker account id that made the change; '' when the history names no author"
+        tests:
+          - not_null
       - name: event_order
         description: "Position of the entry in the issue's field history; unique per (insight_source_id, issue_id)"
+        tests:
+          - not_null
+
+  - name: task_issue_outcomes
+    description: >
+      One row per close of finished work and one row per verification result.
+      Consecutive statuses that all mean work, verification or a close are one
+      stay, and a stay shorter than 5 minutes does not count. A move that no
+      event recorded (`snapshot_diff`) has the date that the history gives it,
+      which can be earlier than the real one. The stay before such a move
+      always counts. A close gives no row when the status kind is `cancelled`
+      or the resolution in force is `duplicate` or `wontfix`. A close that goes
+      on to a verification status within 14 days belongs to that verification
+      and gives no close row. A verification gives a row when the issue closes
+      or when a person sends it back to work. The account is the
+      task_status_entries worker of the entry into the close or into the
+      verification.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: entity_id
+        description: "worker_entity_id of the entry into the close or the verification; '' when there is none"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Worker account family in the identity store's vocabulary"
+      - name: account_source_id
+        description: "Raw connector source id of the worker account"
+      - name: account_id
+        description: "worker_account_id of the entry into the close or the verification; '' when the issue had no assignee"
+      - name: insight_source_id
+        description: "Connector source instance"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Tracker family: jira, youtrack or github"
+      - name: issue_id
+        description: "Source issue identifier"
+        tests:
+          - not_null
+      - name: id_readable
+        description: "The issue's current key"
+      - name: title
+        description: "Current issue title"
+      - name: stage
+        description: "What the row is the outcome of: a close or a verification"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['close', 'verification']
+      - name: outcome_at
+        description: "Time of the close, or time the issue left verification"
+        tests:
+          - not_null
+      - name: is_returned
+        description: >
+          1 when the issue went back to work: within 14 days after a close, or
+          straight out of verification. A return by an account bound to the
+          excluded person at this build does not count, and neither does a
+          return in a bulk move: one account moves at least 5 issues of one
+          project into one status, all within 60 seconds of one of these moves.
+          Only `changelog` moves count, and those with no known author group as
+          one account. An issue that such a move sends back for 5 minutes or
+          longer, and that closes again, has two close rows.
         tests:
           - not_null
 
@@ -1563,7 +1677,7 @@ models:
       dedup removes what an earlier commit already carries. Keyed on the
       canonical commit grain (tenant, data_source, commit_hash), the one
       git_authored_commits collapses to. file_change_rows is the membership
-      answer the evidence build reads: a count rather than a sum, because the
+      answer git_authored_commit_sizes reads: a count rather than a sum, because the
       line columns are Nullable and an all-NULL group sums to NULL, which no
       join could tell from a commit the file-change stream never reached.
     columns:
@@ -1588,6 +1702,64 @@ models:
         description: "Sum of collected added lines, pre-dedup"
       - name: lines_removed
         description: "Sum of collected removed lines, pre-dedup"
+
+  - name: git_authored_commit_sizes
+    description: >
+      One row per row of git_authored_commits, with the size that the commit
+      contributes to the git size measures. The size is the line stats of the
+      commit, less the lines of its file changes that lost the content dedup.
+      git_metric_evidence reads this relation twice. It is a table, so the
+      joins and the file-change aggregate run once in each build.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector instance of the surviving commit row"
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: entity_id
+        description: "Author e-mail of the commit"
+      - name: metric_date
+        description: "Day the commit counts on"
+      - name: observed_at
+        description: "Time the commit counts at"
+      - name: commit_hash
+        description: "Commit the row belongs to"
+        tests:
+          - not_null
+      - name: message
+        description: "Commit message"
+      - name: author_name
+        description: "Author name of the commit"
+      - name: repository_value
+        description: "Repository dimension value"
+      - name: repository_label
+        description: "Repository dimension label"
+      - name: project_value
+        description: "Project dimension value"
+      - name: project_label
+        description: "Project dimension label"
+      - name: source_value
+        description: "Source dimension value"
+      - name: source_label
+        description: "Source dimension label"
+      - name: branch_scope_value
+        description: "Branch scope dimension value (default or non_default)"
+      - name: branch_scope_label
+        description: "Branch scope dimension label"
+      - name: source_dimensions
+        description: "Source dimensions of the commit"
+      - name: has_no_file_changes
+        description: "True when the file-change stream collected no change for the commit"
+      - name: lines_added
+        description: "Added lines the commit contributes; NULL when the source reports no line stats"
+      - name: lines_removed
+        description: "Removed lines the commit contributes; NULL when the source reports no line stats"
 
   - name: git_file_change_coverage
     description: >

@@ -5,7 +5,8 @@ so a sync on a catalog older than the definition wipes the columns the new
 definition renamed (constructorfabric/insight#4401). The connection's
 `catalog:` tag records which definition its catalog came from; until it names
 the current one, every pass retries the refresh, leaves the schedule as it is
-and triggers no sync. The pass that refreshes it unsuspends the schedule.
+and triggers no sync. The pass that refreshes it unsuspends the schedule, and
+syncs only when it recorded the tag or published the definition.
 
 Run: pytest src/ingestion/reconcile-connectors/tests
 """
@@ -18,6 +19,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 from reconcile_inputs import PROVISION_ONLY, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +47,7 @@ reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *'; }
 ab_workspace_id()        { printf 'ws-1'; }
 ab_list_connections()    { cat "$CONNECTIONS"; }
 ab_get_connection()      { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[0]))' "$CONNECTIONS"; }
+ab_unused_tag_ids()      { :; }
 ab_resolve_tags()        { python3 -c 'import json,sys; print(json.dumps([{"name": n} for n in json.loads(sys.argv[1])]))' "$2"; }
 ab_patch_connection_tags() {
   printf 'TAG %s\\n' "$(python3 -c 'import json,sys; print(",".join(t["name"] for t in json.loads(sys.argv[1])))' "$2")" >> "$CALLS"
@@ -163,16 +166,19 @@ def test_a_new_definition_version_needs_a_new_refresh(tmp_path: Path) -> None:
     assert len(catalog_tag(tmp_path)) == 1 and catalog_tag(tmp_path) != first
 
 
-def test_a_failed_unsuspend_leaves_the_tag_unwritten_so_the_next_pass_retries(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("def_action", "syncs"), [("noop", []), ("republish", ["SYNC_TRIGGER zoom"])])
+def test_a_failed_unsuspend_leaves_the_tag_unwritten_so_the_next_pass_retries(
+    tmp_path: Path, def_action: str, syncs: list[str]
+) -> None:
     seed(tmp_path)
     failing = STUBS.replace(
         """*' patch '*) printf 'RESUME %s\\n' "$*" >> "$CALLS" ;;""",
         """*' patch '*) printf 'RESUME-FAILED\\n' >> "$CALLS"; return 1 ;;""",
     )
     assert failing != STUBS
-    rc, calls = tick(tmp_path, stubs=failing)
+    rc, calls = tick(tmp_path, def_action=def_action, stubs=failing)
     assert rc != 0
-    assert calls == ["REFRESH conn-1", "APPLY zoom", "RESUME-FAILED", "SYNC_TRIGGER zoom"]
+    assert calls == ["REFRESH conn-1", "APPLY zoom", "RESUME-FAILED", *syncs]
     assert catalog_tag(tmp_path) == []
 
     rc, retried = tick(tmp_path)

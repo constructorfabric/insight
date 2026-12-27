@@ -53,8 +53,10 @@ def test_an_issue_closed_without_being_picked_up_has_no_pickup_time(case: Wareho
     case.build()
     case.build(
         "class_task_field_history class_task_users class_task_statuses class_task_issuetypes class_task_worklogs"
+        " account_assignment"
     )
-    case.build("task_issue_state task_status_spans task_worklog_flow task_metric_evidence")
+    case.build("task_issue_state task_status_spans task_status_entries task_issue_outcomes task_worklog_flow")
+    case.build("task_metric_evidence")
     measures = {
         r["measure_key"]
         for r in case.rows("SELECT measure_key FROM insight.task_metric_evidence WHERE record_kind='issue'")

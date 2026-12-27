@@ -1,7 +1,7 @@
 spec_version: 1
 description: >
   Metric: ai.daily_approximate_extra_usage_cost — the billed seat spend placed on
-  the days it was spent.
+  the day of the reading that shows it.
   How it's computed (bronze → silver → gold):
     • bronze: one per-seat spend snapshot per day the vendor was read; used_credits
               is the month-to-date total ALREADY in cents, not that day's spend

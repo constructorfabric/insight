@@ -10,9 +10,6 @@ resolution-markers = [
 exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P7D"
 
-[manifest]
-overrides = [{ name = "nltk", specifier = ">=3.10.4" }]
-
 [[package]]
 name = "airbyte-cdk"
 version = "7.52.0"
@@ -1960,7 +1957,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "airbyte-cdk", specifier = ">=7.16.0" },
+    { name = "airbyte-cdk", specifier = ">=7.51.3" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "requests", specifier = ">=2.31.0" },

@@ -130,7 +130,7 @@ def test_the_call_budget_meters_only_the_vendor() -> None:
     assert matchers, "the budget must scope itself with matchers"
     assert all(m.get("url_base") == "https://api.bitbucket.org" for m in matchers), matchers
     assert budget["ratelimit_reset_header"] != "x-ratelimit-reset"
-    assert budget["ratelimit_remaining_header"] == "x-ratelimit-remaining"
+    assert budget["ratelimit_remaining_header"] != "x-ratelimit-remaining"
 
 
 def test_the_call_budget_limit_survives_a_string_valued_config() -> None:

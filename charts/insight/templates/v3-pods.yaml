@@ -1,14 +1,10 @@
 {{- /* The pod that runs v3 reads the known and the scored tenants at boot: the checksum restarts it when `tenants` changes. */ -}}
-{{- $v3 := (.Values.global).insightV3Core | default dict }}
-{{- $tenants := dict "checksum/known-tenants" (printf "%s %s" (include "insight.knownTenants" .) (include "insight.v3.scoringTenants" .) | sha256sum) }}
-{{- $pods := list (list "analytics" "insight-analytics.deployment" $v3.deploy) }}
-{{- range $pod := $pods }}
-{{- $service := index $.Subcharts (index $pod 0) }}
+{{- $service := index .Subcharts "analytics" }}
 {{- $values := deepCopy $service.Values }}
-{{- if index $pod 2 }}
-{{- $_ := set $values "podAnnotations" (mergeOverwrite (deepCopy $tenants) ($values.podAnnotations | default dict)) }}
+{{- if ((.Values.global).insightV3Core).deploy }}
+{{- $tenants := dict "checksum/known-tenants" (printf "%s %s" (include "insight.knownTenants" .) (include "insight.v3.scoringTenants" .) | sha256sum) }}
+{{- $_ := set $values "podAnnotations" (mergeOverwrite $tenants ($values.podAnnotations | default dict)) }}
 {{- end }}
 {{- $context := mergeOverwrite (deepCopy $service) (dict "Values" $values) }}
 ---
-{{ include (index $pod 1) $context }}
-{{- end }}
+{{ include "insight-analytics.deployment" $context }}

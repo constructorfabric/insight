@@ -133,9 +133,9 @@ def test_golden_totals_equal_the_bronze_the_generator_writes(
 
     The derivation and the emitter both call `plan_issues`; what this pins is
     the remaining gap — that the emitter turns every planned close into exactly
-    one changelog entry, carrying the issue's own type and assignee, so the
-    journal dbt derives from it reproduces the oracle. The rest of that chain
-    is proven against a warehouse, not here.
+    one changelog entry into a done status, carrying the issue's own type and
+    assignee, so the journal dbt derives from it reproduces the oracle. The rest
+    of that chain is proven against a warehouse, not here.
     """
     monkeypatch.setattr(base, "_anchor_cache", _ANCHOR)
     captured: dict[str, list[dict[str, object]]] = {}
@@ -167,7 +167,15 @@ def test_golden_totals_equal_the_bronze_the_generator_writes(
         issue_type[str(row["jira_id"])] = fields["issuetype"]["name"]
         issue_author[str(row["jira_id"])] = assignee_email[row["assignee_id"]]
 
-    closed = {str(row["jira_id"]) for row in captured["bronze_jira.jira_issue_history"]}
+    done_ids = {
+        status_id for status_id, category in task._STATUS_DIM.values() if category == "done"
+    }
+    closed = [
+        str(row["jira_id"])
+        for row in captured["bronze_jira.jira_issue_history"]
+        for item in json.loads(str(row["items"]))
+        if item["to"] in done_ids
+    ]
     assert closed, "no issue was closed, so this proves nothing"
 
     observed: dict[str, dict[str, int]] = {}

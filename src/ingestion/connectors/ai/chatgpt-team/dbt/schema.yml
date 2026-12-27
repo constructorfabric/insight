@@ -91,7 +91,7 @@ models:
         description: "Codex threads that day. Non-nullable per the class contract."
         tests: [not_null]
       - name: lines_added
-        description: "AI-accepted lines. Non-nullable per the class contract."
+        description: "Lines that Codex added. Codex does not report if the person accepted them. Non-nullable per the class contract."
         tests: [not_null]
       - name: source
         description: "Always 'chatgpt_team'"

@@ -396,6 +396,9 @@ metadata:
 # INVARIANT: at most 100 report requests per hour, below the Zoom rate limit.
 api_budget:
   type: HTTPAPIBudget
+  # INVARIANT: not 429. The budget would hold the later users for up to one hour.
+  # The CDK reads an empty list as [429].
+  status_codes_for_ratelimit_hit: [599]
   policies:
     - type: MovingWindowCallRatePolicy
       rates:

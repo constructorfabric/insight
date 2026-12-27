@@ -77,9 +77,20 @@ class Warehouse:
         )
         return result.success, "\n".join(messages)[-10000:]
 
-    def failing_tests(self, names: Sequence[str]) -> set[str]:
+    def failing_tests(self, names: Sequence[str], *args: str) -> set[str]:
+        # INVARIANT: pass the `--vars` of the build before; other vars make dbt parse the whole project again.
         result = dbtRunner().invoke(
-            ["test", "--project-dir", str(DBT), "--profiles-dir", str(self.profile), "--quiet", "--select", *names]
+            [
+                "test",
+                "--project-dir",
+                str(DBT),
+                "--profiles-dir",
+                str(self.profile),
+                "--quiet",
+                "--select",
+                *names,
+                *args,
+            ]
         )
         assert result.result is not None, f"dbt test did not run: {result.exception}"
         ran = {outcome.node.name for outcome in result.result.results if outcome.node.resource_type == "test"}
