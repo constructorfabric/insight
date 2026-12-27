@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 
 use super::{RunError, instances_with_runs, start};
 use crate::domain::connector_schedules::{Instance, Tenant};
-use crate::infra::instance_stub::{InstanceStub, RECONCILE_ACCOUNT};
+use crate::infra::instance_stub::InstanceStub;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -38,30 +38,15 @@ async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
         "{name}"
     );
     assert!(name.len() <= 63, "{name}");
-    assert_eq!(workflow["metadata"]["name"], name.as_str());
-    assert_eq!(
-        workflow["spec"],
-        json!({
-            "workflowTemplateRef": {"name": "reconcile-instance"},
-            "serviceAccountName": RECONCILE_ACCOUNT,
-            "ttlStrategy": {"secondsAfterCompletion": 86_400},
-            "arguments": {"parameters": [
-                {"name": "tenant", "value": TENANT},
-                {"name": "connector", "value": "jira"},
-                {"name": "source_id", "value": "main"},
-            ]}
-        })
-    );
-    assert_eq!(
-        workflow["metadata"]["labels"],
-        json!({
-            "app.kubernetes.io/component": "connector-reconcile",
-            "insight.cyberfabric.com/tenant": TENANT,
-            "insight.cyberfabric.com/connector": "jira",
-            "insight.cyberfabric.com/source-id": "main",
-            "workflows.argoproj.io/controller-instanceid": "example-controller",
-        })
-    );
+
+    // INVARIANT: a chart test checks this file against the admission policy.
+    let mut expected: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/helm/tests/reconcile-run.json"
+    )))?;
+    expected["metadata"]["name"] = json!(name);
+    expected["metadata"]["uid"] = workflow["metadata"]["uid"].clone();
+    assert_eq!(workflow, &expected);
     Ok(())
 }
 

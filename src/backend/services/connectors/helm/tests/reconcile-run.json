@@ -1,0 +1,26 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Workflow",
+  "metadata": {
+    "name": "reconcile-9df6d4da4e9c9141d4f6-01990000000070008000000000000001",
+    "labels": {
+      "app.kubernetes.io/component": "connector-reconcile",
+      "insight.cyberfabric.com/tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+      "insight.cyberfabric.com/connector": "jira",
+      "insight.cyberfabric.com/source-id": "main",
+      "workflows.argoproj.io/controller-instanceid": "example-controller"
+    }
+  },
+  "spec": {
+    "workflowTemplateRef": {"name": "reconcile-instance"},
+    "serviceAccountName": "example-reconcile",
+    "ttlStrategy": {"secondsAfterCompletion": 86400},
+    "arguments": {
+      "parameters": [
+        {"name": "tenant", "value": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"},
+        {"name": "connector", "value": "jira"},
+        {"name": "source_id", "value": "main"}
+      ]
+    }
+  }
+}
