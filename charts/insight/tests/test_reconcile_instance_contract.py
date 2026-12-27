@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -122,6 +123,31 @@ def test_a_reconcile_run_admits_no_connector_or_source_id_that_reads_as_an_optio
     (pattern,) = re.findall(r"p.name in \['connector', 'source_id'\] && p.value.matches\('([^']+)'\)", reconcile)
 
     assert bool(re.search(pattern, value)) is admitted, f"{value!r} should be {'admitted' if admitted else 'refused'}"
+
+
+def test_the_policy_admits_the_reconcile_run_that_the_service_builds(chart: dict[tuple[str, str], dict]) -> None:
+    fixture = CHART.parents[1] / "src/backend/services/connectors/helm/tests/reconcile-run.json"
+    run = json.loads(fixture.read_text())
+    spec = run["spec"]
+    (reconcile,) = (rule for rule in create_rules(chart) if "variables.template != " in rule)
+    (fields,) = re.findall(r"object.spec.all\(field, field in (\[[^]]+\])\)", reconcile)
+    (ttl,) = re.findall(r"object.spec.ttlStrategy == \{'secondsAfterCompletion': (\d+)\}", reconcile)
+    patterns = {}
+    for names, pattern in re.findall(r"p.name (?:==|in) (\S[^?&]*) (?:\?|&&) p.value.matches\('([^']+)'\)", reconcile):
+        patterns |= dict.fromkeys(re.findall(r"'(\w+)'", names), pattern)
+
+    assert run.get("status", {}) == {}, f"the policy refuses the status {run['status']}"
+    refused = spec.keys() - set(re.findall(r"'(\w+)'", fields))
+    assert not refused, f"the policy refuses the spec fields {refused}"
+    assert spec["workflowTemplateRef"] == {"name": INSTANCE[1]}, "should run the reconcile template"
+    assert spec["ttlStrategy"] == {"secondsAfterCompletion": int(ttl)}, f"the policy admits only the TTL {ttl}"
+    assert spec["arguments"].keys() == {"parameters"}, f"the policy refuses the arguments {spec['arguments']}"
+    parameters = spec["arguments"]["parameters"]
+    sent = sorted(parameter["name"] for parameter in parameters)
+    assert sent == sorted(patterns), f"the policy admits only the parameters {sorted(patterns)}"
+    for parameter in parameters:
+        assert parameter.keys() == {"name", "value"}, f"the policy refuses the keys of {parameter}"
+        assert re.search(patterns[parameter["name"]], parameter["value"]), f"the policy refuses {parameter}"
 
 
 def test_every_workflow_that_is_not_a_reconcile_run_keeps_the_ingestion_rules(

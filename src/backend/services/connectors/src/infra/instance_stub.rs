@@ -17,7 +17,6 @@ use super::connector_secrets::KubernetesStore;
 pub(crate) const NAMESPACE: &str = "example";
 pub(crate) const SECRETS_NAMESPACE: &str = "example-connector-secrets";
 pub(crate) const RECONCILE_LOOP: &str = "example-reconcile-loop";
-pub(crate) const RECONCILE_ACCOUNT: &str = "example-reconcile";
 
 #[derive(Debug, Default)]
 struct StubState {
@@ -362,7 +361,7 @@ async fn reconcile_loop(Path(name): Path<String>) -> Response {
             "name": RECONCILE_LOOP, "namespace": NAMESPACE,
             "labels": {"workflows.argoproj.io/controller-instanceid": "example-controller"}
         },
-        "spec": {"schedules": ["*/15 * * * *"], "workflowSpec": {"serviceAccountName": RECONCILE_ACCOUNT}}
+        "spec": {"schedules": ["*/15 * * * *"]}
     }))
     .into_response()
 }
