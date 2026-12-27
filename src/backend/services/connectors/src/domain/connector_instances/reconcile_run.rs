@@ -27,7 +27,7 @@ pub(crate) enum RunError {
     Busy,
     #[error("the cluster connection is unavailable")]
     Disabled,
-    #[error("the reconcile CronWorkflow does not exist")]
+    #[error("the service has no reconcile CronWorkflow")]
     NoReconcileLoop,
     #[error(transparent)]
     Cluster(#[from] crate::infra::cluster::Error),
