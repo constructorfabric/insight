@@ -174,7 +174,7 @@ wheels = [
 
 [[package]]
 name = "bullmq"
-version = "3.7.1"
+version = "3.7.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "croniter" },
@@ -182,9 +182,9 @@ dependencies = [
     { name = "redis" },
     { name = "semver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/02/8a/574782916649e74d98035b06ed0a147d7b98d32b114ea04f698437cf3710/bullmq-3.7.1.tar.gz", hash = "sha256:8e29e6a85618c8ac6527961ac25e9c571d87404933d9d70add9fc66497d54e5c", size = 934760, upload-time = "2026-12-16T05:18:01.045Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/26/41/a00f8421dfa4fd2349686e8165eab50d313aae6bea329e46670ab0b73a64/bullmq-3.7.2.tar.gz", hash = "sha256:bc263a2ad0339b7509a76dd0c2ea21ae8fa9a3b6db2638ea56c0d9b6202e7308", size = 935015, upload-time = "2026-12-19T09:19:09.13Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/7e/19c2481c6047bb7a5bcbf77ae6f84a13b255d7108dc62c86cb8f116ab4cb/bullmq-3.7.1-py3-none-any.whl", hash = "sha256:1544212ccdd643874b9374dfad345392145ccc8bdbe5bdffe2a24dbcb5971ab3", size = 1106656, upload-time = "2026-12-16T05:17:59.022Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/b5/7ea3cb3431d24a446c56a0afbce769065cf3622f488cd3f794020393844a/bullmq-3.7.2-py3-none-any.whl", hash = "sha256:375722d14a8dc0bca4f0c0eabf6bc32f0c7c0fc0b10ec510b2987d79d50eee87", size = 1106812, upload-time = "2026-12-19T09:19:07.581Z" },
 ]
 
 [[package]]
@@ -373,7 +373,7 @@ wheels = [
 
 [[package]]
 name = "datamodel-code-generator"
-version = "0.114.0"
+version = "0.115.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "argcomplete" },
@@ -386,9 +386,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/99/39/3c9d66ff472f3ccb53f30886690b4df9cfd3bc170b962db20a3518179982/datamodel_code_generator-0.114.0.tar.gz", hash = "sha256:7bdf28b8b591f93a81277ecf9625e1f199ee8394b2b608001a0f7b8413803800", size = 16110107, upload-time = "2026-12-18T10:50:51.243Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7f/ff/61640e4a6d202fcf372becdff7fb497e9d9b9fcb00b1ca5d1d64edaf8bda/datamodel_code_generator-0.115.0.tar.gz", hash = "sha256:ad54797ff0c56e35f2e8d7396eccbcecfdefc337b0baac04ee6311ebf566d11f", size = 16254179, upload-time = "2026-12-21T00:00:32.612Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/b4/acb21937002ce02a38a32af55791c6af98e7a82b07d1e365c0c4312fed14/datamodel_code_generator-0.114.0-py3-none-any.whl", hash = "sha256:3c1d4dd0fa3512a66f80c675986f8f13e12e31893460503b6bcd14d5fa17c2b0", size = 2825231, upload-time = "2026-12-18T10:50:48.202Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/ef/a153d6f2084895b2619fa007219fd355fb3326f9648a39311a9beb8cd4a6/datamodel_code_generator-0.115.0-py3-none-any.whl", hash = "sha256:f101ef1e365477f9128038377e921daef371fb58f7e4947bb61c6126cc0c2741", size = 2787686, upload-time = "2026-12-21T00:00:28.304Z" },
 ]
 
 [[package]]
@@ -691,7 +691,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bullmq", specifier = "==3.7.1" },
+    { name = "bullmq", specifier = "==3.7.2" },
     { name = "clickhouse-connect", specifier = ">=0.7" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.20" },
