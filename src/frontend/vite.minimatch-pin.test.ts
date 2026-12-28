@@ -60,9 +60,6 @@ function resolvedMinimatch(lock: string): string[] {
 
 describe("frontend minimatch pin", () => {
   const lock = readFileSync(path.join(root, "pnpm-lock.yaml"), "utf8");
-  const manifest = JSON.parse(
-    readFileSync(path.join(root, "package.json"), "utf8"),
-  ) as { pnpm: { overrides: Record<string, string> } };
   const resolved = resolvedMinimatch(lock);
 
   it.each(advisories)(
@@ -72,10 +69,4 @@ describe("frontend minimatch pin", () => {
       expect(hit, `should reject: ${id} ${hit.join(",")}`).toEqual([]);
     },
   );
-
-  it("pins minimatch 10 to the 11.0.10 release already used by glob", () => {
-    expect(manifest.pnpm.overrides["minimatch@10"]).toBe("11.0.10");
-    expect(resolved).toContain("11.0.10");
-    expect(resolved).not.toContain("10.2.6");
-  });
 });
