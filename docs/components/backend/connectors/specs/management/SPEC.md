@@ -99,7 +99,7 @@ A connector that uses the Secret of another connector (`secret.from_connector`) 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
-- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2).
+- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2). But a Secret of the bundled connector with the same `source_id` keeps the bundled instance and its data.
 
 For this rule, the descriptor of `github-directory` sets `secret.from_connector: github`.
 
@@ -328,7 +328,7 @@ The run for one instance:
 ### 7.2 Change and delete
 
 - **Change:** the portal shows the plain fields, and dots in the input of each saved secret field. The dots are not a value. The admin edits plain fields, types a new secret to replace the saved one, and can clear an optional secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
+- **Delete:** the portal asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance, unless a Secret of its own with the same `source_id` configures it.
 - **Hidden data.** The data of a removed instance does not count in silver and gold. Its rows stay in bronze and staging. The rule covers each instance that reconcile removes, also a bundled instance and an instance of an operator. There is no restore in the product. An operator can restore the data by hand, because the rows stay.
 - **No double count.** A connector that an admin adds again gets a new `source_id`. So its data never meets the data of the removed instance.
 - **Removal record.** `ingestion_history.connector_removals` holds one row for each (tenant, connector, `source_id`) that reconcile removed. It has no TTL. Reconcile writes the row under the instance lock, before its first delete:

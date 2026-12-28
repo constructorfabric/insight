@@ -5,7 +5,7 @@ Reads the calendar of each enabled mailbox for the metric Calendar Meeting Hours
 
 ## Credentials
 
-The connector has no Secret of its own. Its descriptor sets
+The connector needs no Secret of its own. Its descriptor sets
 `secret.from_connector: m365`, so reconcile makes one instance for each `m365`
 Secret, with the same credentials and source id. Remove the `m365` Secret to
 remove both connectors.
