@@ -88,9 +88,9 @@ The other tenants continue.
 
 A connector whose descriptor sets `secret.from_connector` runs on the Secrets of
 that main connector. It can also have a Secret of its own. When both Secrets give
-the same instance, reconcile uses the Secret of the main connector and logs a WARN
-that names the ignored Secret. In all other cases, the connector's own Secret
-gives an instance of its own.
+the same instance, reconcile uses the connector's own Secret and logs a WARN that
+names both Secrets. After the own Secret is deleted, the Secret of the main
+connector gives the instance.
 
 A run reconciles each tenant in turn: the tenants of the Secrets and the install
 tenant. A tenant pass sees only the instances of its own Secrets and the

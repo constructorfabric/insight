@@ -25,9 +25,9 @@ Stdout: TSV `connector\tsource_id\tsecret\tcfg_hash\ttenant` per
         WARN that names the ignored Secret.
         Each CONNECTOR=OWNER pair (a descriptor's `secret.from_connector`)
         repeats every OWNER row under CONNECTOR: the connector runs one
-        instance per OWNER Secret, on the same credentials. An OWNER Secret wins
-        over a Secret of CONNECTOR for the same (tenant, connector, source_id),
-        with the same WARN.
+        instance per OWNER Secret, on the same credentials. A Secret of
+        CONNECTOR wins over an OWNER Secret for the same (tenant, connector,
+        source_id), and stderr gets a WARN that names both.
 Exit:   1 when a listing is not JSON or not a Secret list; 0 otherwise.
 
 A secret that names its connector but no source id is that connector's `main`
@@ -143,17 +143,10 @@ def _claims(listing: str, prefix: str, legacy_tenant: str) -> list[Claim]:
     return claims
 
 
-def _borrowed(claims: list[Claim], borrowers: dict[str, list[str]]) -> list[Claim]:
-    borrowed = []
-    for claim in claims:
-        borrowed.extend(replace(claim, connector=connector) for connector in borrowers.get(claim.connector, []))
-    return borrowed
-
-
-def _without_replaced(claims: list[Claim], preferred: list[Claim]) -> list[Claim]:
+def _without_replaced(legacy: list[Claim], preferred: list[Claim]) -> list[Claim]:
     winners = {claim.instance: claim.secret for claim in preferred if claim.tenant}
     kept = []
-    for claim in claims:
+    for claim in legacy:
         winner = winners.get(claim.instance) if claim.tenant else None
         if winner is None:
             kept.append(claim)
@@ -163,6 +156,24 @@ def _without_replaced(claims: list[Claim], preferred: list[Claim]) -> list[Claim
             f"{claim.connector}/{claim.source_id} of tenant {claim.tenant}.\n"
         )
     return kept
+
+
+def _with_borrowed(claims: list[Claim], borrowers: dict[str, list[str]]) -> list[Claim]:
+    own = {claim.instance: claim.secret for claim in claims if claim.tenant}
+    rows = []
+    for claim in claims:
+        rows.append(claim)
+        for connector in borrowers.get(claim.connector, []):
+            borrowed = replace(claim, connector=connector)
+            winner = own.get(borrowed.instance)
+            if winner is None:
+                rows.append(borrowed)
+                continue
+            sys.stderr.write(
+                f"WARN: secret {claim.secret} does not configure instance {connector}/{claim.source_id} "
+                f"of tenant {claim.tenant}. Secret {winner} configures it.\n"
+            )
+    return rows
 
 
 def main() -> int:
@@ -182,10 +193,8 @@ def main() -> int:
             path = ".".join(map(str, problem["loc"]))
             sys.stderr.write(f"extract_secret_loop: a Secret listing is not valid. loc={path} type={problem['type']}\n")
         return 1
-    borrowers = _borrowers(args.borrowers)
-    for claim in _without_replaced(claims, _borrowed(claims, borrowers)):
-        for each in [claim, *_borrowed([claim], borrowers)]:
-            print(f"{each.connector}\t{each.source_id}\t{each.secret}\t{each.cfg_hash}\t{each.tenant}")
+    for claim in _with_borrowed(claims, _borrowers(args.borrowers)):
+        print(f"{claim.connector}\t{claim.source_id}\t{claim.secret}\t{claim.cfg_hash}\t{claim.tenant}")
     return 0
 
 
