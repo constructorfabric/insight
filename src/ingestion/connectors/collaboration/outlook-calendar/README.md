@@ -8,7 +8,8 @@ Reads the calendar of each enabled mailbox for the metric Calendar Meeting Hours
 The connector needs no Secret of its own. Its descriptor sets
 `secret.from_connector: m365`, so reconcile makes one instance for each `m365`
 Secret, with the same credentials and source id. Remove the `m365` Secret to
-remove both connectors.
+remove both connectors. If a separate `outlook-calendar` Secret with the same
+source id exists, delete it too.
 
 Calendars are read only when the app registration holds one of these
 application permissions with admin consent:
