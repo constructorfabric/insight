@@ -195,11 +195,18 @@ fn operated<'a>(
                 && summary.instance.source_id == source_id
         })
     };
+    let has_sync_job = |instance: &InstanceKey| {
+        Instance::parse(&instance.connector, &instance.source_id)
+            .is_ok_and(|instance| sync_job(cron_workflows, tenant, &instance).is_some())
+    };
     let comes_with_main = |instance: &InstanceKey| {
         catalog.main_of(&instance.connector).is_some_and(|main| {
             is_stored(&main.name, &instance.source_id)
-                || configured(&main.name, &instance.source_id)
-                || made_by_api(&main.name, &instance.source_id)
+                || if made_by_api(&main.name, &instance.source_id) {
+                    !has_sync_job(instance)
+                } else {
+                    configured(&main.name, &instance.source_id)
+                }
         })
     };
     health

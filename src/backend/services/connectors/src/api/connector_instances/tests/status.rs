@@ -50,7 +50,7 @@ impl Seed {
     }
 }
 
-fn seeds() -> [Seed; 16] {
+fn seeds() -> [Seed; 18] {
     [
         Seed {
             result: None,
@@ -118,6 +118,18 @@ fn seeds() -> [Seed; 16] {
             result: None,
             run: true,
             ..Seed::of("github", "main-deleted")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            jobs: &[("github-directory", Job::Live)],
+            ..Seed::of("github-directory", "operated")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            run: true,
+            ..Seed::of("github", "operated")
         },
         Seed {
             tenant: TENANT_B,
@@ -362,6 +374,12 @@ async fn the_status_of_one_instance_is_the_status_the_list_gives_it() -> R {
         ),
         ("gitlab", "deleted", Value::Null, Value::Null),
         ("github", "main-deleted", Value::Null, Value::Null),
+        (
+            "github-directory",
+            "operated",
+            json!("working"),
+            json!(["sync_now", "pause"]),
+        ),
         (
             "github-directory",
             "without-main",

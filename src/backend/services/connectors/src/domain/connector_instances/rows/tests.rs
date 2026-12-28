@@ -544,6 +544,42 @@ fn an_instance_the_api_deleted_is_not_listed_while_reconcile_removes_it() -> R {
 }
 
 #[test]
+fn a_bundled_connector_outlives_its_deleted_main_only_with_a_sync_job_that_the_api_did_not_make()
+-> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let api = [(MANAGED_BY_LABEL, "connectors-api")];
+    for (case, job, expected) in [
+        ("the job of its own Secret", Some(&[][..]), 1),
+        ("the job of the Secret of its main", Some(&api[..]), 0),
+        ("no job", None, 0),
+    ] {
+        let job = job
+            .map(|labels| cron_workflow(owner, "github-directory", "deleted", labels, false))
+            .transpose()?;
+        let given = Given {
+            health: vec![
+                summary(owner, "github", "deleted", true),
+                summary(owner, "github-directory", "deleted", true),
+            ],
+            runs: vec![Instance::parse("github", "deleted")?],
+            cron_workflows: job.into_iter().collect(),
+            ..Given::default()
+        };
+
+        let rows = listed(&catalog, owner, Vec::new(), &given)?;
+
+        assert_eq!(rows.len(), expected, "{case}: {rows:?}");
+        assert!(
+            rows.iter()
+                .all(|row| row.connector == "github-directory" && row.read_only),
+            "{case}: {rows:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_bundled_connector_reads_its_own_sync_job() -> R {
     let catalog = load(false)?;
     let owner = tenant(1)?;
