@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -181,6 +181,24 @@ describe("ConnectorField", () => {
       await screen.findByRole("button", { name: /January 15th, 2026/ })
     );
     expect(start).toHaveValue("2026-01-15");
+  });
+
+  it("shows six weeks for a month that needs fewer", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        of={field({ title: "Start", format: "date" })}
+        initial={{ kind: "date", value: "2026-02-01" }}
+        seen={[]}
+      />
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Choose Start on a calendar" })
+    );
+
+    const month = await screen.findByRole("grid", { name: "February 2026" });
+    expect(within(month).getAllByRole("row")).toHaveLength(6);
   });
 
   it.each([

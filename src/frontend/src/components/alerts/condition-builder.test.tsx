@@ -314,6 +314,15 @@ describe("ConditionBuilder", () => {
       expect(latest(), _case).toMatchObject({ where: { value: kept } });
     });
 
+    it("keeps the values and what was typed on Escape", async () => {
+      const latest = listOf(["core", "infra"]);
+
+      await userEvent.type(values(), "extra{Escape}");
+
+      expect(latest(), "nothing written").toBeUndefined();
+      expect(values()).toHaveValue("extra");
+    });
+
     it("shows a list written as JSON as it stands", () => {
       const latest = listOf(["", "core", "core", 7]);
 
