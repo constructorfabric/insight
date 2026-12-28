@@ -37,9 +37,9 @@ feeds the shared `class_git_*` silver models.
 | issue_timeline_events | GraphQL `issue.timelineItems` | updated_at issues parent, per issue |
 | commit_authors | proxy `/v1/authors` → `/repos/{r}/commits/{sha}` | last_committed_date authors parent, one lookup per author |
 
-**org_members is deliberately absent**: the deployed `git/github-directory`
-connector already syncs the org roster for identity resolution. Folding it in
-here is a separate migration.
+**org_members is deliberately absent**: the `git/github-directory` connector
+syncs the org roster for identity resolution. It runs on the Secret of this
+connector, so each `github` instance also has a `github-directory` instance.
 
 **The two catalogue streams answer for identity, not volume.** A timeline event
 names the native issue field it changed by node id, and the issue payload names
@@ -137,21 +137,22 @@ the pairs from both, adds the ones a noreply address names by construction, and
 `github__identity_inputs` publishes them as e-mail claims against the account.
 
 The claims feed the identity service's persons-seed, which decides what an
-account is. No roster connector is required for attribution to work: an
-account whose claimed e-mail matches a person the roster already knows — from
-`github-directory`, BambooHR, Entra, or any other source — is linked to that
-person and gets its binding minted right there, which is how a git-only
-source joins an HR-rostered organization.
+account is. An account whose claimed e-mail matches a person the roster already
+knows — from `github-directory`, BambooHR, Entra, or any other source — is
+linked to that person and gets its binding minted right there, which is how a
+git-only source joins an HR-rostered organization.
+
+The models of these claims read the bronze table of `github-directory`. dbt
+skips them until the first sync of that connector creates the table. The next
+`github` sync builds them from all the bronze rows.
 
 Three things to know before deploying:
 
-- **When `github-directory` is deployed, both connectors must share one
-  `insight_source_id` — `github-main` in the shipped examples.** The seed and
-  the resolver key an account on (source type, source id, member id); under
-  different source ids the roster bindings and these claims describe different
-  accounts, and a member with no published e-mail can end up as two persons.
-  The id comes from the Secret's `insight.cyberfabric.com/source-id`
-  annotation, so this is a deployment decision, not a code one.
+- **`github-directory` uses the `insight_source_id` of this connector.** Both
+  connectors get it from the `insight.cyberfabric.com/source-id` annotation of
+  the `github` Secret. The seed and the resolver key an account on (source type,
+  source id, member id), so the roster bindings and these claims describe the
+  same accounts.
 - **An unmatched active account is not minted a person — it is queued.** This
   connector states no account id (see the last point), so the seed has nothing
   to write a binding from: minting here would create a person no account can

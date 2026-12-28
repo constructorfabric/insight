@@ -101,7 +101,7 @@ A connector that uses the Secret of another connector (`secret.from_connector`) 
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
 - The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2).
 
-For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
+For this rule, the descriptor of `github-directory` sets `secret.from_connector: github`.
 
 All connectors are offered on every install. `mock` is shown only when a dev flag is on.
 
