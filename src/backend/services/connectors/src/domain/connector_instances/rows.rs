@@ -173,19 +173,31 @@ fn operated<'a>(
                     == Some(ManagedBy::API_LABEL)
             })
     };
+    let is_stored = |connector: &str, source_id: &str| {
+        stored
+            .iter()
+            .any(|stored| stored.instance.matches(connector, source_id))
+    };
+    let configured = |connector: &str, source_id: &str| {
+        health.iter().any(|summary| {
+            summary.configured
+                && summary.instance.tenant_id == tenant_id
+                && summary.instance.connector == connector
+                && summary.instance.source_id == source_id
+        })
+    };
+    let comes_with_main = |instance: &InstanceKey| {
+        catalog.main_of(&instance.connector).is_some_and(|main| {
+            is_stored(&main.name, &instance.source_id)
+                || configured(&main.name, &instance.source_id)
+                || made_by_api(&main.name, &instance.source_id)
+        })
+    };
     health
         .iter()
         .filter(|summary| summary.instance.tenant_id == tenant_id)
-        .filter(|summary| {
-            summary.configured && catalog.main_of(&summary.instance.connector).is_none()
-        })
-        .filter(|summary| {
-            !stored.iter().any(|stored| {
-                stored
-                    .instance
-                    .matches(&summary.instance.connector, &summary.instance.source_id)
-            })
-        })
+        .filter(|summary| summary.configured && !comes_with_main(&summary.instance))
+        .filter(|summary| !is_stored(&summary.instance.connector, &summary.instance.source_id))
         .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
         .collect()
 }

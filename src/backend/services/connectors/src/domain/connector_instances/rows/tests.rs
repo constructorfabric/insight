@@ -461,6 +461,52 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
 }
 
 #[test]
+fn a_bundled_connector_without_its_main_instance_is_an_operator_instance_of_its_own() -> R {
+    let catalog = load(false)?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+    let given = Given {
+        health: vec![
+            summary(owner, "github-directory", "saved", true),
+            summary(owner, "github", "operated", true),
+            summary(owner, "github-directory", "operated", true),
+            summary(owner, "github-directory", "removing", true),
+            summary(owner, "github", "alone", false),
+            summary(other, "github", "alone", true),
+            summary(owner, "github-directory", "alone", true),
+        ],
+        runs: vec![Instance::parse("github", "removing")?],
+        ..Given::default()
+    };
+    let stored = || Ok::<_, Box<dyn std::error::Error>>(vec![github(&catalog, "saved", TOKEN)?]);
+
+    let rows = listed(&catalog, owner, stored()?, &given)?;
+    let statuses = statuses(&catalog, owner, stored()?, &facts(&given)?);
+
+    let names: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.connector.as_str(), row.source_id.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("github", "operated"),
+            ("github", "saved"),
+            ("github-directory", "alone"),
+        ]
+    );
+    let alone = find(&rows, "github-directory", "alone").ok_or("alone")?;
+    assert_eq!(alone.managed_by, ManagedBy::Operator);
+    assert!(alone.read_only);
+    let with_status: Vec<&str> = statuses
+        .iter()
+        .filter(|status| status.connector == "github-directory")
+        .map(|status| status.source_id.as_str())
+        .collect();
+    assert_eq!(with_status, ["operated", "saved", "alone"]);
+    Ok(())
+}
+
+#[test]
 fn an_instance_the_api_deleted_is_not_listed_while_reconcile_removes_it() -> R {
     let catalog = load(false)?;
     let (owner, other) = (tenant(1)?, tenant(2)?);
