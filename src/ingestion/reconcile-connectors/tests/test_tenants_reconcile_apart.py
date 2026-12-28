@@ -435,7 +435,6 @@ def test_a_run_for_one_instance_whose_secret_is_gone_removes_that_instance_alone
     assert not [call for call in install.recorded() if call.startswith("gc ")], "the run pruned more than the instance"
 
 
-#: jira-directory has no Secret of its own and runs on the Secret of jira (spec 4).
 BUNDLED = r"""
 disc_load_descriptors() {
   printf 'jira\t%s\t1\tnocode\t\t\tbronze_jira\n' "$CONNECTOR_DIR"

@@ -28,7 +28,7 @@ There is no credstore in version 1. Connector settings and credentials stay in K
 | `source_id` | The id of the instance inside the tenant. The API generates it on create. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
 | Field | One config value of an instance. A **secret field** has `airbyte_secret: true` in the spec; all others are **plain fields** |
 | Connector Secret | The Kubernetes Secret that holds all fields of one instance |
-| Bundled connector | A connector with no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
+| Bundled connector | A connector that needs no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
 | Reconcile | The loop that runs every 15 minutes. It turns connector Secrets into Airbyte sources, connections and sync CronWorkflows |
 | Tenant admin | A person with the admin role in a tenant |
 
@@ -94,7 +94,7 @@ An `array` field is a list of strings or integers, for example the organizations
 
 `ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. Keywords that only document a value, for example `examples` or `description`, do not change it.
 
-A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
+A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector needs no Secret of its own. It has no form and no catalog entry of its own:
 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
@@ -404,7 +404,7 @@ An operator instance has no Secret. The same function decides its status, and it
 
 A bundled connector has a status of its own. Its health row, its schedule answer and its sync now use this status. The same function decides it from these inputs:
 
-- the check of the main instance, because the two share one Secret;
+- the check of the main instance, also when the bundled connector has a Secret of its own;
 - the pauses of the bundled connector;
 - the latest finished sync of the bundled connector only.
 

@@ -227,19 +227,19 @@ The `github` Secret also runs the `github-directory` connector (organization mem
 
 The upgrade does not change the instance of a separate `github-directory` Secret. The instance keeps its token, organizations and schedule:
 
-- **The separate Secret has the source id of the `github` Secret.** Reconcile logs a WARN that names both Secrets. A change of the GitHub token in the portal does not reach `github-directory` while the separate Secret exists.
-- **The separate Secret has a different source id.** The `github` Secret also gives an instance, so the member list loads two times until you delete the separate Secret.
+- **The separate Secret has the source id of the `github` Secret.** Reconcile logs a WARN that names both Secrets. While the separate Secret exists, a change of the GitHub token in the portal does not reach `github-directory`, and removal of the `github` connector does not stop it.
+- **The separate Secret has a different source id.** The `github` Secret also gives an instance, so the member list loads two times until you delete the separate Secret. When you delete the separate Secret, reconcile removes its instance and hides its data. First make sure that the instance of the `github` Secret has a finished sync.
 
-To run `github-directory` on the `github` Secret, do these steps after the upgrade:
+Do not delete the separate Secret before the upgrade. Reconcile then removes its instance, and hides the member data until the upgrade creates the bundled instance.
+
+Do not delete the separate Secret before the token of the `github` Secret has the `user:email` permission. The connection check then fails, and reconcile suspends the syncs of `github-directory` until a check passes.
+
+To run `github-directory` only on the `github` Secret, do these steps after the upgrade:
 
 1. Give the token of the `github` Secret the `user:email` permission. Make sure that its organizations include those of the separate Secret.
 2. Delete the separate Secret.
 
-The next reconcile runs `github-directory` on the `github` Secret. It checks the connection, starts one sync and applies the schedule of the connector.
-
-Do not delete the separate Secret before the token has the `user:email` permission. The connection check then fails, and reconcile suspends the syncs of `github-directory` until a check passes.
-
-Do not delete the separate Secret before the upgrade. Reconcile then removes its instance, and hides the member data until the upgrade creates the bundled instance.
+When both Secrets have the same source id, the next reconcile moves the instance to the `github` Secret. It checks the connection, starts one sync and applies the schedule of the connector.
 
 ### Issue tracking & docs
 
