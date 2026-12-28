@@ -119,7 +119,7 @@ fails closed.
 | `github_organizations` | yes | JSON array of org logins |
 | `insight_tenant_id` / `insight_source_id` | yes | injected by the reconcile loop |
 
-`user:email` is not optional. GitHub validates the whole GraphQL document
+`user:email` (or `read:user`) is not optional. GitHub validates the whole GraphQL document
 before executing it and rejects it outright when the token cannot read the
 `email` field, so a `read:org`-only token collects nothing at all rather than
 returning members with null emails. The connector fails the check with GitHub's
