@@ -1,6 +1,6 @@
 ARG TARGETARCH
 
-FROM --platform=$BUILDPLATFORM lukemathwalker/cargo-chef:0.1.78-rust-1.100.0-bookworm@sha256:9573268a2a874efc1c755a0094a50c25988b2c6a0b7a520ddb7fd08d868d1c43 AS chef-base
+FROM --platform=$BUILDPLATFORM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-bookworm@sha256:1308c6c67cdc495e5ac02c7d6f650e6a406d152d7b1a15062b5a1d4d708c416c AS chef-base
 
 # protobuf-compiler: grpc-hub -> prost-build. cmake + libcurl headers: the
 # authenticator vendors librdkafka, whose OAUTHBEARER path needs curl/curl.h.
@@ -80,7 +80,7 @@ COPY . .
 RUN cargo build --release --locked --bin connectors && \
     install -D "target/${CARGO_BUILD_TARGET}/release/connectors" /build/out/connectors
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS watchexec
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS watchexec
 
 ARG TARGETARCH
 ARG WATCHEXEC_VERSION=2.3.2
@@ -98,7 +98,7 @@ RUN set -eux; \
     tar -xJ -C /tmp -f /tmp/watchexec.tar.xz; \
     install -m 0755 "/tmp/watchexec-${WATCHEXEC_VERSION}-${WX_ARCH}/watchexec" /usr/local/bin/watchexec
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 # WORKAROUND: the pinned base digest keeps this layer cached until the parent
 # changes. Bump the epoch so the upgrade runs again when Debian ships a fix.
@@ -121,7 +121,7 @@ ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 # WORKAROUND: git-cli-proxy's blob purge needs `git repack --filter --filter-to`
 # (git >= 2.43); bookworm ships 2.39 with no backport, trixie ships 2.47. A
 # binary built against bookworm's glibc runs on trixie's newer one.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime-git
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime-git
 
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
