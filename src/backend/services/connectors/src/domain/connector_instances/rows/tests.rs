@@ -577,6 +577,7 @@ fn the_finished_syncs_are_read_for_each_bundled_connector_too() -> R {
         keys,
         [
             ("github", "github-example"),
+            ("github-directory", "github-example"),
             ("zoom", "zoom-main"),
             ("zoom-joined", "zoom-main"),
         ]
@@ -605,6 +606,7 @@ fn the_finished_syncs_are_read_only_for_the_instances_that_the_answer_lists() ->
         keys,
         [
             ("github", "github-example"),
+            ("github-directory", "github-example"),
             ("zoom", "zoom-main"),
             ("zoom-joined", "zoom-main"),
         ]

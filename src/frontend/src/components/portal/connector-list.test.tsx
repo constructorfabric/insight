@@ -1450,12 +1450,7 @@ describe("adding and changing a connector", () => {
     expect(groups()).toEqual([
       [
         "Git",
-        [
-          "Bitbucket Cloud",
-          "GitHub",
-          "GitHub DirectoryAsk your operator to add it",
-          "GitLabAsk your operator to add it",
-        ],
+        ["Bitbucket Cloud", "GitHub", "GitLabAsk your operator to add it"],
       ],
     ]);
 
@@ -1807,7 +1802,7 @@ describe("adding and changing a connector", () => {
     expect(form).toBeInTheDocument();
     expect(within(form).getByLabelText(/^Name/)).toHaveValue("Example Lab");
     expect(
-      screen.getByRole("row", { name: /Example Corp/, hidden: true })
+      screen.getByRole("row", { name: /GitHub\s*Example Corp/, hidden: true })
     ).toBeInTheDocument();
   });
 
@@ -2061,7 +2056,7 @@ describe("adding and changing a connector", () => {
       name: "Remove GitHub · Example Corp?",
     });
     expect(confirm).toHaveAccessibleDescription(
-      "Its syncs stop, and its data no longer shows in analytics."
+      "This also removes GitHub Directory. Their syncs stop, and their data no longer shows in analytics."
     );
     await user.click(within(confirm).getByRole("button", { name: "Remove" }));
 

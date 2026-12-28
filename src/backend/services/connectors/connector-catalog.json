@@ -844,7 +844,12 @@
     },
     {
       "area": "git",
-      "bundled_connectors": [],
+      "bundled_connectors": [
+        {
+          "name": "github-directory",
+          "title": "GitHub Directory"
+        }
+      ],
       "fields": [
         {
           "credential_route": false,
@@ -899,18 +904,6 @@
       ],
       "title": "GitHub",
       "ui_supported": true
-    },
-    {
-      "area": "git",
-      "bundled_connectors": [],
-      "fields": [],
-      "name": "github-directory",
-      "readme": "src/ingestion/connectors/git/github-directory/README.md",
-      "schedule": [
-        "30 * * * *"
-      ],
-      "title": "GitHub Directory",
-      "ui_supported": false
     },
     {
       "area": "git",
