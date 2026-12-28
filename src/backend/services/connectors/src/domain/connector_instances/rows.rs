@@ -96,7 +96,7 @@ fn listed<'a>(
 ) -> Vec<(ConnectorInstance, Check<'a>)> {
     let tenant_id = tenant.to_string();
     let results: &'a [RunResult] = facts.results;
-    let operated = operated(
+    let (operated, comes_with_main) = operated_and_bundled(
         catalog,
         tenant,
         &stored,
@@ -134,7 +134,9 @@ fn listed<'a>(
 
     let mut rows: Vec<(ConnectorInstance, Check<'a>)> = stored
         .into_iter()
-        .map(|stored| {
+        .zip(comes_with_main)
+        .filter(|(_, comes_with_main)| !comes_with_main)
+        .map(|(stored, _)| {
             let outcome = result_of(&stored).map(|result| &result.outcome);
             let check = Check::of(outcome, applied(&stored), saved_at(&stored));
             let decision = status_of(
@@ -157,14 +159,14 @@ fn listed<'a>(
     rows
 }
 
-fn operated<'a>(
+fn operated_and_bundled<'a>(
     catalog: &ConnectorCatalog,
     tenant: Tenant,
     stored: &[Stored],
     health: &'a [ConnectorSummary],
     runs: &[Instance],
     cron_workflows: &[DynamicObject],
-) -> Vec<&'a ConnectorSummary> {
+) -> (Vec<&'a ConnectorSummary>, Vec<bool>) {
     let tenant_id = tenant.to_string();
     let made_by_api = |connector: &str, source_id: &str| {
         runs.iter().any(|run| run.matches(connector, source_id))
@@ -186,20 +188,28 @@ fn operated<'a>(
                 && summary.instance.source_id == source_id
         })
     };
-    let comes_with_main = |instance: &InstanceKey| {
-        catalog.main_of(&instance.connector).is_some_and(|main| {
-            is_stored(&main.name, &instance.source_id)
-                || configured(&main.name, &instance.source_id)
-                || made_by_api(&main.name, &instance.source_id)
+    let comes_with_main = |connector: &str, source_id: &str| {
+        catalog.main_of(connector).is_some_and(|main| {
+            is_stored(&main.name, source_id)
+                || configured(&main.name, source_id)
+                || made_by_api(&main.name, source_id)
         })
     };
-    health
+    let operated = health
         .iter()
         .filter(|summary| summary.instance.tenant_id == tenant_id)
-        .filter(|summary| summary.configured && !comes_with_main(&summary.instance))
+        .filter(|summary| {
+            summary.configured
+                && !comes_with_main(&summary.instance.connector, &summary.instance.source_id)
+        })
         .filter(|summary| !is_stored(&summary.instance.connector, &summary.instance.source_id))
         .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
-        .collect()
+        .collect();
+    let bundled = stored
+        .iter()
+        .map(|stored| comes_with_main(stored.instance.connector(), stored.instance.source_id()))
+        .collect();
+    (operated, bundled)
 }
 
 pub(crate) fn sync_parts<'a>(
@@ -210,14 +220,13 @@ pub(crate) fn sync_parts<'a>(
     runs: &[Instance],
     cron_workflows: &[DynamicObject],
 ) -> Vec<(&'a str, &'a str)> {
-    let operated = operated(catalog, tenant, stored, health, runs, cron_workflows)
-        .into_iter()
-        .map(|summary| {
-            (
-                summary.instance.connector.as_str(),
-                summary.instance.source_id.as_str(),
-            )
-        });
+    let (operated, _) = operated_and_bundled(catalog, tenant, stored, health, runs, cron_workflows);
+    let operated = operated.into_iter().map(|summary| {
+        (
+            summary.instance.connector.as_str(),
+            summary.instance.source_id.as_str(),
+        )
+    });
     stored
         .iter()
         .map(|stored| (stored.instance.connector(), stored.instance.source_id()))
