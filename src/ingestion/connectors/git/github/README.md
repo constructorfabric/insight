@@ -39,7 +39,8 @@ feeds the shared `class_git_*` silver models.
 
 **org_members is deliberately absent**: the `git/github-directory` connector
 syncs the org roster for identity resolution. It runs on the Secret of this
-connector, so each `github` instance also has a `github-directory` instance.
+connector, so each `github` instance also has a `github-directory` instance. A
+`github-directory` Secret with the same source id wins over that Secret.
 
 **The two catalogue streams answer for identity, not volume.** A timeline event
 names the native issue field it changed by node id, and the issue payload names

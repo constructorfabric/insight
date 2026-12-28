@@ -473,7 +473,7 @@ Do not delete a legacy Secret or its SealedSecret before step 2. The sealed-secr
 
 The same connector, `source_id` and tenant give the same config hash. The source and the connection keep their names and their sync state. Reconcile replaces the CronWorkflow under its new name (section 5.5). Until step 4 the portal shows a legacy instance as read-only.
 
-`github-directory` changes to `secret.from_connector: github` (section 4) in step 1. Before that step, each `github-directory` instance needs a `github` instance with the same tenant, `source_id`, token and organizations. The migration checks this and stops when it does not hold. A changed `source_id` gives a new Airbyte source and new bronze rows.
+The descriptor of `github-directory` sets `secret.from_connector: github` (section 4). A `github-directory` Secret of its own continues to configure its instance until it is deleted. Then the `github` Secret with the same `source_id` configures the instance. A changed `source_id` gives a new Airbyte source and new bronze rows.
 
 ## 10. Security
 

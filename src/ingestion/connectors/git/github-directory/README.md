@@ -16,13 +16,18 @@ that account. The two halves meet because both connectors have one source id.
 
 ## Credentials
 
-The connector has no Secret of its own. Its descriptor sets
+The connector needs no Secret of its own. Its descriptor sets
 `secret.from_connector: github`, so reconcile makes one instance for each
 `github` Secret, with the same credentials and source id. Remove the `github`
 Secret to remove both connectors.
 
 Both connectors use one token. The token needs the permissions `repo`,
 `read:org`, `read:project` and `user:email`.
+
+A `github-directory` Secret with the same source id wins over the `github`
+Secret. While it exists, `github-directory` runs on it, also after you remove the
+`github` Secret. Delete it to run `github-directory` on the `github` Secret. See
+[the deploy guide](../../../../../deploy/CONNECTORS.md) for the steps.
 
 ## Stream
 
