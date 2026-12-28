@@ -365,6 +365,51 @@ class TestABorrowedSecret:
         assert result.returncode == 0, result.stderr
         assert [line.split("\t")[0] for line in result.stdout.splitlines()] == ["other"]
 
+    def test_the_owner_secret_replaces_the_own_secret_of_the_borrower_for_the_same_instance(self) -> None:
+        result = run_extract_with(
+            ["example-joined=example"],
+            [
+                a_secret("insight-example-joined", {"insight.cyberfabric.com/connector": "example-joined"}),
+                a_secret("insight-example", {"insight.cyberfabric.com/connector": "example"}),
+            ],
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert [line.split("\t")[:3] for line in result.stdout.splitlines()] == [
+            ["example", "main", "insight-example"],
+            ["example-joined", "main", "insight-example"],
+        ]
+        assert result.stderr == (
+            "WARN: secret insight-example-joined is ignored. Secret insight-example configures instance "
+            f"example-joined/main of tenant {TENANT}.\n"
+        )
+
+    @pytest.mark.parametrize(
+        "others",
+        [
+            [
+                a_secret(
+                    "insight-example",
+                    {"insight.cyberfabric.com/connector": "example", "insight.cyberfabric.com/source-id": "second"},
+                )
+            ],
+            [a_secret("insight-example", {"insight.cyberfabric.com/connector": "example"}, tenant=NEIGHBOUR)],
+            [],
+        ],
+        ids=["owner-with-another-source-id", "owner-of-another-tenant", "no-owner"],
+    )
+    def test_the_own_secret_of_the_borrower_runs_when_no_owner_secret_gives_its_instance(
+        self, others: list[dict]
+    ) -> None:
+        own = a_secret("insight-example-joined", {"insight.cyberfabric.com/connector": "example-joined"})
+
+        result = run_extract_with(["example-joined=example"], [own, *others])
+
+        assert result.returncode == 0, result.stderr
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        assert ["example-joined", "main", "insight-example-joined", TENANT] in [[*row[:3], row[4]] for row in rows]
+        assert result.stderr == ""
+
 
 class TestDiscoveryReadsBorrowersFromDescriptors:
     def test_owner_and_borrowers_come_from_secret_from_connector(self, tmp_path: Path) -> None:
