@@ -854,7 +854,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Needs the permissions repo, read:org and read:project, or their fine-grained equivalents.",
+          "description": "Needs the permissions repo, read:org, read:project and user:email, or their fine-grained equivalents.",
           "format": null,
           "items": null,
           "key": "github_token",
