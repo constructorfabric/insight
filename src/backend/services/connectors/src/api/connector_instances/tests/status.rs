@@ -50,7 +50,7 @@ impl Seed {
     }
 }
 
-fn seeds() -> [Seed; 13] {
+fn seeds() -> [Seed; 16] {
     [
         Seed {
             result: None,
@@ -104,6 +104,20 @@ fn seeds() -> [Seed; 13] {
             jobs: &[("gitlab", Job::Live)],
             run: true,
             ..Seed::of("gitlab", "deleted")
+        },
+        Seed {
+            result: Some(CHECK_FAILED),
+            ..Seed::of("github-directory", "without-main")
+        },
+        Seed {
+            result: Some(CHECK_FAILED),
+            ..Seed::of("github-directory", "main-deleted")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            run: true,
+            ..Seed::of("github", "main-deleted")
         },
         Seed {
             tenant: TENANT_B,
@@ -347,6 +361,19 @@ async fn the_status_of_one_instance_is_the_status_the_list_gives_it() -> R {
             json!(["sync_now", "pause"]),
         ),
         ("gitlab", "deleted", Value::Null, Value::Null),
+        ("github", "main-deleted", Value::Null, Value::Null),
+        (
+            "github-directory",
+            "without-main",
+            json!("failing"),
+            json!([]),
+        ),
+        (
+            "github-directory",
+            "main-deleted",
+            json!("failing"),
+            json!([]),
+        ),
     ] {
         let instance = Instance::parse(connector, source_id)?;
 

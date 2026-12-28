@@ -163,7 +163,7 @@ async fn one<T>(
         .map(|member| (member.connector(), member.source_id()))
         .collect();
     let (signals, health) = tokio::try_join!(
-        instance_signals(caller, &main, &members, known),
+        instance_signals(caller, instance, &main, &members, known),
         read_configured(caller.ledger, &keys).map_err(Error::from),
     )?;
     rows_of(caller, signals, &health, build).await
@@ -198,6 +198,7 @@ async fn tenant_signals(
 
 async fn instance_signals(
     caller: &Caller<'_>,
+    instance: &Instance,
     main: &Instance,
     members: &[Instance],
     known: Option<Vec<Stored>>,
@@ -205,11 +206,13 @@ async fn instance_signals(
     let stored = async {
         match (known, caller.store) {
             (Some(known), _) => Ok(known),
-            (None, Some(store)) => store
-                .get(caller.tenant, main)
-                .await
-                .map(|found| found.into_iter().collect())
-                .map_err(Error::from),
+            (None, Some(store)) => {
+                let mut found = store.get(caller.tenant, main).await?;
+                if found.is_none() && !instance.matches(main.connector(), main.source_id()) {
+                    found = store.get(caller.tenant, instance).await?;
+                }
+                Ok(found.into_iter().collect())
+            }
             (None, None) => Ok(Vec::new()),
         }
     };
