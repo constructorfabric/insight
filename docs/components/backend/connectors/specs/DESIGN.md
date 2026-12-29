@@ -739,6 +739,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   For the sync CronWorkflows, it selects the main and each bundled connector, and the name of the
   CronWorkflow then identifies the instance. Its ClickHouse reads bind the connector and the source
   id of these keys, and the check result binds the `resourceVersion` of the Secret.
+  Each answer reads the check results before the sync CronWorkflows. Reconcile removes the revision
+  label before it records a failure. So an answer never pairs a new failure with an old label.
   The status reads have their own semaphore of 4 permits, apart from the schedule writes. The read
   of one instance waits at most 5 s for a permit. Without a permit, the schedule answer has no
   status and a sync now answers 503.

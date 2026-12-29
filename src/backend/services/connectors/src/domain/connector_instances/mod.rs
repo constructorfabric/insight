@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
 use crate::domain::connector_health::{
-    ConnectorSummary, read_configured, read_finished, read_health, read_results,
+    ConnectorSummary, RunResult, read_configured, read_finished, read_health, read_results,
 };
 use crate::domain::connector_schedules::validation::Violation;
 use crate::domain::connector_schedules::{self, Instance, Pauses, Tenant};
@@ -172,6 +172,7 @@ async fn one<T>(
 #[derive(Debug)]
 struct Signals {
     stored: Vec<Stored>,
+    results: Vec<RunResult>,
     runs: Vec<Instance>,
     cron_workflows: Vec<DynamicObject>,
     pauses: Pauses,
@@ -181,15 +182,17 @@ async fn tenant_signals(
     caller: &Caller<'_>,
     stored: impl Future<Output = Result<Vec<Stored>, Error>>,
 ) -> Result<Signals, Error> {
+    let stored = stored.await?;
+    let results = results_of(caller, &stored).await?;
     let jobs = format!("{TENANT_LABEL}={}", caller.tenant);
-    let (stored, runs, cron_workflows, pauses) = tokio::try_join!(
-        stored,
+    let (runs, cron_workflows, pauses) = tokio::try_join!(
         reconcile_runs(caller, None).map(Ok),
         sync_cron_workflows(caller, &jobs).map(Ok),
         connector_schedules::pauses(caller.db, caller.cluster, caller.tenant).map_err(Error::from),
     )?;
     Ok(Signals {
         stored,
+        results,
         runs,
         cron_workflows,
         pauses,
@@ -203,27 +206,25 @@ async fn instance_signals(
     members: &[Instance],
     known: Option<Vec<Stored>>,
 ) -> Result<Signals, Error> {
-    let stored = async {
-        match (known, caller.store) {
-            (Some(known), _) => Ok(known),
-            (None, Some(store)) => {
-                let mut found = store.get(caller.tenant, main).await?;
-                if found.is_none() && !instance.matches(main.connector(), main.source_id()) {
-                    found = store.get(caller.tenant, instance).await?;
-                }
-                Ok(found.into_iter().collect())
+    let stored: Vec<Stored> = match (known, caller.store) {
+        (Some(known), _) => known,
+        (None, Some(store)) => {
+            let mut found = store.get(caller.tenant, main).await?;
+            if found.is_none() && !instance.matches(main.connector(), main.source_id()) {
+                found = store.get(caller.tenant, instance).await?;
             }
-            (None, None) => Ok(Vec::new()),
+            found.into_iter().collect()
         }
+        (None, None) => Vec::new(),
     };
+    let results = results_of(caller, &stored).await?;
     let names: Vec<&str> = members.iter().map(Instance::connector).collect();
     let jobs = format!(
         "{TENANT_LABEL}={},{CONNECTOR_LABEL} in ({})",
         caller.tenant,
         names.join(",")
     );
-    let (stored, runs, cron_workflows, pauses) = tokio::try_join!(
-        stored,
+    let (runs, cron_workflows, pauses) = tokio::try_join!(
         reconcile_runs(caller, Some(main)).map(Ok),
         sync_cron_workflows(caller, &jobs).map(Ok),
         connector_schedules::instance_pauses(caller.db, caller.cluster, caller.tenant, members)
@@ -231,10 +232,21 @@ async fn instance_signals(
     )?;
     Ok(Signals {
         stored,
+        results,
         runs,
         cron_workflows,
         pauses,
     })
+}
+
+// INVARIANT: the results are read before the sync jobs. Reconcile removes the revision label before it records a
+// failure, so a new failure never meets its old label.
+async fn results_of(caller: &Caller<'_>, stored: &[Stored]) -> Result<Vec<RunResult>, Error> {
+    let revisions: Vec<&str> = stored
+        .iter()
+        .map(|stored| stored.revision.as_str())
+        .collect();
+    Ok(read_results(caller.ledger, &revisions).await?)
 }
 
 async fn rows_of<T>(
@@ -245,14 +257,11 @@ async fn rows_of<T>(
 ) -> Result<T, Error> {
     let Signals {
         stored,
+        results,
         runs,
         cron_workflows,
         pauses,
     } = signals;
-    let revisions: Vec<&str> = stored
-        .iter()
-        .map(|stored| stored.revision.as_str())
-        .collect();
     let parts = rows::sync_parts(
         caller.catalog,
         caller.tenant,
@@ -261,10 +270,7 @@ async fn rows_of<T>(
         &runs,
         &cron_workflows,
     );
-    let (results, finished) = tokio::try_join!(
-        read_results(caller.ledger, &revisions),
-        read_finished(caller.ledger, &parts),
-    )?;
+    let finished = read_finished(caller.ledger, &parts).await?;
     let facts = rows::Facts {
         health,
         finished: &finished,

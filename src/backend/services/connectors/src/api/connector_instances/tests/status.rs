@@ -746,6 +746,40 @@ async fn the_lists_never_wait_for_a_bundled_connector_with_a_stored_secret_of_it
 }
 
 #[tokio::test]
+async fn a_failure_that_lands_during_a_read_never_shows_the_main_as_working() -> R {
+    let labelled_by_the_first_save = Given {
+        part: None,
+        runs_on: PartRunsOn::OwnSecretOfOperator,
+        ..APPLIED
+    };
+    let instance = Instance::parse("github", BUNDLE_SOURCE)?;
+    let tenant = TENANT_A.to_string();
+    let result = |connector: &str, (event, reason): (&str, &str)| {
+        [connector, &tenant, BUNDLE_SOURCE, "2", event, reason].map(str::to_owned)
+    };
+    for surface in ["schedule and sync now", "health page"] {
+        let harness = bundle_harness(&labelled_by_the_first_save).await?;
+        let second_save = harness.stub.secrets().await.remove(0);
+        harness.stub.put_secret(second_save).await;
+        {
+            let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+            recorded.results.push(result("github", CONFIGURED));
+            recorded.result_after_the_labels = Some(result("github-directory", CHECK_FAILED));
+        }
+
+        let decision = if surface == "health page" {
+            listed(&harness, &instance).await?
+        } else {
+            single(&harness, &instance).await?
+        };
+
+        let status = &shown(decision.as_ref())["status"];
+        assert_eq!(*status, json!({"state": "checking"}), "{surface}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_status_of_one_instance_reads_only_that_instance_and_its_bundled_connectors() -> R {
     let mut harness = seeded().await?;
     let instance = Instance::parse("zoom-joined", "main")?;
