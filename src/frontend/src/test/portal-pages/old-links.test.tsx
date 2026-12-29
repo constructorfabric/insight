@@ -1,12 +1,15 @@
+import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { PeopleListItem, VisibilityPolicy } from "@/api/identity-client";
 import { accountKey } from "@/lib/identities/account-key";
 import { encodePathValue } from "@/lib/portal/path-value";
 
-import { ANN, BOB, DEV, FOLDER, rosterOf } from "./fixtures";
+import { ANN, BOB, DEV, FOLDER, rosterOf, ZOE } from "./fixtures";
 import {
   installPortalPages,
+  loadedPage,
+  NO_ACCESS,
   renderAt,
   signedInAs,
   signedInWithNoReports,
@@ -49,6 +52,24 @@ const MOVED_LINKS: OldLink[] = [
     from: `/people/${ANN}/team/score?scope=${ANN}&focus=${DEV}`,
     to: `/people/${DEV}/work-profile`,
     search: {},
+  },
+  {
+    name: "Metrics view of a team in scope",
+    from: `/people/${ANN}/team/metrics?scope=${BOB}&period=week&direct=true`,
+    to: `/people/${BOB}/team/metrics`,
+    search: { period: "week" },
+  },
+  {
+    name: "My team of a team in scope",
+    from: `/people/${ANN}/team?scope=${BOB}&period=week&direct=true`,
+    to: `/people/${BOB}/team`,
+    search: { period: "week", direct: true },
+  },
+  {
+    name: "Team over time with a different team in scope",
+    from: `/people/${ANN}/team/metrics?scope=${DEV}&team=${BOB}&weeks=2`,
+    to: `/people/${BOB}/team/over-time`,
+    search: { weeks: 2 },
   },
   {
     name: "Team over time",
@@ -201,6 +222,24 @@ async function expectOneEntryAtTarget({ from, to, search, reader = ANN, ...acces
 }
 
 describe("old links", () => {
+  it("shows the team in scope and not the team in the path", async () => {
+    signedInAs(ANN);
+    renderAt(`/people/${ANN}/team/metrics?scope=${BOB}&period=week`);
+
+    const metrics = await loadedPage("page-people-metrics");
+    expect(await metrics.findByRole("button", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(metrics.getByRole("button", { name: "Dev Report" })).toBeInTheDocument();
+    expect(metrics.queryByRole("button", { name: "Ann Lead" })).not.toBeInTheDocument();
+  });
+
+  it("shows the no-access page for a team in scope that the reader cannot see", async () => {
+    signedInAs(ANN);
+    const { router } = renderAt(`/people/${ANN}/team/metrics?scope=${ZOE}`);
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/people/${ZOE}/team/metrics`);
+  });
+
   it.each(MOVED_LINKS)(
     "opens the new path of $name and replaces the history entry",
     expectOneEntryAtTarget,

@@ -17,6 +17,7 @@ export interface LegacyTarget {
 
 const WORK_PROFILE_LIST = /^\/people\/([^/]+)\/team\/score\/?$/;
 const TEAM_METRICS = /^\/people\/([^/]+)\/team\/metrics\/?$/;
+const SCOPED_TEAM_PAGE = /^\/people\/([^/]+)\/team(?:\/(metrics))?\/?$/;
 const LENS_PAGE = /^\/explore\/([^/]+)\/([^/]+)\/?$/;
 
 export function legacyTeamTarget(
@@ -36,6 +37,19 @@ export function legacyTeamTarget(
   if (!team) return null;
   const person = viewer.isFlat ? undefined : team;
   return targetOf({ zone: "people", person, item: "over-time" }, search, viewer.personId);
+}
+
+export function legacyScopeTarget(
+  path: string,
+  search: Record<string, unknown>,
+  viewerId: string | null,
+): LegacyTarget | null {
+  const [, lead, item] = SCOPED_TEAM_PAGE.exec(path) ?? [];
+  const scope = personKey(search.scope);
+  if (!lead || !scope || scope === normalizePersonId(lead)) return null;
+  if (item === "metrics" && personKey(search.team)) return null;
+
+  return targetOf({ zone: "people", person: scope, item }, search, viewerId);
 }
 
 export function legacyThingTarget(
@@ -72,7 +86,7 @@ function thingInQuery(path: string, search: Record<string, unknown>): NavTarget 
 function targetOf(
   target: NavTarget,
   search: Record<string, unknown>,
-  viewerId: string,
+  viewerId: string | null,
 ): LegacyTarget {
   const pathname = filledPath(target);
   return { pathname, search: searchKeptOnPath(pathname, search, viewerId) };
