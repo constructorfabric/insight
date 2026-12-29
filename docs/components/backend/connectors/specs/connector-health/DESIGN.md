@@ -47,8 +47,8 @@ metadata-only grant is not a reachable permission state. Widening the read-only 
 role to see bronze is not acceptable for a page that reports on it.
 
 What remains is a ledger: the reconcile loop reads the mover's job history on its own cadence
-and records what it found. The request path then touches one relation and nothing else, and
-the page stays up when everything above it is down.
+and records what it found. The request path then reads the sync history from the ledger alone, and
+the page keeps that history when everything above the ledger is down.
 
 The ledger buys a second thing the mover cannot: **history that outlives its source.** Delete
 a connection in the mover and its job history goes with it; the ledger keeps six months.
@@ -71,7 +71,7 @@ a connection in the mover and its job history goes with it; the ledger keeps six
 
 #### NFR Allocation
 
-- **NFR-1 interactive read** — one relation, a sort key whose leading column every read
+- **NFR-1 interactive read** — sync history from one relation, a sort key whose leading column every read
   filters on, aggregates rather than sorts, and no measurement taken while the operator waits.
   Measured at 42 ms and 5 MiB over two million recorded syncs.
 - **NFR-2 recording never breaks reconciliation** — the sweep's own entry point reports a

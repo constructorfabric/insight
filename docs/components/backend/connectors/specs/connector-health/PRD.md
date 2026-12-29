@@ -475,8 +475,7 @@ Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
       ends (FR-1).
 - [ ] A connector present in the snapshot with no syncs renders as configured and never ran;
       removed from configuration, it stops rendering configured within one controller cadence;
-      one that has left no record at all is not listed, because the reader holds one relation
-      with live schedule enrichment (FR-4, FR-11).
+      one that was never configured and has left no record is not listed (FR-4, FR-11).
 - [ ] A tick whose inputs are unreadable records nothing rather than recording an empty
       configured set (FR-4).
 - [ ] Deleting a connection in the mover does not remove already-recorded history (FR-2).
