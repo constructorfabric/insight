@@ -59,10 +59,12 @@ export function ConnectorDialogs({
   if (dialog.kind !== "closed" && dialog !== shown) setShown(dialog);
   const focusOnClose = useRef<FocusTarget>("opener");
   const empty = rows.length === 0;
+  const closed = dialog.kind === "closed";
 
   useEffect(() => {
-    if (empty && focusOnClose.current === "add") addButton.current?.focus();
-  }, [empty, addButton]);
+    if (empty && closed && focusOnClose.current === "add")
+      addButton.current?.focus();
+  }, [empty, closed, addButton]);
 
   const adds = dialog.kind === "pick" || dialog.kind === "add";
   const close = useCallback(

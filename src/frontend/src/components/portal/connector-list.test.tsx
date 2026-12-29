@@ -437,6 +437,29 @@ describe("the reads of a dialog", () => {
     );
   });
 
+  it("keeps focus inside an open dialog when the list empties", async () => {
+    const user = userEvent.setup();
+    server.use(http.get(HEALTH, () => healthAnswer(CORP_ROW)));
+    renderPage();
+    const add = await screen.findByRole("button", { name: "Add connector" });
+    await user.click(add);
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(add).toHaveFocus());
+
+    const menu = await menuOf(user, /GitHub\s*Example Corp/);
+    server.use(
+      http.get(INSTANCE, refused(404)),
+      http.get(HEALTH, () => healthAnswer())
+    );
+    await user.click(within(menu).getByRole("menuitem", { name: "Edit" }));
+    await screen.findByText("No connectors yet.");
+
+    expect(screen.getByRole("dialog")).toContainElement(
+      document.activeElement as HTMLElement
+    );
+  });
+
   it("closes the remove dialog and reads the list again when someone removed the connector", async () => {
     const user = userEvent.setup();
     renderPage();
