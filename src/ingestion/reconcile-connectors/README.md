@@ -347,7 +347,9 @@ suspension is the column `bundle_unapplied`. When no other instance has the
 CronWorkflow resumes, unless another suspension holds it. When a change fails,
 the run logs an ERROR. When the mark is not saved, the next tick compares the
 instances again. When the mark is saved but the patch of the CronWorkflow
-failed, the next tick applies the CronWorkflow, and that apply reads the mark.
+failed, the schedule changes at the next apply of that part, which reads the
+mark. A tick does not apply a part when a step before the apply stops it, for
+example a busy lock, a used-up check budget or a failed catalog refresh.
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A

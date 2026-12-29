@@ -699,9 +699,9 @@ comes from the session. An instance of another tenant answers 404. The full cont
   gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The marks
   `settings_unapplied` and `bundle_unapplied` give no cause, so the check result decides the status.
   A mark alone does not permit a resume. When an admin pause also holds, a resume clears the admin
-  pause, and the mark keeps the schedule suspended. While `bundle_unapplied` stands after a passed check and no pause holds,
-  the status of an instance with a stored Secret is `checking` for at most 1 hour after the last
-  save. Then it is `failing`, with the reason that the check did not run.
+  pause, and the mark keeps the schedule suspended. While `bundle_unapplied` stands after a passed
+  check and no pause holds, the status of an instance with a stored Secret is `checking` for at most
+  1 hour after the last save. Then it is `failing`, with the reason that the check did not run.
 - **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
   bundled connector. A key without a CronWorkflow has no `sync_now`, `pause` or `resume` in its
   actions, because each of these gates needs the CronWorkflow. Its status does not change. A
