@@ -418,7 +418,7 @@ async fn a_bundled_connector_with_a_secret_of_its_own_shows_once_as_part_of_its_
     let harness = Harness::with_pauses(ADMIN_ROLE, vec![pause(None, false, false)]).await?;
     let tenant = TENANT_A.to_string();
     let main = Seed::of("github", "github-example");
-    put_secret(&harness, &main, Utc::now() - TimeDelta::minutes(5)).await;
+    put_secret(&harness, &main, Utc::now() - TimeDelta::hours(2)).await;
     let mut own = harness.stub.secrets().await.remove(0);
     own["metadata"]["name"] = json!("insight-github-directory-example");
     own["metadata"]["annotations"]["insight.cyberfabric.com/connector"] = json!("github-directory");
@@ -549,13 +549,13 @@ fn row(status: &Value, actions: &[&str]) -> Value {
     json!({"status": status, "actions": actions})
 }
 
-fn checks_of_a_bundle() -> [(Given, Value); 7] {
+fn checks_of_a_bundle() -> [(Given, Value); 5] {
     let working = || row(&json!({"state": "working"}), &["sync_now", "pause"]);
     let checking = || row(&json!({"state": "checking"}), &["pause"]);
     let reason = "GitHub Directory: The token expired.";
     let failing = row(&json!({"state": "failing", "reason": reason}), &["pause"]);
     let failed = Some(CHECK_FAILED);
-    let (own, operator) = (PartRunsOn::OwnSecret, PartRunsOn::OwnSecretOfOperator);
+    let operator = PartRunsOn::OwnSecretOfOperator;
     [
         (APPLIED, working()),
         (
@@ -576,22 +576,6 @@ fn checks_of_a_bundle() -> [(Given, Value); 7] {
             Given {
                 part: None,
                 saved_minutes_ago: 61,
-                ..APPLIED
-            },
-            working(),
-        ),
-        (
-            Given {
-                part: failed,
-                runs_on: own,
-                ..APPLIED
-            },
-            working(),
-        ),
-        (
-            Given {
-                part: None,
-                runs_on: own,
                 ..APPLIED
             },
             working(),
@@ -698,6 +682,31 @@ async fn every_surface_gives_a_main_and_the_parts_on_its_secret_one_status() -> 
 }
 
 #[tokio::test]
+async fn the_lists_never_wait_for_a_bundled_connector_with_a_stored_secret_of_its_own() -> R {
+    for part in [None, Some(CHECK_FAILED)] {
+        let given = Given {
+            part,
+            runs_on: PartRunsOn::OwnSecret,
+            ..APPLIED
+        };
+        let harness = bundle_harness(&given).await?;
+
+        let (_, _, list) = harness
+            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+            .await?;
+
+        let working = json!({"state": "working"});
+        assert_eq!(list["instances"][0]["status"], working, "{given:?}");
+        for connector in ["github", "github-directory"] {
+            let instance = Instance::parse(connector, BUNDLE_SOURCE)?;
+            let health = shown(listed(&harness, &instance).await?.as_ref());
+            assert_eq!(health["status"], working, "{connector}: {given:?}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_status_of_one_instance_reads_only_that_instance_and_its_bundled_connectors() -> R {
     let mut harness = seeded().await?;
     let instance = Instance::parse("zoom-joined", "main")?;
@@ -731,8 +740,6 @@ async fn the_status_of_one_instance_reads_only_that_instance_and_its_bundled_con
     );
     let expected = [
         ("secrets", secrets.as_str(), Some(name.as_str())),
-        ("secrets", secrets.as_str(), Some(name.as_str())),
-        ("secrets", secrets.as_str(), None),
         ("workflows", runs.as_str(), None),
         ("cronworkflows", jobs.as_str(), None),
     ];
