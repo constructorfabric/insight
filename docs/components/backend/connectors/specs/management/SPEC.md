@@ -326,7 +326,9 @@ The run for one instance:
   - Reconcile changes one part at a time, under the instance lock of that part only.
   - A tick compares the parts of each bundle again. So it repairs a run that stopped at its deadline.
   - A bundled instance with a Secret of its own is not a part of the bundle. Its failure does not stop the main instance.
-  - Limit: the check of a bundled instance ends after reconcile starts the first sync of the main instance. So one sync of the main instance can run before the suspension.
+  - Limit: the marks suspend the sync CronWorkflow. They do not stop a one-shot sync. So one part can start one sync while another part has unapplied settings:
+    - The main instance fails, and a bundled instance passes on the new settings. Reconcile can then start one sync of the bundled instance. The same is true when the main instance passes and a bundled instance fails after it.
+    - Reconcile publishes a connector definition again while a bundled instance still fails. Reconcile can then start one sync of the stopped main instance.
 - **Types.** The service saves each value as text. Before reconcile sends the config, it gives each value the type that the connector spec declares for its field: a whole number, a number, or true or false. When a value does not have that form, the instance fails with a reason that names the field, for example "The field page_size needs a whole number." The reason never shows the value.
 - **Result.** Each run that gets the lock ends in one result event for the instance, with the `resourceVersion` that it read: `connector.configured`, or `connector.check_failed` when the check or the provisioning failed. A write that changes no config field, for example the display name, gets `connector.configured` without a new check. Reconcile writes the applied `resourceVersion` on the sync CronWorkflow (label `insight.cyberfabric.com/secret-revision`). Each scheduled tick handles every instance that has no sync CronWorkflow, or whose label differs from the `resourceVersion` of its Secret. So a failed check is tried again every 15 minutes, with no action of the admin, and a lost run is repaired.
 - **First sync.** Reconcile already starts a one-shot sync when it creates a source (ADR-0008). This does not change.
@@ -394,8 +396,8 @@ The API sends the status as an object. Its field `state` has one of four values:
 
 | `state` | Other field | When |
 |---|---|---|
-| `checking` | none | A part has no result for the saved revision, and the last save is less than 1 hour old. Or reconcile did not resume the parts yet. |
-| `failing` | `reason` | The check of the main connector did not run in 1 hour, the check of a part failed, or the latest finished sync of a part failed. |
+| `checking` | none | A part has no result for the saved revision, and the last save is less than 1 hour old. Or reconcile did not resume the parts yet, in the same hour. |
+| `failing` | `reason` | The check of the main connector did not run in 1 hour, reconcile did not resume the parts in 1 hour, the check of a part failed, or the latest finished sync of a part failed. |
 | `paused` | `cause` | The check passed, and a pause holds. |
 | `working` | none | The check passed, no pause holds, and no part failed its latest finished sync. |
 
@@ -420,7 +422,7 @@ The rules, in this order:
    - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.
    - `admin`: an admin paused the schedule. The admin can resume it.
 
-   When no recorded pause holds and the `bundle_unapplied` mark still stands, the status is `checking`. Reconcile did not resume the schedules yet.
+   When no recorded pause holds and the `bundle_unapplied` mark still stands, the status is `checking` for at most 1 hour after the last save. Reconcile did not resume the schedules yet. After 1 hour, the status is `failing` with the reason of rule 1.
 4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync failed." When it did not finish, the reason is "The last sync did not finish." For a bundled connector, the reason in the row of the main instance names it by its catalog title: "The last sync of <title> failed." Otherwise, and before the first sync, the status is `working`.
 
 An operator instance has no Secret. The same function decides its status, and its check counts as passed.

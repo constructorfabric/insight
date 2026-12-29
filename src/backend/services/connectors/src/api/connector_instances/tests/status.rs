@@ -468,6 +468,7 @@ async fn a_bundled_connector_with_a_secret_of_its_own_shows_once_as_part_of_its_
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PartRunsOn {
     SecretOfMain,
+    SecretOfMainMadeByOperator,
     OwnSecret,
     OwnSecretOfOperator,
     MainOfOperator,
@@ -477,6 +478,7 @@ enum PartRunsOn {
 struct Given {
     runs_on: PartRunsOn,
     saved_minutes_ago: i64,
+    main: Option<(&'static str, &'static str)>,
     part: Option<(&'static str, &'static str)>,
     job: Job,
     pause: Option<&'static str>,
@@ -486,6 +488,7 @@ struct Given {
 const APPLIED: Given = Given {
     runs_on: PartRunsOn::SecretOfMain,
     saved_minutes_ago: 5,
+    main: Some(CONFIGURED),
     part: Some(CONFIGURED),
     job: Job::Live,
     pause: None,
@@ -513,10 +516,22 @@ async fn bundle_harness(given: &Given) -> Result<Harness, Box<dyn std::error::Er
     let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
     let main = Seed::of("github", BUNDLE_SOURCE);
     let saved_at = Utc::now() - TimeDelta::minutes(given.saved_minutes_ago);
-    let revision = match given.runs_on {
+    let mut revision = match given.runs_on {
         PartRunsOn::MainOfOperator => None,
         _ => put_secret(&harness, &main, saved_at).await,
     };
+    if given.runs_on == PartRunsOn::SecretOfMainMadeByOperator {
+        let mut secret = harness.stub.secrets().await.remove(0);
+        let labels = secret["metadata"]["labels"]
+            .as_object_mut()
+            .ok_or("labels")?;
+        labels.remove("insight.cyberfabric.com/managed-by");
+        harness.stub.put_secret(secret).await;
+        let saved = harness.stub.secrets().await.remove(0);
+        revision = saved["metadata"]["resourceVersion"]
+            .as_str()
+            .map(str::to_owned);
+    }
     if given.runs_on == PartRunsOn::OwnSecret {
         let mut own = harness.stub.secrets().await.remove(0);
         own["metadata"]["name"] = json!("insight-github-directory-example");
@@ -525,10 +540,7 @@ async fn bundle_harness(given: &Given) -> Result<Harness, Box<dyn std::error::Er
         harness.stub.put_secret(own).await;
     }
     let tenant = TENANT_A.to_string();
-    for (connector, result) in [
-        ("github", Some(CONFIGURED)),
-        ("github-directory", given.part),
-    ] {
+    for (connector, result) in [("github", given.main), ("github-directory", given.part)] {
         let mut job = cron_workflow(&main, connector, given.job)?;
         if given.runs_on == PartRunsOn::OwnSecretOfOperator {
             job["metadata"]["labels"]["insight.cyberfabric.com/secret-revision"] = json!("1");
@@ -591,17 +603,44 @@ fn checks_of_a_bundle() -> [(Given, Value); 5] {
     ]
 }
 
-fn stops_of_a_bundle() -> [(Given, Value); 8] {
+fn stops_of_a_bundle() -> [(Given, Value); 11] {
     let checking = || row(&json!({"state": "checking"}), &["pause"]);
     let paused =
         |cause: &str, action: &str| row(&json!({"state": "paused", "cause": cause}), &[action]);
     let reason = "GitHub Directory: The token expired.";
     let failing = row(&json!({"state": "failing", "reason": reason}), &["pause"]);
+    let no_answer =
+        "The connection check did not run. Insight keeps trying. If this lasts, ask your operator.";
+    let not_run = || {
+        row(
+            &json!({"state": "failing", "reason": no_answer}),
+            &["pause"],
+        )
+    };
+    let old = || Given {
+        saved_minutes_ago: 61,
+        ..STOPPED
+    };
     [
         (STOPPED, checking()),
+        (old(), not_run()),
         (
             Given {
-                saved_minutes_ago: 61,
+                part: None,
+                ..old()
+            },
+            not_run(),
+        ),
+        (
+            Given {
+                main: None,
+                ..old()
+            },
+            not_run(),
+        ),
+        (
+            Given {
+                runs_on: PartRunsOn::SecretOfMainMadeByOperator,
                 ..STOPPED
             },
             checking(),

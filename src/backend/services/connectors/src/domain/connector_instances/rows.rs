@@ -34,12 +34,21 @@ pub(crate) struct InstanceStatus {
 }
 
 impl Facts<'_> {
-    /// Every check passed, but reconcile did not resume the schedules of the bundle yet.
-    fn settled<'a>(&self, connector: &str, source_id: &str, check: Check<'a>) -> Check<'a> {
-        if self.pauses.only_its_bundle_stops(connector, source_id) {
-            return check.and(Check::Waiting { saved_at: self.now });
+    /// A passed check waits until reconcile resumes the schedules of the bundle. `saved_at` is `None` without a
+    /// stored Secret.
+    fn settled<'a>(
+        &self,
+        connector: &str,
+        source_id: &str,
+        check: Check<'a>,
+        saved_at: Option<DateTime<Utc>>,
+    ) -> Check<'a> {
+        match saved_at {
+            Some(saved_at) if self.pauses.only_its_bundle_stops(connector, source_id) => {
+                check.and(Check::Waiting { saved_at })
+            }
+            _ => check,
         }
-        check
     }
 }
 
@@ -51,7 +60,7 @@ pub(crate) fn rows(
 ) -> Vec<ConnectorInstance> {
     listed(catalog, tenant, stored, facts)
         .into_iter()
-        .map(|(row, _)| row)
+        .map(|(row, ..)| row)
         .collect()
 }
 
@@ -63,7 +72,7 @@ pub(crate) fn statuses(
 ) -> Vec<InstanceStatus> {
     let tenant_id = tenant.to_string();
     let mut statuses = Vec::new();
-    for (row, check) in listed(catalog, tenant, stored, facts) {
+    for (row, check, saved_at) in listed(catalog, tenant, stored, facts) {
         let bundled = catalog
             .entry(&row.connector)
             .into_iter()
@@ -80,10 +89,7 @@ pub(crate) fn statuses(
             };
             let job = job(facts.cron_workflows, tenant, &bundled.name, &row.source_id);
             let pauses = facts.pauses.of(&bundled.name, &row.source_id);
-            let check = match row.revision {
-                Some(_) => facts.settled(&bundled.name, &row.source_id, check),
-                None => check,
-            };
+            let check = facts.settled(&bundled.name, &row.source_id, check, saved_at);
             statuses.push(InstanceStatus {
                 connector: bundled.name.clone(),
                 source_id: row.source_id.clone(),
@@ -102,12 +108,14 @@ pub(crate) fn statuses(
     statuses
 }
 
+type Listed<'a> = (ConnectorInstance, Check<'a>, Option<DateTime<Utc>>);
+
 fn listed<'a>(
     catalog: &'a ConnectorCatalog,
     tenant: Tenant,
     stored: Vec<Stored>,
     facts: &Facts<'a>,
-) -> Vec<(ConnectorInstance, Check<'a>)> {
+) -> Vec<Listed<'a>> {
     let tenant_id = tenant.to_string();
     let results: &'a [RunResult] = facts.results;
     let operated = operated(
@@ -128,13 +136,7 @@ fn listed<'a>(
     };
     let label =
         |instance: &Instance| sync_label(facts.cron_workflows, tenant, instance, REVISION_LABEL);
-    let has_secret = |instance: &Instance| {
-        stored.iter().any(|stored| {
-            stored
-                .instance
-                .matches(instance.connector(), instance.source_id())
-        })
-    };
+    let secrets = &stored;
     let check_of = |stored: &Stored| {
         let (main, revision, saved_at) =
             (&stored.instance, stored.revision.as_str(), saved_at(stored));
@@ -148,7 +150,7 @@ fn listed<'a>(
             .into_iter()
             .flat_map(|entry| &entry.bundled_connectors)
             .filter_map(|part| Some((part, Instance::parse(&part.name, main.source_id()).ok()?)))
-            .filter(|(_, instance)| !has_secret(instance))
+            .filter(|(_, instance)| !is_stored(secrets, instance.connector(), instance.source_id()))
             .fold(check, |check, (part, instance)| {
                 let result = outcome(&instance, stored);
                 check.and(Check::of_part(
@@ -173,38 +175,49 @@ fn listed<'a>(
         )
     };
 
-    let mut rows: Vec<(ConnectorInstance, Check<'a>)> = stored
+    let mut rows: Vec<Listed<'a>> = stored
         .into_iter()
         .zip(checks)
         .map(|(stored, check)| {
             let (connector, source_id) = (stored.instance.connector(), stored.instance.source_id());
+            let saved_at = Some(saved_at(&stored));
             let decision = status_of(
                 connector,
                 source_id,
-                facts.settled(connector, source_id, check),
+                facts.settled(connector, source_id, check, saved_at),
             );
-            (secret_row(catalog, stored, decision), check)
+            (secret_row(catalog, stored, decision), check, saved_at)
         })
         .collect();
     let operator_rows = operated.into_iter().map(|summary| {
         let instance = &summary.instance;
         let decision = status_of(&instance.connector, &instance.source_id, Check::Passed);
-        (operator_row(catalog, summary, decision), Check::Passed)
+        (
+            operator_row(catalog, summary, decision),
+            Check::Passed,
+            None,
+        )
     });
     rows.extend(operator_rows);
     let bundled: HashSet<(String, String)> = rows
         .iter()
-        .flat_map(|(row, _)| {
+        .flat_map(|(row, ..)| {
             row.bundled
                 .iter()
                 .map(|name| (name.clone(), row.source_id.clone()))
         })
         .collect();
-    rows.retain(|(row, _)| !bundled.contains(&(row.connector.clone(), row.source_id.clone())));
-    rows.sort_by(|(left, _), (right, _)| {
+    rows.retain(|(row, ..)| !bundled.contains(&(row.connector.clone(), row.source_id.clone())));
+    rows.sort_by(|(left, ..), (right, ..)| {
         (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
     });
     rows
+}
+
+fn is_stored(stored: &[Stored], connector: &str, source_id: &str) -> bool {
+    stored
+        .iter()
+        .any(|stored| stored.instance.matches(connector, source_id))
 }
 
 fn operated<'a>(
@@ -223,11 +236,6 @@ fn operated<'a>(
                     == Some(ManagedBy::API_LABEL)
             })
     };
-    let is_stored = |connector: &str, source_id: &str| {
-        stored
-            .iter()
-            .any(|stored| stored.instance.matches(connector, source_id))
-    };
     let configured = |connector: &str, source_id: &str| {
         health.iter().any(|summary| {
             summary.configured
@@ -242,7 +250,7 @@ fn operated<'a>(
     };
     let comes_with_main = |instance: &InstanceKey| {
         catalog.main_of(&instance.connector).is_some_and(|main| {
-            is_stored(&main.name, &instance.source_id)
+            is_stored(stored, &main.name, &instance.source_id)
                 || if made_by_api(&main.name, &instance.source_id) {
                     !has_sync_job(instance)
                 } else {
@@ -254,7 +262,13 @@ fn operated<'a>(
         .iter()
         .filter(|summary| summary.instance.tenant_id == tenant_id)
         .filter(|summary| summary.configured && !comes_with_main(&summary.instance))
-        .filter(|summary| !is_stored(&summary.instance.connector, &summary.instance.source_id))
+        .filter(|summary| {
+            !is_stored(
+                stored,
+                &summary.instance.connector,
+                &summary.instance.source_id,
+            )
+        })
         .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
         .collect()
 }
