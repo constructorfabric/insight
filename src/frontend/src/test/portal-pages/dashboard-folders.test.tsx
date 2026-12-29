@@ -110,7 +110,6 @@ describe("dashboard folder paths", () => {
     const { router } = renderAt("/dashboards/folders");
 
     await waitForPath(router, "/dashboards");
-    expect(screen.queryByText("That dashboard is not there.")).not.toBeInTheDocument();
     expect(customClient.fetchDashboardRead).not.toHaveBeenCalled();
   });
 

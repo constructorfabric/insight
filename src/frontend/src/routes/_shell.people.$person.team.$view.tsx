@@ -3,10 +3,8 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { LegacyTeamError } from "@/components/portal/legacy-team-error";
 import { TeamPage } from "@/components/portal/team-page";
 import { redirectLegacyTeam } from "@/lib/portal/legacy-route";
-import { teamViewItem } from "@/lib/portal/nav-model";
 import { validateMetricsViewSearch } from "@/lib/portal/portal-search";
 import { teamItem } from "@/lib/portal/portal-routes";
-import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 
 export const Route = createFileRoute("/_shell/people/$person/team/$view")({
   validateSearch: validateMetricsViewSearch,
@@ -28,6 +26,5 @@ export const Route = createFileRoute("/_shell/people/$person/team/$view")({
 
 function TeamView() {
   const { person, view } = Route.useParams();
-  const showPlanned = usePortalShowPlanned();
-  return <TeamPage person={person} item={teamViewItem(teamItem(view) ?? null, showPlanned)} />;
+  return <TeamPage person={person} item={teamItem(view) ?? "roster"} />;
 }

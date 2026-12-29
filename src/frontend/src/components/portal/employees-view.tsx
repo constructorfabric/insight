@@ -20,7 +20,6 @@ import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { useViewer } from "@/auth";
 import { personName } from "@/lib/identities/person-display";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { usePortalScope } from "@/lib/portal/portal-nav";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { useSearchText } from "@/lib/portal/use-search-text";
 import { type ResolvedScope, useOrgScope } from "@/lib/portal/use-org-scope";
@@ -56,18 +55,16 @@ function rosterEmployees(
 
 function useShownRoster(orgScope: ResolvedScope): PeopleListItem[] {
   const { personId } = useViewer();
-  const { directOnly } = usePortalScope();
   const { roster } = useVisibleRoster(true);
-  const { pivot, members, canDirectOnly } = orgScope;
+  const { pivot, members } = orgScope;
   const ownTeam =
     pivot !== null && normalizePersonId(pivot.person_id) === normalizePersonId(personId ?? "");
-  const everyone = ownTeam && !(directOnly && canDirectOnly);
 
   return useMemo(() => {
-    if (everyone) return roster;
+    if (ownTeam) return roster;
     const shown = new Set(members.map((member) => normalizePersonId(member.person_id)));
     return roster.filter((person) => shown.has(normalizePersonId(person.person_id)));
-  }, [everyone, members, roster]);
+  }, [ownTeam, members, roster]);
 }
 
 export function EmployeesView() {

@@ -256,6 +256,12 @@ the URL that they open. A page reads only its URL.
 | `/dashboards/folders/$folder` | One dashboard folder |
 | `/dashboards/...` | Dashboards, metrics, widgets, datasets and alerts |
 
+While "Show planned sections" is off, a team page that the install plans
+redirects to the first team page that is ready. If only Work profiles is ready,
+it redirects to the Work profile of that person. The team of the reader, and
+each team with the `flat` policy, redirects to `/people/work-profiles`. If the
+install plans all of them, My team opens.
+
 Paths use short names; the zone and item ids the install's `frontend.nav`
 policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
 

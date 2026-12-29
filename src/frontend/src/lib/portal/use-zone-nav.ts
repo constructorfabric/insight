@@ -6,6 +6,7 @@ import { zoneHidden } from "@/lib/portal/nav-policy";
 import {
   ZONES,
   ZONES_FOR_EVERYONE,
+  teamViewItem,
   zoneIsPlanned,
   type Zone,
 } from "@/lib/portal/nav-model";
@@ -43,13 +44,12 @@ export function useZoneNav(): ZoneNav {
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;
-    // INVARIANT: every signed-in viewer keeps the people zone so Metrics view stays reachable.
-    if (ZONES_FOR_EVERYONE.has(z.id) || z.id === "people") return true;
+    if (ZONES_FOR_EVERYONE.has(z.id)) return true;
 
     return orgZonesVisible || (z.id === "manage" && isAdmin);
   });
 
-  function openTeam(item?: string) {
+  function openTeam(item: string) {
     const person = peopleTeamOf(pathname, viewerPersonId, visible, me);
     if (person) go({ zone: "people", person, item }, { stored: true });
   }
@@ -59,15 +59,17 @@ export function useZoneNav(): ZoneNav {
       case "person":
         if (me) go({ zone: "person", person: me, section: item }, { stored: true });
         return;
-      case "people":
-        if (item === "scoring") {
+      case "people": {
+        const view = teamViewItem(item ?? null, showPlanned);
+        if (view === "scoring") {
           if (isManager || reachPending) go({ zone: "people", item: "scoring" }, { stored: true });
           else if (me) go({ zone: "people", person: me, item: "scoring" }, { stored: true });
           return;
         }
-        if (isFlat) go({ zone: "people", item }, { stored: true });
-        else openTeam(item);
+        if (isFlat) go({ zone: "people", item: view }, { stored: true });
+        else openTeam(view);
         return;
+      }
       case "directions":
         go({ zone: "directions" }, { stored: true });
         return;
