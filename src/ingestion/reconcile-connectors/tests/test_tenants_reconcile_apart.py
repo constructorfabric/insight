@@ -150,10 +150,10 @@ removals_record() { printf 'record %s %s %s\n' "$INSIGHT_TENANT_ID" "$1" "$2" >>
 )
 
 
-def secret(name: str, tenant: str | None, source_id: str = "main") -> dict[str, object]:
+def secret(name: str, tenant: str | None, source_id: str = "main", connector: str = "jira") -> dict[str, object]:
     metadata: dict[str, object] = {
         "name": name,
-        "annotations": {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/source-id": source_id},
+        "annotations": {"insight.cyberfabric.com/connector": connector, "insight.cyberfabric.com/source-id": source_id},
     }
     if tenant is not None:
         metadata["labels"] = {TENANT_LABEL: tenant}
@@ -435,7 +435,6 @@ def test_a_run_for_one_instance_whose_secret_is_gone_removes_that_instance_alone
     assert not [call for call in install.recorded() if call.startswith("gc ")], "the run pruned more than the instance"
 
 
-#: jira-directory has no Secret of its own and runs on the Secret of jira (spec 4).
 BUNDLED = r"""
 disc_load_descriptors() {
   printf 'jira\t%s\t1\tnocode\t\t\tbronze_jira\n' "$CONNECTOR_DIR"
@@ -468,6 +467,21 @@ def test_a_run_for_one_removed_instance_also_removes_its_bundled_instance(instal
     assert [call for call in install.recorded() if call.startswith("record")] == [
         f"record {tenant} {connector} gone" for connector in connectors
     ]
+
+
+def test_a_bundled_instance_keeps_its_objects_when_its_own_secret_is_deleted(install: Install) -> None:
+    main, own = secret("jira-a", TENANT), secret("jira-own", TENANT, connector="jira-directory")
+    for connector in ("jira", "jira-directory"):
+        install.seed(TENANT, "main", connector)
+    before = (install.sources(), install.connections(), install.schedules())
+
+    for secrets in ((main, own), (main,)):
+        install.with_secrets(*secrets)
+        result = install.reconcile(stubs=BUNDLED)
+
+        assert result.returncode == 0, result.stderr
+        assert (install.sources(), install.connections(), install.schedules()) == before
+        assert install.recorded() == [f"known tenants {TENANT}"], "a pass removed or created an object"
 
 
 @pytest.mark.parametrize(("kept", "gone"), [("1000", "1e3"), ("7", "07")])

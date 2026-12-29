@@ -331,6 +331,11 @@ class TestTheJoin:
         ]
 
 
+PREFERRED = "example-connector-secrets"
+OWNER = a_secret("insight-example", {"insight.cyberfabric.com/connector": "example"})
+OWN = a_secret("insight-example-joined", {"insight.cyberfabric.com/connector": "example-joined"})
+
+
 class TestABorrowedSecret:
     """A descriptor with `secret.from_connector` runs on its owner's Secrets."""
 
@@ -364,6 +369,79 @@ class TestABorrowedSecret:
 
         assert result.returncode == 0, result.stderr
         assert [line.split("\t")[0] for line in result.stdout.splitlines()] == ["other"]
+
+    def test_the_own_secret_of_the_borrower_wins_over_the_owner_secret_for_the_same_instance(self) -> None:
+        result = run_extract_with(["example-joined=example"], [OWN, OWNER])
+
+        assert result.returncode == 0, result.stderr
+        assert [line.split("\t")[:3] for line in result.stdout.splitlines()] == [
+            ["example-joined", "main", "insight-example-joined"],
+            ["example", "main", "insight-example"],
+        ]
+        assert result.stderr == (
+            "WARN: secret insight-example does not configure instance example-joined/main "
+            f"of tenant {TENANT}. Secret insight-example-joined configures it.\n"
+        )
+
+    @pytest.mark.parametrize(
+        ("app", "preferred", "expected"),
+        [
+            (OWN, OWNER, {"example": f"{PREFERRED}/insight-example", "example-joined": "insight-example-joined"}),
+            (OWNER, OWN, {"example": "insight-example", "example-joined": f"{PREFERRED}/insight-example-joined"}),
+        ],
+        ids=["owner-in-the-preferred-namespace", "own-in-the-preferred-namespace"],
+    )
+    def test_the_own_secret_of_the_borrower_wins_in_each_namespace(
+        self, app: dict, preferred: dict, expected: dict[str, str], tmp_path: Path
+    ) -> None:
+        listing = tmp_path / "preferred.json"
+        listing.write_text(json.dumps({"items": [preferred]}), encoding="utf-8")
+        command = [sys.executable, str(EXTRACT), "--preferred", PREFERRED, "example-joined=example"]
+
+        result = subprocess.run(
+            ["bash", "-c", 'listing="$1"; shift; exec "$@" 3<"$listing"', "bash", str(listing), *command],
+            input=json.dumps({"items": [app]}),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert result.returncode == 0, result.stderr
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        assert sorted((row[0], row[2]) for row in rows) == sorted(expected.items())
+
+    def test_the_owner_secret_gives_the_instance_after_the_own_secret_is_gone(self) -> None:
+        before = run_extract_with(["example-joined=example"], [OWN, OWNER])
+        after = run_extract_with(["example-joined=example"], [OWNER])
+
+        rows = [[line.split("\t") for line in result.stdout.splitlines()] for result in (before, after)]
+        joined = [[(row[1], row[2], row[4]) for row in each if row[0] == "example-joined"] for each in rows]
+        assert joined == [[("main", "insight-example-joined", TENANT)], [("main", "insight-example", TENANT)]]
+        assert after.stderr == ""
+
+    @pytest.mark.parametrize(
+        "others",
+        [
+            [
+                a_secret(
+                    "insight-example",
+                    {"insight.cyberfabric.com/connector": "example", "insight.cyberfabric.com/source-id": "second"},
+                )
+            ],
+            [a_secret("insight-example", {"insight.cyberfabric.com/connector": "example"}, tenant=NEIGHBOUR)],
+            [],
+        ],
+        ids=["owner-with-another-source-id", "owner-of-another-tenant", "no-owner"],
+    )
+    def test_the_own_secret_of_the_borrower_runs_when_no_owner_secret_gives_its_instance(
+        self, others: list[dict]
+    ) -> None:
+        result = run_extract_with(["example-joined=example"], [OWN, *others])
+
+        assert result.returncode == 0, result.stderr
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        assert ["example-joined", "main", "insight-example-joined", TENANT] in [[*row[:3], row[4]] for row in rows]
+        assert result.stderr == ""
 
 
 class TestDiscoveryReadsBorrowersFromDescriptors:

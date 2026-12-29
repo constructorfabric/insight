@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use kube::api::DynamicObject;
@@ -151,6 +151,15 @@ fn listed<'a>(
         (operator_row(catalog, summary, decision), Check::Passed)
     });
     rows.extend(operator_rows);
+    let bundled: HashSet<(String, String)> = rows
+        .iter()
+        .flat_map(|(row, _)| {
+            row.bundled
+                .iter()
+                .map(|name| (name.clone(), row.source_id.clone()))
+        })
+        .collect();
+    rows.retain(|(row, _)| !bundled.contains(&(row.connector.clone(), row.source_id.clone())));
     rows.sort_by(|(left, _), (right, _)| {
         (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
     });
@@ -173,19 +182,38 @@ fn operated<'a>(
                     == Some(ManagedBy::API_LABEL)
             })
     };
+    let is_stored = |connector: &str, source_id: &str| {
+        stored
+            .iter()
+            .any(|stored| stored.instance.matches(connector, source_id))
+    };
+    let configured = |connector: &str, source_id: &str| {
+        health.iter().any(|summary| {
+            summary.configured
+                && summary.instance.tenant_id == tenant_id
+                && summary.instance.connector == connector
+                && summary.instance.source_id == source_id
+        })
+    };
+    let has_sync_job = |instance: &InstanceKey| {
+        Instance::parse(&instance.connector, &instance.source_id)
+            .is_ok_and(|instance| sync_job(cron_workflows, tenant, &instance).is_some())
+    };
+    let comes_with_main = |instance: &InstanceKey| {
+        catalog.main_of(&instance.connector).is_some_and(|main| {
+            is_stored(&main.name, &instance.source_id)
+                || if made_by_api(&main.name, &instance.source_id) {
+                    !has_sync_job(instance)
+                } else {
+                    configured(&main.name, &instance.source_id)
+                }
+        })
+    };
     health
         .iter()
         .filter(|summary| summary.instance.tenant_id == tenant_id)
-        .filter(|summary| {
-            summary.configured && catalog.main_of(&summary.instance.connector).is_none()
-        })
-        .filter(|summary| {
-            !stored.iter().any(|stored| {
-                stored
-                    .instance
-                    .matches(&summary.instance.connector, &summary.instance.source_id)
-            })
-        })
+        .filter(|summary| summary.configured && !comes_with_main(&summary.instance))
+        .filter(|summary| !is_stored(&summary.instance.connector, &summary.instance.source_id))
         .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
         .collect()
 }

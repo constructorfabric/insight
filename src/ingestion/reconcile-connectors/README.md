@@ -86,6 +86,12 @@ Two Secrets of one tenant can claim the same instance. Reconcile then logs an
 ERROR that names the Secrets and does not reconcile that tenant in that run.
 The other tenants continue.
 
+A connector whose descriptor sets `secret.from_connector` runs on the Secrets of
+that main connector. It can also have a Secret of its own. When both Secrets give
+the same instance, reconcile uses the connector's own Secret and logs a WARN that
+names both Secrets. After the own Secret is deleted, the Secret of the main
+connector gives the instance.
+
 A run reconciles each tenant in turn: the tenants of the Secrets and the install
 tenant. A tenant pass sees only the instances of its own Secrets and the
 Airbyte sources whose `insight_tenant_id` is that tenant. It prunes only inside
@@ -139,7 +145,8 @@ its objects. When the last Secret of a tenant is deleted, only the run for that
 instance removes them. The one exception is an instance that the connectors API
 made. Its Secret carries the label
 `insight.cyberfabric.com/managed-by: connectors-api`, and reconcile copies this
-label to the sync CronWorkflow of the instance. A full run removes such an
+label to the sync CronWorkflow of the instance. When a Secret without the label
+gives the instance, reconcile removes the label. A full run removes such an
 instance as the run for that instance does. So a full run removes what a failed
 run left after the delete of the last Secret of a tenant.
 

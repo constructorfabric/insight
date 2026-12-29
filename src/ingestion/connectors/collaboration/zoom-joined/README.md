@@ -5,10 +5,11 @@ This connector reads them into `bronze_zoom.joined_meetings`.
 
 ## Credentials
 
-The connector has no Secret of its own. Its descriptor sets
+The connector needs no Secret of its own. Its descriptor sets
 `secret.from_connector: zoom`, so reconcile makes one instance for each `zoom`
 Secret, with the same credentials and source id. Remove the `zoom` Secret to
-remove both connectors.
+remove both connectors. If a separate `zoom-joined` Secret with the same
+source id exists, delete it too.
 
 The Zoom app needs the `report:read:user:admin` scope.
 

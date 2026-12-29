@@ -721,7 +721,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   that the API made it:
   - The sync CronWorkflow of the instance in the tenant of the caller has the label
     `insight.cyberfabric.com/managed-by: connectors-api`. Reconcile copies this label from the
-    Secret. The label stays when the run submit after a delete fails.
+    Secret, and removes it when a Secret without the label gives the instance. The label stays when
+    the run submit after a delete fails.
   - Argo still keeps a reconcile run that the service started for the instance. The service starts
     runs only for the instances that it manages.
 
