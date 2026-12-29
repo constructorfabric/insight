@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{instance_rows, instance_status};
-use super::{ADMIN_ROLE, Harness, PERSON, R, Removals, TENANT_A, TENANT_B, pause, pause_of};
+use super::{
+    ADMIN_ROLE, Harness, PERSON, PauseRow, R, Removals, TENANT_A, TENANT_B, pause, pause_of,
+};
 use crate::domain::connector_health::read_health;
 use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::{Instance, Tenant};
@@ -146,7 +148,11 @@ async fn seeded() -> Result<Harness, Box<dyn std::error::Error>> {
         pause(Some("paused-upgrade"), false, true),
         pause(None, false, false),
     ];
-    let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+    seeded_with(pauses).await
+}
+
+async fn seeded_with(rows: Vec<PauseRow>) -> Result<Harness, Box<dyn std::error::Error>> {
+    let harness = Harness::with_pauses(ADMIN_ROLE, rows).await?;
     let saved_at = Utc::now() - TimeDelta::minutes(5);
     for seed in seeds() {
         let tenant = seed.tenant.to_string();
@@ -946,6 +952,90 @@ async fn a_removal_record_hides_a_connector_that_has_no_settings() -> R {
     assert!(!health.contains(&operated), "{health:?}");
     assert!(list.contains(&stored), "it has settings: {list:?}");
     assert!(health.contains(&stored), "it has settings: {health:?}");
+    Ok(())
+}
+
+// WORKAROUND: the mock database gives the same rows to each read, so this row is a pause and a run.
+fn finished_run(connector: &'static str, source_id: &'static str) -> PauseRow {
+    let at = Utc::now() - TimeDelta::hours(1);
+    let mut row = pause_of(Some((connector, source_id)), false, false);
+    row.extend([
+        ("sync_id", "example".into()),
+        ("workflow_name", "example".into()),
+        ("insight_tenant_id", TENANT_A.into()),
+        ("run_status", "succeeded".into()),
+        ("run_start", at.into()),
+        ("execution_started_at", at.into()),
+        ("run_end", at.into()),
+        ("workflow_end", at.into()),
+        ("stage", "".into()),
+        ("attempt", 0_u32.into()),
+        ("status", "".into()),
+        ("queued_at", at.into()),
+    ]);
+    for column in ["waits", "airbyte_job_id", "reason", "resources"] {
+        row.insert(column, None::<String>.into());
+    }
+    for column in ["started_at", "finished_at"] {
+        row.insert(column, None::<chrono::DateTime<Utc>>.into());
+    }
+    for column in ["records_reported", "peak_query_memory_bytes"] {
+        row.insert(column, None::<u64>.into());
+    }
+    row
+}
+
+#[tokio::test]
+async fn a_removal_record_hides_a_connector_that_only_an_old_run_names() -> R {
+    let harness = seeded_with(vec![finished_run("github", "gone")]).await?;
+    let gone = "github/gone".to_owned();
+
+    let (_, health) = both_answers(&harness).await?;
+    assert!(health.contains(&gone), "without a record: {health:?}");
+
+    let removed = ["github", &TENANT_A.to_string(), "gone"].map(str::to_owned);
+    harness.recorded.lock().map_err(|_| "ledger")?.removals = Removals::Rows(vec![removed]);
+    let (_, health) = both_answers(&harness).await?;
+
+    assert!(!health.contains(&gone), "{health:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_health_answer_puts_a_failed_connection_first_and_a_removed_connector_last() -> R {
+    let harness = seeded().await?;
+
+    let (_, health) = both_answers(&harness).await?;
+
+    assert_eq!(
+        health.first_chunk(),
+        Some(&["github/check-failed", "github-directory/check-failed"].map(str::to_owned)),
+        "{health:?}"
+    );
+    assert_eq!(
+        health.last().map(String::as_str),
+        Some("gitlab/deleted"),
+        "{health:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connector_that_no_tick_names_shows_its_schedule_request() -> R {
+    let harness = seeded_with(Vec::new()).await?;
+
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{health}");
+    let row = health["connectors"]
+        .as_array()
+        .ok_or("connectors")?
+        .iter()
+        .find(|row| row["connector"] == "github" && row["source_id"] == "working")
+        .ok_or("row")?;
+    assert_eq!(row["schedule_request"]["revision"], 0, "{row}");
     Ok(())
 }
 

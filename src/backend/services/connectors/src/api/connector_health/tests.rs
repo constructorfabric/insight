@@ -454,7 +454,7 @@ fn a_connector_is_configured_exactly_when_the_instance_list_holds_it() {
 }
 
 #[test]
-fn a_removed_connector_that_only_an_old_run_names_is_removed() {
+fn a_removal_record_covers_only_its_own_instance_and_only_without_settings() {
     let removed = HashSet::from([InstanceKey {
         connector: "github".to_owned(),
         tenant_id: TENANT.to_string(),

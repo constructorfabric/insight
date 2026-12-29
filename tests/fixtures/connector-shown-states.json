@@ -605,6 +605,57 @@
     }
   },
   {
+    "name": "a cancelled run with a step that failed",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "cancelled",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-staging",
+            "attempt": 1,
+            "status": "failed",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
     "name": "a second attempt that is good",
     "shown": "synced",
     "checked_at": "2026-01-15T12:00:00Z",
@@ -806,9 +857,9 @@
           {
             "stage": "connector-checks",
             "attempt": 1,
-            "status": "failed",
+            "status": "not_started",
             "queued_at": "2026-01-15T10:00:05Z",
-            "started_at": "2026-01-15T10:00:10Z",
+            "started_at": null,
             "finished_at": "2026-01-15T10:01:00Z",
             "waits": [],
             "airbyte_job_id": null,

@@ -70,7 +70,7 @@ fn rank(row: &ConnectorHealth, checked_at: Option<DateTime<Utc>>) -> Rank {
     shown(row, checked_at)
 }
 
-// INVARIANT: the page picks the shown state by the same rule. Both sides test it with
+// INVARIANT: the page must pick the shown state by the same rule. The cases are in
 // tests/fixtures/connector-shown-states.json.
 fn shown(row: &ConnectorHealth, checked_at: Option<DateTime<Utc>>) -> Rank {
     if let Some(run) = &row.latest_run {
