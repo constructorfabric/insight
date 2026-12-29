@@ -739,6 +739,9 @@ comes from the session. An instance of another tenant answers 404. The full cont
   For the sync CronWorkflows, it selects the main and each bundled connector, and the name of the
   CronWorkflow then identifies the instance. Its ClickHouse reads bind the connector and the source
   id of these keys, and the check result binds the `resourceVersion` of the Secret.
+  When a bundled connector has no passed result for this `resourceVersion`, the read looks for a
+  Secret of its own. Only an annotation names the connector of such a Secret, and Kubernetes cannot
+  select by an annotation. So this step lists the connector Secrets of the tenant.
   Each answer reads the check results before the sync CronWorkflows. Reconcile removes the revision
   label before it records a failure. So an answer never pairs a new failure with an old label.
   The status reads have their own semaphore of 4 permits, apart from the schedule writes. The read

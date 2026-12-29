@@ -206,7 +206,7 @@ async fn instance_signals(
     members: &[Instance],
     known: Option<Vec<Stored>>,
 ) -> Result<Signals, Error> {
-    let stored: Vec<Stored> = match (known, caller.store) {
+    let mut stored: Vec<Stored> = match (known, caller.store) {
         (Some(known), _) => known,
         (None, Some(store)) => {
             let mut found = store.get(caller.tenant, main).await?;
@@ -218,6 +218,12 @@ async fn instance_signals(
         (None, None) => Vec::new(),
     };
     let results = results_of(caller, &stored).await?;
+    if let Some(store) = caller.store {
+        for part in rows::parts_without_a_pass(caller.tenant, main, members, &stored, &results) {
+            stored.extend(store.get(caller.tenant, part).await?);
+        }
+    }
+
     let names: Vec<&str> = members.iter().map(Instance::connector).collect();
     let jobs = format!(
         "{TENANT_LABEL}={},{CONNECTOR_LABEL} in ({})",
