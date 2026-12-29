@@ -3,7 +3,6 @@ import { Navigate, Outlet, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { useViewer } from "@/auth";
-import { normalizePersonId } from "@/lib/metrics/entity";
 import { ContextPane, ZonePages } from "@/components/portal/context-pane";
 import {
   LensRail,
@@ -152,11 +151,9 @@ function PaneStateForLayout() {
 const TEAM_SCOPED_ZONES: ReadonlySet<string> = new Set(["directions", "aicost", "reports"]);
 
 function ZoneGuard({ children }: { children: ReactNode }) {
-  const { zone, person } = useNavLocation();
-  const { personId } = useViewer();
+  const { zone } = useNavLocation();
   const { canSeeOthers, isPending, isError, retry } = useViewerReach();
   const fromMenu = useRouterState({ select: (state) => state.location.state.fromMenu });
-  const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
   const { isAdmin, isPending: adminPending, isError: adminError } = useIsAdmin();
   const adminUnknown = adminPending || adminError;
   const homeShown = bareLandingZone(usePortalShowPlanned()) === "overview";
@@ -167,12 +164,10 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     adminPending: adminUnknown,
     isAdmin,
     homeShown,
-    ownPage: zone === "people" && ownPage,
   });
 
   if (isError && !canSeeOthers && TEAM_SCOPED_ZONES.has(zone)) return <LoadError onRetry={retry} />;
   if (decision.kind === "reset") {
-    if (fromMenu && zone === "people") return <NoTeamAccess />;
     if (fromMenu || zone === "overview") return <Navigate to="/" search replace />;
     return <NoAccessPage />;
   }

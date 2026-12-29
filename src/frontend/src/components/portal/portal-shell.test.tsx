@@ -265,13 +265,13 @@ describe("PortalLayout zone guard", () => {
     expect(sentHome()).toBe(false);
   });
 
-  it("shows the no-access page when an IC opens another person's Metrics view", () => {
+  it("leaves the access to another person's page to that page", () => {
     mocks.isManager = false;
     mocks.personId = pid("ada");
     act(() => portalRouter.go(`/people/${pid("boss")}/team/metrics`));
     render(<PortalLayout />);
     expect(sentHome()).toBe(false);
-    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+    expect(screen.getByTestId("route-outlet")).toBeInTheDocument();
   });
 
   it.each(["", "/roster", "/score"])("keeps an IC on their own team page %s", (view) => {

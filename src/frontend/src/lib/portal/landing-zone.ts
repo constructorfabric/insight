@@ -19,13 +19,11 @@ export function landingDecision(args: {
   adminPending: boolean;
   isAdmin: boolean;
   homeShown: boolean;
-  ownPage?: boolean;
 }): LandingDecision {
-  const { zone, mgrPending, canSeeOthers, adminPending, isAdmin, homeShown, ownPage } =
-    args;
+  const { zone, mgrPending, canSeeOthers, adminPending, isAdmin, homeShown } = args;
 
   if (zone === "overview" && !homeShown) return { kind: "reset" };
-  if (zone == null || ZONES_FOR_EVERYONE.has(zone) || (zone === "people" && ownPage)) {
+  if (zone == null || ZONES_FOR_EVERYONE.has(zone) || zone === "people") {
     return { kind: "keep" };
   }
   if (mgrPending) return { kind: "wait" };

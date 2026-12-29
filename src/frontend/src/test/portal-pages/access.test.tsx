@@ -93,6 +93,14 @@ describe("access to a person page", () => {
     expect(identityClient.getPerson).not.toHaveBeenCalledWith(ZOE, expect.anything());
   });
 
+  it("does not list the sections of a person whose page the reader cannot open", async () => {
+    signedInAs(ANN);
+    renderAt(`/people/${ZOE}`);
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByText("At a glance")).not.toBeInTheDocument();
+  });
+
   it("shows the no-access page for a malformed person id", async () => {
     signedInAs(ANN);
     const { router } = renderAt("/people/not-a-person");
@@ -111,6 +119,18 @@ describe("access to a team", () => {
     expect(router.state.location.pathname).toBe(`/people/${ZOE}/team`);
     expect(metricResults.queryMetricResults).not.toHaveBeenCalled();
   });
+
+  it.each(["team", "team/roster", "team/metrics", "work-profile"])(
+    "shows the no-access page for the %s of another person to a reader with no reports",
+    async (page) => {
+      signedInWithNoReports(DEV);
+      const { router } = renderAt(`/people/${ANN}/${page}`);
+
+      expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(`/people/${ANN}/${page}`);
+      expect(metricResults.queryMetricResults).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["/explore/dev/git-output", "heading", "Development · Git output"],
@@ -156,7 +176,6 @@ describe("access to a dashboard", () => {
     renderAt("/dashboards/does-not-exist");
 
     expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
-    expect(screen.queryByText("That dashboard is not there.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });

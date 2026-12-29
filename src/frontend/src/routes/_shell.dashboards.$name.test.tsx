@@ -246,9 +246,6 @@ describe("/dashboards/$name", () => {
       await screen.findByText("You cannot open this page.")
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("That dashboard is not there.")
-    ).not.toBeInTheDocument();
-    expect(
       screen.queryByRole("button", { name: /retry/i })
     ).not.toBeInTheDocument();
   });

@@ -70,8 +70,6 @@ export function keysReadByPath(pathname: string): string[] {
     for (const key of SCOPE_KEYS) keys.add(key);
   }
 
-  if (isTeamPage(path) && !/\/(?:metrics|over-time)$/.test(path)) keys.add("direct");
-
   if (isWorkProfilePage(path)) keys.add("role");
   if (path === "/people/work-profiles") keys.add("sort");
 
@@ -91,6 +89,7 @@ export function keysReadByPath(pathname: string): string[] {
 
   if (/\/team\/roster$/.test(path)) keys.add("q");
   if (/\/people\/(?:team|[^/]+\/team)$/.test(path)) {
+    keys.add("direct");
     keys.add("members");
     keys.add("sort");
   }

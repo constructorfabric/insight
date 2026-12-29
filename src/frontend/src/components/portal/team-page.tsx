@@ -5,7 +5,9 @@ import { NoTeamAccess } from "@/components/portal/no-team-access";
 import { PeopleView } from "@/components/portal/people-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { useViewer } from "@/auth";
-import { linkTo } from "@/lib/portal/portal-routes";
+import { teamViewItem } from "@/lib/portal/nav-model";
+import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
+import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { usePersonAccess } from "@/lib/portal/use-person-access";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
@@ -15,27 +17,24 @@ export function TeamPage({
   item,
 }: {
   person?: string;
-  item: string | null;
+  item: string;
 }) {
   const { personId } = useViewer();
   const { isFlat, isPending: policyPending, isError: policyError, retry: retryPolicy } =
     useVisibilityPolicy();
   const access = usePersonAccess(person ?? personId ?? "");
   const roster = useVisibleRoster(true);
+  const view = teamViewItem(item, usePortalShowPlanned());
+
   if (policyPending) return <CenteredSpinner className="min-h-40" />;
   if (policyError) return <LoadError onRetry={retryPolicy} />;
 
-  if (isFlat && person) {
-    return <Navigate {...linkTo({ zone: "people", item: item ?? "roster" })} search replace />;
-  }
-  if (!isFlat && !person && personId) {
-    return (
-      <Navigate
-        {...linkTo({ zone: "people", person: personId, item: item ?? "roster" })}
-        search
-        replace
-      />
-    );
+  const target: NavTarget =
+    view === "scoring"
+      ? { zone: "people", item: view }
+      : { zone: "people", person: isFlat ? undefined : (person ?? personId ?? undefined), item: view ?? item };
+  if (filledPath(target) !== filledPath({ zone: "people", person, item })) {
+    return <Navigate {...linkTo(target)} search replace />;
   }
 
   if (!isFlat && person) {
@@ -44,5 +43,5 @@ export function TeamPage({
     if (access === "deny") return <NoTeamAccess />;
   }
 
-  return <PeopleView item={item} />;
+  return <PeopleView item={view} />;
 }

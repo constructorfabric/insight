@@ -29,6 +29,7 @@ import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useDismissDrawer } from "@/lib/portal/use-dismiss-drawer";
+import { usePersonAccess } from "@/lib/portal/use-person-access";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import type { ZoneNav } from "@/lib/portal/use-zone-nav";
 import {
@@ -182,6 +183,8 @@ function PersonSectionsNav() {
   const showPlanned = usePortalShowPlanned();
   const groups = visibleGroups(showPlanned);
   const glance = useSelectedPersonSection() == null;
+  if (usePersonAccess(activePerson) === "deny") return null;
+
   return (
     <SidebarGroup>
       <PaneGroupLabel>{t("nav.groups.sections")}</PaneGroupLabel>

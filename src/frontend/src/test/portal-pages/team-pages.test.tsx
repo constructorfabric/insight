@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { ANN, ANN_ROSTER, BOB, DEV, EVE, person, ZOE } from "./fixtures";
+import { ANN, ANN_ROSTER, BOB, DEV, EVE, person, rosterOf, ZOE } from "./fixtures";
 import {
   installPortalPages,
   loadedPage,
@@ -137,14 +137,34 @@ describe("a visible person outside the reporting lines of the reader", () => {
     ]);
   });
 
-  it("leaves the Roster of the reader with Direct reports only", async () => {
+  it("stays in the Roster of an old link with Direct reports only", async () => {
     signedInAs(ANN, { roster });
-    renderAt(`/people/${ANN}/team/roster?direct=true`);
+    const { router } = renderAt(`/people/${ANN}/team/roster?direct=true`);
 
     const list = await loadedPage("page-people-employees");
-    expect(await list.findByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
-    expect(list.queryByRole("link", { name: "Zoe Granted" })).not.toBeInTheDocument();
-    expect(list.queryByRole("link", { name: "Dev Report" })).not.toBeInTheDocument();
+    expect(await list.findByRole("link", { name: "Zoe Granted" })).toBeInTheDocument();
+    expect(list.getByRole("link", { name: "Dev Report" })).toBeInTheDocument();
+    expect(router.state.location.search).not.toHaveProperty("direct");
+  });
+
+  it.each([
+    ["team", "page-people-roster"],
+    ["team/roster", "page-people-employees"],
+  ])("opens on %s for a reader with no reports", async (path, testId) => {
+    signedInAs(DEV, { roster: [...rosterOf(DEV), zoe, person(EVE, "Eve Report", zoe)] });
+    renderAt(`/people/${ZOE}/${path}`);
+
+    const team = await loadedPage(testId);
+    expect(await team.findByRole("link", { name: "Zoe Granted" })).toBeInTheDocument();
+    expect(team.getByRole("link", { name: "Eve Report" })).toBeInTheDocument();
+  });
+
+  it("opens the Work profile of a visible person for a reader with no reports", async () => {
+    signedInAs(DEV, { roster: [...rosterOf(DEV), zoe, person(EVE, "Eve Report", zoe)] });
+    const { router } = renderAt(`/people/${EVE}/work-profile`);
+
+    expect(await screen.findByTestId("scoring-total")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/people/${EVE}/work-profile`);
   });
 });
 
