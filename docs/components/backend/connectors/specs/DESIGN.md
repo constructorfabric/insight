@@ -697,8 +697,9 @@ comes from the session. An instance of another tenant answers 404. The full cont
   `connector_cutover_pause` and the list of suspended tenants. For one instance, the query reads only
   the rows of the instance and its bundled connectors. A suspended tenant or a legacy pause
   gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The marks
-  `settings_unapplied` and `bundle_unapplied` give no cause, so the check result decides the status,
-  and resume stays refused. While `bundle_unapplied` stands after a passed check and no pause holds,
+  `settings_unapplied` and `bundle_unapplied` give no cause, so the check result decides the status.
+  A mark alone does not permit a resume. When an admin pause also holds, a resume clears the admin
+  pause, and the mark keeps the schedule suspended. While `bundle_unapplied` stands after a passed check and no pause holds,
   the status of an instance with a stored Secret is `checking` for at most 1 hour after the last
   save. Then it is `failing`, with the reason that the check did not run.
 - **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
