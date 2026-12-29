@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use kube::Api;
 use kube::api::{DeleteParams, DynamicObject, ListParams, PostParams};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -27,8 +27,8 @@ pub(crate) enum RunError {
     Busy,
     #[error("the cluster connection is unavailable")]
     Disabled,
-    #[error("the reconcile CronWorkflow names no service account")]
-    NoAccount,
+    #[error("the service has no reconcile CronWorkflow")]
+    NoReconcileLoop,
     #[error(transparent)]
     Cluster(#[from] crate::infra::cluster::Error),
     #[error(transparent)]
@@ -49,25 +49,19 @@ pub(crate) async fn start(
     let _slot = slot(slots).await.map_err(|_| RunError::Busy)?;
     let api = observer::workflow_api(cluster).ok_or(RunError::Disabled)?;
     if cluster.reconcile_workflow_name.is_empty() {
-        return Err(RunError::NoAccount);
+        return Err(RunError::NoReconcileLoop);
     }
     let reconcile = cluster
         .get(&cluster.reconcile_workflow_name)
         .await?
-        .ok_or(RunError::NoAccount)?;
-    let account = reconcile
-        .data
-        .pointer("/spec/workflowSpec/serviceAccountName")
-        .and_then(Value::as_str)
-        .filter(|account| !account.is_empty())
-        .ok_or(RunError::NoAccount)?;
+        .ok_or(RunError::NoReconcileLoop)?;
     let controller = reconcile
         .metadata
         .labels
         .as_ref()
         .and_then(|labels| labels.get(CONTROLLER));
 
-    let object = workflow(tenant, instance, account, controller.map(String::as_str))?;
+    let object = workflow(tenant, instance, controller.map(String::as_str))?;
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
     let name = created.metadata.name.unwrap_or_default();
@@ -158,7 +152,6 @@ pub(super) async fn instances_with_runs(
 fn workflow(
     tenant: Tenant,
     instance: &Instance,
-    account: &str,
     controller: Option<&str>,
 ) -> Result<DynamicObject, serde_json::Error> {
     let name = format!(
@@ -181,7 +174,6 @@ fn workflow(
         "metadata": {"name": name, "labels": labels},
         "spec": {
             "workflowTemplateRef": {"name": TEMPLATE},
-            "serviceAccountName": account,
             "ttlStrategy": {"secondsAfterCompletion": RETENTION_SECS},
             "arguments": {"parameters": [
                 {"name": "tenant", "value": tenant.to_string()},

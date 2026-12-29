@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import json
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import CREATED_AT, field, issue
 
 # One field per kind that reads differently, so a single scenario proves the

@@ -7,36 +7,6 @@ on:
     # because trunk's minor version is bumped right after a release branch is
     # cut, so the branch's patch stream can never collide with main's.
     branches: [main, "release-**"]
-    paths:
-      - "src/backend/**"
-      - "src/frontend/**"
-      - "src/ingestion/**"
-      - "charts/insight/**"
-      - ".github/workflows/build-images.yml"
-      - ".github/workflows/release-helm.yml"
-      - ".github/workflows/e2e-stand.yml"
-      - ".github/workflows/gateway.yml"
-      - ".github/workflows/scripts/discover-image-matrix.py"
-      - ".github/workflows/scripts/rust-image-filters.py"
-      - ".github/workflows/scripts/bump-service-appversions.sh"
-      - ".github/workflows/scripts/wait-for-empty-merge-queue.sh"
-      - ".github/workflows/scripts/pin-chart-images.sh"
-      - ".github/workflows/scripts/verify-chart-candidate.sh"
-      - ".github/workflows/deploy-test-stand.yml"
-      - "scripts/ci/prebuilt_images.py"
-      - "scripts/ci/candidate_inputs.py"
-      - "tests/datapath/**"
-      - "tests/stand/**"
-      - "docs/components/backend/*/openapi.json"
-      - "tests/lib/**"
-      - "tests/pyproject.toml"
-      - "tests/uv.lock"
-      - "dev-compose.sh"
-      - "docker-compose.yml"
-      - "deploy/compose/**"
-      - ".env.compose.example"
-      - ".github/workflows/e2e-bronze-to-api.yml"
-      - ".github/workflows/scripts/start-candidate-stand.sh"
   pull_request:
     branches: ["release-**"]
     paths:
@@ -52,6 +22,7 @@ on:
       - ".github/workflows/scripts/rust-image-filters.py"
       - ".github/workflows/scripts/bump-service-appversions.sh"
       - ".github/workflows/scripts/wait-for-empty-merge-queue.sh"
+      - ".github/workflows/scripts/release-priority.sh"
       - ".github/workflows/scripts/pin-chart-images.sh"
       - ".github/workflows/scripts/verify-chart-candidate.sh"
       - ".github/workflows/deploy-test-stand.yml"
@@ -318,6 +289,7 @@ jobs:
               - '.github/workflows/release-helm.yml'
               - '.github/workflows/scripts/verify-chart-candidate.sh'
               - '.github/workflows/scripts/wait-for-empty-merge-queue.sh'
+              - '.github/workflows/scripts/release-priority.sh'
               - '.github/workflows/scripts/pin-chart-images.sh'
               - '.github/workflows/deploy-test-stand.yml'
               - '.github/workflows/build-images.yml'
@@ -2024,7 +1996,7 @@ jobs:
             exit 1
           fi
 
-  # INVARIANT: Branch updates require an explicitly empty queue; API errors
+  # INVARIANT: Branch updates require a valid queue response. API errors
   # and exhausted wait budgets fail the gate instead of silently deferring.
   queue-gate:
     needs:
@@ -2074,10 +2046,14 @@ jobs:
         if: needs.merge-ui-tests.result != 'success' && needs.merge-ui-tests.result != 'skipped'
         run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Wait for the merge queue to drain
+        with:
+          fetch-depth: 0
+          sparse-checkout: .github/workflows/scripts
+      - name: Check the merge queue and release priority
         id: wait
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_REQUESTED: ${{ needs.changes.outputs.release_requested }}
         run: .github/workflows/scripts/wait-for-empty-merge-queue.sh 45
 
   # After build-image succeeds on every matrix leg, patch each connector's
@@ -2151,7 +2127,7 @@ jobs:
     steps:
       - name: Mint chart-release App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
@@ -2219,7 +2195,7 @@ jobs:
           FRONTEND: ${{ needs.changes.outputs.frontend }}
         run: .github/workflows/scripts/bump-service-appversions.sh
 
-      # queue-gate drained the queue before this job started, and the steps
+      # queue-gate checked the queue before this job started, and the steps
       # since took minutes. A short budget suffices: an entry that joined
       # within it cannot be far enough into its checks for a reset to cost.
       - name: Re-check the merge queue before pushing
@@ -2232,6 +2208,7 @@ jobs:
         id: commit
         if: steps.queue.outputs.clear == 'true'
         env:
+          RELEASE_PRIORITY: ${{ steps.queue.outputs.priority }}
           MATRIX: ${{ needs.discover-images.outputs.matrix }}
           BUILD_TAG: ${{ needs.changes.outputs.build_tag }}
         run: |
@@ -2278,6 +2255,10 @@ jobs:
           # Mirrors publish-chart's policy: rebase once, fail loud on
           # second failure.
           if ! git push origin "HEAD:${GITHUB_REF_NAME}"; then
+            if [ "$RELEASE_PRIORITY" = true ]; then
+              echo '::error::The priority release cannot apply descriptor changes to another commit.'
+              exit 1
+            fi
             echo "push failed; rebasing onto refreshed origin/${GITHUB_REF_NAME} and retrying"
             if ! git pull --rebase origin "${GITHUB_REF_NAME}"; then
               echo "rebase failed (conflict on patched descriptors?); aborting"

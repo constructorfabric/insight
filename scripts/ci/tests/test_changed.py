@@ -345,6 +345,13 @@ class ChangedCliTests(unittest.TestCase):
         self.assertTrue(matrix["rust"][0]["live_ch"] and matrix["rust"][0]["cover"])
         self.assertTrue(matrix["python"][0]["live_ch"])
 
+    def test_toolbox_dockerfile_change_runs_the_scripts_tests(self) -> None:
+        """The pin-parity test lives in the scripts suite, so a Dockerfile-only
+        bullmq bump must still run that suite."""
+        matrix = self._matrix_for("src/ingestion/tools/toolbox/Dockerfile\n")
+
+        self.assertEqual([job["name"] for job in matrix["python"]], ["ingestion-scripts"])
+
     def test_schedule_refusals_change_runs_the_service_and_portal_tests(self) -> None:
         matrix = self._matrix_for("tests/fixtures/connector-schedule-refusals.json\n")
 

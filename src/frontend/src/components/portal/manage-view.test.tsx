@@ -57,7 +57,9 @@ describe("Manage · What's new", () => {
     render(<ManageView item="whats-new" />);
 
     expect(screen.getByText("Insight · What's new")).toBeInTheDocument();
-    expect(screen.getByText("Metrics view")).toBeInTheDocument();
+    expect(
+      screen.getByText("Set up connectors (administrators)")
+    ).toBeInTheDocument();
     expect(screen.queryByRole("banner")).not.toBeInTheDocument();
   });
 });

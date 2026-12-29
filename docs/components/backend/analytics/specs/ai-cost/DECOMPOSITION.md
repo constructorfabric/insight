@@ -29,7 +29,7 @@ Decomposes [DESIGN.md](DESIGN.md) into implementable features. Requirements refe
 
 Work is split **by connector**, not by layer: each phase takes one vendor from bronze all the
 way to `/v1/metric-results`, so every phase is independently verifiable, testable and
-demonstrable on real data.
+demonstrable.
 
 - **Phase 1 — Claude Team.** Everything this connector can yield, at least matching the
   reference implementation in `data_collector` (`apps/claude`).
@@ -40,18 +40,16 @@ demonstrable on real data.
   relations it fed. See "Deferred with the claude-admin removal" below.
 
 **Two quantities, not one.** The phrase "total_cost / avg_cost_per_day (per-seat overage)"
-conflates two figures that arrive from different endpoints and differ by orders of magnitude:
+conflates two figures that arrive from different endpoints and measure different things:
 
 | Figure | Endpoint | Grain | What it is |
 |---|---|---|---|
 | `total_cost`, `avg_cost_per_day` | `GET /api/claude_code/metrics_aggs/users` | person × day | consumption valued at the vendor's API rates — **not** overage. Already served as `ai.cost` |
 | `used_credits`, `monthly_credit_limit` | `GET /api/organizations/{org}/overage_spend_limits` | person × month | money billed above the usage included in the seat fee, and the admin-set ceiling on it |
 
-`total_cost` exceeds the same person's `used_credits` for the same month by one to two orders
-of magnitude, and the ratio is not constant — `total_cost` values *all* consumption at API
-rates, while `used_credits` counts only what is billed once the seat's included usage is
-exhausted. Phase 1 therefore delivers **both**, as separate metric keys that are never summed
-(FR-5).
+`total_cost` values *all* consumption at API rates, while `used_credits` counts only what is
+billed once the seat's included usage is exhausted. Phase 1 therefore delivers **both**, as
+separate metric keys that are never summed (FR-5).
 
 **Where Phase 1 actually stands against the reference implementation.** Bronze is already
 wider than `data_collector` on two of four streams — our overage stream carries
@@ -72,16 +70,17 @@ rows deleted the whole history of whoever left. See `audit-claude-team.md` D1. `
 still stops at bronze (D4).
 
 **Deferred out of this issue, then revised.** `prs_with_cc_count` and `prs_total_count` answer
-whether a pull request involved Claude Code — the subject of `#1660`, not of cost — and FR-9
-forbids the per-PR cost figure they would invite. That still holds for anything per-PR. The two
-counts themselves no longer stop in silver: they are served as `ai.prs_with_assistant` and
-`ai.prs_total`, emitted only where the vendor supplies a value, since the alternative was data
-nobody could reach. The vendor populates them only where Anthropic's GitHub app is connected.
+whether a merged pull request has code from Claude Code — the subject of `#1660`, not of cost —
+and FR-9 forbids the per-PR cost figure they would invite. That still holds for anything
+per-PR. The two counts themselves no longer stop in silver: they are served as
+`ai.prs_with_assistant` and `ai.prs_total`, since the alternative was data nobody could reach.
+The vendor populates them only where Anthropic's GitHub app is connected and sends `0`
+everywhere else.
 
 **Decomposition strategy**:
 
 - **2.1 and 2.2 are unblocked** and run in parallel with everything else. 2.1 replaces
-  assumptions with a measured field-by-field delta; 2.2 makes the phase's central data source
+  assumptions with a field-by-field comparison; 2.2 makes the phase's central data source
   fail loudly instead of silently.
 - **2.3 is the fastest visible value** — the data is already in silver, so the work is the
   gold pair plus registry entries.
@@ -138,7 +137,7 @@ branch is picked up.
 
 - [ ] `p1` - **ID**: `cpt-insightspec-aicost-feature-claude-team-audit`
 
-- **Purpose**: Replace assumption with measurement. Establish the exact field-by-field delta
+- **Purpose**: Replace assumption with a comparison. Establish the exact field-by-field delta
   between what claude.ai exposes, what `data_collector` persists, what our bronze holds, and
   what reaches the API — so the rest of Phase 1 builds only what is genuinely missing.
 
@@ -147,9 +146,9 @@ branch is picked up.
 - **Scope**:
   - Compare our four streams (`claude_team_members`, `claude_team_invites`,
     `claude_team_overage_spend`, `claude_team_code_metrics`) against the four syncs of
-    `apps/claude` and against live proxy responses, field by field.
-  - Determine what the `status = 'active'` filter in `claude_team__ai_dev_usage.sql`
-    discards, by counting the distinct values present in bronze.
+    `apps/claude` and against the fields that the endpoints return, field by field.
+  - Determine what the `status = 'active'` filter in `claude_team__ai_dev_usage.sql` can
+    discard.
   - Establish what `monthly_credit_limit` and `used_credits` actually mean, since every seat
     metric is computed from them.
   - Settle whether `is_enabled` can serve as the seat-state filter. Closes PRD OD-5.
@@ -223,9 +222,8 @@ branch is picked up.
   - `insight.ai_cost_metric_observations` — derived from that evidence, via
     `metric_observations_table`. Measures `extra_usage_usd` (`used_credits`, the money) and
     `extra_usage_limit_usd` (the ceiling); dimensions `tool`, `seat_tier`.
-  - Date a snapshot at the day it was last read, not at the first of its billing month — the
-    convention the retired gold view used, and the reason the current month stays inside short
-    rolling windows.
+  - Date a snapshot at the first day of its billing month, so the date does not move with the
+    sync schedule.
   - Honest-NULL: a seat that spent nothing extra emits zero; a seat with no ceiling emits no
     utilisation row, the ratio having no denominator. The money is unaffected — it does not
     read the ceiling.
@@ -265,16 +263,15 @@ branch is picked up.
 
 - [ ] `p2` - **ID**: `cpt-insightspec-aicost-feature-claude-team-cost-verify`
 
-- **Purpose**: `ai.cost` from Claude Team already works and its semantics are confirmed by
-  measurement. The task is to pin that meaning down so it cannot drift, and to make the
-  contrast with the per-seat figures legible at the point of reading.
+- **Purpose**: `ai.cost` from Claude Team already works. The task is to pin its meaning down so
+  it cannot drift, and to make the contrast with the per-seat figures legible at the point of
+  reading.
 
-  The two figures **overlap**: `ai.cost` prices all consumption at vendor rates, including
-  the part a seat fee already covered *and* the part billed on top of it, while
-  `ai.extra_usage_cost` is only that second part. Adding them counts the extra usage twice,
-  and the overlap is large and variable — measured at 13×–198× between the two for the same
-  person-month. FR-5 and AC-3 forbid the sum, not the pair: serving both keys in one response
-  is the intended use, and the contrast is the point.
+  For Claude Code on the Claude Team plan, the two figures **overlap**: `ai.cost` prices all
+  Claude Code consumption at vendor rates, including the part a seat fee already covered *and*
+  the part billed on top of it, while `ai.extra_usage_cost` is only that second part. Adding
+  them counts the extra usage twice. FR-5 and AC-3 forbid the sum, not the pair: serving both
+  keys in one response is the intended use, and the contrast is the point.
 
 - **Depends On**: `cpt-insightspec-aicost-feature-claude-team-audit`.
 
@@ -285,9 +282,10 @@ branch is picked up.
   - Extend `ai_cost.test.yaml` with a case requesting `ai.cost` and `ai.extra_usage_cost`
     together, asserting each returns its own value from its own source — the pair is served,
     no figure blends them (AC-3).
-  - Assert the containment invariant `ai.extra_usage_cost <= ai.cost` over the same person
-    and window. It follows from one being a subset of the other, and it is what catches a
-    measure wired to the wrong source, which an equality-free test would not.
+  - Assert the containment invariant `ai.extra_usage_cost <= ai.cost` over the same person and
+    whole months, for a person who uses only Claude Code on a Claude Team seat. It follows from
+    one being a subset of the other, and it is what catches a measure wired to the wrong source,
+    which an equality-free test would not.
 
 - **Out of scope**: changing any supplier or any value.
 
@@ -309,8 +307,8 @@ branch is picked up.
   - Invoice list through the proxy: `GET /api/stripe/{org_id}/invoices`. The response is a
     claude.ai wrapper carrying `total_excluding_tax`, `currency`, `status`, `created_ts`,
     `num_seats` and `hosted_invoice_url` — but **no invoice id and no line items**. `total`
-    differs from `total_excluding_tax` on most invoices, so the net-amount rule is the rule
-    rather than an edge case.
+    includes tax and `total_excluding_tax` does not, so the net amount is always the one to
+    read.
   - Enrichment via the Stripe hosted chain: derive the account and token identifiers from
     `hosted_invoice_url`, request the hosted invoice page for the real `invoice_id` and a
     short-lived ephemeral key, then request the full invoice with that key for the line
@@ -321,17 +319,15 @@ branch is picked up.
   - Category from the **structural** Stripe signal — a subscription-item parent means
     `subscriptions`, an invoice-item parent means `overusage` — never from description text.
     A mixed invoice splits into two rows.
-  - **The seat price is the line's `hosted_invoice_unit_amount`** — a monthly invoice states
-    it directly, so nothing is divided. `quantity` is carried alongside as the seat count for
-    that tier. The wrapper's `num_seats` is read by nothing: it is sparsely populated, and
-    where it is populated it reports one line's quantity while the invoice covers several
-    tiers. Stored for provenance only. This is what makes the hosted chain
-    mandatory rather than an enrichment: without line items there is no seat price at all,
-    and 2.6 has no input.
-  - **A tier is part of the grain.** One invoice prices several tiers at once — Standard at
-    $25.00 and Premium at $125.00 in the same period, measured. `hosted_invoice_tier_label`
-    and the line's `period` are carried so a price binds to a tier and a billing window
-    rather than to an organisation.
+  - **The seat price is the line's `hosted_invoice_unit_amount`** — the invoice states it
+    directly, so nothing is divided. `quantity` is carried alongside as the seat count for that
+    tier. The wrapper's `num_seats` is read by nothing: it can be absent, and where it is
+    present it reports one line's quantity while the invoice can cover several tiers. Stored
+    for provenance only. This is what makes the hosted chain mandatory rather than an
+    enrichment: without line items there is no seat price at all, and 2.6 has no input.
+  - **A tier is part of the grain.** One invoice can price several tiers at once.
+    `hosted_invoice_tier_label` and the line's `period` are carried so a price binds to a tier
+    and a billing window rather than to an organisation.
   - **Proration lines are excluded from the price, not from the ledger.** A mid-period seat
     change emits two `subscriptions` lines with `hosted_invoice_unit_amount: null` and
     amounts that are partial-period, one of them negative. They are real money and stay as
@@ -353,18 +349,16 @@ branch is picked up.
 - **Requirements Covered**: prerequisite for `ai.seat_cost`; independent check for FR-13.
 
 - **Risk**: the multi-step ephemeral-key flow **cannot be expressed declaratively** — this
-  needs a CDK connector and a pinned Stripe API version. The bootstrap host is undocumented:
-  it appears in no Stripe documentation and no public discussion, carries no version and no
+  needs a CDK connector and a pinned Stripe API version. The bootstrap host is undocumented: it
+  appears in no Stripe documentation and no public discussion, carries no version and no
   contract, and can change without notice. There is no supported alternative — the official
   Invoice API authenticates as the *merchant*, and we are the customer — so the exposure is
-  accepted and covered by the degradation rules rather than avoided. Four of the five things that could
-  have blocked it were measured open (research notes §19): the proxy already forwards
-  `/api/stripe/*` through a wildcard route, the installed session key already returns 200 on
-  the invoice list, both Stripe hosts are reachable from the ingestion namespace with no
-  `NetworkPolicy` in the way, and the CDK connector shape is an existing pattern rather than
-  new infrastructure. What remains genuinely risky is the hosted chain itself — an
-  undocumented three-hop flow across two hosts whose URL format can drift — and it now sits
-  on the critical path, because the seat count it yields has no substitute.
+  accepted and covered by the degradation rules rather than avoided. The chain also needs a
+  proxy that forwards `/api/stripe/*`, a session key that can read the invoice list, and egress
+  to both Stripe hosts. The CDK connector shape is an existing pattern rather than new
+  infrastructure. The main risk is the hosted chain itself — an undocumented three-hop flow
+  across two hosts whose URL format can drift — and it sits on the critical path, because the
+  seat price it yields has no substitute.
 
 ---
 
@@ -381,9 +375,10 @@ branch is picked up.
 
 - **Scope**:
   - `ai.seat_cost` from the `hosted_invoice_unit_amount` of non-proration `subscriptions`
-    lines, joined to a person through their `class_ai_overage.seat_tier` — a tenant runs
-    several tiers at once, so an organisation-wide seat price would be wrong for most people.
-    A tier with no priced line in the window yields no seat cost rather than a fabricated one.
+    lines, joined to a person through their `class_ai_overage.seat_tier` — a tenant can run
+    several tiers at once, so an organisation-wide seat price would be wrong for a person on
+    another tier. A tier with no priced line in the window yields no seat cost rather than a
+    fabricated one.
   - `ai.seat_underuse` — the seat's price carried against its observed activity, so that a
     paid seat nobody used is visible as money. Room left under the extra-usage ceiling is
     **not** underuse and is never counted as such: it was never purchased.
@@ -412,8 +407,8 @@ path filtered on activity drops real charges.
 **The authoritative total is the leaderboard's.** The vendor publishes the same figure twice:
 the usage leaderboard, which carries a `total_users` envelope and whose reads are rejected
 whole when they lose somebody, and a session aggregate, which publishes no envelope and whose
-reads cannot be judged at all. The values agree; the guarantees do not. The aggregate's totals
-reconcile against the leaderboard's and never replace them.
+reads cannot be judged at all. Only the leaderboard shows whether a read is complete. The
+aggregate's totals reconcile against the leaderboard's and never replace them.
 
 **Both vendors feed the same measures, deriving them in opposite directions.** Claude publishes
 a cumulative month-to-date amount, so its month is the fact and a day is the difference between
@@ -450,19 +445,19 @@ would make temporal pricing a later improvement, not a reason to build one now.
 
 No pricing row yields no money measure at all, never a zero.
 
-**`extra_usage_utilisation` does not appear for this vendor.** It needs a per-seat limit as of
+**A person with only Codex shows no `extra_usage_utilisation`.** It needs a per-seat limit as of
 the day spent, and the workspace settings endpoint reports current state only, so no historical
 limit is recoverable. The ratio has no denominator here and is left absent rather than
-fabricated.
+fabricated. If the person also has a Claude Team ceiling, the Codex cost counts in the ratio.
 
-**Seat and subscription cost stay out.** They need the billing endpoints, which answer only to a
-workspace role above the one the collection identity holds. That is 2.13, below.
+**Seat and subscription cost stay out.** They need the billing endpoints, which answer only to
+an account-admin or account-owner workspace role. That is 2.13, below.
 
 ### 2.13 Codex Team — seat and subscription cost — MEDIUM — BLOCKED
 
-The second half of Phase 2. Blocked on billing visibility: the subscription endpoints require an
-account-admin or account-owner workspace role, and until one is available their field shapes are
-declared rather than observed. Unblocks when a session holding that role is installed.
+The second half of Phase 2. Blocked on billing visibility: the subscription endpoints require
+an account-admin or account-owner workspace role. Unblocks when the connector has a session
+with that role.
 
 ### 2.7 Claude API — token usage contract — HIGH — DEFERRED
 
@@ -647,11 +642,11 @@ answer never arrives, so no feature is blocked waiting.
 
 | Open item | Affects | Default if unanswered |
 |---|---|---|
-| `is_enabled` semantics (PRD OD-5) | seat-state filter in 2.1 and 2.6 | Closed by not depending on it: 2.1 found one `false` row, consistent with two readings, and gates seat state on `credit_limit_cents IS NOT NULL` instead |
+| `is_enabled` semantics (PRD OD-5) | seat-state filter in 2.1 and 2.6 | Closed by not depending on it: the field cannot separate the two readings, so 2.1 gates seat state on `credit_limit_cents IS NOT NULL` instead |
 | Whether a null `monthly_credit_limit` means no ceiling or an unknown one | utilisation honest-NULL in 2.3 | Emit no utilisation row either way — the ratio has no denominator. The money is unaffected, so nothing downstream waits on this |
 | The usage a seat fee includes | nothing currently built | Not published per tier and carried by no ingested stream. Not needed: the vendor already reports the spend above it as `used_credits` |
-| Non-active `status` values | what 2.1 recommends carrying | Keep the current filter; record what it discards |
+| Non-active `status` values | what 2.1 recommends carrying | Closed by D1: the value is carried in `seat_status` and not filtered on |
 | Stripe hosted-chain stability | 2.5 | Per-invoice failures degrade to a warning; mass token-derivation failure fails the run, since that signals a format change |
-| Cost-type distribution on production data (PRD OD-4) | 2.9 billing-model mapping | Attribute token and search charges; classify the rest as unclassified and attribute them to nobody |
+| The full list of vendor cost-type values (PRD OD-4) | 2.9 billing-model mapping | Attribute token and search charges; classify the rest as unclassified and attribute them to nobody |
 | Scope boundary with `#1986` (PRD OD-3) | 2.11 ownership | Contract as specified; which issue ships it is a planning decision |
 | `#1674` attribution-mode field | FR-11 form | Mode declared in the metric `explanation`; moves to the structured field when it exists |

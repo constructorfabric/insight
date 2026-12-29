@@ -15,11 +15,11 @@ issue's rows must arrive.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 
-import pytest
-from conftest import Scenario
+from conftest import FIELD_HISTORY_SELECTOR, Scenario
 from helpers import LATER_SYNC, event, field, issue, item, status
+from phased import Build, phased
 
 FAR_FUTURE_MS = 4_102_444_800_000
 
@@ -43,10 +43,9 @@ def _issue(key: str, *, extracted_at: str | None = None) -> dict:
     return issue(key, fields={"status": {"id": "3", "name": "In Progress"}}, **extra)
 
 
-def _build_class(scenario: Scenario) -> None:
-    # Incremental on purpose: the boundary under test only exists on an
-    # incremental run, and a full refresh would drop rows other modules seed.
-    scenario.warehouse.dbt("run", "--select", "class_task_field_history")
+# The class joins each build, incremental from the second on: the boundary under
+# test only exists on an incremental run.
+BUILD = f"{FIELD_HISTORY_SELECTOR} class_task_field_history"
 
 
 def _issues_in_class(scenario: Scenario) -> set[str]:
@@ -81,56 +80,51 @@ def _plant_future_row(scenario: Scenario, *, source: str, data_source: str, even
     )
 
 
-def _clear_class(scenario: Scenario) -> None:
+def _clear_class(scenario: Scenario, other: str) -> None:
     scenario.warehouse.execute(
-        "DELETE FROM silver.class_task_field_history WHERE insight_source_id IN ({src:String}, 'another-connection')"
+        "DELETE FROM silver.class_task_field_history WHERE insight_source_id IN ({src:String}, {other:String})"
         " SETTINGS mutations_sync = 2",
-        {"src": scenario.source},
+        {"src": scenario.source, "other": other},
     )
 
 
-@pytest.fixture(autouse=True)
-def _own_class_rows(scenario: Scenario) -> Iterator[None]:
-    """The class table outlives the test; a planted far-future row must not."""
-    _clear_class(scenario)
-    yield
-    _clear_class(scenario)
-
-
-def _land_first_issue(scenario: Scenario) -> None:
+def _boundary(scenario: Scenario, *, other: str, data_source: str, event_kind: str, field_id: str) -> Generator[Build]:
+    """Land TST-1, plant a far-future row of another producer, land TST-2."""
     scenario.seed(fields=[STATUS_FIELD], issues=[_issue("TST-1")], events=[_started("TST-1")], statuses=STATUSES)
-    scenario.build()
-    _build_class(scenario)
+    yield Build(BUILD)
     assert _issues_in_class(scenario) == {"TST-1"}
 
+    _plant_future_row(scenario, source=other, data_source=data_source, event_kind=event_kind, field_id=field_id)
 
-def _land_second_issue(scenario: Scenario) -> None:
     scenario.seed(
         fields=[],
         issues=[_issue("TST-2", extracted_at=LATER_SYNC)],
         events=[_started("TST-2", extracted_at=LATER_SYNC)],
     )
-    scenario.build(full_refresh=False)
-    _build_class(scenario)
+    yield Build(BUILD, full_refresh=False)
 
 
+# The class table outlives the test; a planted far-future row must not.
+@phased
 def test_another_connectors_newer_rows_do_not_hide_the_journal(scenario: Scenario) -> None:
-    _land_first_issue(scenario)
-    _plant_future_row(
-        scenario, source="another-connection", data_source="github", event_kind="changelog", field_id="status"
-    )
+    other = f"{scenario.source}-another"
+    try:
+        yield from _boundary(scenario, other=other, data_source="github", event_kind="changelog", field_id="status")
 
-    _land_second_issue(scenario)
+        assert _issues_in_class(scenario) == {"TST-1", "TST-2"}, "the journal's later issue must reach the class"
+    finally:
+        _clear_class(scenario, other)
 
-    assert _issues_in_class(scenario) == {"TST-1", "TST-2"}, "the journal's later issue must reach the class"
 
-
+@phased
 def test_a_sibling_producer_of_the_same_connection_does_not_hide_the_journal(scenario: Scenario) -> None:
     """The comment lifecycle arm shares the journal's connection and data source
     but stamps build time, so the boundary has to tell the two apart."""
-    _land_first_issue(scenario)
-    _plant_future_row(scenario, source=scenario.source, data_source="jira", event_kind="lifecycle", field_id="comment")
+    try:
+        yield from _boundary(
+            scenario, other=scenario.source, data_source="jira", event_kind="lifecycle", field_id="comment"
+        )
 
-    _land_second_issue(scenario)
-
-    assert _issues_in_class(scenario) == {"TST-1", "TST-2"}, "the journal's later issue must reach the class"
+        assert _issues_in_class(scenario) == {"TST-1", "TST-2"}, "the journal's later issue must reach the class"
+    finally:
+        _clear_class(scenario, scenario.source)

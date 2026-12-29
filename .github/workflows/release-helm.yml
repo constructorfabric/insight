@@ -354,7 +354,7 @@ jobs:
     steps:
       - name: Mint chart-release App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         with:
           app-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
@@ -386,7 +386,7 @@ jobs:
       - name: Require connector images built from their current sources
         run: scripts/ci/connector_images_current.sh
 
-      # queue-gate drained the queue before this job started, and the steps
+      # queue-gate checked the queue before this job started, and the steps
       # since took minutes. A short budget suffices: an entry that joined
       # within it cannot be far enough into its checks for a reset to cost.
       # INVARIANT: checked before `helm push`, not just before the commit — a
@@ -403,7 +403,14 @@ jobs:
         if: steps.queue.outputs.clear == 'true'
         run: |
           set -euo pipefail
-          tip="$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)"
+          read_tip() {
+            timeout 15 git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1
+          }
+          if ! tip="$(read_tip)"; then
+            echo '::warning::The branch lookup failed. Retry in 5 seconds.'
+            sleep 5
+            tip="$(read_tip)"
+          fi
           if [ "$tip" = "$GITHUB_SHA" ]; then
             echo 'matches=true' >> "$GITHUB_OUTPUT"
           else
@@ -555,7 +562,7 @@ jobs:
       # packages: write — the App was deliberately not granted that scope.
       - name: Mint chart-release App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}

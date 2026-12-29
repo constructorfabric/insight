@@ -510,27 +510,34 @@ models:
 
   - name: ai_cost_metric_evidence
     description: >
-      Materialized MergeTree evidence serving table for AI cost measures, all
-      at source_summary granularity. A month-grain row is one seat-month, dated
-      at the first day of the month it bills for; a day-grain row is one reading
-      of a seat, dated at the day it was read. A day-grain row carries
-      covers_days, the span from the previous reading in the same billing month
-      or from the 1st for the first one: a reading attributed to the wrong month
-      at a boundary keeps its money and loses that span. A separate family from
-      ai_metric_evidence because one evidence relation is bound per source.
+      Materialized MergeTree evidence serving table for AI cost measures, all at
+      source_summary granularity. For Claude Team, a month-grain row is one
+      seat-month, dated at the first day of the month it bills for; a day-grain
+      row is one reading of a seat, dated at the day it was read. For Codex,
+      both are one day of a person's usage: the month-grain row has the date of
+      the first day of the month, the day-grain row has the date of the usage. A
+      Claude Team day-grain row carries covers_days, the span from the previous
+      reading in the same billing month or from the 1st for the first one: a
+      reading attributed to the wrong month at a boundary keeps its money and
+      loses that span. A separate family from ai_metric_evidence because one
+      evidence relation is bound per source.
     columns: *metric_evidence_columns
 
   - name: ai_cost_metric_observations
     description: >
       Source measure observations for the unified metrics runtime, AI cost
       family. One row per (tenant, entity, metric date, measure, dimension tuple).
-      seat_cost_usd is the invoiced price of the seat itself, from the per-seat
-      amount on the invoice's subscription lines, at the tier the seat held
-      when its billing period began; extra_usage_usd is the money
-      the vendor billed once that seat exhausted the usage included in its fee;
-      extra_usage_limit_usd is the admin-set ceiling on that spend, and serves
-      only as the utilisation denominator; daily_extra_usage_usd is the same
-      billed money as extra_usage_usd, stepped across the days it was spent.
+      seat_cost_usd is the invoiced price of the seat for one billing period
+      (the full year on yearly billing), from the per-seat amount on the
+      invoice's subscription lines, at the tier the seat held when its billing
+      period began. extra_usage_usd is the usage cost on top of the seat fee.
+      For Claude Team, it is the money the vendor billed once that seat exhausted
+      the usage included in its fee. For Codex, it is an estimate from the credits
+      used and the configured price. extra_usage_limit_usd is the admin-set ceiling
+      on the Claude Team spend, and serves only as the utilisation denominator.
+      daily_extra_usage_usd is the same money by day. For Claude Team, it is the
+      increase since the last reading, so it can cover several days. For Codex, it
+      is the cost of that day.
       The month-grain measures are dated at the first day of the billing month
       they charge for, so their date never moves with the sync schedule. A
       reading taken on that month's last calendar day may raise the month but
@@ -576,7 +583,7 @@ models:
         description: >
           For a month-grain measure, the first day of the month it bills for, so
           the date does not move with the sync schedule. For daily_extra_usage_usd,
-          the day the reading was taken.
+          the day of the reading for Claude Team and the day of the usage for Codex.
         tests:
           - not_null
       - name: observed_at

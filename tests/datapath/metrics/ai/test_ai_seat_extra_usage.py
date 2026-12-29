@@ -112,12 +112,12 @@ def test_ai_seat_with_no_ceiling(spec: SpecRun) -> None:
     r.row("ai.extra_usage_utilisation", "period", entity_id=FRANK).equals(value=None)
 
 
-def test_ai_seat_stopped_at_its_ceiling(spec: SpecRun) -> None:
-    """A seat that spent its ceiling exactly reads 100%, the point the vendor blocks at.
+def test_ai_seat_at_its_ceiling(spec: SpecRun) -> None:
+    """A seat that spent its ceiling exactly reads 100%, the point where the extra usage stops.
 
     Not capped lower and not an error: the ratio is spend against the ceiling, so the
     cohort's 5..25% and this reading together are the ordering the criterion asks for —
-    lowest, higher, then blocked.
+    lowest, higher, then stopped.
     """
     r = spec.call(
         {

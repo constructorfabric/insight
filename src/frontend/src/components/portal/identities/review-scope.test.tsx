@@ -38,6 +38,7 @@ import {
   workbench,
 } from "@/test/identity-workbench";
 import { portalRouter } from "@/test/portal-router";
+import { restoreRealTimers } from "@/test/real-timers";
 
 import { Workbench } from "./workbench";
 
@@ -66,20 +67,18 @@ const typeBeforeTheSearchAnswers = async (keys: string) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   // WORKAROUND: Testing Library flushes its async wrapper with a zero timeout that it advances only under `jest`.
   vi.stubGlobal("jest", { advanceTimersByTime: vi.advanceTimersByTime });
-  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).keyboard(keys);
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await user.keyboard(keys);
+  return user;
 };
-const letTheSearchAnswer = () => {
-  act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-};
+const letTheSearchAnswer = () => act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
 
 beforeEach(() => {
   resetWorkbench();
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -254,7 +253,7 @@ describe("the review table", () => {
       const search = await screen.findByRole("combobox", { name: /Search people/ });
       await waitFor(() => expect(search).toHaveFocus());
 
-      await typeBeforeTheSearchAnswers("eve{Enter}");
+      const user = await typeBeforeTheSearchAnswers("eve{Enter}");
 
       expect(picker(label)).toHaveAttribute("aria-expanded", "true");
       expect(search).toHaveValue("eve");
@@ -264,7 +263,7 @@ describe("the review table", () => {
       letTheSearchAnswer();
 
       expect(screen.getByRole("option", { name: /Eve Park/ })).toHaveAttribute("data-highlighted");
-      await userEvent.keyboard("{Enter}");
+      await user.keyboard("{Enter}");
       expect(picker(label)).toHaveTextContent("Eve Park");
       expect(workbench.bind).not.toHaveBeenCalled();
     },
@@ -603,7 +602,7 @@ describe("ticked rows", () => {
       const dialog = await open();
       const search = dialog.getByRole("combobox", { name: /Search people/ });
 
-      await typeBeforeTheSearchAnswers("eve{Enter}");
+      const user = await typeBeforeTheSearchAnswers("eve{Enter}");
 
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
       expect(search).toHaveValue("eve");
@@ -612,7 +611,7 @@ describe("ticked rows", () => {
       letTheSearchAnswer();
 
       expect(dialog.getByRole("option", { name: /Eve Park/ })).toHaveAttribute("data-highlighted");
-      await userEvent.keyboard("{Enter}");
+      await user.keyboard("{Enter}");
       expect(await screen.findByRole("alertdialog", { name: "Assign 2 accounts to Eve Park?" })).toBeInTheDocument();
       expect(workbench.bind).not.toHaveBeenCalled();
     });

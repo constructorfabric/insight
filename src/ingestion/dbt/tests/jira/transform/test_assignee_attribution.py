@@ -74,7 +74,8 @@ def user(account: str, email: str | None, tenant: str = TENANT) -> dict[str, Any
     }
 
 
-@pytest.fixture
+# Every test reads the same seven issues, so one gold run serves the module.
+@pytest.fixture(scope="module")
 def attribution(warehouse: Warehouse) -> dict[str, dict[str, Any]]:
     warehouse.execute(
         "DELETE FROM silver.class_task_field_history WHERE insight_source_id = {src:String}", {"src": SOURCE}
