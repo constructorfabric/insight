@@ -185,7 +185,7 @@ flowchart LR
 
 | Component | Responsibility |
 |---|---|
-| Health and syncs read | `domain/connector_health/` moved from analytics as is: ClickHouse ledger, attention order, caps |
+| Health and syncs read | `domain/connector_health/` moved from analytics: ClickHouse ledger, order of the rows, caps |
 | Schedule store and applier | validation, revisions and DTOs from the store branch; the save sequence of Section 3.4 |
 | Account hook | a chart hook that creates the scoped schedule account for the legacy loop and its Secret (Section 3.5) |
 

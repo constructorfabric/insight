@@ -418,6 +418,16 @@ The service computes `condition` first. The status and the actions come from it.
 
 The health answer has one row for each instance in the instance list and for each of its bundled connectors, also before the first sync. `configured` is true for these rows and false for every other row. When the service cannot read the instance list, the last reconcile tick decides `configured`.
 
+The service sorts the health rows. A main connector and its bundled connectors with the same `source_id` stay together, the main connector first. The group takes the first of these ranks that one of its rows has:
+
+1. The connection failed.
+2. The last sync failed, in the load or in a later step.
+3. The connector has another sync, also one that is queued, active or cancelled. The newest activity comes first.
+4. The connector is configured and has no sync.
+5. The connector is not configured, and no newer or active run shows.
+
+The last sync is the `latest_run` of the row. Without a run, it is `last_sync`. The portal shows the state of the same sync. The file `tests/fixtures/connector-shown-states.json` holds the cases that both must agree on.
+
 The rules, in this order:
 
 1. **No result.** While no result event has the saved revision, the status is `checking`. After 1 hour, the status is `failing` with the reason "The connection check did not run. Insight keeps trying. If this lasts, ask your operator." The `secret-revision` label with the saved revision counts as a passed check. Reconcile writes this label only after a passed check. So the status stays correct after the TTL of the ledger deletes the result event.

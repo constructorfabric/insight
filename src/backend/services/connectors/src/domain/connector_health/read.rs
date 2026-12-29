@@ -22,8 +22,6 @@ pub(crate) const HISTORY_WINDOW: u32 = 50;
 
 const SYNC_ROW_LIMIT: u32 = 500;
 
-const RESPONSE_INSTANCE_LIMIT: usize = 500;
-
 const INTERVAL_SAMPLE: u32 = 20;
 
 const MIN_GAPS_FOR_INTERVAL: u64 = 2;
@@ -487,7 +485,7 @@ fn merge(
         by_instance.insert(key, Some(sync));
     }
 
-    let mut summaries: Vec<ConnectorSummary> = by_instance
+    by_instance
         .into_iter()
         .map(|(instance, last_sync)| {
             let recorded = configured.remove(&instance);
@@ -498,18 +496,7 @@ fn merge(
                 last_sync,
             }
         })
-        .collect();
-    super::model::by_attention(&mut summaries);
-    if summaries.len() > RESPONSE_INSTANCE_LIMIT {
-        tracing::warn!(
-            limit = RESPONSE_INSTANCE_LIMIT,
-            held = summaries.len(),
-            "connector health truncated the summary; the ledger holds more \
-             connector instances than the response can carry"
-        );
-        summaries.truncate(RESPONSE_INSTANCE_LIMIT);
-    }
-    summaries
+        .collect()
 }
 
 pub(super) fn absent_ledger(error: &clickhouse::error::Error) -> bool {
@@ -725,26 +712,6 @@ mod guards {
                 .any(|c| innocent.contains(&format!(" as {c}"))),
             "the guard must not fire on an alias that is not a column name"
         );
-    }
-
-    #[test]
-    fn the_summary_cannot_answer_with_more_instances_than_the_cap() {
-        let configured = (0..RESPONSE_INSTANCE_LIMIT + 10)
-            .map(|n| {
-                (
-                    InstanceKey {
-                        connector: format!("connector-{n}"),
-                        tenant_id: "example-tenant".to_owned(),
-                        source_id: "main".to_owned(),
-                    },
-                    None,
-                )
-            })
-            .collect();
-
-        let summaries = merge(Vec::new(), configured);
-
-        assert_eq!(summaries.len(), RESPONSE_INSTANCE_LIMIT);
     }
 
     #[test]

@@ -50,15 +50,6 @@ impl SyncStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Attention {
-    Failing,
-    Unreadable,
-    Settled,
-    NeverRan,
-    NoLongerConfigured,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct InstanceKey {
     pub connector: String,
@@ -98,40 +89,10 @@ pub(crate) struct ConnectorSummary {
 }
 
 impl ConnectorSummary {
-    pub(crate) fn attention(&self) -> Attention {
-        let Some(sync) = self.last_sync.as_ref() else {
-            return if self.configured {
-                Attention::NeverRan
-            } else {
-                Attention::NoLongerConfigured
-            };
-        };
-        if !self.configured {
-            return Attention::NoLongerConfigured;
-        }
-        match sync.status {
-            SyncStatus::Failed | SyncStatus::Incomplete => Attention::Failing,
-            SyncStatus::Unknown => Attention::Unreadable,
-            SyncStatus::Pending
-            | SyncStatus::Running
-            | SyncStatus::Succeeded
-            | SyncStatus::Cancelled => Attention::Settled,
-        }
-    }
-
     fn last_activity(&self) -> Option<DateTime<Utc>> {
         let sync = self.last_sync.as_ref()?;
         sync.started_at.or(sync.job_updated_at)
     }
-}
-
-pub(crate) fn by_attention(summaries: &mut [ConnectorSummary]) {
-    summaries.sort_by(|left, right| {
-        left.attention()
-            .cmp(&right.attention())
-            .then_with(|| right.last_activity().cmp(&left.last_activity()))
-            .then_with(|| left.instance.cmp(&right.instance))
-    });
 }
 
 #[derive(Debug, Default)]
@@ -224,6 +185,8 @@ pub struct ConnectorHealth {
     /// The actions that the service accepts now. Absent when the status is absent. Empty when the
     /// connector has no sync `CronWorkflow`.
     pub actions: Option<Vec<crate::domain::connector_status::Action>>,
+    #[serde(skip)]
+    pub(crate) last_activity: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -339,12 +302,14 @@ impl ConnectorHealth {
             condition: None,
             status: None,
             actions: None,
+            last_activity: None,
         }
     }
 }
 
 impl From<ConnectorSummary> for ConnectorHealth {
     fn from(summary: ConnectorSummary) -> Self {
+        let last_activity = summary.last_activity();
         let InstanceKey {
             connector,
             tenant_id,
@@ -354,6 +319,7 @@ impl From<ConnectorSummary> for ConnectorHealth {
             configured: summary.configured,
             schedule: summary.schedule,
             last_sync: summary.last_sync.map(Into::into),
+            last_activity,
             ..Self::unrecorded(connector, tenant_id, none_if_empty(source_id))
         }
     }

@@ -7,8 +7,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 
 use super::model::{
-    AppliedSchedule, Attention, ConnectorSummary, InstanceKey, LastSync, LedgerFacts, SyncStatus,
-    by_attention,
+    AppliedSchedule, ConnectorSummary, InstanceKey, LastSync, LedgerFacts, SyncStatus,
 };
 use super::model::{ConnectorHealth, ConnectorHealthResponse, SyncFact, SyncHistoryResponse};
 use super::name::{ConnectorName, SourceId};
@@ -77,107 +76,6 @@ fn a_word_outside_the_vocabulary_reads_as_unknown() {
             "should not be interpreted: {word:?}"
         );
     }
-}
-
-#[test]
-fn a_sync_that_did_not_finish_its_work_needs_attention_first() {
-    for status in [SyncStatus::Failed, SyncStatus::Incomplete] {
-        let row = summary("a", true, Some(sync(status, Some(0))));
-        assert_eq!(row.attention(), Attention::Failing, "{status:?}");
-    }
-}
-
-#[test]
-fn an_unreadable_state_is_not_filed_with_the_quiet_ones() {
-    let row = summary("a", true, Some(sync(SyncStatus::Unknown, Some(0))));
-    assert_eq!(row.attention(), Attention::Unreadable);
-}
-
-#[test]
-fn an_active_or_finished_sync_is_settled() {
-    for status in [
-        SyncStatus::Pending,
-        SyncStatus::Running,
-        SyncStatus::Succeeded,
-        SyncStatus::Cancelled,
-    ] {
-        let row = summary("a", true, Some(sync(status, Some(0))));
-        assert_eq!(row.attention(), Attention::Settled, "{status:?}");
-    }
-}
-
-#[test]
-fn a_configured_connector_with_no_sync_has_never_run() {
-    assert_eq!(summary("a", true, None).attention(), Attention::NeverRan);
-}
-
-#[test]
-fn history_without_configuration_reads_as_no_longer_configured() {
-    let row = summary("a", false, Some(sync(SyncStatus::Succeeded, Some(0))));
-    assert_eq!(row.attention(), Attention::NoLongerConfigured);
-}
-
-#[test]
-fn a_removed_connector_is_not_reported_as_failing() {
-    let row = summary("a", false, Some(sync(SyncStatus::Failed, Some(0))));
-    assert_eq!(row.attention(), Attention::NoLongerConfigured);
-}
-
-#[test]
-fn rows_are_ordered_worst_first() {
-    let mut rows = vec![
-        summary("quiet", true, Some(sync(SyncStatus::Succeeded, Some(0)))),
-        summary("gone", false, Some(sync(SyncStatus::Succeeded, Some(0)))),
-        summary("fresh", true, None),
-        summary("murky", true, Some(sync(SyncStatus::Unknown, Some(0)))),
-        summary("broken", true, Some(sync(SyncStatus::Failed, Some(0)))),
-    ];
-    by_attention(&mut rows);
-    let order: Vec<&str> = rows
-        .iter()
-        .map(|row| row.instance.connector.as_str())
-        .collect();
-    assert_eq!(order, ["broken", "murky", "quiet", "fresh", "gone"]);
-}
-
-#[test]
-fn inside_a_band_the_most_recent_activity_comes_first() {
-    let mut rows = vec![
-        summary("older", true, Some(sync(SyncStatus::Failed, Some(100)))),
-        summary("newest", true, Some(sync(SyncStatus::Failed, Some(900)))),
-        summary("middle", true, Some(sync(SyncStatus::Failed, Some(500)))),
-    ];
-    by_attention(&mut rows);
-    let order: Vec<&str> = rows
-        .iter()
-        .map(|row| row.instance.connector.as_str())
-        .collect();
-    assert_eq!(order, ["newest", "middle", "older"]);
-}
-
-#[test]
-fn a_row_with_no_activity_sorts_after_rows_that_have_some() {
-    let mut rows = vec![
-        summary("unstarted", true, Some(sync(SyncStatus::Failed, None))),
-        summary("started", true, Some(sync(SyncStatus::Failed, Some(1)))),
-    ];
-    by_attention(&mut rows);
-    assert_eq!(rows[0].instance.connector, "started");
-}
-
-#[test]
-fn the_order_is_stable_for_rows_that_tie() {
-    let mut rows = vec![
-        summary("zulu", true, None),
-        summary("alpha", true, None),
-        summary("mike", true, None),
-    ];
-    by_attention(&mut rows);
-    let order: Vec<&str> = rows
-        .iter()
-        .map(|row| row.instance.connector.as_str())
-        .collect();
-    assert_eq!(order, ["alpha", "mike", "zulu"], "ties break on the name");
 }
 
 #[test]
@@ -375,29 +273,6 @@ fn an_empty_ledger_answers_without_a_checked_at() {
 }
 
 #[test]
-fn the_answer_keeps_the_order_it_was_given() {
-    let mut summaries = vec![
-        summary("quiet", true, Some(sync(SyncStatus::Succeeded, Some(0)))),
-        summary("broken", true, Some(sync(SyncStatus::Failed, Some(0)))),
-    ];
-    by_attention(&mut summaries);
-    let response = ConnectorHealthResponse::from_facts(
-        LedgerFacts {
-            summaries,
-            has_history: true,
-            ..LedgerFacts::default()
-        },
-        moment(0),
-    );
-    let order: Vec<&str> = response
-        .connectors
-        .iter()
-        .map(|row| row.connector.as_str())
-        .collect();
-    assert_eq!(order, ["broken", "quiet"]);
-}
-
-#[test]
 fn the_window_says_how_large_it_is() {
     let response = SyncHistoryResponse::build(
         "example-tracker".to_owned(),
@@ -469,52 +344,6 @@ fn an_identity_half_outside_the_vocabulary_is_refused() {
     ] {
         assert!(SourceId::parse(raw).is_none(), "should refuse {raw:?}");
     }
-}
-
-#[test]
-fn two_instances_of_one_connector_are_two_rows() {
-    let first = ConnectorSummary {
-        instance: instance("claude-team", "main"),
-        configured: true,
-        schedule: None,
-        last_sync: Some(sync(SyncStatus::Failed, Some(0))),
-    };
-    let second = ConnectorSummary {
-        instance: instance("claude-team", "second"),
-        configured: true,
-        schedule: None,
-        last_sync: Some(sync(SyncStatus::Succeeded, Some(0))),
-    };
-    let mut rows = vec![second, first];
-    by_attention(&mut rows);
-
-    assert_eq!(rows[0].instance.source_id, "main", "the failing one leads");
-    assert_eq!(rows[1].instance.source_id, "second");
-}
-
-#[test]
-fn siblings_that_tie_break_on_the_identity_rather_than_the_name() {
-    let mut rows = vec![
-        ConnectorSummary {
-            instance: instance("claude-team", "second"),
-            configured: true,
-            schedule: None,
-            last_sync: None,
-        },
-        ConnectorSummary {
-            instance: instance("claude-team", "main"),
-            configured: true,
-            schedule: None,
-            last_sync: None,
-        },
-    ];
-    by_attention(&mut rows);
-
-    let order: Vec<&str> = rows
-        .iter()
-        .map(|row| row.instance.source_id.as_str())
-        .collect();
-    assert_eq!(order, ["main", "second"]);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 mod model;
 mod name;
+mod order;
 mod read;
 pub(crate) mod schedules;
 
@@ -14,6 +15,7 @@ pub(crate) use model::{
     RunOutcome, RunResult, SyncHistoryResponse, SyncStatus,
 };
 pub(crate) use name::{ConnectorName, SourceId};
+pub(crate) use order::order;
 pub(crate) use read::{
     HISTORY_WINDOW, read_configured, read_finished, read_health, read_results, read_syncs,
 };

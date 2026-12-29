@@ -16,7 +16,7 @@ use super::{ADMIN_ONLY, AppState, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{
     ConnectorHealth, ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
-    SyncHistoryResponse, read_health, read_syncs,
+    SyncHistoryResponse, order, read_health, read_syncs,
 };
 use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::Tenant;
@@ -51,6 +51,7 @@ pub async fn get_connector_health(
     } else {
         None
     };
+    let checked_at = facts.sealed_at;
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
     if let Some(listed) = listed {
         attach_listed(&mut response.connectors, tenant, listed);
@@ -83,6 +84,7 @@ pub async fn get_connector_health(
         response.schedule_read_error =
             Some("The connectors and their schedules cannot be read now.".into());
     }
+    response.connectors = order(response.connectors, checked_at, &catalog);
     Ok(Json(response))
 }
 
