@@ -35,13 +35,12 @@ describe("WhatsNewBody", () => {
   it("groups the release into sections, as the written notes do", () => {
     renderScreen();
     const release = within(sectionFor("Improvements you'll notice"));
-    for (const title of ["Connectors", "Collaboration", "Delivery"]) {
+    for (const title of ["Connectors", "Collaboration"]) {
       expect(release.getByRole("heading", { name: title })).toBeInTheDocument();
     }
     for (const title of [
       "Set up connectors (administrators)",
       "Calendar Meeting Hours",
-      "Reopened tasks",
     ]) {
       expect(release.getByRole("heading", { name: title })).toBeInTheDocument();
     }
@@ -82,17 +81,21 @@ describe("WhatsNewBody", () => {
       "Added Verification return rate: how often a check sends an issue back to work. It appears once your verification statuses are set up.",
       "Changed the descriptions of Git, CI, task, collaboration, wiki and AI metrics to say exactly what they count.",
       "Changed what happens to a removed connector: built-in pages drop its data, but some custom metrics can still count it.",
+      "Fixed Reopen rate: a task counts as reopened only when finished work comes back within 14 days. Quick corrections and bulk moves do not count.",
     ]);
   });
 
-  it("orders the release Connectors, Collaboration, Delivery", () => {
+  it("shows only the Connectors and Collaboration sections, in this order", () => {
     renderScreen();
-    const groups = ["Connectors", "Collaboration", "Delivery"];
     const order = within(sectionFor("Improvements you'll notice"))
       .getAllByRole("heading", { level: 4 })
-      .map((heading) => heading.textContent)
-      .filter((title) => groups.includes(title ?? ""));
-    expect(order).toEqual(groups);
+      .map((heading) => heading.textContent);
+    expect(order).toEqual([
+      "Connectors",
+      "Set up connectors (administrators)",
+      "Collaboration",
+      "Calendar Meeting Hours",
+    ]);
   });
 
   it("leaves out alerts, which not every installation ships", () => {
