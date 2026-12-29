@@ -7,6 +7,7 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { useViewer } from "@/auth";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { teamViewItem } from "@/lib/portal/nav-model";
+import { searchForOtherTable } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { usePersonAccess } from "@/lib/portal/use-person-access";
@@ -30,7 +31,7 @@ export function TeamPage({
   if (policyPending) return <CenteredSpinner className="min-h-40" />;
   if (policyError) return <LoadError onRetry={retryPolicy} />;
 
-  if (!isFlat && person) {
+  if (!isFlat) {
     if (access === "wait") return <CenteredSpinner className="min-h-40" />;
     if (access === "error") return <LoadError onRetry={roster.retry} />;
     if (access === "deny") return <NoTeamAccess />;
@@ -44,7 +45,7 @@ export function TeamPage({
     item: view,
   };
   if (filledPath(target) !== filledPath({ zone: "people", person, item })) {
-    return <Navigate {...linkTo(target)} search state replace />;
+    return <Navigate {...linkTo(target)} search={view === item ? true : searchForOtherTable} replace />;
   }
 
   return <PeopleView item={view} />;

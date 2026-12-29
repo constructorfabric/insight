@@ -110,6 +110,19 @@ describe("access to a person page", () => {
   });
 });
 
+describe("access of a session with no person", () => {
+  it.each([`/people/${ANN}`, `/people/${ANN}/team`, `/people/${ANN}/work-profile`, "/people/team"])(
+    "shows the no-access page at %s",
+    async (path) => {
+      signedInAs("", { roster: [] });
+      renderAt(path);
+
+      expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+      expect(metricResults.queryMetricResults).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("access to a team", () => {
   it("shows the no-access page for a team outside the roster of a lead and asks for no metrics", async () => {
     signedInAs(ANN);

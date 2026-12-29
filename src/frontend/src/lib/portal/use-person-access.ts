@@ -6,7 +6,7 @@ export function usePersonAccess(personId: string): "wait" | "allow" | "deny" | "
   const { personId: viewerId } = useViewer();
   const roster = useVisibleRoster(true);
 
-  if (!viewerId) return "wait";
+  if (viewerId === null) return "wait";
   if (canSeePerson(viewerId, personId, [])) return "allow";
   if (roster.isPending) return "wait";
   if (roster.isError) return "error";

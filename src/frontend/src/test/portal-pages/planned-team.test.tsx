@@ -76,6 +76,14 @@ describe("an install that plans My team", () => {
     await vi.waitFor(() => expect(router.state.location.search).toMatchObject({ q: "dev" }));
   });
 
+  it("keeps the period and removes the sort of My team", async () => {
+    signedInAs(ANN);
+    const { router } = renderAt(`/people/${BOB}/team?period=quarter&sort=name`);
+
+    await waitForPath(router, `/people/${BOB}/team/roster`);
+    expect(router.state.location.search).toEqual({ period: "quarter" });
+  });
+
   it("opens My team while planned sections are on", async () => {
     setPortalShowPlanned(true);
     signedInAs(ANN);
@@ -160,6 +168,14 @@ describe("an install where only Work profiles is ready", () => {
     const { router } = renderAt(`/people/${lead}/team`);
 
     await waitForPath(router, to);
+  });
+
+  it("does not sort the Work profiles list by the sort of My team", async () => {
+    signedInAs(ANN);
+    const { router } = renderAt(`/people/${ANN}/team?sort=name`);
+
+    await waitForPath(router, "/people/work-profiles");
+    expect(router.state.location.search).not.toHaveProperty("sort");
   });
 
   it("sends a reader with no reports to the Work profile of the person that they can see", async () => {
