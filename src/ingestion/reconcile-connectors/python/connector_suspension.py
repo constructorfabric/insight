@@ -401,7 +401,8 @@ def main() -> int:
             else:
                 set_phase(connection, args.command)
     except (KeyError, OSError, ScheduleReadError, ValueError, pymysql.MySQLError, subprocess.SubprocessError) as error:
-        print(f"connector suspension failed: {type(error).__name__}", file=sys.stderr)
+        reason = str(error) if isinstance(error, ScheduleReadError) else type(error).__name__
+        print(f"connector suspension failed: {reason}", file=sys.stderr)
         return 1
     return 0
 
