@@ -85,9 +85,13 @@ export function ConnectorDialogs({
 
   function returnFocus() {
     const target = focusOnClose.current;
-    if (target === "opener") return true;
+    const openerGone =
+      "row" in shown && !document.getElementById(rowId(shown.row));
+    if (target === "opener" && !openerGone) return true;
     const row =
-      target === "add" ? null : document.getElementById(rowId(target));
+      typeof target === "string"
+        ? null
+        : document.getElementById(rowId(target));
     row?.scrollIntoView?.({ block: "nearest" });
     return row ?? addButton.current;
   }
@@ -136,6 +140,7 @@ export function ConnectorDialogs({
               onSaved={saved}
               onCancel={leaveForm}
               onUnsavedChange={setUnsaved}
+              onGone={onRefresh}
             />
           )}
         </DialogContent>

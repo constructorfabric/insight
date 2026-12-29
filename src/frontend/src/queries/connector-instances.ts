@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import {
   createConnectorInstance,
@@ -19,6 +20,7 @@ import {
   type InstanceRef,
   type PatchInstanceBody,
 } from "@/api/connector-instances-client";
+import { isNotFound } from "@/api/connectors-client";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 
@@ -44,16 +46,23 @@ export function useConnectorCatalog(): UseQueryResult<CatalogEntry[]> {
   });
 }
 
-export function useConnectorInstance({
-  connector,
-  source_id,
-}: InstanceKey): UseQueryResult<ConnectorInstance> {
+export function useConnectorInstance(
+  { connector, source_id }: InstanceKey,
+  onGone: () => void
+): UseQueryResult<ConnectorInstance> {
   const scope = useScope();
-  return useQuery({
+  const query = useQuery({
     queryKey: ["connector-instance", scope, connector, source_id],
     queryFn: () => getConnectorInstance({ connector, source_id }),
     gcTime: 0,
   });
+  const gone = isNotFound(query.error);
+
+  useEffect(() => {
+    if (gone) onGone();
+  }, [gone, onGone]);
+
+  return query;
 }
 
 export function useSaveConnectorInstance() {

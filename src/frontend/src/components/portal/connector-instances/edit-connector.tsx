@@ -23,15 +23,17 @@ export function EditConnector({
   onSaved,
   onCancel,
   onUnsavedChange,
+  onGone,
 }: {
   row: EditableRow;
   onSaved: (instance: ConnectorInstance) => void;
   onCancel: () => void;
   onUnsavedChange: (unsaved: boolean) => void;
+  onGone: () => void;
 }) {
   const { t } = useTranslation();
   const catalog = useConnectorCatalog();
-  const instance = useConnectorInstance(row);
+  const instance = useConnectorInstance(row, onGone);
   const entry = catalog.data?.find(({ name }) => name === row.connector);
   const title = t("connectors.manage.edit_title", {
     connector: row.title,

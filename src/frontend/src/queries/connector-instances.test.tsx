@@ -79,6 +79,8 @@ const GITHUB = {
   },
 };
 
+const onGone = () => {};
+
 describe("connector instance hooks", () => {
   it("refresh the summary after a save, not the schedules or syncs", async () => {
     const client = clientWithHealth();
@@ -97,7 +99,7 @@ describe("connector instance hooks", () => {
     const client = clientWithHealth();
     const { result } = renderHook(
       () => ({
-        instance: useConnectorInstance(GITHUB_ROW),
+        instance: useConnectorInstance(GITHUB_ROW, onGone),
         remove: useRemoveConnectorInstance(),
       }),
       { wrapper: wrapper(client) }
@@ -123,7 +125,7 @@ describe("connector instance hooks", () => {
   it("forget the fields of an instance once no dialog shows it", async () => {
     const client = newClient();
     const { result, unmount } = renderHook(
-      () => useConnectorInstance(GITHUB_ROW),
+      () => useConnectorInstance(GITHUB_ROW, onGone),
       { wrapper: wrapper(client) }
     );
     await waitFor(() =>

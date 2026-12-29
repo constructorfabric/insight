@@ -1,4 +1,4 @@
-import { useEffect, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
 import { toast } from "@gears-frontx/ui-kit";
@@ -34,7 +34,7 @@ export function RemoveConnector({
   onRemoved: () => void;
 }) {
   const { t } = useTranslation();
-  const instance = useConnectorInstance(row);
+  const instance = useConnectorInstance(row, onGone);
   const remove = useRemoveConnectorInstance();
   const gone = isNotFound(instance.error);
   const names = { connector: row.title, name: rowName(row) };
@@ -44,10 +44,6 @@ export function RemoveConnector({
   const refusal = remove.error && saveRefusal(t, remove.error, null, "remove");
   const removing =
     remove.isPending || (changedByOthers(remove.error) && instance.isFetching);
-
-  useEffect(() => {
-    if (gone) onGone();
-  }, [gone, onGone]);
 
   return (
     <ConfirmDialog

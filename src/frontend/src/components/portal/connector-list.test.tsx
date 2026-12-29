@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -47,6 +46,7 @@ import {
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { createConnectorMocks } from "@/mocks/connectors";
 import { HEALTH_KEY } from "@/queries/connector-instances";
+import { restoreRealTimers } from "@/test/real-timers";
 import { toastsOf } from "@/test/toast";
 
 import { ConnectorHealthPane } from "./connector-health";
@@ -60,11 +60,8 @@ beforeEach(() => {
   server.use(...mocks.handlers);
 });
 afterEach(() => {
-  cleanup();
-  // WORKAROUND: jsdom keeps its frame loop in a timer. A loop left in fake timers gives no frame to the next tests.
-  if (vi.isFakeTimers()) vi.advanceTimersByTime(20);
+  restoreRealTimers();
   server.resetHandlers();
-  vi.useRealTimers();
 });
 afterAll(() => server.close());
 
@@ -414,27 +411,30 @@ describe("the reads of a dialog", () => {
     ).toBeVisible();
   });
 
-  it("says in the edit dialog that someone removed the connector", async () => {
+  it("says in the edit dialog that someone removed the connector, and reads the list again", async () => {
     const user = userEvent.setup();
-    server.use(http.get(INSTANCE, refused(404)));
     renderPage();
-    await user.click(
-      within(await menuOf(user, /GitHub\s*Example Corp/)).getByRole(
-        "menuitem",
-        { name: "Edit" }
-      )
+    const menu = await menuOf(user, /GitHub\s*Example Corp/);
+    server.use(
+      http.get(INSTANCE, refused(404)),
+      http.get(HEALTH, () => healthAnswer())
     );
+    await user.click(within(menu).getByRole("menuitem", { name: "Edit" }));
 
-    expect(
-      within(await screen.findByRole("dialog")).queryByRole("button", {
-        name: /retry/i,
-      })
-    ).toBeNull();
     expect(
       await screen.findByText(
         "Someone removed this connector. Close this form."
       )
     ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+    expect(await screen.findByText("No connectors yet.")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add connector" })
+      ).toHaveFocus()
+    );
   });
 
   it("closes the remove dialog and reads the list again when someone removed the connector", async () => {
