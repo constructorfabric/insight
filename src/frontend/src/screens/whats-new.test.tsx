@@ -178,7 +178,7 @@ describe("WhatsNewBody", () => {
     renderScreen();
 
     const entry = screen.getByRole("button", {
-      name: new RegExp(`What's new — ${date}`),
+      name: (name) => name.startsWith(`What's new — ${date}`),
     });
     expect(entry).toHaveTextContent(release);
     await user.click(entry);
