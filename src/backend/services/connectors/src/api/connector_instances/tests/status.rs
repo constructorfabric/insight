@@ -1025,19 +1025,26 @@ async fn a_health_row_names_its_instance_as_the_instance_list_does() -> R {
 }
 
 #[tokio::test]
-async fn an_instance_list_that_cannot_be_read_fails_the_whole_health_answer() -> R {
-    let harness = seeded().await?;
-    harness
-        .stub
-        .serve_endless_empty_pages(std::time::Duration::ZERO)
-        .await;
+async fn an_unreadable_instance_list_fails_both_answers_with_the_same_status() -> R {
+    for (refused, expected) in [
+        (false, StatusCode::SERVICE_UNAVAILABLE),
+        (true, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let harness = seeded().await?;
+        if refused {
+            harness.stub.refuse_list("secrets").await;
+        } else {
+            let delay = std::time::Duration::ZERO;
+            harness.stub.serve_endless_empty_pages(delay).await;
+        }
 
-    let (status, _, health) = harness
-        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
-        .await?;
+        for path in ["/v1/connectors", "/v1/connector-health"] {
+            let (status, _, body) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
 
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{health}");
-    assert!(health.get("connectors").is_none(), "{health}");
+            assert_eq!(status, expected, "{path} refused {refused}: {body}");
+            assert!(body.get("connectors").is_none(), "{path}: {body}");
+        }
+    }
     Ok(())
 }
 
