@@ -24,7 +24,6 @@ pub(super) struct Suspension {
     /// `tenants[].suspended` in the chart.
     tenant: bool,
     settings_unapplied: bool,
-    /// Another connector on the same Secret has unapplied settings.
     bundle_unapplied: bool,
 }
 

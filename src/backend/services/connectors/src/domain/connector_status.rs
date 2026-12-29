@@ -129,7 +129,6 @@ pub(crate) enum Check<'a> {
     Waiting {
         saved_at: DateTime<Utc>,
     },
-    /// `part` is the title of the bundled connector whose check failed.
     Failed {
         part: Option<&'a str>,
         reason: &'a str,
@@ -152,8 +151,8 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// INVARIANT: a failure removes the label, so a label shows a later passed check. A bundled connector can use a
-    /// Secret that this service cannot read, so a missing result does not count after the limit.
+    // INVARIANT: a failure removes the label, so a label shows a later passed check. A bundled connector can use a
+    // Secret that this service cannot read, so a missing result does not count after the limit.
     pub(crate) fn of_part(
         title: &'a str,
         result: Option<&'a RunOutcome>,
@@ -170,14 +169,16 @@ impl<'a> Check<'a> {
             None if label != Some(revision) && is_recent(saved_at, now) => {
                 Self::Waiting { saved_at }
             }
-            _ => Self::Passed,
+            Some(RunOutcome::CheckFailed { .. } | RunOutcome::Configured) | None => Self::Passed,
         }
     }
 
     pub(crate) fn and(self, part: Self) -> Self {
         match (self, part) {
             (Self::Failed { .. }, _) | (_, Self::Passed) => self,
-            _ => part,
+            (Self::Waiting { .. } | Self::Passed, Self::Waiting { .. } | Self::Failed { .. }) => {
+                part
+            }
         }
     }
 }

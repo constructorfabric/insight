@@ -286,7 +286,7 @@ def settle_bundles(
 ) -> None:
     for part in bundle_changes(parts, read_marks(connection, tenant)):
         connector, source_id, _ = part
-        # INVARIANT: one instance lock at a time, and the marks are read again under it. Two runs cannot wait on each other.
+        # INVARIANT: one instance lock at a time, so two runs cannot wait on each other. The marks are read under it.
         with instance_lock(connection, tenant, connector, source_id, timeout_secs=lock_timeout_secs(os.environ)):
             stop = bundle_changes(parts, read_marks(connection, tenant)).get(part)
             if stop is None:
