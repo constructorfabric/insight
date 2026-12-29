@@ -637,8 +637,10 @@ def test_diff_stats_carry_real_integers_and_keep_pending_stats_null(http_mocker:
 def test_pipelines_parse_the_global_id_and_link_the_merge_request(http_mocker: HttpMocker) -> None:
     config = GitlabConfigBuilder().build()
     _mock_roster(http_mocker)
+    body = _graphql_body("pipelines", _PROJECT_VARS)
+    assert "upstream { id source project { fullPath } }" in body["query"]
     http_mocker.post(
-        HttpRequest(GRAPHQL_URL, body=_graphql_body("pipelines", _PROJECT_VARS)),
+        HttpRequest(GRAPHQL_URL, body=body),
         _ok(
             {
                 "data": {

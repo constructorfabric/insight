@@ -113,7 +113,9 @@ When another pipeline triggered a pipeline, `pipelines` keeps the trigger:
 - `upstream_source`: how that pipeline started, such as `push`, `schedule` or `web`.
 
 The ID is null and the other two are empty when nothing triggered the pipeline, or when the token cannot read the upstream project.
-Pipelines synced before version 4.6.0 get these fields after a reset of the `pipelines` stream.
+A sync fills these fields only for the pipelines it reads. To fill them for earlier pipelines, read the data of the connector instance again as described in
+[Read the data of one tenant again](../../../../../docs/operations/MULTI-TENANT-INSTALL.md#read-the-data-of-one-tenant-again).
+Do not clear or refresh the stream in Airbyte: all tenants share its bronze table.
 
 ### Child pipelines
 
