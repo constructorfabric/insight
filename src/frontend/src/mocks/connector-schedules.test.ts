@@ -156,7 +156,10 @@ it("returns contract fields and UUID attribution in schedule and health response
   expect(initial.next_reconcile_at).toBeNull();
   expect(initial.reconcile_interval_secs).toBeNull();
   expect(initial).not.toHaveProperty("next_attempt_at");
-  fields(initial, schemas.ScheduleResponse);
+  const { instance_status: _unread, ...scheduleFields } =
+    schemas.ScheduleResponse.properties;
+  const scheduleResponse = { properties: scheduleFields };
+  fields(initial, scheduleResponse);
   fields(initial.suspension, schemas.SuspensionState);
   fields(initial.resources, schemas.ResourceState);
   expect(initial.resources).toEqual({
@@ -188,7 +191,7 @@ it("returns contract fields and UUID attribution in schedule and health response
     expect(state.next_reconcile_at).toEqual(
       status === "pending" ? expect.any(String) : null
     );
-    fields(state, schemas.ScheduleResponse);
+    fields(state, scheduleResponse);
     fields(state.resources, schemas.ResourceState);
     expect(state.resources.status).toBe(
       status === "paused" ? "paused" : "inherited"
@@ -344,26 +347,26 @@ it.each([
     job: "an operator-suspended job",
     manual: false,
     live: true,
-    status: { state: "paused", cause: "operator" },
+    pause: "operator",
     actions: ["pause"],
   },
   {
     job: "a job with a saved admin pause",
     manual: true,
     live: true,
-    status: { state: "paused", cause: "admin" },
+    pause: "admin",
     actions: ["resume"],
   },
   {
     job: "a missing job",
     manual: false,
     live: false,
-    status: { state: "working" },
+    pause: null,
     actions: [],
   },
 ])(
-  "$job gets the status and actions the server offers",
-  async ({ manual, live, status, actions }) => {
+  "$job gets the pause and actions the server offers",
+  async ({ manual, live, pause, actions }) => {
     const state = mocks.read("example-tracker", "main");
     state.suspension.manual = manual;
     state.live = live ? { ...state.live!, suspended: true } : null;
@@ -371,9 +374,8 @@ it.each([
     const detail = await (await fetch(url)).json();
     const summary = mocks.summary("example-tracker", "main", state.live, true);
 
-    expect(detail.instance_status).toEqual(status);
     expect(detail.actions).toEqual(actions);
-    expect(summary.status).toEqual(status);
+    expect(summary.condition?.pause).toEqual(pause);
     expect(summary.actions).toEqual(actions);
   }
 );

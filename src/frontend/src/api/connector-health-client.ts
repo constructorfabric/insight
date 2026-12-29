@@ -94,13 +94,17 @@ export interface LiveSchedule extends AppliedSchedule {
 
 export interface ConnectorHealth extends ConnectorInstance {
   connector: string;
+  title: string;
+  display_name?: string | null;
+  read_only?: boolean | null;
+  included_with?: string | null;
   configured: boolean;
+  condition?: ConnectorCondition | null;
   schedule?: AppliedSchedule | null;
   schedule_request?: ScheduleRequestState | null;
   last_sync?: SyncFact | null;
   latest_run?: ConnectorRun | null;
   last_successful_run?: ConnectorRun | null;
-  status?: InstanceStatus | null;
   actions?: ConnectorAction[] | null;
 }
 
@@ -153,11 +157,15 @@ export type PauseCause = "operator" | "upgrade" | "admin";
 
 export type ConnectorAction = "sync_now" | "pause" | "resume";
 
-export type InstanceStatus =
+export type ConnectorConnection =
+  | { state: "confirmed" }
   | { state: "checking" }
-  | { state: "working" }
-  | { state: "failing"; reason: string }
-  | { state: "paused"; cause: PauseCause };
+  | { state: "failed"; reason: string; part?: string | null };
+
+export interface ConnectorCondition {
+  connection: ConnectorConnection;
+  pause?: PauseCause | null;
+}
 
 export interface ConnectorSchedule {
   resources?: ConnectorResourceState;
@@ -169,7 +177,6 @@ export interface ConnectorSchedule {
   live?: LiveSchedule | null;
   inherited?: InheritedSchedule | null;
   status: ScheduleStatus | null;
-  instance_status?: InstanceStatus | null;
   actions?: ConnectorAction[] | null;
   read_error?: string | null;
   pending_reason?: SchedulePendingReason | null;
@@ -244,20 +251,26 @@ export async function requestConnectorSync(
   const connector = encodeURIComponent(instance.connector);
   const source = encodeURIComponent(instance.source_id ?? "");
   const path = `${CONNECTORS_BASE}/connectors/${connector}/${source}/syncs`;
-  const url = action.kind === "cancel"
-    ? `${path}/${encodeURIComponent(action.runId)}/cancel`
-    : path;
+  const url =
+    action.kind === "cancel"
+      ? `${path}/${encodeURIComponent(action.runId)}/cancel`
+      : path;
   const res = await fetchWithAuth(url, {
     method: "POST",
     ...(action.kind === "start"
       ? { headers: { "Idempotency-Key": action.requestId } }
       : {
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ execution_started_at: action.executionStartedAt }),
+          body: JSON.stringify({
+            execution_started_at: action.executionStartedAt,
+          }),
         }),
   });
   if (!res.ok) {
-    throw new ConnectorsApiError(res.status, await res.json().catch(() => null));
+    throw new ConnectorsApiError(
+      res.status,
+      await res.json().catch(() => null)
+    );
   }
   return (await res.json()) as { sync_id: string };
 }

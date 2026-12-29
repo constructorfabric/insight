@@ -62,6 +62,7 @@ import { AppTooltips } from "@/test/tooltip";
 
 export const row: ConnectorHealth = {
   connector: "example-tracker",
+  title: "Example Tracker",
   source_id: "main",
   configured: true,
   schedule: {

@@ -2,7 +2,8 @@ import { http, HttpResponse } from "msw";
 
 import type {
   ConnectorAction,
-  InstanceStatus,
+  ConnectorCondition,
+  ConnectorHealth,
 } from "@/api/connector-health-client";
 import type {
   CatalogEntry,
@@ -13,14 +14,12 @@ import type {
 } from "@/api/connector-instances-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { MOCK_CATALOG } from "./connector-catalog";
-import type { SyncOutcome } from "./connector-sync-demo";
 
 const INSTANCES = `${CONNECTORS_BASE}/connectors`;
 const INSTANCE = `${INSTANCES}/:connector/:sourceId`;
 const CHECK_MS = 4_000;
 const INSTANCE_LIMIT = 20;
 const REFUSED_SECRET = "bad";
-const SYNC_FAILED = "The last sync failed.";
 const OVER_LIMIT_NAME = "over limit";
 const SEND_AGAIN = "The address or account changed. Enter this value again.";
 
@@ -30,7 +29,7 @@ type Check =
   | { kind: "failed"; reason: string };
 
 interface Stored {
-  instance: Omit<ConnectorInstance, "status" | "actions">;
+  instance: Omit<ConnectorInstance, "condition">;
   secrets: Record<string, string>;
   check: Check;
   provisioned: boolean;
@@ -44,7 +43,10 @@ export interface MockConnection {
   sourceId: string;
   createdAt: number;
   cron: string;
-  status: InstanceStatus;
+  row: Pick<
+    ConnectorHealth,
+    "title" | "display_name" | "read_only" | "included_with"
+  > & { condition: ConnectorCondition };
   actions: ConnectorAction[];
   unapplied: boolean;
 }
@@ -194,7 +196,6 @@ function seed(): Stored[] {
     > &
       Partial<ConnectorInstance>
   ): Stored["instance"] => ({
-    managed_by: "connectors-api",
     read_only: false,
     revision: "101",
     bundled: [],
@@ -266,7 +267,6 @@ function seed(): Stored[] {
         connector: "zoom",
         source_id: "main",
         display_name: "main",
-        managed_by: "operator",
         read_only: true,
         revision: null,
         bundled: ["zoom-joined"],
@@ -287,11 +287,6 @@ function seed(): Stored[] {
 
 export function createConnectorInstanceMocks(
   adminPaused: (connector: string, sourceId: string) => boolean = () => false,
-  lastSync: (
-    connector: string,
-    sourceId: string,
-    createdAt: number
-  ) => SyncOutcome | null = () => null,
   startFirstSync: (
     connection: Pick<MockConnection, "connector" | "sourceId" | "createdAt">
   ) => void = () => {}
@@ -311,7 +306,7 @@ export function createConnectorInstanceMocks(
   const isNameInUse = (connector: string, sourceId: string, name: string) =>
     [...store.values()].some(
       ({ instance }) =>
-        instance.managed_by === "connectors-api" &&
+        !instance.read_only &&
         instance.connector === connector &&
         instance.source_id !== sourceId &&
         comparableName(instance.display_name) === comparableName(name)
@@ -342,64 +337,66 @@ export function createConnectorInstanceMocks(
       });
   }
 
-  function statusOf(stored: Stored, connector: string): InstanceStatus {
+  function conditionOf(stored: Stored, connector: string): ConnectorCondition {
     const { check } = stored;
-    if (check.kind === "checking") return { state: "checking" };
-    if (check.kind === "failed")
-      return { state: "failing", reason: check.reason };
-    if (stored.operatorPause) return { state: "paused", cause: "operator" };
-    if (adminPaused(connector, stored.instance.source_id))
-      return { state: "paused", cause: "admin" };
-    const sync = lastSync(
-      connector,
-      stored.instance.source_id,
-      createdAt(stored)
-    );
-    if (sync === "failed") return { state: "failing", reason: SYNC_FAILED };
-    return { state: "working" };
+    const admin = adminPaused(connector, stored.instance.source_id);
+    return {
+      connection:
+        check.kind === "checking"
+          ? { state: "checking" }
+          : check.kind === "failed"
+            ? { state: "failed", reason: check.reason }
+            : { state: "confirmed" },
+      pause: stored.operatorPause ? "operator" : admin ? "admin" : null,
+    };
   }
 
   function actionsOf(stored: Stored, connector: string): ConnectorAction[] {
     if (!stored.provisioned) return [];
-    const pause: ConnectorAction = adminPaused(
-      connector,
-      stored.instance.source_id
-    )
+    const { connection, pause } = conditionOf(stored, connector);
+    const suspension = adminPaused(connector, stored.instance.source_id)
       ? "resume"
       : "pause";
-    const { state } = statusOf(stored, connector);
-    const syncs =
-      state === "working" ||
-      (state === "failing" && stored.check.kind === "passed");
-    return syncs ? ["sync_now", pause] : [pause];
+    return connection.state === "confirmed" && !pause
+      ? ["sync_now", suspension]
+      : [suspension];
   }
 
   const view = (stored: Stored): ConnectorInstance => ({
     ...stored.instance,
-    status: statusOf(stored, stored.instance.connector),
-    actions: actionsOf(stored, stored.instance.connector),
+    condition: conditionOf(stored, stored.instance.connector),
   });
 
-  function list(now = Date.now()) {
+  function settleAll(now = Date.now()) {
     for (const stored of store.values()) settle(stored, now);
-    return [...store.values()].map(view);
   }
 
   function connections(): MockConnection[] {
-    list();
-    return [...store.values()].flatMap((stored) =>
-      [stored.instance.connector, ...stored.instance.bundled].map(
-        (connector) => ({
-          connector,
-          sourceId: stored.instance.source_id,
-          createdAt: createdAt(stored),
-          cron: entryOf(stored.instance.connector)?.schedule[0] ?? "0 3 * * *",
-          status: statusOf(stored, connector),
-          actions: actionsOf(stored, connector),
-          unapplied: stored.unapplied,
-        })
-      )
-    );
+    settleAll();
+    return [...store.values()].flatMap((stored) => {
+      const { instance } = stored;
+      const main = entryOf(instance.connector);
+      return [instance.connector, ...instance.bundled].map((connector) => ({
+        connector,
+        sourceId: instance.source_id,
+        createdAt: createdAt(stored),
+        cron: main?.schedule[0] ?? "0 3 * * *",
+        row: {
+          title:
+            main?.bundled_connectors.find(({ name }) => name === connector)
+              ?.title ??
+            main?.title ??
+            connector,
+          display_name: instance.display_name,
+          read_only: instance.read_only,
+          included_with:
+            connector === instance.connector ? null : instance.connector,
+          condition: conditionOf(stored, connector),
+        },
+        actions: actionsOf(stored, connector),
+        unapplied: stored.unapplied,
+      }));
+    });
   }
 
   function written(
@@ -419,13 +416,10 @@ export function createConnectorInstanceMocks(
       updated_at: now.toISOString(),
     };
     stored.check = { kind: "checking", dueAt: now.getTime() + CHECK_MS };
-    return HttpResponse.json(
-      { ...view(stored), actions: [] },
-      {
-        status,
-        headers: { ETag: `"${stored.instance.revision}"` },
-      }
-    );
+    return HttpResponse.json(view(stored), {
+      status,
+      headers: { ETag: `"${stored.instance.revision}"` },
+    });
   }
 
   function writable(request: Request, params: Record<string, unknown>) {
@@ -475,7 +469,15 @@ export function createConnectorInstanceMocks(
     http.get(`${CONNECTORS_BASE}/connector-catalog`, () =>
       HttpResponse.json({ connectors: MOCK_CATALOG })
     ),
-    http.get(INSTANCES, () => HttpResponse.json({ instances: list() })),
+    http.get(INSTANCE, ({ params }) => {
+      settleAll();
+      const stored = store.get(
+        key(String(params.connector), String(params.sourceId))
+      );
+      return stored
+        ? HttpResponse.json(view(stored))
+        : problem(404, "The connector was not found.");
+    }),
     http.post(INSTANCES, async ({ request }) => {
       const body = (await request.json()) as CreateInstanceBody;
       const entry = entryOf(body.connector);
@@ -507,7 +509,6 @@ export function createConnectorInstanceMocks(
           connector: entry.name,
           source_id: sourceId,
           display_name: name,
-          managed_by: "connectors-api",
           read_only: false,
           revision: null,
           fields: {},
@@ -573,6 +574,6 @@ export function createConnectorInstanceMocks(
   return {
     handlers,
     connections,
-    finishChecks: () => void list(Number.POSITIVE_INFINITY),
+    finishChecks: () => settleAll(Number.POSITIVE_INFINITY),
   };
 }

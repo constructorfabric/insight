@@ -2,6 +2,7 @@ import { Cron } from "croner";
 
 import type {
   AppliedSchedule,
+  ConnectorCondition,
   ConnectorHealth,
   ConnectorHealthSummary,
   ConnectorInstanceRef,
@@ -10,6 +11,29 @@ import type {
 } from "@/api/connector-health-client";
 import i18n from "@/i18n";
 import { nextScheduledRun } from "@/lib/portal/connector-schedule";
+
+export function isConnectionConfirmed(
+  condition: ConnectorCondition | null | undefined
+): boolean {
+  return condition == null || condition.connection.state === "confirmed";
+}
+
+export function connectionFailure(
+  condition: ConnectorCondition | null | undefined
+): string | null {
+  const connection = condition?.connection;
+  if (connection?.state !== "failed") return null;
+  return connection.part
+    ? `${connection.part}: ${connection.reason}`
+    : connection.reason;
+}
+
+export function isPaused(
+  condition: ConnectorCondition | null | undefined,
+  live: Pick<AppliedSchedule, "suspended"> | null | undefined
+): boolean {
+  return condition ? condition.pause != null : live?.suspended === true;
+}
 
 export function describeSchedule(schedule: AppliedSchedule): string {
   const timezone = schedule.timezone ?? i18n.t("connectors.controller_time");

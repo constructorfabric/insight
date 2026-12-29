@@ -19,7 +19,11 @@ import {
   scheduleTransitionMessage,
 } from "@/lib/portal/connector-schedule-display";
 import { scheduleTimePhrase } from "@/lib/portal/connector-schedule-time";
-import { instanceKey } from "@/lib/portal/connector-health";
+import {
+  instanceKey,
+  isConnectionConfirmed,
+  isPaused,
+} from "@/lib/portal/connector-health";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import {
   useConnectorSchedule,
@@ -171,12 +175,11 @@ export function ConnectorSchedulePane({
   const request = schedule?.requested;
   const override = isScheduleOverride(request);
   const differs = schedule?.status === "pending" || schedule?.status === null;
-  const live = schedule ? schedule.live : row.schedule;
+  const known = schedule ? schedule.live : row.schedule;
+  const paused = isPaused(row.condition, known);
+  const live = known && { ...known, suspended: paused };
   const pauseState = schedule?.suspension;
-  const pauseCause =
-    schedule?.instance_status?.state === "paused"
-      ? schedule.instance_status.cause
-      : null;
+  const pauseCause = row.condition?.pause;
   const listed = schedule?.actions;
   const manualPaused = listed?.includes("resume")
     ? true
@@ -229,6 +232,7 @@ export function ConnectorSchedulePane({
       {editing && schedule && query.data ? (
         <ConnectorScheduleEditor
           read={query.data}
+          paused={paused}
           save={save}
           reload={reload}
           onClose={close}
@@ -237,6 +241,7 @@ export function ConnectorSchedulePane({
         <div className="min-w-0 space-y-2 [overflow-wrap:anywhere] whitespace-normal">
           <ConnectorScheduleHeader
             schedule={schedule}
+            paused={paused}
             loading={query.isPending && !schedule && row.source_id != null}
           >
             {schedule && (
@@ -332,7 +337,8 @@ export function ConnectorSchedulePane({
             <ConnectorScheduleRuns
               crons={live.crons}
               timezone={live.timezone}
-              suspended={live.suspended}
+              suspended={paused}
+              confirmed={isConnectionConfirmed(row.condition)}
             />
           )}
           {schedule && (

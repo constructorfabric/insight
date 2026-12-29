@@ -28,12 +28,14 @@ import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 import { instanceKey } from "@/lib/portal/connector-health";
 import { isActiveRun } from "@/lib/portal/connector-runs";
+import { HEALTH_KEY } from "@/queries/connector-instances";
 
-const KEY = ["connector-health"] as const;
+const KEY = HEALTH_KEY;
 
 const RECHECK_MS = 60_000;
 const PENDING_POLL_MS = 30_000;
 const ACTIVE_RUN_POLL_MS = 3_000;
+const CHECKING_POLL_MS = 5_000;
 
 export function useConnectorHealth(): UseQueryResult<ConnectorHealthSummary> {
   const { session } = useAuth();
@@ -100,6 +102,8 @@ export function useConnectorHealth(): UseQueryResult<ConnectorHealthSummary> {
       const rows = query.state.data?.connectors;
       if (query.state.data?.sync_actions_available && rows?.some((row) => row.latest_run && isActiveRun(row.latest_run)))
         return ACTIVE_RUN_POLL_MS;
+      if (rows?.some((row) => row.condition?.connection.state === "checking"))
+        return CHECKING_POLL_MS;
       return rows?.some((row) => scheduleNeedsPolling(row.schedule_request?.last_observation?.status))
         ? PENDING_POLL_MS
         : RECHECK_MS;

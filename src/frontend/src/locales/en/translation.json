@@ -1393,14 +1393,15 @@
       "cancel": "Cancel sync",
       "confirm_start": "Start sync now?",
       "confirm_cancel": "Cancel this sync?",
-      "start_description": "Start a sync outside the schedule for {{connector}} / {{source}}.",
-      "cancel_description": "Stop the current sync for {{connector}} / {{source}}.",
+      "start_description": "Start a sync outside the schedule for {{name}}.",
+      "cancel_description": "Stop the current sync for {{name}}.",
       "changed": "The connection or run state changed. Close this dialog and check the row.",
       "resume_to_start": "Resume the schedule to start a sync.",
       "unavailable": "This connection is unavailable for sync.",
       "start_failed": "Could not start the sync.",
       "cancel_failed": "Could not cancel the sync.",
-      "keep": "Keep syncing"
+      "keep": "Keep syncing",
+      "checking": "Available after the connection check."
     },
     "runs": {
       "cancelling": "Cancelling",
@@ -1582,8 +1583,6 @@
     },
     "title": "Connectors",
     "no_next_run": "No next run: the recorded expressions never run.",
-    "empty_never_read": "No connector has been recorded yet. This page reports what has been read from the data mover, and nothing has been read.",
-    "empty_recorded": "The data mover was read and reported no connector. Nothing here says a connector is missing — only that none was recorded.",
     "history": {
       "succeeded_share": "{{percent}}% succeeded",
       "succeeded_counts": "{{succeeded}} of {{total}} finished syncs succeeded, {{failed}} failed",
@@ -1641,9 +1640,7 @@
       "reset_error_at": "Can't reset yet. Try after {{time}}.",
       "save_error": "Could not save the schedule. Try again.",
       "not_changed": "Schedule not changed. Try again.",
-      "cluster_error": "Schedule not changed: the cluster returned an error.",
-      "cluster_timeout": "Schedule not changed: the cluster did not answer in time.",
-      "cluster_refused": "Schedule not changed: the cluster refused the change."
+      "cluster_refused": "The schedule did not change. Ask your operator."
     },
     "validation": {
       "empty_item": "Empty list item.",
@@ -1706,7 +1703,6 @@
       "operator_managed": "Managed by your operator",
       "saved": "Saved",
       "saved_checking": "Saved. Checking the connection.",
-      "catalog_failed": "Could not load the connectors you can add.",
       "empty": "No connectors yet.",
       "areas": {
         "ai": "AI tools",
@@ -1721,7 +1717,6 @@
         "testing": "Testing",
         "wiki": "Wiki"
       },
-      "operator_managed_detail": "Only your operator can change or remove it.",
       "included_with": "Included with {{name}}",
       "includes": "Also adds {{titles}}.",
       "removes_too": "This also removes {{titles}}. Their syncs stop, and their data no longer shows in analytics.",
@@ -1740,9 +1735,13 @@
         "read_only": "Your operator manages this connector. Ask them to change it.",
         "name_in_use": "Another {{connector}} connector uses this name.",
         "removed": "Someone removed this connector. Close this form.",
-        "pause_failed": "Could not change the schedule. Try again.",
         "remove_stale": "Someone else changed this connector. Remove it anyway?"
       }
+    },
+    "connection": {
+      "checking": "Checking connection…",
+      "failed": "Connection failed",
+      "part_failed": "Connection failed: {{part}}"
     }
   },
   "directions": {

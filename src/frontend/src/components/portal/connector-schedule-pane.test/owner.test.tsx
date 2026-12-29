@@ -53,6 +53,7 @@ let current: ScheduleRead;
 let health: ConnectorHealthSummary;
 const instance: ConnectorHealth = {
   connector: "example-tracker",
+  title: "Example Tracker",
   source_id: "main",
   configured: true,
   schedule: {

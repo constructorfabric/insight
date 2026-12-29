@@ -38,6 +38,7 @@ import {
 
 interface Props {
   read: ScheduleRead;
+  paused: boolean;
   save: (etag: string, crons: string[] | null) => Promise<ScheduleRead>;
   reload: () => Promise<ScheduleRead>;
   onClose: () => void;
@@ -62,6 +63,7 @@ function storedCrons(read: ScheduleRead): string[] {
 
 export function ConnectorScheduleEditor({
   read,
+  paused,
   save,
   reload,
   onClose,
@@ -237,7 +239,7 @@ export function ConnectorScheduleEditor({
         }
       }}
     >
-      <ConnectorScheduleHeader schedule={current.schedule} />
+      <ConnectorScheduleHeader schedule={current.schedule} paused={paused} />
       {message && (
         <Alert role="alert" data-refusal tabIndex={-1} variant="destructive">
           {message}

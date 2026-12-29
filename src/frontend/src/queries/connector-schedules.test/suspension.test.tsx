@@ -46,7 +46,12 @@ async function mount() {
   vi.mocked(api.getConnectorHealth).mockResolvedValue({
     ...summary,
     connectors: [
-      { ...instance, configured: true, schedule: initial.schedule.live },
+      {
+        ...instance,
+        configured: true,
+        title: "Example Tracker",
+        schedule: initial.schedule.live,
+      },
     ],
   });
   const summaryHook = renderHook(() => useConnectorHealth(), options);

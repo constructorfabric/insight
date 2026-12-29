@@ -94,6 +94,7 @@ function sync(over: Partial<SyncFact> = {}): SyncFact {
 function row(over: Partial<ConnectorHealth> = {}): ConnectorHealth {
   return {
     connector: "example-tracker",
+    title: "Example Tracker",
     configured: true,
     last_sync: sync(),
     ...over,
@@ -360,7 +361,11 @@ describe("how long a sync has been going", () => {
 
 describe("a contract-legal response with absent keys", () => {
   it("a row with no last_sync key reads as never synced", () => {
-    const view = describeConnector({ connector: "a", configured: true });
+    const view = describeConnector({
+      connector: "a",
+      title: "A",
+      configured: true,
+    });
     expect(view.state).toBe("never_synced");
   });
 

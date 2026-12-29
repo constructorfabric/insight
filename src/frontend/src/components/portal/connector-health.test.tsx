@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {
   act,
+  cleanup,
   fireEvent,
   render as renderWithoutTooltips,
   screen,
@@ -13,6 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  ConnectorHealth,
   ConnectorHealthSummary,
   ConnectorRun,
   ConnectorSyncHistory,
@@ -31,6 +33,19 @@ function expectTooltipLines(tooltip: HTMLElement, expected: string[]): void {
     expect(line).toHaveClass("block");
   }
 }
+
+async function expectChipReason(chip: HTMLElement, reason: string) {
+  await userEvent.hover(chip);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.textContent).toBe(reason);
+}
+
+const selectedSync = () =>
+  within(
+    screen
+      .getByRole("figure", { name: "Steps of the selected sync" })
+      .closest("section")!
+  );
 
 const mocks = vi.hoisted(() => ({
   summary: {
@@ -52,6 +67,9 @@ vi.mock("@/queries/connector-schedule-author", () => ({
     personId === "00000000-0000-4000-8000-000000000001"
       ? "you"
       : "another admin",
+}));
+vi.mock("@/queries/connector-instances", () => ({
+  useConnectorInstanceSaving: () => false,
 }));
 vi.mock("@/queries/connector-health", () => ({
   useConnectorHealth: () => mocks.summary,
@@ -168,15 +186,18 @@ it.each(["applied", "pending", "pending"] as const)(
 const render = (ui: ReactNode, options?: RenderOptions) =>
   renderWithoutTooltips(ui, { wrapper: AppTooltips, ...options });
 
-function summary(
-  over: Partial<ConnectorHealthSummary> = {}
-): ConnectorHealthSummary {
+function summary({
+  connectors = [],
+  ...over
+}: Partial<Omit<ConnectorHealthSummary, "connectors">> & {
+  connectors?: (Omit<ConnectorHealth, "title"> & { title?: string })[];
+} = {}): ConnectorHealthSummary {
   return {
     as_of: NOW,
     checked_at: "2026-01-15T11:59:00.000Z",
     typical_read_interval_ms: 900_000,
     history_available: true,
-    connectors: [],
+    connectors: connectors.map((row) => ({ title: row.connector, ...row })),
     ...over,
   };
 }
@@ -634,6 +655,7 @@ describe("the pane prints what it was served", () => {
       "Last sync started (UTC)",
       "Duration",
       "Records reported",
+      "Actions",
     ]);
     const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
     const trigger = within(cell).getByRole("button");
@@ -732,7 +754,7 @@ describe("the pane prints what it was served", () => {
     expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
   });
 
-  it("prints an unrecorded schedule as unknown and spans all seven columns when expanded", async () => {
+  it("prints an unrecorded schedule as unknown and spans all eight columns when expanded", async () => {
     mocks.summary.data = summary({
       connectors: [
         {
@@ -754,7 +776,7 @@ describe("the pane prints what it was served", () => {
     await userEvent.click(rowFor("example-tracker"));
     expect(
       screen.getByText(/no sync has been recorded/i).closest("td")
-    ).toHaveAttribute("colspan", "7");
+    ).toHaveAttribute("colspan", "8");
   });
 
   it("keeps the served order rather than sorting again", () => {
@@ -1059,7 +1081,7 @@ describe("the pane prints what it was served", () => {
     expect(
       screen.queryByText(/nothing has been read/i)
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/reported no connector/i)).toBeInTheDocument();
+    expect(screen.getByText("No connectors yet.")).toBeInTheDocument();
   });
 });
 
@@ -2123,26 +2145,6 @@ describe("connector workflow runs", () => {
     expect(row).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("opens a managed row by clicking its failure reason", async () => {
-    await openRun({
-      ...run(1),
-      stages: [
-        {
-          ...step("transform-legacy", -60, 0),
-          status: "failed",
-          reason: "pod_oom",
-        },
-      ],
-    });
-    const row = rowFor("example");
-    await userEvent.click(row);
-    expect(row).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(
-      within(row).getByText("The sync exceeded its memory limit")
-    );
-    expect(row).toHaveAttribute("aria-expanded", "true");
-  });
-
   it.each(["wait_warning", "queued"])(
     "announces the three-hour warning for %s",
     async (status) => {
@@ -2197,7 +2199,9 @@ describe("connector workflow runs", () => {
     });
     const tooltip = await screen.findByRole("tooltip");
     expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
-    expect(trigger).toHaveAccessibleDescription(/transform-legacy.*pod_oom/);
+    expect(trigger).toHaveAccessibleDescription(
+      "The sync exceeded its memory limit"
+    );
     await userEvent.click(badge);
     expect(row).toHaveAttribute("aria-expanded", "true");
   });
@@ -2235,11 +2239,12 @@ describe("connector workflow runs", () => {
       ],
     });
     const row = within(rowFor("example"));
-    expect(row.getByText("The step failed")).toBeVisible();
-    expect(row.queryByText("dbt_compile_error")).not.toBeInTheDocument();
-    await userEvent.hover(row.getByText("Failed · Gold"));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /transform-legacy.*dbt_compile_error/
+    await expectChipReason(row.getByText("Failed · Gold"), "The step failed");
+    await userEvent.hover(selectedSync().getByText("Failed · Gold"));
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        /transform-legacy.*dbt_compile_error/
+      )
     );
   });
 
@@ -2340,7 +2345,10 @@ describe("connector workflow runs", () => {
     });
     const row = within(rowFor("example"));
     expectTone(row.getByText("Failed · Silver"), "failing");
-    expect(row.getByText("Waited over 6 hours")).toBeVisible();
+    await expectChipReason(
+      row.getByText("Failed · Silver"),
+      "Waited over 6 hours"
+    );
     expect(row.queryByText("Queued")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", {
@@ -2539,7 +2547,6 @@ describe("connector workflow runs", () => {
       });
       const row = within(rowFor("example"));
       const badge = row.getByText("Failed · Bronze");
-      expect(row.getByText(label)).toBeVisible();
       expect(screen.queryByText(reason)).not.toBeInTheDocument();
       expect(screen.getByText("No active run")).toBeVisible();
       const timeline = within(
@@ -2547,14 +2554,11 @@ describe("connector workflow runs", () => {
       );
       expect(timeline.getByRole("img", { name: "Failed" })).toBeVisible();
       expect(timeline.getByText("Bronze").closest("li")).toHaveTextContent("—");
-      await userEvent.hover(badge);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        `bronze${reason}`
-      );
+      await expectChipReason(badge, label);
     }
   );
 
-  it("shows a plain Gold failure and keeps the ClickHouse error and stage in the tooltip", async () => {
+  it("shows a plain Gold failure and keeps the ClickHouse error and stage for the open row", async () => {
     await openRun({
       ...run(1),
       stages: [
@@ -2568,13 +2572,14 @@ describe("connector workflow runs", () => {
     const row = within(rowFor("example"));
     const badge = row.getByText("Failed · Gold");
     expect(
-      row.getByText("A calculation refers to an unknown field")
-    ).toBeVisible();
-    expect(
       row.queryByText(/UNKNOWN_IDENTIFIER|transform-jira-silver/)
     ).not.toBeInTheDocument();
-    await userEvent.hover(badge);
-    const tooltip = await screen.findByRole("tooltip");
+    await expectChipReason(badge, "A calculation refers to an unknown field");
+    await userEvent.hover(selectedSync().getByText("Failed · Gold"));
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent("ClickHouse reported")
+    );
+    const tooltip = screen.getByRole("tooltip");
     expect(tooltip).toHaveTextContent(
       /transform-jira-silver.*ClickHouse reported UNKNOWN_IDENTIFIER \(code 47\)/
     );
@@ -2866,6 +2871,210 @@ describe("connector workflow runs", () => {
     expect(screen.getByText("No recorded steps")).toBeVisible();
     const row = within(rowFor("github"));
     expectTone(row.getByText("Failed"), "failing");
-    expect(row.getByText("Waited over 6 hours")).toBeVisible();
+    await expectChipReason(row.getByText("Failed"), "Waited over 6 hours");
+  });
+});
+
+const CONFIRMED = { state: "confirmed" } as const;
+const REASON = "The token is not valid.";
+const FAILED = { state: "failed", reason: REASON } as const;
+
+function managedRow(over: Partial<ConnectorHealth> = {}): ConnectorHealth {
+  return {
+    connector: "example-git",
+    title: "Example Git",
+    source_id: "example-git-1",
+    display_name: "Example Lab",
+    read_only: false,
+    configured: true,
+    condition: { connection: CONFIRMED, pause: null },
+    actions: ["sync_now", "pause"],
+    schedule: { crons: ["0 22 * * *"], timezone: "UTC", suspended: false },
+    ...over,
+  };
+}
+
+function show(...connectors: ConnectorHealth[]) {
+  mocks.summary.data = summary({ connectors, sync_actions_available: true });
+  render(<ConnectorHealthPane />, { wrapper: AppTooltips });
+  return within(screen.getByText(connectors[0].title).closest("tr")!);
+}
+
+const cellsOf = (row: ReturnType<typeof show>) => {
+  const [connector, instance, nextSync, state, ...rest] =
+    row.getAllByRole("cell");
+  return { connector, instance, nextSync, state, rest };
+};
+
+describe("the connection of a connector", () => {
+  it.each([
+    ["checking", { state: "checking" }, "Checking connection…"],
+    ["failed", FAILED, "Connection failed"],
+    [
+      "failed on a part",
+      { ...FAILED, part: "Example Directory" },
+      "Connection failed: Example Directory",
+    ],
+  ] as const)(
+    "says under the name that it is %s",
+    (_state, connection, line) => {
+      const { instance } = cellsOf(
+        show(managedRow({ condition: { connection } }))
+      );
+
+      expect(instance).toHaveTextContent(`Example Lab${line}`);
+    }
+  );
+
+  it("adds no line when it is confirmed", () => {
+    const { instance } = cellsOf(show(managedRow()));
+
+    expect(instance).toHaveTextContent(/^Example Lab$/);
+  });
+
+  it("gives the reason of a failure on hover and on focus", async () => {
+    const row = show(managedRow({ condition: { connection: FAILED } }));
+    const line = row.getByText("Connection failed");
+
+    await expectChipReason(line, REASON);
+    act(() => line.closest<HTMLElement>("[tabindex]")!.focus());
+    expect(line.closest("[tabindex]")).toHaveAccessibleDescription(REASON);
+  });
+
+  it.each([
+    ["checking", { state: "checking" }],
+    ["failed", FAILED],
+  ] as const)(
+    "keeps the words of the State chip and makes it grey while it is %s",
+    (_state, connection) => {
+      const { state } = cellsOf(
+        show(
+          managedRow({
+            condition: { connection },
+            last_sync: {
+              job_id: "1",
+              status: "succeeded",
+              started_at: "2026-01-15T11:00:00Z",
+            },
+          })
+        )
+      );
+
+      const chip = within(state).getByText("Ready");
+      expect(chip.className).toContain("variantSecondary");
+    }
+  );
+
+  it.each([
+    ["is confirmed", CONFIRMED, null, /^in ~10 h$/],
+    ["is checked", { state: "checking" }, null, /^—$/],
+    ["failed", FAILED, null, /^—$/],
+    ["is confirmed, with a pause", CONFIRMED, "admin", /^Suspended$/],
+    ["failed, with a pause", FAILED, "operator", /^Suspended$/],
+  ] as const)(
+    "shows the Next sync that fits when it %s",
+    (_state, connection, pause, text) => {
+      const { nextSync } = cellsOf(
+        show(
+          managedRow({
+            condition: { connection, pause },
+            schedule: {
+              crons: ["0 22 * * *"],
+              timezone: "UTC",
+              suspended: connection.state === "failed",
+            },
+          })
+        )
+      );
+
+      expect(nextSync).toHaveTextContent(text);
+    }
+  );
+
+  it("shows no paused icon for a suspended job that nobody paused", () => {
+    const row = show(
+      managedRow({
+        condition: { connection: FAILED },
+        schedule: { crons: ["0 22 * * *"], suspended: true },
+        schedule_request: {
+          revision: 0,
+          crons: [],
+          last_observation: { status: "paused", observed_at: NOW },
+        },
+      })
+    );
+
+    expect(row.queryByRole("img")).toBeNull();
+  });
+
+  it("gives the part and the reason in the open row, with Edit", async () => {
+    show(
+      managedRow({
+        condition: { connection: { ...FAILED, part: "Example Directory" } },
+      })
+    );
+    await userEvent.click(screen.getByText("Example Git"));
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(`Example Directory: ${REASON}`);
+    expect(within(alert).getByRole("button", { name: "Edit" })).toBeVisible();
+  });
+
+  it("gives the failure of a part on the main row only", async () => {
+    const connection = { ...FAILED, part: "Example Directory" };
+    show(
+      managedRow({ condition: { connection } }),
+      managedRow({
+        connector: "example-directory",
+        title: "Example Directory",
+        included_with: "example-git",
+        condition: { connection },
+      })
+    );
+
+    expect(screen.getAllByText(/Connection failed/)).toHaveLength(1);
+    const included = screen.getByText("Example Directory").closest("tr")!;
+    await userEvent.click(included);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("who manages a connector", () => {
+  it("names the connector and the instance as the service sends them", () => {
+    const { connector, instance } = cellsOf(show(managedRow()));
+
+    expect(connector).toHaveTextContent(/^Example Git$/);
+    expect(instance).toHaveTextContent(/^Example Lab$/);
+  });
+
+  it("marks an operator's connector and offers no menu", () => {
+    const row = show(managedRow({ read_only: true }));
+
+    expect(row.getByText("Managed by your operator")).toBeVisible();
+    expect(row.queryByRole("button", { name: /More actions/ })).toBeNull();
+  });
+
+  it("says which connector an included one comes with", () => {
+    show(
+      managedRow(),
+      managedRow({
+        connector: "example-directory",
+        title: "Example Directory",
+        included_with: "example-git",
+      })
+    );
+
+    const included = screen.getByText("Example Directory").closest("tr")!;
+    expect(included).toHaveTextContent("Included with Example Git");
+  });
+
+  it("offers Add connector in the header, and in the page when it is empty", () => {
+    show(managedRow());
+    expect(screen.getByRole("button", { name: "Add connector" })).toBeVisible();
+
+    cleanup();
+    mocks.summary.data = summary();
+    render(<ConnectorHealthPane />);
+    expect(screen.getByRole("button", { name: "Add connector" })).toBeVisible();
   });
 });

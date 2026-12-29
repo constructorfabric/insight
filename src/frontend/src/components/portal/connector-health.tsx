@@ -1,15 +1,28 @@
-import { ChevronRight } from "lucide-react";
-import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
+import { ChevronRight, Info, Plus, TriangleAlert } from "lucide-react";
+import {
+  useId,
+  useRef,
+  useState,
+  type MouseEvent,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConnectorHealth } from "@/api/connector-health-client";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
+  Alert,
+  AlertAction,
+  AlertDescription,
   Badge,
   Button,
   Collapsible,
   CollapsibleContent,
+  Empty,
+  EmptyActions,
+  EmptyDescription,
+  EmptyHeader,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -20,6 +33,11 @@ import {
   TableHeader,
   TableRow,
 } from "@gears-frontx/ui-kit";
+import {
+  ConnectorDialogs,
+  type ConnectorDialog,
+} from "@/components/portal/connector-instances";
+import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
 import { ConnectorSchedulePane } from "@/components/portal/connector-schedule-pane";
 import {
   describeRun,
@@ -30,11 +48,16 @@ import {
 import { ConnectorSyncHistory } from "./connector-sync-history";
 import { ConnectorSyncAction } from "./connector-sync-action";
 import { ConnectorTimestamp } from "./connector-timestamp";
-import { ConnectorRunState, RunningSyncIndicator } from "./connector-run-state";
+import {
+  ConnectorRunState,
+  RunningSyncIndicator,
+  RunTooltip,
+} from "./connector-run-state";
 import { TONE_BADGE } from "./connector-health-tone";
 import { ConnectorScheduleRequestChip } from "@/components/portal/connector-schedule-request-chip";
 import {
   UNMEASURED,
+  connectionFailure,
   describeConnector,
   describeDuration,
   describeNextRun,
@@ -42,18 +65,28 @@ import {
   describeSchedule,
   formatRecords,
   instanceKey,
+  isConnectionConfirmed,
+  isPaused,
   panelIdFor,
 } from "@/lib/portal/connector-health";
+import {
+  isEditable,
+  mainRow,
+  rowId,
+  rowName,
+} from "@/lib/portal/connector-rows";
 import { useConnectorHealth } from "@/queries/connector-health";
 import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
-const BASE_COLUMNS = 7;
+const COLUMNS = 8;
 
 export function ConnectorHealthPane() {
   const { t } = useTranslation();
-  const { data, isPending, isError, refetch } = useConnectorHealth();
+  const { data, isPending, refetch } = useConnectorHealth();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
+  const addButton = useRef<HTMLButtonElement>(null);
 
   if (isPending)
     return (
@@ -62,7 +95,7 @@ export function ConnectorHealthPane() {
         className="min-h-[60vh]"
       />
     );
-  if (isError || data === undefined) {
+  if (data === undefined) {
     return (
       <div
         data-testid="page-manage-connector-health"
@@ -73,6 +106,15 @@ export function ConnectorHealthPane() {
     );
   }
 
+  const add = (
+    <Button
+      ref={addButton}
+      icon={<Plus />}
+      onClick={() => setDialog({ kind: "pick" })}
+    >
+      {t("connectors.manage.add")}
+    </Button>
+  );
   const syncActions = data.sync_actions_available === true;
   const connectors = data.connectors;
   const recording = describeRecording(data);
@@ -85,23 +127,26 @@ export function ConnectorHealthPane() {
       data-testid="page-manage-connector-health"
       className="mx-auto flex w-full max-w-[121rem] min-w-0 flex-col gap-3 p-4 md:p-6"
     >
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">
-          {t("connectors.title")}
-        </h1>
-        <div
-          role="status"
-          aria-live="polite"
-          className={cn(
-            "text-sm",
-            recording.state === "stopped" || recording.state === "unreadable"
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
-        >
-          <p>{recording.label}</p>
-          {recording.detail !== "" && <p>{recording.detail}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {t("connectors.title")}
+          </h1>
+          <div
+            role="status"
+            aria-live="polite"
+            className={cn(
+              "text-sm",
+              recording.state === "stopped" || recording.state === "unreadable"
+                ? "text-destructive"
+                : "text-muted-foreground"
+            )}
+          >
+            <p>{recording.label}</p>
+            {recording.detail !== "" && <p>{recording.detail}</p>}
+          </div>
         </div>
+        {connectors.length > 0 && add}
       </div>
 
       {data.schedule_read_error && (
@@ -115,16 +160,17 @@ export function ConnectorHealthPane() {
         </p>
       )}
       {connectors.length === 0 ? (
-        <div className="rounded-lg border p-6 text-sm text-muted-foreground">
-          {recording.state === "never_read"
-            ? t("connectors.empty_never_read")
-            : t("connectors.empty_recorded")}
-        </div>
+        <Empty>
+          <EmptyHeader>
+            <EmptyDescription>{t("connectors.manage.empty")}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyActions>{add}</EmptyActions>
+        </Empty>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
           <Table containerClassName="@container">
             <TableHeader>
-              <TableRow className={syncActions ? "[&>th]:px-3!" : undefined}>
+              <TableRow className="[&>th]:px-3!">
                 <TableHead className="whitespace-normal">
                   {t("connectors.connector")}
                 </TableHead>
@@ -146,13 +192,13 @@ export function ConnectorHealthPane() {
                 <TableHead className="text-right whitespace-normal">
                   {t("connectors.records_reported")}
                 </TableHead>
-                {syncActions && (
-                  <TableHead className="w-32 min-w-32 text-right">{t("connectors.actions.column")}</TableHead>
-                )}
+                <TableHead className="w-24 min-w-24 text-right">
+                  {t("connectors.actions.column")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {connectors.map((row) => {
+              {connectors.flatMap((row) => {
                 const run = row.latest_run && projectRun(row.latest_run);
                 const showRun =
                   run &&
@@ -167,6 +213,13 @@ export function ConnectorHealthPane() {
                 const key = instanceKey(row);
                 const open = expanded === key;
                 const panelId = panelIdFor(row);
+                const muted = !isConnectionConfirmed(row.condition);
+                const failure = row.included_with
+                  ? null
+                  : connectionFailure(row.condition);
+                const edit = () => {
+                  if (isEditable(row)) setDialog({ kind: "edit", row });
+                };
                 const toggle = (
                   event:
                     | MouseEvent<HTMLTableRowElement>
@@ -190,15 +243,13 @@ export function ConnectorHealthPane() {
                 return [
                   <TableRow
                     key={key}
+                    id={rowId(row)}
                     data-state-name={state.state}
                     data-state={open ? "selected" : undefined}
                     aria-expanded={open}
                     aria-controls={panelId}
                     {...rowActivation(toggle)}
-                    className={cn(
-                      "cursor-pointer select-text",
-                      syncActions && "[&>td]:px-3!"
-                    )}
+                    className="cursor-pointer select-text [&>td]:px-3!"
                   >
                     <TableCell>
                       <span className="inline-flex items-center gap-1.5">
@@ -209,17 +260,27 @@ export function ConnectorHealthPane() {
                             open && "rotate-90"
                           )}
                         />
-                        {row.connector}
+                        {row.title}
                       </span>
                     </TableCell>
-                    <TableCell>{row.source_id || UNMEASURED}</TableCell>
+                    <TableCell>
+                      <InstanceName
+                        row={row}
+                        mainTitle={mainRow(connectors, row)?.title}
+                      />
+                    </TableCell>
                     <ScheduleCell row={row} />
                     <TableCell>
                       {showRun ? (
-                        <ConnectorRunState run={run} asOf={data.as_of} />
+                        <ConnectorRunState
+                          run={run}
+                          asOf={data.as_of}
+                          chipOnly
+                          muted={muted}
+                        />
                       ) : (
                         <Badge
-                          variant={TONE_BADGE[state.tone]}
+                          variant={muted ? "secondary" : TONE_BADGE[state.tone]}
                           data-tone={state.tone}
                         >
                           {state.state === "syncing" && (
@@ -242,11 +303,28 @@ export function ConnectorHealthPane() {
                     <TableCell className="text-right tabular-nums">
                       {formatRecords(latest?.records_reported ?? null)}
                     </TableCell>
-                    {syncActions && (
-                      <TableCell className="w-32 min-w-32 text-right" onClick={(event) => event.stopPropagation()}>
-                        <ConnectorSyncAction row={row} run={run} />
-                      </TableCell>
-                    )}
+                    <TableCell
+                      className="w-24 min-w-24 text-right"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-end gap-1">
+                        {syncActions && (
+                          <ConnectorSyncAction
+                            row={row}
+                            run={run}
+                            onEdit={edit}
+                          />
+                        )}
+                        <ConnectorRowMenu
+                          row={row}
+                          onEdit={edit}
+                          onRemove={() => {
+                            if (isEditable(row))
+                              setDialog({ kind: "remove", row });
+                          }}
+                        />
+                      </div>
+                    </TableCell>
                   </TableRow>,
                   <Collapsible
                     key={`syncs-${key}`}
@@ -255,7 +333,7 @@ export function ConnectorHealthPane() {
                     className="hidden has-[[data-slot=connector-details]:not([hidden])]:table-row"
                   >
                     <TableCell
-                      colSpan={BASE_COLUMNS + Number(syncActions)}
+                      colSpan={COLUMNS}
                       id={panelId}
                       className="h-auto! border-b-0! py-0! whitespace-normal"
                     >
@@ -264,6 +342,27 @@ export function ConnectorHealthPane() {
                         inert={!open}
                         className="min-w-0 overflow-clip! [contain:inline-size] motion-safe:transition-[height,opacity] motion-safe:duration-350 motion-safe:ease-out motion-safe:data-[ending-style]:opacity-0 motion-safe:data-[starting-style]:opacity-0"
                       >
+                        {failure && (
+                          <Alert
+                            variant="destructive"
+                            className="sticky left-4 mt-2 w-[calc(100cqw-2rem)]"
+                          >
+                            <TriangleAlert />
+                            <AlertDescription>{failure}</AlertDescription>
+                            {isEditable(row) && (
+                              <AlertAction>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={edit}
+                                >
+                                  {t("common.actions.edit")}
+                                </Button>
+                              </AlertAction>
+                            )}
+                          </Alert>
+                        )}
                         <ConnectorSyncHistory
                           instance={row}
                           asOf={data.as_of}
@@ -290,21 +389,78 @@ export function ConnectorHealthPane() {
           </Table>
         </div>
       )}
+      <ConnectorDialogs
+        dialog={dialog}
+        rows={connectors}
+        addButton={addButton}
+        onChange={setDialog}
+        onRefresh={refetch}
+      />
     </div>
+  );
+}
+
+function InstanceName({
+  row,
+  mainTitle,
+}: {
+  row: ConnectorHealth;
+  mainTitle: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const note = row.included_with
+    ? t("connectors.manage.included_with", {
+        name: mainTitle ?? row.included_with,
+      })
+    : row.read_only
+      ? t("connectors.manage.operator_managed")
+      : null;
+
+  return (
+    <div className="flex flex-col items-start">
+      <span>{rowName(row) || UNMEASURED}</span>
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
+      {!row.included_with && <ConnectionLine condition={row.condition} />}
+    </div>
+  );
+}
+
+function ConnectionLine({ condition }: Pick<ConnectorHealth, "condition">) {
+  const { t } = useTranslation();
+  const connection = condition?.connection;
+  if (connection?.state === "checking")
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("connectors.connection.checking")}
+      </span>
+    );
+  if (connection?.state !== "failed") return null;
+
+  return (
+    <RunTooltip lines={[connection.reason]}>
+      <span className="inline-flex items-center gap-1 text-xs text-destructive">
+        {connection.part
+          ? t("connectors.connection.part_failed", { part: connection.part })
+          : t("connectors.connection.failed")}
+        <Info aria-hidden="true" className="size-3 shrink-0" />
+      </span>
+    </RunTooltip>
   );
 }
 
 function ScheduleCell({ row }: { row: ConnectorHealth }) {
   const request = row.schedule_request;
+  const suspended = isPaused(row.condition, row.schedule);
   const schedule =
     request?.last_observation?.status === "applied" && request.crons.length
       ? {
           crons: request.crons,
           timezone: "UTC",
-          suspended: row.schedule?.suspended ?? false,
+          suspended,
         }
-      : row.schedule;
+      : row.schedule && { ...row.schedule, suspended };
   const tooltipId = useId();
+  const planned = suspended || isConnectionConfirmed(row.condition);
   const nextRun =
     schedule == null ? null : describeNextRun(schedule, new Date());
 
@@ -314,7 +470,7 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
         data-slot="schedule-next"
         className="flex items-center gap-1.5 leading-5 whitespace-nowrap"
       >
-        {schedule == null ? (
+        {schedule == null || !planned ? (
           UNMEASURED
         ) : (
           <Tooltip>

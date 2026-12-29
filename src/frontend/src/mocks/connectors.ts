@@ -6,24 +6,15 @@ export function createConnectorMocks() {
   const connections = () => instances.connections();
   const schedules = createConnectorScheduleMocks(
     undefined,
-    (connector, sourceId) => {
-      const connection = connections().find(
+    (connector, sourceId) =>
+      connections().find(
         (entry) => entry.connector === connector && entry.sourceId === sourceId
-      );
-      return (
-        connection && {
-          instance_status: connection.status,
-          actions: connection.actions,
-        }
-      );
-    }
+      )?.actions
   );
   const syncs = createConnectorSyncDemo(connections, schedules);
   const instances = createConnectorInstanceMocks(
     (connector, sourceId) =>
       schedules.read(connector, sourceId).suspension.manual,
-    (connector, sourceId, createdAt) =>
-      syncs.outcome({ connector, sourceId, createdAt }),
     (connection) => void syncs.start(connection)
   );
   return {

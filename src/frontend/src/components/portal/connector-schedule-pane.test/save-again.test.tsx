@@ -129,21 +129,23 @@ it.each([
   {
     status: 409,
     detail:
-      "Reset requires the deployment schedule annotation; run reconcile before resetting",
+      "The default schedule is not known yet. Try again after the next check.",
     summary: "Can't reset yet. Try after 12:15 UTC.",
   },
   {
     status: 503,
-    detail:
-      "The schedule was not changed: the cluster refused the change because the sync job is locked.",
-    summary: "Schedule not changed: the cluster refused the change.",
+    detail: "The schedule did not change because Insight is busy. Try again.",
+    reason: "INSTANCE_BUSY",
+    summary: "Schedule not changed. Try again.",
   },
 ])(
   "shows the editor summary and server reason for a $status retry failure",
-  async ({ status, detail, summary }) => {
+  async ({ status, detail, reason, summary }) => {
     const schedule = overdueRequest(status === 409);
     schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
-    mocks.save.mockRejectedValue(new ConnectorsApiError(status, { detail }));
+    mocks.save.mockRejectedValue(
+      new ConnectorsApiError(status, { detail, context: { reason } })
+    );
     render(pane());
 
     const retry = screen.getByRole("button", { name: "Save again" });

@@ -79,52 +79,21 @@ it("shows a neutral loading state until the schedule arrives", () => {
   expect(screen.getByText("Pending")).toBeInTheDocument();
 });
 
-it.each([
-  ["the instance is busy; try again", "Schedule not changed. Try again."],
-  [
-    "the cluster refused the change: synthetic private server detail",
-    "Schedule not changed: the cluster refused the change.",
-  ],
-  [
-    "the cluster did not answer in time: synthetic timeout detail",
-    "Schedule not changed: the cluster did not answer in time.",
-  ],
-  [
-    "the cluster returned an error: synthetic server detail",
-    "Schedule not changed: the cluster returned an error.",
-  ],
-])(
-  "keeps a refused save concise with its full reason in Details: %s",
-  async (reason, summary) => {
-    const detail = `The schedule was not changed: ${reason}`;
-    mocks.query.refetch.mockResolvedValue({ data: read() });
-    mocks.save.mockRejectedValue(new ConnectorsApiError(503, { detail }));
-    render(pane());
-    await editCustom();
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(summary);
-    const details = alert.querySelector("details");
-    expect(details).not.toHaveAttribute("open");
-    expect(screen.getByText(detail)).not.toBeVisible();
-    await userEvent.click(screen.getByText("Details"));
-    expect(details).toHaveAttribute("open");
-    expect(screen.getByText(detail)).toBeVisible();
-  }
-);
-
-it("keeps a failed restoration concise and puts the cluster reason in Details", async () => {
+it("keeps a refused save concise with its full reason in Details", async () => {
   const detail =
-    "The request is saved but not applied: the cluster refused the change: synthetic server detail; restoring the previous schedule failed";
+    "The schedule did not change because Insight is busy. Try again.";
   mocks.query.refetch.mockResolvedValue({ data: read() });
-  mocks.save.mockRejectedValue(new ConnectorsApiError(503, { detail }));
+  mocks.save.mockRejectedValue(
+    new ConnectorsApiError(503, {
+      detail,
+      context: { reason: "INSTANCE_BUSY" },
+    })
+  );
   render(pane());
   await editCustom();
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent(
-    "Request saved but not applied; restoring the previous schedule failed."
-  );
+  expect(alert).toHaveTextContent("Schedule not changed. Try again.");
   const details = alert.querySelector("details");
   expect(details).not.toHaveAttribute("open");
   expect(screen.getByText(detail)).not.toBeVisible();
@@ -133,13 +102,34 @@ it("keeps a failed restoration concise and puts the cluster reason in Details", 
   expect(screen.getByText(detail)).toBeVisible();
 });
 
+it.each([
+  [
+    "The schedule did not change. Try again. If this repeats, ask your operator.",
+    "Schedule not changed. Try again.",
+  ],
+  [
+    "The schedule is saved but not in use yet. If this lasts, ask your operator.",
+    "Request saved but not applied; restoring the previous schedule failed.",
+  ],
+])(
+  "shows no Details when the reason says no more than the summary: %s",
+  async (detail, summary) => {
+    mocks.query.refetch.mockResolvedValue({ data: read() });
+    mocks.save.mockRejectedValue(new ConnectorsApiError(503, { detail }));
+    render(pane());
+    await editCustom();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(summary);
+    expect(screen.queryByText("Details")).not.toBeInTheDocument();
+  }
+);
+
 it.each([409, 503])(
   "keeps the server reason in Details when Reset loses its fallback: %s",
   async (status) => {
-    const reason =
-      "Reset requires the deployment schedule annotation; run reconcile before resetting";
     const detail =
-      status === 503 ? `The schedule was not changed: ${reason}` : reason;
+      "The default schedule is not known yet. Try again after the next check.";
     mocks.query.refetch.mockResolvedValue({ data: read() });
     mocks.save.mockRejectedValue(new ConnectorsApiError(status, { detail }));
     render(pane());

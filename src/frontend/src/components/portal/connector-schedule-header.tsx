@@ -10,10 +10,12 @@ import { useConnectorScheduleAuthor } from "@/queries/connector-schedule-author"
 
 export function ConnectorScheduleHeader({
   schedule,
+  paused,
   loading = false,
   children,
 }: {
   schedule: ConnectorSchedule | undefined;
+  paused: boolean;
   loading?: boolean;
   children?: ReactNode;
 }) {
@@ -23,6 +25,7 @@ export function ConnectorScheduleHeader({
     schedule?.status,
     schedule?.pending_reason
   );
+  const falselyPaused = schedule?.status === "paused" && !paused;
   return (
     <header className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
       <h3 className="shrink-0 text-sm font-medium">
@@ -38,16 +41,20 @@ export function ConnectorScheduleHeader({
             {t("common.states.loading")}
           </span>
         ) : (
-          <ConnectorScheduleTooltip content={scheduleTooltip(schedule, person)}>
-            <Badge
-              variant={variant}
-              title={label}
-              className="max-w-full min-w-0"
+          !falselyPaused && (
+            <ConnectorScheduleTooltip
+              content={scheduleTooltip(schedule, person)}
             >
-              <Icon aria-hidden="true" className={iconClass} />
-              <span className="truncate">{label}</span>
-            </Badge>
-          </ConnectorScheduleTooltip>
+              <Badge
+                variant={variant}
+                title={label}
+                className="max-w-full min-w-0"
+              >
+                <Icon aria-hidden="true" className={iconClass} />
+                <span className="truncate">{label}</span>
+              </Badge>
+            </ConnectorScheduleTooltip>
+          )
         )}
       </div>
       {children}

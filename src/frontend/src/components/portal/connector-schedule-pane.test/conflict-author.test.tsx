@@ -68,6 +68,7 @@ async function conflict(next = saved(OTHER, 2)) {
       <AppTooltips>
         <ConnectorScheduleEditor
           read={saved(SELF, 1)}
+          paused={false}
           save={save}
           reload={reload}
           onClose={onClose}

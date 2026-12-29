@@ -8,31 +8,21 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  toast,
 } from "@gears-frontx/ui-kit";
-import { refusalSentence } from "@/api/connectors-client";
-import {
-  rowLabel,
-  type ConnectorRow,
-  type OfferedActions,
-} from "@/lib/portal/connector-rows";
-import { useConnectorScheduleSuspension } from "@/queries/connector-health";
+import type { ConnectorHealth } from "@/api/connector-health-client";
+import { isEditable, rowLabel } from "@/lib/portal/connector-rows";
 
 export function ConnectorRowMenu({
   row,
-  offered,
   onEdit,
   onRemove,
 }: {
-  row: ConnectorRow;
-  offered: OfferedActions;
+  row: ConnectorHealth;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
-  const pause = useConnectorScheduleSuspension(row);
-  const { edit, remove, suspension } = offered;
-  if (!edit && !suspension && !remove) return null;
+  if (!isEditable(row)) return null;
 
   return (
     <DropdownMenu>
@@ -48,40 +38,13 @@ export function ConnectorRowMenu({
         }
       />
       <DropdownMenuContent align="end" className="w-max">
-        {edit && (
-          <DropdownMenuItem onClick={onEdit}>
-            {t("common.actions.edit")}
-          </DropdownMenuItem>
-        )}
-        {suspension && (
-          <DropdownMenuItem
-            disabled={pause.isPending}
-            onClick={() =>
-              pause.mutate(
-                { suspended: suspension === "pause" },
-                {
-                  onError: (error) =>
-                    toast.add({
-                      type: "error",
-                      title:
-                        refusalSentence(error) ??
-                        t("connectors.manage.errors.pause_failed"),
-                    }),
-                }
-              )
-            }
-          >
-            {t(`connectors.schedule.${suspension}`)}
-          </DropdownMenuItem>
-        )}
-        {remove && (
-          <>
-            {(edit || suspension) && <DropdownMenuSeparator />}
-            <DropdownMenuItem variant="destructive" onClick={onRemove}>
-              {t("connectors.manage.remove")}
-            </DropdownMenuItem>
-          </>
-        )}
+        <DropdownMenuItem onClick={onEdit}>
+          {t("common.actions.edit")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onClick={onRemove}>
+          {t("connectors.manage.remove")}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

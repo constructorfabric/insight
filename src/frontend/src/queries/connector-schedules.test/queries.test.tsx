@@ -250,7 +250,12 @@ it.each(["pending"] as const)(
       .mockResolvedValueOnce({
         ...summary,
         connectors: [
-          { ...instance, configured: true, schedule_request: request },
+          {
+            ...instance,
+            configured: true,
+            title: "Example Tracker",
+            schedule_request: request,
+          },
         ],
       })
       .mockResolvedValue(summary);

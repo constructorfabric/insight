@@ -4,7 +4,69 @@ import { expect, it } from "vitest";
 
 import { ConnectorsApiError } from "@/api/connectors-client";
 
-import { mocks, pane, read } from "./fixtures";
+import type {
+  ConnectorCondition,
+  ConnectorHealth,
+  PauseCause,
+} from "@/api/connector-health-client";
+
+import { mocks, pane, read, row } from "./fixtures";
+
+const CONFIRMED: ConnectorCondition = { connection: { state: "confirmed" } };
+const FAILED: ConnectorCondition = {
+  connection: { state: "failed", reason: "The token is not valid." },
+};
+const withCondition = (condition: ConnectorCondition): ConnectorHealth => ({
+  ...row,
+  condition,
+});
+const heldBy = (pause: PauseCause) => withCondition({ ...CONFIRMED, pause });
+
+function suspended() {
+  const paused = read();
+  paused.schedule.live!.suspended = true;
+  paused.schedule.status = "paused";
+  return paused;
+}
+
+it("shows no pause when the job is suspended and nobody paused it", () => {
+  mocks.query.data = suspended();
+  render(pane(withCondition(FAILED)));
+
+  expect(screen.queryByText("Paused")).toBeNull();
+  expect(screen.queryByText("Suspended")).toBeNull();
+});
+
+it.each([
+  ["a confirmed connection", CONFIRMED],
+  ["a failed connection", FAILED],
+])("shows a pause on %s", (_state, condition) => {
+  mocks.query.data = suspended();
+  render(pane(withCondition({ ...condition, pause: "admin" })));
+
+  expect(screen.getByText("Paused")).toBeVisible();
+  expect(screen.getByText("Suspended")).toBeVisible();
+});
+
+it.each([
+  ["checking", { connection: { state: "checking" } }],
+  ["failed", FAILED],
+] as const)(
+  "shows a dash in place of the run times while the connection is %s",
+  (_state, condition) => {
+    const applied = read();
+    applied.schedule.status = "applied";
+    mocks.query.data = applied;
+    const view = render(pane(withCondition(CONFIRMED)));
+    const runs = () =>
+      screen.getByText("Next (UTC)").parentElement?.textContent;
+    expect(runs()).toMatch(/03:00/);
+
+    view.rerender(pane(withCondition(condition)));
+
+    expect(runs()).toBe("Next (UTC)—");
+  }
+);
 
 it("uses the observed schedule state to offer pause and resume", async () => {
   const view = render(pane());
@@ -102,7 +164,6 @@ it("shows the saved manual choice separately from the effective upgrade pause", 
   const paused = read();
   paused.schedule.live!.suspended = true;
   paused.schedule.status = "paused";
-  paused.schedule.instance_status = { state: "paused", cause: "upgrade" };
   paused.schedule.actions = ["pause"];
   paused.schedule.suspension = {
     manual: false,
@@ -110,7 +171,7 @@ it("shows the saved manual choice separately from the effective upgrade pause", 
     pending: true,
   };
   mocks.query.data = paused;
-  render(pane());
+  render(pane(heldBy("upgrade")));
 
   expect(screen.getByText(/tenant migration is holding/)).toBeVisible();
   expect(
@@ -128,14 +189,13 @@ it("names an operator pause and keeps the manual choice beside it", () => {
   const paused = read();
   paused.schedule.live!.suspended = true;
   paused.schedule.status = "paused";
-  paused.schedule.instance_status = { state: "paused", cause: "operator" };
   paused.schedule.suspension = {
     manual: true,
     etag: '"suspend-operator"',
     pending: false,
   };
   mocks.query.data = paused;
-  render(pane());
+  render(pane(heldBy("operator")));
 
   expect(screen.getByText("An operator paused this schedule.")).toBeVisible();
   expect(screen.getByText(/Manual pause is on/)).toBeVisible();
@@ -147,9 +207,7 @@ it("offers only the schedule action that the service lists", () => {
   listed.schedule.actions = ["resume"];
   mocks.query.data = listed;
   const view = render(pane());
-  expect(
-    screen.getByRole("button", { name: "Resume schedule" })
-  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Resume schedule" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
 
   const unread = read();

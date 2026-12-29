@@ -158,7 +158,7 @@ it.each<{
   {
     name: "Paused",
     badge: "Paused",
-    schedule: { status: "paused" },
+    schedule: { status: "paused", live: { ...live, suspended: true } },
     status: "The sync job is paused. No sync runs are scheduled.",
     rows: [],
   },

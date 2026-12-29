@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
 const NOW = "2026-01-15T12:00:00Z";
 const instance = { connector: "example-tracker", source_id: "main" };
 
+vi.mock("@/queries/connector-instances", () => ({
+  useConnectorInstanceSaving: () => false,
+}));
 vi.mock("@/queries/connector-health", () => ({
   useConnectorHealth: () => ({ data: mocks.health }),
   useConnectorSchedule: () => ({ data: mocks.schedule }),
@@ -56,7 +59,14 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     checked_at: NOW,
     typical_read_interval_ms: 900_000,
     history_available: true,
-    connectors: [{ ...instance, configured: true, schedule: live }],
+    connectors: [
+      {
+        ...instance,
+        title: "example-connector",
+        configured: true,
+        schedule: live,
+      },
+    ],
   };
   mocks.schedule = {
     etag: '"2"',

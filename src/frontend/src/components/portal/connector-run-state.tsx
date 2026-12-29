@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
+import { Info, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Badge,
@@ -87,12 +87,16 @@ export function ConnectorRunState({
   timing,
   showRunning = false,
   inlineReason = false,
+  chipOnly = false,
+  muted = false,
 }: {
   run: ConnectorRun;
   asOf: string;
   timing?: RunTiming;
   showRunning?: boolean;
   inlineReason?: boolean;
+  chipOnly?: boolean;
+  muted?: boolean;
 }) {
   const { t } = useTranslation();
   const view = describeRunState(run, asOf, timing);
@@ -113,6 +117,8 @@ export function ConnectorRunState({
     : view.state === "wait_timeout"
       ? t("connectors.runs.reason.wait_timeout")
       : null;
+  const chipReason = chipOnly && view.kind === "failed" ? reason : null;
+  const lines = chipReason ? [chipReason] : detail;
   return (
     <div
       className={cn(
@@ -120,9 +126,9 @@ export function ConnectorRunState({
         inlineReason && "sm:flex-nowrap"
       )}
     >
-      <RunTooltip lines={inlineReason && view.connectionWait ? [] : detail}>
+      <RunTooltip lines={inlineReason && view.connectionWait ? [] : lines}>
         <Badge
-          variant={TONE_BADGE[view.tone]}
+          variant={muted ? "secondary" : TONE_BADGE[view.tone]}
           data-tone={view.tone}
           className={
             inlineReason ? "sm:whitespace-nowrap" : "whitespace-normal"
@@ -130,6 +136,7 @@ export function ConnectorRunState({
         >
           {view.kind === "running" && <RunningSyncIndicator />}
           {label}
+          {chipReason && <Info aria-hidden="true" className="size-3.5" />}
         </Badge>
       </RunTooltip>
       {inlineReason && view.connectionWait && (
@@ -138,7 +145,7 @@ export function ConnectorRunState({
           runStartedAt={run.started_at}
         />
       )}
-      {view.kind === "failed" && reason && (
+      {!chipOnly && view.kind === "failed" && reason && (
         <span
           className={cn(
             "basis-full text-xs whitespace-normal text-muted-foreground",

@@ -23,6 +23,7 @@ vi.mock("@/api/connector-health-client", async (importOriginal) => ({
 const NOW = "2026-01-15T12:00:00Z";
 const INSTANCE = {
   connector: "example-connector",
+  title: "example-connector",
   source_id: "main",
   tenant_id: "example-tenant",
   configured: false,

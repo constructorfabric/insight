@@ -384,14 +384,17 @@ it.each(["save", "reset"])(
   async (operation) => {
     const reason =
       operation === "save"
-        ? "The schedule was not changed: synthetic cluster refusal"
-        : "The schedule was not changed: Reset requires the deployment schedule annotation";
+        ? "The schedule did not change because Insight is busy. Try again."
+        : "The default schedule is not known yet. Try again after the next check.";
     const running = read();
     running.schedule.status = "applied";
     running.schedule.live!.crons = ["0 6 * * *"];
     mocks.query.refetch.mockResolvedValue({ data: running });
     mocks.save.mockRejectedValue(
-      new ConnectorsApiError(503, { detail: reason })
+      new ConnectorsApiError(503, {
+        detail: reason,
+        context: { reason: operation === "save" ? "INSTANCE_BUSY" : undefined },
+      })
     );
     render(pane());
     await editCustom("0 7 * * *");

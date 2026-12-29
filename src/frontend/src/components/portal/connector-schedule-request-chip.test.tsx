@@ -22,6 +22,9 @@ vi.mock("@/queries/connector-schedule-author", () => ({
       ? "you"
       : "another admin",
 }));
+vi.mock("@/queries/connector-instances", () => ({
+  useConnectorInstanceSaving: () => false,
+}));
 vi.mock("@/queries/connector-health", () => ({
   useConnectorSchedule: () => {
     mocks.reads();
@@ -40,6 +43,10 @@ vi.mock("@/queries/connector-health", () => ({
           connector: "example-tracker",
           source_id: "main",
           configured: true,
+          schedule: {
+            crons: ["0 6 * * *"],
+            suspended: mocks.summaryStatus === "paused",
+          },
           schedule_request: {
             revision: 3,
             read_error: mocks.summaryError,
