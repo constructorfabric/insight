@@ -37,7 +37,7 @@ request gets 401.
 
 1. The admin page that lists connector instances is called Connectors, in the menu and in its heading.
 2. The page and an instance's sync history read from the `connectors` service.
-3. The table keeps its columns and sort order.
+3. The table keeps its columns. The service sorts the rows, and the page keeps that order.
 
 ### 4.2 Viewing a schedule
 

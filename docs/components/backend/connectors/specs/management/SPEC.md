@@ -99,7 +99,7 @@ A connector that uses the Secret of another connector (`secret.from_connector`) 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
-- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2). But a Secret of the bundled connector with the same `source_id` keeps the bundled instance and its data.
+- The Connectors page shows a bundled instance in a row of its own, directly below the row of its main instance. The row says "Included with" and the title of the main connector. It has no Edit and no Remove. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2). But a Secret of the bundled connector with the same `source_id` keeps the bundled instance and its data.
 
 For this rule, the descriptor of `github-directory` sets `secret.from_connector: github`.
 
@@ -278,15 +278,15 @@ sequenceDiagram
     alt check fails
         R->>R: suspend the sync CronWorkflow
         R-->>C: connector.check_failed event, with the reason
-        P->>C: GET /connectors
-        C-->>P: status failing, with the reason
+        P->>C: GET /connector-health
+        C-->>P: connection failed, with the reason
     else check passes
         R->>AB: create source and connection
         R->>R: create sync CronWorkflow
         R->>AB: start the first sync
         R-->>C: connector.configured event
-        P->>C: GET /connectors
-        C-->>P: status working
+        P->>C: GET /connector-health
+        C-->>P: connection confirmed
     end
 ```
 
@@ -294,10 +294,10 @@ What the admin sees:
 
 1. **Pick.** Manage → Connectors → Add connector opens the catalog, grouped by area. A connector with `ui_supported: false` is shown as "Ask your operator".
 2. **Fill in.** The form shows the fields of the catalog entry in their `order`. A secret field is a password input. The admin does not see the fields that reconcile adds. For GitHub, the form has the name, the token, the organizations and the start date. A line under the form says that GitHub also brings in the people of these organizations (`github-directory`, a bundled connector, section 4).
-3. **Save.** The form closes, and the row of the instance shows "Checking". A notice says: "Saved. Not confirmed yet. The connection check runs now." Save works the same for a new instance and for a change.
-4. **Result.** While a row shows "Checking", the list reads the statuses again by itself. The admin can leave the page at any time: the run does not depend on it. After the run, the row shows one of:
-   - "Working", when the check passes.
-   - "Failing" with the reason, for example that GitHub refused the token. The admin opens Edit, fixes the field and saves again.
+3. **Save.** The form closes, and the row of the instance shows "Checking connection…". A notice says: "Saved. Checking the connection." Save works the same for a new instance and for a change.
+4. **Result.** While a row shows "Checking connection…", the list reads itself again. The admin can leave the page at any time: the run does not depend on it. After the run, the row shows one of:
+   - No text about the connection, when the check passes.
+   - "Connection failed". The tooltip and the open row give the reason, for example that GitHub refused the token. The admin opens Edit, fixes the field and saves again.
 
 The run for one instance:
 
@@ -317,7 +317,7 @@ The run for one instance:
   The service limits the submits that run at the same time with the semaphore of the sync actions. It waits up to 5 seconds for a free slot, as the schedules do, and keeps the slot until the delete of the older runs ends. The scheduled tick every 15 minutes stays, and it repairs what a failed run left.
 - **Lock.** The run and the tick take the instance lock that the schedules and the sync actions use today (`GET_LOCK` on tenant, connector and `source_id`, `schedule_lock.py`). Reconcile waits 60 seconds for it and the service waits 5 seconds, as today. The lock covers only the writes to Airbyte and to the cluster for the instance, which take seconds. The check runs before the lock, because it changes nothing. All tenants share one source definition for each connector and one ClickHouse destination. Before a run creates one of them, it takes the lock of that object (`GET_LOCK` on `#definition/<connector>` or `#destination/<name>`) and looks for the object again. So two runs at once do not both create it. A run takes an object lock under no lock or under the instance lock, and takes no other lock while it holds an object lock.
 - **Revision.** Reconcile reads the `resourceVersion` of the Secret before the check. Under the lock, it reads the Secret again. When the `resourceVersion` changed, reconcile stops without a result: the run of the later write, or the next tick, handles the new revision. Before reconcile deletes an object of an instance, it also reads the Secret again under the lock. So a tick that listed the Secrets before the create does not delete the new source.
-- **Busy lock.** When reconcile does not get the instance lock or the destination lock in 60 seconds, the run ends without a result. The row stays "Checking", and the next tick handles the instance.
+- **Busy lock.** When reconcile does not get the instance lock or the destination lock in 60 seconds, the run ends without a result. The row still shows "Checking connection…", and the next tick handles the instance.
 - **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection, and when the config hash changed. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. The check call stops after 5 minutes, and then fails with the reason "The connection check did not finish." When Airbyte refuses the check call with a 4xx status, reconcile records a failed check with the reason "The connection check failed." The statuses 401, 403, 408 and 429 are faults of the call, not of the settings, so reconcile does not count them as a refusal. When Airbyte gives no answer, one of these four statuses, or another status than 200, reconcile records no result, and the next tick checks again. A failed check does not change the Airbyte source. An instance syncs only on saved settings that reconcile applied. So reconcile suspends the sync schedule of the instance before it records any failure: a failed check, a failed provisioning, or a save that it cannot use, for example a save without a required field. It suspends each sync CronWorkflow of the instance, also one with an earlier name. When a later check passes, or a later save needs no check, reconcile removes this suspension and provisions the instance. The apply of the sync CronWorkflow then resumes it. A manual pause stays.
 - **Bundle.** A main instance and the bundled instances that run on its Secret are the parts of one bundle. The rule is the same for each bundle:
   - The run for a main instance handles the main instance first. Then it handles each other part of the bundle.

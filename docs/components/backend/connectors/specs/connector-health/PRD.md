@@ -501,8 +501,8 @@ Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
 - [ ] The page dates itself by when the mover was last read; with recording stopped long
       enough to stand out against the preceding reads, it says so rather than presenting the
       last picture as current (FR-12).
-- [ ] Rows sort worst-first: failing, then unreadable, then quiet, with never-ran and
-      no-longer-configured last, and most recent activity first inside a band (FR-8).
+- [ ] The page shows the rows in the order of the answer: a failed connection first, then a failed
+      sync, then the other syncs, with never-ran and no-longer-configured last (FR-8).
 - [ ] Before any tick has sealed, the page states that nothing has been read rather than
       rendering an empty install as healthy (FR-10).
 - [ ] The summary answers within its budget with a full retention window recorded (NFR-1).
