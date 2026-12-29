@@ -1466,10 +1466,9 @@ describe("adding and changing a connector", () => {
 
     await act(() => client.invalidateQueries({ queryKey: HEALTH_KEY }));
 
+    expect(await screen.findByText(/^Could not refresh/)).toBeInTheDocument();
+    expect(form).toBeInTheDocument();
     expect(within(form).getByLabelText(/^Name/)).toHaveValue("Example Lab");
-    expect(
-      screen.getByRole("row", { name: /GitHub\s*Example Corp/, hidden: true })
-    ).toBeInTheDocument();
   });
 
   it("says that someone removed the connector when Save finds none", async () => {
