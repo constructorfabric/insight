@@ -153,9 +153,9 @@ connector's recent syncs.
 Facts flow one way. On a fixed cadence the reconcile loop reads the mover's job history and
 records each sync's outcome into the sync ledger, alongside a snapshot of the connectors it
 manages. At read time the service reads sync history from the ledger and enriches schedules
-from saved requests and live sync jobs. Mover availability does not affect these reads. A failed
-read of the sync jobs leaves history available and explicitly marks schedules unavailable. A failed
-read of the instance list or of the ledger fails the summary.
+from saved requests and live sync jobs. Mover availability does not affect these reads. When
+only the read of the sync jobs fails, history stays available and the page explicitly marks schedules
+unavailable. A failed read of the ledger or of the instance list fails the summary.
 
 ### 3.1 Module-Specific Environment Constraints
 
