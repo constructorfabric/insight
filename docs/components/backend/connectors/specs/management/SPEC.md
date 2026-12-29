@@ -385,7 +385,7 @@ One function in the service decides the status of an instance. The instance list
 - the `resourceVersion` of the Secret (the saved revision) and the time of the last save;
 - the latest result event for the saved revision, for the main connector and for each bundled connector that runs on its Secret;
 - the `secret-revision` label of each sync CronWorkflow;
-- the pauses that hold for the instance;
+- the pauses that hold for the instance, and the `bundle_unapplied` mark of section 7.1;
 - whether the sync CronWorkflow exists, and whether it is suspended;
 - the latest finished sync of the main connector and of each bundled connector;
 - the time of the request.
@@ -394,7 +394,7 @@ The API sends the status as an object. Its field `state` has one of four values:
 
 | `state` | Other field | When |
 |---|---|---|
-| `checking` | none | No result exists for the saved revision, and the last save is less than 1 hour old. |
+| `checking` | none | A part has no result for the saved revision, and the last save is less than 1 hour old. Or reconcile did not resume the parts yet. |
 | `failing` | `reason` | The check of the main connector did not run in 1 hour, the check of a part failed, or the latest finished sync of a part failed. |
 | `paused` | `cause` | The check passed, and a pause holds. |
 | `working` | none | The check passed, no pause holds, and no part failed its latest finished sync. |
@@ -402,6 +402,8 @@ The API sends the status as an object. Its field `state` has one of four values:
 The rules, in this order:
 
 1. **No result.** While no result event has the saved revision, the status is `checking`. After 1 hour, the status is `failing` with the reason "The connection check did not run. Insight keeps trying. If this lasts, ask your operator." The `secret-revision` label with the saved revision counts as a passed check. Reconcile writes this label only after a passed check. So the status stays correct after the TTL of the ledger deletes the result event.
+
+   The status also stays `checking` while a bundled connector that runs on the Secret of the main instance has no result for the saved revision. After 1 hour, only the result of the main connector is necessary. A missing result of a bundled connector is not a failure.
 2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. The same rule applies to each bundled connector that runs on the Secret of the main instance. The check of the main connector comes first, and the first failure gives the reason. For a bundled connector, the reason starts with its catalog title: "<title>: <reason>". Only a later passed check ends the status. A pause does not show while the check of the saved revision has no passed result. Reconcile suspends the sync CronWorkflow when it records a failure (section 7.1). This suspension is not a pause. It gives no `cause` and no `resume`.
 
    The service does not count the failure of a bundled connector in these cases:
@@ -409,13 +411,15 @@ The rules, in this order:
    - Its sync CronWorkflow has a `secret-revision` label. Reconcile removes the label at each failure, so the label shows that a later check passed.
 
    Limits:
-   - The status does not wait for the check of a bundled connector. So it can be `working` for a short time after the check of the main connector passes, and then change to `failing`.
-   - After the last part passes, the status of the main instance is `paused` with the cause `operator` until reconcile resumes the schedules.
    - The service cannot read a Secret that is outside the connector Secrets namespace. When a bundled connector moves to such a Secret and its check fails there, the older failure stays in the status of the main instance until a check passes.
+   - When a bundled connector uses such a Secret, the main instance shows `checking` and refuses sync now for up to 1 hour after each save.
+   - An operator instance has no saved revision in the service. When a bundled connector stops such a main instance, the status is `paused` with the cause `operator`.
 3. **Pause.** After a passed check, a pause makes the status `paused`. When more than one pause holds, `cause` is the first of this list. The admin cannot lift the first two:
    - `operator`: the operator paused the schedule, or suspended the tenant in the settings of the install. A sync CronWorkflow that is suspended with no recorded pause also gives this cause. The pause stays until the operator lifts it.
    - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.
    - `admin`: an admin paused the schedule. The admin can resume it.
+
+   When no recorded pause holds and the `bundle_unapplied` mark still stands, the status is `checking`. Reconcile did not resume the schedules yet.
 4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync failed." When it did not finish, the reason is "The last sync did not finish." For a bundled connector, the reason in the row of the main instance names it by its catalog title: "The last sync of <title> failed." Otherwise, and before the first sync, the status is `working`.
 
 An operator instance has no Secret. The same function decides its status, and its check counts as passed.

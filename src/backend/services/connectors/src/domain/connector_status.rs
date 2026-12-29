@@ -152,17 +152,38 @@ impl<'a> Check<'a> {
         }
     }
 
-    pub(crate) fn and_part(self, title: &'a str, result: Option<&'a RunOutcome>) -> Self {
+    /// INVARIANT: a failure removes the label, so a label shows a later passed check. A bundled connector can use a
+    /// Secret that this service cannot read, so a missing result does not count after the limit.
+    pub(crate) fn of_part(
+        title: &'a str,
+        result: Option<&'a RunOutcome>,
+        label: Option<&str>,
+        revision: &str,
+        saved_at: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Self {
         match result {
-            Some(RunOutcome::CheckFailed { reason }) if !matches!(self, Self::Failed { .. }) => {
-                Self::Failed {
-                    part: Some(title),
-                    reason,
-                }
+            Some(RunOutcome::CheckFailed { reason }) if label.is_none() => Self::Failed {
+                part: Some(title),
+                reason,
+            },
+            None if label != Some(revision) && is_recent(saved_at, now) => {
+                Self::Waiting { saved_at }
             }
-            _ => self,
+            _ => Self::Passed,
         }
     }
+
+    pub(crate) fn and(self, part: Self) -> Self {
+        match (self, part) {
+            (Self::Failed { .. }, _) | (_, Self::Passed) => self,
+            _ => part,
+        }
+    }
+}
+
+fn is_recent(saved_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now - saved_at < TimeDelta::seconds(CHECK_RESULT_LIMIT_SECS)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -178,11 +199,7 @@ fn status(
     now: DateTime<Utc>,
 ) -> Status {
     match check {
-        Check::Waiting { saved_at }
-            if now - saved_at < TimeDelta::seconds(CHECK_RESULT_LIMIT_SECS) =>
-        {
-            Status::Checking
-        }
+        Check::Waiting { saved_at } if is_recent(saved_at, now) => Status::Checking,
         Check::Waiting { .. } => settings(CHECK_DID_NOT_RUN.to_owned()),
         Check::Failed { part, reason } => {
             let title = part.map_or_else(String::new, |title| format!("{title}: "));

@@ -280,6 +280,7 @@ fn pause_of(instance: Option<(&str, &str)>, manual: bool, technical: bool) -> Pa
         ("manual", u64::from(manual).into()),
         ("legacy", 0_u64.into()),
         ("technical", u64::from(technical).into()),
+        ("bundle_unapplied", 0_u64.into()),
     ])
 }
 
@@ -1305,24 +1306,26 @@ async fn an_instance_whose_sync_cron_workflow_carries_its_revision_works_without
         assert_eq!(status, StatusCode::CREATED, "{created}");
         let revision = created["revision"].as_str().ok_or("revision")?;
         let source_id = created["source_id"].as_str().ok_or("source_id")?;
-        let instance = Instance::parse("github", source_id)?;
-        harness
-            .stub
-            .put_cron_workflow(json!({
-                "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
-                "metadata": {
-                    "name": instance.workflow_name(tenant)?,
-                    "labels": {
-                        "app.kubernetes.io/component": "connector-sync",
-                        "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
-                        "insight.cyberfabric.com/connector": "github",
-                        "insight.cyberfabric.com/source-id": source_id,
-                        "insight.cyberfabric.com/secret-revision": applied.unwrap_or(revision),
-                    }
-                },
-                "spec": {"schedules": ["0 5 * * *"]}
-            }))
-            .await;
+        for connector in ["github", "github-directory"] {
+            let instance = Instance::parse(connector, source_id)?;
+            harness
+                .stub
+                .put_cron_workflow(json!({
+                    "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+                    "metadata": {
+                        "name": instance.workflow_name(tenant)?,
+                        "labels": {
+                            "app.kubernetes.io/component": "connector-sync",
+                            "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                            "insight.cyberfabric.com/connector": connector,
+                            "insight.cyberfabric.com/source-id": source_id,
+                            "insight.cyberfabric.com/secret-revision": applied.unwrap_or(revision),
+                        }
+                    },
+                    "spec": {"schedules": ["0 5 * * *"]}
+                }))
+                .await;
+        }
         source_ids.push(source_id.to_owned());
     }
 

@@ -33,6 +33,16 @@ pub(crate) struct InstanceStatus {
     pub(crate) decision: Decision,
 }
 
+impl Facts<'_> {
+    /// Every check passed, but reconcile did not resume the schedules of the bundle yet.
+    fn settled<'a>(&self, connector: &str, source_id: &str, check: Check<'a>) -> Check<'a> {
+        if self.pauses.only_its_bundle_stops(connector, source_id) {
+            return check.and(Check::Waiting { saved_at: self.now });
+        }
+        check
+    }
+}
+
 pub(crate) fn rows(
     catalog: &ConnectorCatalog,
     tenant: Tenant,
@@ -70,6 +80,10 @@ pub(crate) fn statuses(
             };
             let job = job(facts.cron_workflows, tenant, &bundled.name, &row.source_id);
             let pauses = facts.pauses.of(&bundled.name, &row.source_id);
+            let check = match row.revision {
+                Some(_) => facts.settled(&bundled.name, &row.source_id, check),
+                None => check,
+            };
             statuses.push(InstanceStatus {
                 connector: bundled.name.clone(),
                 source_id: row.source_id.clone(),
@@ -122,19 +136,29 @@ fn listed<'a>(
         })
     };
     let check_of = |stored: &Stored| {
-        let main = &stored.instance;
-        let applied = label(main) == Some(stored.revision.as_str());
-        let check = Check::of(outcome(main, stored), applied, saved_at(stored));
+        let (main, revision, saved_at) =
+            (&stored.instance, stored.revision.as_str(), saved_at(stored));
+        let check = Check::of(
+            outcome(main, stored),
+            label(main) == Some(revision),
+            saved_at,
+        );
         catalog
             .entry(main.connector())
             .into_iter()
             .flat_map(|entry| &entry.bundled_connectors)
             .filter_map(|part| Some((part, Instance::parse(&part.name, main.source_id()).ok()?)))
-            // INVARIANT: reconcile removes the revision label before it records a failure. A part with a label
-            // passed after its failure, on a Secret of its own that this service cannot read.
-            .filter(|(_, instance)| !has_secret(instance) && label(instance).is_none())
+            .filter(|(_, instance)| !has_secret(instance))
             .fold(check, |check, (part, instance)| {
-                check.and_part(&part.title, outcome(&instance, stored))
+                let result = outcome(&instance, stored);
+                check.and(Check::of_part(
+                    &part.title,
+                    result,
+                    label(&instance),
+                    revision,
+                    saved_at,
+                    facts.now,
+                ))
             })
     };
     let checks: Vec<Check<'a>> = stored.iter().map(check_of).collect();
@@ -153,10 +177,11 @@ fn listed<'a>(
         .into_iter()
         .zip(checks)
         .map(|(stored, check)| {
+            let (connector, source_id) = (stored.instance.connector(), stored.instance.source_id());
             let decision = status_of(
-                stored.instance.connector(),
-                stored.instance.source_id(),
-                check,
+                connector,
+                source_id,
+                facts.settled(connector, source_id, check),
             );
             (secret_row(catalog, stored, decision), check)
         })

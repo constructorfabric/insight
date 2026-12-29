@@ -698,7 +698,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   the rows of the instance and its bundled connectors. A suspended tenant or a legacy pause
   gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The marks
   `settings_unapplied` and `bundle_unapplied` give no cause, so the check result decides the status,
-  and resume stays refused.
+  and resume stays refused. While `bundle_unapplied` stands after a passed check and no pause holds,
+  the status of an instance with a stored Secret is `checking`.
 - **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
   bundled connector. A key without a CronWorkflow has no `sync_now`, `pause` or `resume` in its
   actions, because each of these gates needs the CronWorkflow. Its status does not change. A
