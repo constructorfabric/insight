@@ -407,7 +407,8 @@ instance of it — which is domain logic that belongs in one tested module, not 
 
 Ledger reads provide sync history and the configured set. Schedule enrichment reads saved requests
 from MariaDB and lists CronWorkflows once per summary request. It verifies instance identity and
-computes status and the row schedule from the live object. A database or list failure sets
+computes status and the row schedule from the live object. A failed read of the instance list or
+of the ledger fails the summary. A failed read of the saved requests or of the CronWorkflows sets
 `schedule_read_error` and clears schedule fields while preserving history. A source id rejected
 by the service, an excessive job-name length, an identity mismatch or an invalid schedule clears
 only that row's schedule and observation and sets `schedule_request.read_error`; the page shows

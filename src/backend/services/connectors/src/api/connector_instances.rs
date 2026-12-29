@@ -324,14 +324,15 @@ pub(super) async fn instance_rows(
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
     health: &[ConnectorSummary],
-) -> Result<Vec<InstanceStatus>, StatusUnread> {
-    let read = match caller(state, catalog, store, ctx) {
-        Ok(caller) => connector_instances::statuses(&caller, health)
-            .await
-            .map_err(|error| error.to_string()),
-        Err(error) => Err(format!("{error:?}")),
-    };
-    unread(read)
+) -> Result<Vec<InstanceStatus>, CanonicalError> {
+    let caller = caller(state, catalog, store, ctx)?;
+    connector_instances::statuses(&caller, health)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Instance list read for the connector health answer did not complete. The request fails.");
+            super::error::quota_refusal("connector health read", &error)
+                .unwrap_or_else(unavailable)
+        })
 }
 
 pub(super) async fn instance_status(
@@ -347,10 +348,6 @@ pub(super) async fn instance_status(
             .map_err(|error| error.to_string()),
         Err(error) => Err(format!("{error:?}")),
     };
-    unread(read)
-}
-
-fn unread<T>(read: Result<T, String>) -> Result<T, StatusUnread> {
     read.map_err(|error| {
         tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
         StatusUnread

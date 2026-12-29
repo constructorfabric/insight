@@ -208,7 +208,7 @@ schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains
 `schedule_request {revision, crons, last_observation: {status, observed_at}, read_error}` read from the service's
 own database. Each summary request lists the live CronWorkflows once, joins by verified instance
 identity, and computes each status against the saved request. It replaces the row's schedule with
-the live schedule so Next sync follows it immediately. A database or cluster read failure leaves sync history available, sets `schedule_read_error`, and
+the live schedule so Next sync follows it immediately. A failed read of the schedules leaves sync history available, sets `schedule_read_error`, and
 clears schedule fields instead of guessing a status. An invalid source id, excessive job-name length, identity mismatch or invalid schedule affects only its own row: that row has no schedule or observation and carries `schedule_request.read_error`, shown as Unavailable. Other rows keep their statuses. `last_observation` dates this request's read;
 it is a response field, with no observation cache in MariaDB.
 
@@ -760,9 +760,9 @@ comes from the session. An instance of another tenant answers 404. The full cont
   instance, until the read succeeds again. Without the CronWorkflow list, each key counts as a key
   without a CronWorkflow (`Job::Missing`). So each row shows its status with an empty `actions`
   list, and a sync now answers 409. A failed Secret list, ClickHouse read or
-  pause read still answers 503. The health rows and the schedule answer then have no status, and
-  the service logs a warning. A sync now without a status answers 503. A resume reads only the
-  admin pause.
+  pause read still answers 503. The health answer then fails as a whole. The schedule answer then
+  has no status. The service logs a warning for both. A sync now without a status answers 503. A
+  resume reads only the admin pause.
 
 ## 4. Compose Stand and CI
 

@@ -402,7 +402,7 @@
             ]
           },
           "configured": {
-            "description": "The instance list holds the connector. When that list cannot be read, the newest sealed\nsnapshot decides.",
+            "description": "The instance list holds the connector.",
             "type": "boolean"
           },
           "connector": {
@@ -495,7 +495,7 @@
               },
               {
                 "$ref": "#/components/schemas/Status",
-                "description": "The status of the connector of this row. A bundled connector has a status of its own.\nAbsent when it cannot be read or the instance list does not list the instance."
+                "description": "The status of the connector of this row. A bundled connector has a status of its own.\nAbsent when the instance list does not hold the instance."
               }
             ]
           },
@@ -1918,6 +1918,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "security": [

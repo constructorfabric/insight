@@ -182,8 +182,7 @@ pub struct ConnectorHealth {
     /// same `source_id`. Absent for a connector that does not come with another one, and when the
     /// instance list does not hold the instance.
     pub included_with: Option<String>,
-    /// The instance list holds the connector. When that list cannot be read, the newest sealed
-    /// snapshot decides.
+    /// The instance list holds the connector.
     pub configured: bool,
     /// Applied schedule recorded on the newest sealed tick. Absent outside its
     /// configured set or when that row records no cron expressions.
@@ -195,7 +194,7 @@ pub struct ConnectorHealth {
     pub last_successful_run: Option<crate::domain::run_history::history::Run>,
     pub condition: Option<crate::domain::connector_status::Condition>,
     /// The status of the connector of this row. A bundled connector has a status of its own.
-    /// Absent when it cannot be read or the instance list does not list the instance.
+    /// Absent when the instance list does not hold the instance.
     pub status: Option<crate::domain::connector_status::Status>,
     /// The actions that the service accepts now. Absent when the status is absent. Empty when the
     /// connector has no sync `CronWorkflow`.

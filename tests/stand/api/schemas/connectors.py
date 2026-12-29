@@ -554,7 +554,7 @@ class ConnectorHealth(BaseModel):
     )
     actions: list[ConnectorAction] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
     condition: ConnectorCondition | None = None
-    configured: bool = Field(..., description='The instance list holds the connector. When that list cannot be read, the newest sealed\nsnapshot decides.')
+    configured: bool = Field(..., description='The instance list holds the connector.')
     connector: str
     display_name: str | None = Field(None, description='The name of the instance in the instance list. A bundled connector has the name of its main\ninstance. Absent when the instance list does not hold the instance.')
     included_with: str | None = Field(None, description='The main connector that this connector comes with. The row of the main connector has the\nsame `source_id`. Absent for a connector that does not come with another one, and when the\ninstance list does not hold the instance.')

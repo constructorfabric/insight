@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use toolkit_canonical_errors::{CanonicalError, Problem};
 
 use super::*;
-use crate::domain::connector_health::InstanceKey;
+use crate::domain::connector_health::{InstanceKey, LedgerFacts};
 use crate::domain::connector_status::{Action, Condition, Connection, Decision, Status};
 
 const NAMESPACE: &str = "gts.cf.insight.analytics_api.connector_health.v1~";
@@ -310,12 +310,8 @@ async fn syncs_returns_only_the_fifty_newest_runs() -> anyhow::Result<()> {
 
 #[tokio::test]
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
-async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Result<()> {
+async fn clickhouse_outage_still_serves_stored_syncs() -> anyhow::Result<()> {
     let (app, ids, upstream) = saved_history_api(&[(Some("failed"), false)], true).await?;
-    let summary: serde_json::Value = get_json(&app, "/v1/connector-health").await?;
-    assert!(summary["schedule_read_error"].is_string());
-    assert_eq!(summary["connectors"][0]["latest_run"]["sync_id"], ids[0]);
-
     let history: SyncHistoryResponse = get_json(&app, SYNCS_PATH).await?;
     upstream.abort();
 

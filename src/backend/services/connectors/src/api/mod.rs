@@ -131,6 +131,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             "One row per connector, ordered by what needs acting on",
         )
         .standard_errors(openapi)
+        .error_503(openapi)
         .handler(connector_health::get_connector_health)
         .register(router, openapi);
 

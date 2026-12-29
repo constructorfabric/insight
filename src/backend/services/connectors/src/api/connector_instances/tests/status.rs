@@ -1024,6 +1024,37 @@ async fn a_health_row_names_its_instance_as_the_instance_list_does() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_instance_list_that_cannot_be_read_fails_the_whole_health_answer() -> R {
+    let harness = seeded().await?;
+    harness
+        .stub
+        .serve_endless_empty_pages(std::time::Duration::ZERO)
+        .await;
+
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{health}");
+    assert!(health.get("connectors").is_none(), "{health}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ledger_that_cannot_be_read_fails_the_whole_health_answer() -> R {
+    let harness = seeded_with(vec![finished_run("github", "gone")]).await?;
+    harness.ledger.abort();
+
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{health}");
+    assert!(health.get("connectors").is_none(), "{health}");
+    Ok(())
+}
+
 async fn both_answers(
     harness: &Harness,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
