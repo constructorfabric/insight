@@ -177,7 +177,9 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
                     parts = [suspension.Part(name, "main", "example") for name in ("example", "example-bundled")]
                     for mark in (True, False):
                         suspension.settle_bundles(connection, TENANT.bytes, str(TENANT), parts, "example")
-                        assert suspension.read(connection, TENANT.bytes, "example-bundled", "main").effective is mark
+                        bundled = suspension.read(connection, TENANT.bytes, "example-bundled", "main")
+                        assert bundled.settings_unapplied is mark
+                        assert bundled.technical, "the pause of the cutover stays"
                         suspension.lift_unapplied_settings(connection, TENANT.bytes, "example", "main")
                     assert suspension.unapplied(connection, TENANT.bytes) == []
             cursor.execute(

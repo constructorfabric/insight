@@ -347,6 +347,32 @@ pub(crate) fn members(catalog: &ConnectorCatalog, main: &Instance) -> Vec<Instan
     std::iter::once(main.clone()).chain(bundled).collect()
 }
 
+pub(crate) fn parts_without_a_pass<'a>(
+    tenant: Tenant,
+    main: &Instance,
+    members: &'a [Instance],
+    stored: &[Stored],
+    results: &[RunResult],
+) -> Vec<&'a Instance> {
+    let tenant_id = tenant.to_string();
+    let Some(secret) = stored
+        .iter()
+        .find(|stored| stored.instance.matches(main.connector(), main.source_id()))
+    else {
+        return Vec::new();
+    };
+    let passed = |part: &Instance| {
+        matches!(
+            outcome(results, &tenant_id, part, secret.revision.as_str()),
+            Some(RunOutcome::Configured)
+        )
+    };
+    members
+        .iter()
+        .filter(|part| !part.matches(main.connector(), main.source_id()) && !passed(part))
+        .collect()
+}
+
 fn parts<'a>(
     catalog: &'a ConnectorCatalog,
     tenant_id: &str,

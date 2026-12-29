@@ -15,6 +15,7 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -59,7 +60,13 @@ def run_tick(loader: str, tmp_path: Path, stubs: str = "", args: str = '"" ""') 
     {stubs}
     reconcile_run 0 1 0 {args}
     """
-    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+    )
     recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
     return result.returncode, recorded, result.stderr
 

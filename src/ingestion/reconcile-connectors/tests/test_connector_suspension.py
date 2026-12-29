@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from unittest.mock import MagicMock
@@ -319,6 +320,32 @@ def test_a_part_is_stopped_while_another_part_on_its_secret_has_unapplied_settin
     stored = {(part.connector, part.source_id): mark for part, mark in marks.items()}
 
     assert suspension.bundle_changes(parts, stored) == changes
+
+
+def test_no_schedule_changes_when_the_marks_exceed_the_read_limit(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored = [("example", "main", 0, 1), ("example-bundled", "main", 1, 0)]
+
+    @contextmanager
+    def lock(*_: object, **__: object) -> Iterator[None]:
+        yield
+
+    monkeypatch.setattr(suspension, "MAX_ROWS", 1)
+    monkeypatch.setattr(suspension, "instance_lock", lock)
+    monkeypatch.setattr(suspension, "instance_cronworkflows", MagicMock(return_value=[]))
+    database.fetchall.side_effect = lambda: stored[: database.execute.call_args.args[1][1]]
+    connection = database.connection
+    connection.cursor.return_value.__enter__.return_value = database
+    monkeypatch.setattr(sys, "argv", ["settle", "settle-bundles", "--namespace", "example", "--tenant", str(TENANT)])
+    monkeypatch.setattr(sys, "stdin", ["\t".join(part) for part in (MAIN, BUNDLED)])
+    for key, value in ENV.items():
+        monkeypatch.setenv(key, value)
+
+    assert suspension.main() == 1
+    assert capsys.readouterr().err == "connector suspension failed: mark snapshot exceeds limit\n"
+
+    assert not any("INSERT" in call.args[0] for call in database.execute.call_args_list)
 
 
 @pytest.mark.parametrize("manual", [True, False], ids=["manual-pause", "no-pause"])

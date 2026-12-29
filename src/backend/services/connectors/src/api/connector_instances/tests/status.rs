@@ -727,7 +727,7 @@ async fn every_surface_gives_a_main_and_the_parts_on_its_secret_one_status() -> 
 }
 
 #[tokio::test]
-async fn the_lists_never_wait_for_a_bundled_connector_with_a_stored_secret_of_its_own() -> R {
+async fn no_surface_waits_for_a_bundled_connector_with_a_stored_secret_of_its_own() -> R {
     for part in [None, Some(CHECK_FAILED)] {
         let given = Given {
             part,
@@ -740,13 +740,54 @@ async fn the_lists_never_wait_for_a_bundled_connector_with_a_stored_secret_of_it
             .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
             .await?;
 
-        let working = json!({"state": "working"});
-        assert_eq!(list["instances"][0]["status"], working, "{given:?}");
+        let url = format!("/v1/connectors/github/{BUNDLE_SOURCE}");
+        let (_, _, read) = harness.call(TENANT_A, Method::GET, &url, &[], None).await?;
+        let working = row(&json!({"state": "working"}), &["sync_now", "pause"]);
+        for (surface, shown) in [("list", &list["instances"][0]), ("single read", &read)] {
+            let shown = json!({"status": shown["status"], "actions": shown["actions"]});
+            assert_eq!(shown, working, "{surface}: {given:?}");
+        }
         for connector in ["github", "github-directory"] {
             let instance = Instance::parse(connector, BUNDLE_SOURCE)?;
+            let gate = shown(single(&harness, &instance).await?.as_ref());
             let health = shown(listed(&harness, &instance).await?.as_ref());
-            assert_eq!(health["status"], working, "{connector}: {given:?}");
+            assert_eq!(gate, working, "sync now of {connector}: {given:?}");
+            assert_eq!(health, working, "health page of {connector}: {given:?}");
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_that_lands_during_a_read_never_shows_the_main_as_working() -> R {
+    let labelled_by_the_first_save = Given {
+        part: None,
+        runs_on: PartRunsOn::OwnSecretOfOperator,
+        ..APPLIED
+    };
+    let instance = Instance::parse("github", BUNDLE_SOURCE)?;
+    let tenant = TENANT_A.to_string();
+    let result = |connector: &str, (event, reason): (&str, &str)| {
+        [connector, &tenant, BUNDLE_SOURCE, "2", event, reason].map(str::to_owned)
+    };
+    for surface in ["schedule and sync now", "health page"] {
+        let harness = bundle_harness(&labelled_by_the_first_save).await?;
+        let second_save = harness.stub.secrets().await.remove(0);
+        harness.stub.put_secret(second_save).await;
+        {
+            let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+            recorded.results.push(result("github", CONFIGURED));
+            recorded.result_after_the_labels = Some(result("github-directory", CHECK_FAILED));
+        }
+
+        let decision = if surface == "health page" {
+            listed(&harness, &instance).await?
+        } else {
+            single(&harness, &instance).await?
+        };
+
+        let status = &shown(decision.as_ref())["status"];
+        assert_eq!(*status, json!({"state": "checking"}), "{surface}");
     }
     Ok(())
 }

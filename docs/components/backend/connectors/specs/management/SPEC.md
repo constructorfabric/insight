@@ -444,7 +444,6 @@ The rules, in this order:
    Limits:
    - The service cannot read a Secret that is outside the connector Secrets namespace. When a bundled connector moves to such a Secret and its check fails there, the older failure stays in the status of the main instance until a check passes.
    - When a bundled connector uses such a Secret, the main instance shows `checking` and refuses sync now for up to 1 hour after each save.
-   - A read of one instance reads the Secret of the main instance only. So it does not find a stored Secret of the bundled connector. For such a main instance, this read and sync now can differ from the lists: they wait for the bundled connector for up to 1 hour after a save, and they show its older failure on the Secret of the main instance.
    - An operator instance has no saved revision in the service. When a bundled connector stops such a main instance, the status is `paused` with the cause `operator`.
 3. **Pause.** After a passed check, a pause makes the status `paused`. When more than one pause holds, `cause` is the first of this list. The admin cannot lift the first two:
    - `operator`: the operator paused the schedule, or suspended the tenant in the settings of the install. A sync CronWorkflow that is suspended with no recorded pause also gives this cause. The pause stays until the operator lifts it.

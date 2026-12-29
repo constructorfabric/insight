@@ -2822,7 +2822,7 @@ _reconcile_tenant() {
   parts="$(awk -F'\t' -v OFS='\t' '$9 != "" { print $1, $8, $9 }' <<<"${walk}")"
   if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 && -n "${parts}" ]] \
       && ! argo_settle_bundles "${INSIGHT_TENANT_ID:-}" <<<"${parts}" >/dev/null; then
-    log_line ERROR "The schedules of the connectors that share a Secret did not all change. The next tick tries again."
+    log_line ERROR "The schedules of the connectors that share a Secret did not all change. Each part changes at its next apply."
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
   fi
 
