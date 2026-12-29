@@ -5,6 +5,7 @@ import { NoTeamAccess } from "@/components/portal/no-team-access";
 import { PeopleView } from "@/components/portal/people-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { useViewer } from "@/auth";
+import { normalizePersonId } from "@/lib/metrics/entity";
 import { teamViewItem } from "@/lib/portal/nav-model";
 import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
@@ -29,18 +30,21 @@ export function TeamPage({
   if (policyPending) return <CenteredSpinner className="min-h-40" />;
   if (policyError) return <LoadError onRetry={retryPolicy} />;
 
-  const target: NavTarget =
-    view === "scoring"
-      ? { zone: "people", item: view }
-      : { zone: "people", person: isFlat ? undefined : (person ?? personId ?? undefined), item: view ?? item };
-  if (filledPath(target) !== filledPath({ zone: "people", person, item })) {
-    return <Navigate {...linkTo(target)} search replace />;
-  }
-
   if (!isFlat && person) {
     if (access === "wait") return <CenteredSpinner className="min-h-40" />;
     if (access === "error") return <LoadError onRetry={roster.retry} />;
     if (access === "deny") return <NoTeamAccess />;
+  }
+
+  const team = isFlat ? undefined : (person ?? personId ?? undefined);
+  const ownTeam = !team || normalizePersonId(team) === normalizePersonId(personId ?? "");
+  const target: NavTarget = {
+    zone: "people",
+    person: view === "scoring" && ownTeam ? undefined : team,
+    item: view,
+  };
+  if (filledPath(target) !== filledPath({ zone: "people", person, item })) {
+    return <Navigate {...linkTo(target)} search state replace />;
   }
 
   return <PeopleView item={view} />;

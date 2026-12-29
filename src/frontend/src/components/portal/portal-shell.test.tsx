@@ -201,8 +201,8 @@ describe("PersonView", () => {
 });
 
 describe("PeopleView", () => {
-  it("routes items: roster (default), employees, metrics, median-by-role scaffold", () => {
-    const { rerender } = render(<PeopleView item={null} />);
+  it("routes items: roster, employees, metrics, median-by-role scaffold", () => {
+    const { rerender } = render(<PeopleView item="roster" />);
     expect(screen.getByTestId("team-state")).toBeInTheDocument();
     rerender(<PeopleView item="employees" />);
     expect(screen.getByTestId("employees")).toBeInTheDocument();
@@ -214,7 +214,7 @@ describe("PeopleView", () => {
 
   it("does not copy the route person into the org scope", () => {
     const scope = renderHook(() => usePortalScope());
-    render(<PeopleView item={null} />);
+    render(<PeopleView item="roster" />);
     expect(scope.result.current.root).toBeNull();
   });
 });
@@ -257,29 +257,18 @@ describe("PortalLayout zone guard", () => {
     },
   );
 
-  it("keeps an IC on their own Metrics view", () => {
+  it.each([
+    `/people/${pid("ada")}/team`,
+    `/people/${pid("ada")}/team/metrics`,
+    `/people/${pid("boss")}/team/metrics`,
+    `/people/${pid("boss")}/work-profile`,
+  ])("lets %s examine the access of an IC itself", (path) => {
     mocks.isManager = false;
     mocks.personId = pid("ada");
-    act(() => portalRouter.go(`/people/${pid("ada")}/team/metrics`));
-    render(<PortalLayout />);
-    expect(sentHome()).toBe(false);
-  });
-
-  it("leaves the access to another person's page to that page", () => {
-    mocks.isManager = false;
-    mocks.personId = pid("ada");
-    act(() => portalRouter.go(`/people/${pid("boss")}/team/metrics`));
+    act(() => portalRouter.go(path));
     render(<PortalLayout />);
     expect(sentHome()).toBe(false);
     expect(screen.getByTestId("route-outlet")).toBeInTheDocument();
-  });
-
-  it.each(["", "/roster", "/score"])("keeps an IC on their own team page %s", (view) => {
-    mocks.isManager = false;
-    mocks.personId = pid("ada");
-    act(() => portalRouter.go(`/people/${pid("ada")}/team${view}`));
-    render(<PortalLayout />);
-    expect(sentHome()).toBe(false);
   });
 });
 

@@ -256,6 +256,10 @@ the URL that they open. A page reads only its URL.
 | `/dashboards/folders/$folder` | One dashboard folder |
 | `/dashboards/...` | Dashboards, metrics, widgets, datasets and alerts |
 
+A team page that the install plans redirects to the first team page that is
+ready. If only Work profiles is ready, it redirects to the Work profile of that
+person, or to `/people/work-profiles` for the own team.
+
 Paths use short names; the zone and item ids the install's `frontend.nav`
 policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
 

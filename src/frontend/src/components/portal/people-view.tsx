@@ -4,7 +4,7 @@ import { TeamStateView } from "@/components/portal/team-state-view";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { isMetricsViewItem } from "@/lib/portal/nav-model";
 
-export function PeopleView({ item }: { item: string | null }) {
+export function PeopleView({ item }: { item: string }) {
   if (item === "median-by-role") {
     return (
       <Pending label="Medians by role — not built yet" />

@@ -23,9 +23,7 @@ export function landingDecision(args: {
   const { zone, mgrPending, canSeeOthers, adminPending, isAdmin, homeShown } = args;
 
   if (zone === "overview" && !homeShown) return { kind: "reset" };
-  if (zone == null || ZONES_FOR_EVERYONE.has(zone) || zone === "people") {
-    return { kind: "keep" };
-  }
+  if (zone == null || ZONES_FOR_EVERYONE.has(zone)) return { kind: "keep" };
   if (mgrPending) return { kind: "wait" };
   if (canSeeOthers) return { kind: "keep" };
 

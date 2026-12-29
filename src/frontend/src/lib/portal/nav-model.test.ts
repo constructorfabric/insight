@@ -235,6 +235,13 @@ describe("teamViewItem", () => {
     expect(teamViewItem("over-time", showPlanned, parseNavPolicy(policy))).toBe(opened);
   });
 
+  it.each(["roster", "employees", "over-time"])("opens My team for %s when no team view is live", (item) => {
+    const planned = ["roster", "employees", "metrics", "median-by-role", "scoring"];
+    const policy = parseNavPolicy({ planned: planned.map((id) => `zone:people/item:${id}`) });
+
+    expect(teamViewItem(item, false, policy)).toBe("roster");
+  });
+
   it("keeps a live team view the URL names", () => {
     expect(teamViewItem("metrics", false, myTeamPlanned)).toBe("metrics");
   });
