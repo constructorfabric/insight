@@ -3,29 +3,27 @@ import i18n from "@/i18n";
 import type {
   ConnectorSchedule,
   InheritedSchedule,
-  InstanceStatus,
   ScheduleRequestState,
 } from "@/api/connector-health-client";
-import { pausedByOthers } from "@/lib/portal/connector-health";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import { scheduleStatusView } from "@/lib/portal/connector-schedule-status";
 import {
   deploymentScheduleAvailability,
-  describeCrons,
   inheritedScheduleSentence,
+  schedulePendingSentence,
   scheduleStartHint,
 } from "./connector-schedule-display";
 import {
   scheduleObservationTime,
   scheduleTimePhrase,
-  scheduleClockPhrase,
+  scheduleTooltipTimePhrase,
 } from "./connector-schedule-time";
 
 interface ScheduleTooltipRow {
   kind: "running" | "target" | "deployment";
   label: string;
   qualifier: string;
-  words: string;
+  crons: string[];
   zone: string;
 }
 
@@ -44,7 +42,7 @@ function scheduleRow(
     kind,
     label: i18n.t(`connectors.schedule.tooltip.${kind}`),
     qualifier,
-    words: describeCrons(crons),
+    crons,
     zone,
   };
 }
@@ -72,12 +70,10 @@ export function resetScheduleTooltip(
 function pendingTooltip(
   schedule: ConnectorSchedule,
   person: string,
-  running: ScheduleTooltipRow[],
-  instance: InstanceStatus | null | undefined
+  running: ScheduleTooltipRow[]
 ): ScheduleTooltipContent {
   const { pending_reason, requested, inherited } = schedule;
-  const hint = scheduleStartHint(schedule, undefined, instance);
-  if (pausedByOthers(instance)) return { status: hint, rows: [] };
+  const hint = scheduleStartHint(schedule);
   if (pending_reason === "awaiting_reconcile")
     return { status: hint, rows: running };
 
@@ -86,12 +82,13 @@ function pendingTooltip(
         "target",
         i18n.t("connectors.schedule.tooltip.saved_by", {
           person,
-          time: scheduleClockPhrase(requested.updated_at),
+          time: scheduleTooltipTimePhrase(requested.updated_at),
         }),
         requested.crons
       )
     : null;
-  const sentences = [hint];
+  const reason = schedulePendingSentence(pending_reason);
+  const sentences = reason ? [reason, hint] : [hint];
 
   if (pending_reason === "no_cronworkflow") {
     sentences.push(i18n.t("connectors.schedule.no_job_until_then"));
@@ -110,16 +107,11 @@ function pendingTooltip(
 
 export function scheduleTooltip(
   schedule: ConnectorSchedule | ScheduleRequestState | undefined,
-  person = i18n.t("connectors.schedule.another_admin"),
-  instance?: InstanceStatus | null
+  person = i18n.t("connectors.schedule.another_admin")
 ): ScheduleTooltipContent {
   const notLoaded = i18n.t("connectors.schedule.not_loaded");
   if (!schedule) return { status: notLoaded, rows: [] };
-  if (schedule.read_error)
-    return {
-      status: i18n.t("connectors.schedule.live_unreadable"),
-      rows: [],
-    };
+  if (schedule.read_error) return { status: schedule.read_error, rows: [] };
 
   if (!("status" in schedule)) {
     const observation = schedule.last_observation;
@@ -147,15 +139,7 @@ export function scheduleTooltip(
     : [];
   switch (schedule.status) {
     case "paused":
-      if (!instance || instance.state === "paused")
-        return {
-          status: i18n.t("connectors.schedule.paused_detail"),
-          rows: [],
-        };
-      return {
-        status: instance.state === "failing" ? instance.reason : undefined,
-        rows: [],
-      };
+      return { status: i18n.t("connectors.schedule.paused_detail"), rows: [] };
     case "inherited":
       return {
         status: inherited
@@ -164,7 +148,7 @@ export function scheduleTooltip(
         rows: running,
       };
     case "pending":
-      return pendingTooltip(schedule, person, running, instance);
+      return pendingTooltip(schedule, person, running);
     case "applied": {
       const saved = isScheduleOverride(requested);
       const deployment =

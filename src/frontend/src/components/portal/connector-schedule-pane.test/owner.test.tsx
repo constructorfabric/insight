@@ -26,10 +26,6 @@ import { ConnectorHealthPane } from "../connector-health";
 import { AppTooltips } from "@/test/tooltip";
 import { pickPreset } from "./preset";
 
-vi.mock("@/lib/portal/use-shell-layout", () => ({
-  useShellLayout: () => "wide",
-}));
-vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
 vi.mock("@/auth/use-auth", () => ({
   useAuth: () => ({ session: "example-session" }),
 }));
@@ -157,15 +153,13 @@ it.each([true, false])(
     await waitFor(() =>
       expect(api.getConnectorHealth).toHaveBeenCalledTimes(2)
     );
-    const nextSync = within(row).getByText(/^in /);
-    await userEvent.hover(nextSync);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /· 09:00:00 UTC$/
-    );
-    await userEvent.unhover(nextSync);
+    const scheduleButton = within(row).getByRole("button");
+    await userEvent.hover(scheduleButton);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("0 9 * * 0");
+    await userEvent.unhover(scheduleButton);
     if (!expanded) await userEvent.click(row);
     await screen.findByText(/Saved by Example Admin/);
-    expect(screen.getByRole("textbox")).toHaveValue("0 9 * * 0");
+    expect(screen.getByText("0 9 * * 0")).toBeInTheDocument();
     expect(screen.queryByText(/overrides default/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(OTHER);
     expect(searchPersons).toHaveBeenCalledTimes(1);
@@ -179,9 +173,9 @@ it("preserves a draft's revision through summary refresh and reloads the other s
   );
   openPage();
   await userEvent.click(await screen.findByRole("row", { expanded: false }));
-  await screen.findByRole("combobox", { name: "Runs" });
+  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
   await pickPreset("custom");
-  fireEvent.change(screen.getByRole("textbox", { name: "Expression 1" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Cron expression 1" }), {
     target: { value: "0 8 * * *" },
   });
   anotherSave();
@@ -205,6 +199,7 @@ it("preserves a draft's revision through summary refresh and reloads the other s
     ["0 8 * * *"]
   );
   expect(screen.getByRole("textbox")).toHaveValue("0 9 * * 0");
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await screen.findByText(/Saved by Example Admin/);
   expect(document.body.textContent).not.toContain(OTHER);
 });
@@ -229,7 +224,7 @@ it.each(["loading", "failed"])(
     await waitFor(() => expect(api.getConnectorSchedule).toHaveBeenCalled());
     await userEvent.hover(chip);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "New · saved by another admin"
+      "Target · saved by another admin"
     );
     expect(screen.getByRole("tooltip")).not.toHaveTextContent(OTHER);
     await userEvent.unhover(chip);
@@ -238,7 +233,7 @@ it.each(["loading", "failed"])(
     const header = screen.getByText("Pending").closest("[tabindex]")!;
     await userEvent.hover(header);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "New · saved by another admin"
+      "Target · saved by another admin"
     );
     expect(document.body.textContent).not.toContain(OTHER);
   }
@@ -275,14 +270,14 @@ it.each([
       );
     await userEvent.hover(within(row).getByRole("img", { name: "Pending" }));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      `New · saved by ${name}`
+      `Target · saved by ${name}`
     );
     await userEvent.unhover(within(row).getByRole("img", { name: "Pending" }));
     await userEvent.click(row);
     await screen.findByText((text) => text.includes(`Saved by ${name}`));
     await userEvent.hover(screen.getByText("Pending").closest("[tabindex]")!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      `New · saved by ${name}`
+      `Target · saved by ${name}`
     );
     expect(document.body.textContent).not.toContain(personId);
   }

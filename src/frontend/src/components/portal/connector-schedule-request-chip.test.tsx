@@ -16,16 +16,6 @@ const mocks = vi.hoisted(() => ({
   reads: vi.fn(),
 }));
 
-vi.mock("@/lib/portal/use-shell-layout", () => ({
-  useShellLayout: () => "wide",
-}));
-vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
-vi.mock("@/components/portal/connector-instances", () => ({
-  ConnectorDialogs: () => null,
-}));
-vi.mock("@/components/portal/connector-instances/row-menu", () => ({
-  ConnectorRowMenu: () => null,
-}));
 vi.mock("@/queries/connector-schedule-author", () => ({
   useConnectorScheduleAuthor: (personId: string | undefined) =>
     personId === "00000000-0000-4000-8000-000000000001"
@@ -135,21 +125,21 @@ describe.each([false, true])(
       [
         "no_cronworkflow",
         "Not scheduled yet",
-        "Takes effect after the next check",
+        "This instance has no sync schedule yet",
         "lucide-clock",
         "text-warning",
       ],
       [
         "awaiting_reconcile",
         "Pending",
-        "The default schedule shows after the next check",
+        "The deployment schedule is shown after the next check",
         "lucide-clock",
         "text-warning",
       ],
       [
         "different_schedule",
         "Pending",
-        "Takes effect after the next check",
+        "The sync job runs a different schedule",
         "lucide-clock",
         "text-warning",
       ],
@@ -267,19 +257,21 @@ it("keeps the current attention mark when the cached instance revision is older"
   );
 });
 
-it.each([false, true])(
-  "shows no mark beside Next sync for a paused schedule, error %s",
-  (scheduleError) => {
-    mocks.summaryStatus = "paused";
-    mocks.scheduleError = scheduleError;
-    render(<ConnectorHealthPane />, { wrapper: AppTooltips });
-    expect(screen.queryByRole("img", { name: "Paused" })).toBeNull();
-  }
-);
+it("explains Paused while the collapsed row's schedule details load", async () => {
+  mocks.summaryStatus = "paused";
+  render(<ConnectorHealthPane />, { wrapper: AppTooltips });
+  const chip = screen.getByRole("img", { name: "Paused" });
+  await userEvent.hover(chip);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "Paused. Schedule details are loading."
+  );
+});
 
 it.each([
   ["pending", "Pending", false],
   ["pending", "Pending", true],
+  ["paused", "Paused", false],
+  ["paused", "Paused", true],
 ] as const)(
   "explains %s when schedule details fail to load: label %s, cached %s",
   async (status, label, cached) => {
@@ -333,10 +325,10 @@ it.each([false, true])(
     mocks.summaryStatus = "inherited";
     mocks.summaryError = "live sync job identity does not match";
     render(<ConnectorHealthPane />, { wrapper: AppTooltips });
-    const chip = screen.getByRole("img", { name: "Unknown" });
+    const chip = screen.getByRole("img", { name: "Can't read" });
     await userEvent.hover(chip);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /^The schedule in use cannot be read now\.$/
+      mocks.summaryError
     );
   }
 );

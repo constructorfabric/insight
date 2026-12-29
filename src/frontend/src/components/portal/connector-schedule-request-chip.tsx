@@ -49,7 +49,12 @@ function RequestStatus({
     : row.schedule_request?.read_error
       ? null
       : status;
-  if (currentStatus !== "pending" && currentStatus != null) return null;
+  if (
+    currentStatus !== "pending" &&
+    currentStatus !== "paused" &&
+    currentStatus != null
+  )
+    return null;
   const { label, Icon, tone, iconClass } = scheduleStatusView(
     currentStatus,
     schedule?.pending_reason
@@ -65,8 +70,7 @@ function RequestStatus({
             }
           : scheduleTooltip(
               schedule ?? row.schedule_request ?? undefined,
-              person,
-              row.status
+              person
             )
       }
     >

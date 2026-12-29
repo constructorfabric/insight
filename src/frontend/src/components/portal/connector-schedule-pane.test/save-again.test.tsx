@@ -61,7 +61,7 @@ it("blocks a second click and shows loading while Save again is in progress", as
     await promise;
     mocks.write.isPending = false;
     view.rerender(pane());
-    return mocks.query.data;
+    return read();
   });
 
   const button = screen.getByRole("button", { name: "Save again" });
@@ -73,14 +73,14 @@ it("blocks a second click and shows loading while Save again is in progress", as
   view.rerender(pane());
   expect(button).toHaveAttribute("aria-busy", "true");
   expect(button).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByRole("combobox", { name: "Runs" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
   await userEvent.click(button);
   expect(mocks.save).toHaveBeenCalledTimes(1);
 
   await act(async () => resolve(undefined));
   expect(button).not.toHaveAttribute("aria-busy");
   expect(button).not.toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByRole("combobox", { name: "Runs" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
 });
 
 it("reloads the schedule after a stale retry", async () => {
@@ -129,18 +129,17 @@ it.each([
   {
     status: 409,
     detail:
-      "The default schedule is not known yet. Try again after the next check.",
-    summary: "Can't reset yet. Try after 12:15.",
+      "Reset requires the deployment schedule annotation; run reconcile before resetting",
+    summary: "Can't reset yet. Try after 12:15 UTC.",
   },
   {
     status: 503,
     detail:
-      "The schedule did not change. Try again. If this repeats, ask your operator.",
-    summary:
-      "The schedule did not change. Try again. If this repeats, ask your operator.",
+      "The schedule was not changed: the cluster refused the change because the sync job is locked.",
+    summary: "Schedule not changed: the cluster refused the change.",
   },
 ])(
-  "shows the editor sentence for a $status retry failure",
+  "shows the editor summary and server reason for a $status retry failure",
   async ({ status, detail, summary }) => {
     const schedule = overdueRequest(status === 409);
     schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
@@ -150,7 +149,10 @@ it.each([
     const retry = screen.getByRole("button", { name: "Save again" });
     await userEvent.click(retry);
 
-    expect(await screen.findByText(summary)).toBeVisible();
+    const alert = (await screen.findByText(summary)).closest('[role="alert"]')!;
+    expect(within(alert as HTMLElement).getByText(detail)).not.toBeVisible();
+    await userEvent.click(within(alert as HTMLElement).getByText("Details"));
+    expect(screen.getByText(detail)).toBeVisible();
     expect(retry).not.toHaveAttribute("aria-busy");
     expect(retry).not.toHaveAttribute("aria-disabled", "true");
   }
@@ -250,11 +252,11 @@ it("announces application after a successful retry at the revision of a failed e
 
   expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({
     type: "success",
-    title: expect.stringMatching(/^Schedule saved/),
+    title: expect.stringMatching(/^Schedule applied/),
   });
 });
 
-it("focuses Runs after a successful retry", async () => {
+it("focuses Edit after a successful retry", async () => {
   overdueRequest();
   const view = render(pane());
   const { promise, resolve } = Promise.withResolvers<ReturnType<typeof read>>();
@@ -268,7 +270,7 @@ it("focuses Runs after a successful retry", async () => {
   await userEvent.click(retry);
   mocks.write.isPending = true;
   view.rerender(pane());
-  const edit = screen.getByRole("combobox", { name: "Runs" });
+  const edit = screen.getByRole("button", { name: "Edit" });
   expect(edit).toBeDisabled();
 
   await act(async () => resolve(appliedRequest()));
@@ -286,12 +288,13 @@ it("keeps the loaded pending schedule and actions above a background read error"
   const retry = await screen.findByRole("button", { name: "Save again" });
   const badge = screen.getByText("Pending");
   const alert = screen.getByRole("alert");
-  const edit = screen.getByRole("combobox", { name: "Runs" });
+  const edit = screen.getByRole("button", { name: "Edit" });
   mocks.query.isError = true;
   view.rerender(pane());
 
   expect(screen.queryByText("Not loaded")).not.toBeInTheDocument();
   expect(badge).toBeVisible();
+  expect(screen.getByText("0 6 * * *")).toBeVisible();
   expect(alert).toBeVisible();
   expect(retry).toBeEnabled();
   expect(edit).toBeEnabled();
@@ -303,15 +306,15 @@ it("keeps the loaded pending schedule and actions above a background read error"
   expect(mocks.query.refetch).toHaveBeenCalledOnce();
 });
 
-it("keeps the retry error when a draft is cancelled without changing the request", async () => {
+it("keeps the retry error when the editor closes without changing the request", async () => {
   overdueRequest();
   mocks.save.mockRejectedValue(new Error("Synthetic write failure"));
   render(pane());
-  await editCustom();
 
   await userEvent.click(screen.getByRole("button", { name: "Save again" }));
   const message = "Could not save the schedule. Try again.";
   expect(await screen.findByText(message)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
   expect(screen.getByText(message)).toBeInTheDocument();

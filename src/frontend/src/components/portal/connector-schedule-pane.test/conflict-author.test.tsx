@@ -7,7 +7,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { ScheduleRead } from "@/api/connector-health-client";
@@ -63,29 +62,16 @@ async function conflict(next = saved(OTHER, 2)) {
     .mockRejectedValueOnce(new ConnectorsApiError(412, null))
     .mockResolvedValue(next);
   const reload = vi.fn().mockResolvedValue(next);
-  const onSettled = vi.fn();
-  function Harness() {
-    const [read, setRead] = useState(saved(SELF, 1));
-    return (
-      <ConnectorScheduleEditor
-        read={read}
-        save={save}
-        reload={async () => {
-          const reloaded: ScheduleRead = await reload();
-          setRead(reloaded);
-          return reloaded;
-        }}
-        saving={false}
-        syncs
-        runsControl={{ current: null }}
-        onSettled={onSettled}
-      />
-    );
-  }
+  const onClose = vi.fn();
   render(
     <QueryClientProvider client={client}>
       <AppTooltips>
-        <Harness />
+        <ConnectorScheduleEditor
+          read={saved(SELF, 1)}
+          save={save}
+          reload={reload}
+          onClose={onClose}
+        />
       </AppTooltips>
     </QueryClientProvider>
   );
@@ -94,7 +80,7 @@ async function conflict(next = saved(OTHER, 2)) {
   });
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByRole("alert");
-  return { save, reload, onSettled };
+  return { save, reload, onClose };
 }
 
 beforeEach(() => {
@@ -117,13 +103,13 @@ it("names the reloaded request's author once the lookup resolves", async () => {
   );
   await conflict();
   expect(screen.getByRole("alert")).toHaveTextContent(
-    `Another admin changed this schedule at 12:30. ${SUFFIX}`
+    `Another admin changed this schedule at 12:30 UTC. ${SUFFIX}`
   );
   expect(screen.getByRole("textbox")).toHaveValue("0 8 * * 0");
   await act(async () => finish(NAMED));
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent(
-      `Example Admin changed this schedule at 12:30. ${SUFFIX}`
+      `Example Admin changed this schedule at 12:30 UTC. ${SUFFIX}`
     )
   );
   expect(searchPersons).toHaveBeenCalledWith(
@@ -132,7 +118,7 @@ it("names the reloaded request's author once the lookup resolves", async () => {
     expect.any(AbortSignal)
   );
   expect(screen.getByRole("textbox")).toHaveValue("0 8 * * 0");
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
 it("keeps edits and the reloaded revision when the author's name arrives", async () => {
@@ -142,7 +128,7 @@ it("keeps edits and the reloaded revision when the author's name arrives", async
       finish = resolve;
     })
   );
-  const { save, reload, onSettled } = await conflict();
+  const { save, reload, onClose } = await conflict();
   fireEvent.change(screen.getByRole("textbox"), {
     target: { value: "0 10 * * 0" },
   });
@@ -155,7 +141,7 @@ it("keeps edits and the reloaded revision when the author's name arrives", async
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(save).toHaveBeenLastCalledWith('"2"', ["0 10 * * 0"]);
   expect(reload).toHaveBeenCalledTimes(1);
-  expect(onSettled).toHaveBeenCalledOnce();
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it.each(["loading", "failed", "missing", "blank"])(
@@ -184,7 +170,7 @@ it.each(["loading", "failed", "missing", "blank"])(
       );
     }
     expect(screen.getByRole("alert")).toHaveTextContent(
-      `Another admin changed this schedule at 12:30. ${SUFFIX}`
+      `Another admin changed this schedule at 12:30 UTC. ${SUFFIX}`
     );
     expect(screen.getByRole("alert")).not.toHaveTextContent(OTHER);
     expect(screen.getByRole("textbox")).toHaveValue("0 8 * * 0");
@@ -194,7 +180,7 @@ it.each(["loading", "failed", "missing", "blank"])(
 it("recognizes a save by the viewer in another tab", async () => {
   await conflict(saved(SELF, 2));
   expect(screen.getByRole("alert")).toHaveTextContent(
-    `You changed this schedule in another tab at 12:30. ${SUFFIX}`
+    `You changed this schedule in another tab at 12:30 UTC. ${SUFFIX}`
   );
   expect(searchPersons).not.toHaveBeenCalled();
 });

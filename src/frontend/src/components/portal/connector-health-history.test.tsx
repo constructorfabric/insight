@@ -11,10 +11,6 @@ import { AppTooltips } from "@/test/tooltip";
 
 import { ConnectorHealthPane } from "./connector-health";
 
-vi.mock("@/lib/portal/use-shell-layout", () => ({
-  useShellLayout: () => "wide",
-}));
-vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
 vi.mock("@/auth/use-auth", () => ({
   useAuth: () => ({ session: null }),
 }));
@@ -61,17 +57,16 @@ afterEach(() => {
 });
 
 it("reports a history read error inside the expanded connector row", async () => {
+  const note = "Sync run history is unavailable.";
   vi.mocked(getConnectorSyncs).mockResolvedValue({
     connector: INSTANCE.connector,
     window: 50,
     syncs: [],
-    history_read_error: "example service error",
+    history_read_error: note,
   });
   const { panel } = await openHistory();
 
-  expect(await panel.findByRole("alert")).toHaveTextContent(
-    /^The sync history could not be loaded\.$/
-  );
+  expect(await panel.findByRole("alert")).toHaveTextContent(note);
   expect(panel.getByRole("heading", { name: "Recent syncs" })).toBeVisible();
 });
 
