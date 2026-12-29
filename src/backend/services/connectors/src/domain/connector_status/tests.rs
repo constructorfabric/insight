@@ -65,12 +65,63 @@ fn a_failed_check_shows_its_reason_and_hides_every_pause() {
         ("  ", "The connection check failed.".to_owned()),
         (long.as_str(), "é".repeat(1000)),
     ] {
-        let check = Check::Failed { reason };
+        let check = Check::Failed { part: None, reason };
 
         assert_eq!(
             status(check, &pauses, &[main(None)], now),
             failing(&expected, Failure::Settings),
             "should show: {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn the_first_failed_check_of_a_bundle_gives_the_status_and_names_a_bundled_connector() {
+    let now = now();
+    let refused = |reason: &str| {
+        Some(RunOutcome::CheckFailed {
+            reason: reason.to_owned(),
+        })
+    };
+    let passed = || Some(RunOutcome::Configured);
+    let main_failed = Check::Failed {
+        part: None,
+        reason: REFUSED,
+    };
+    let waiting = Check::Waiting { saved_at: now };
+    let failed = |reason: &str| failing(reason, Failure::Settings);
+    let stopped = Status::Paused {
+        cause: PauseCause::Operator,
+    };
+
+    for (main, results, expected) in [
+        (main_failed, [refused("Other."), None], failed(REFUSED)),
+        (
+            Check::Passed,
+            [refused(REFUSED), refused("Other.")],
+            failed(&format!("First: {REFUSED}")),
+        ),
+        (
+            waiting,
+            [passed(), refused("Other.")],
+            failed("Second: Other."),
+        ),
+        (
+            Check::Passed,
+            [None, refused("  ")],
+            failed("Second: The connection check failed."),
+        ),
+        (waiting, [passed(), passed()], Status::Checking),
+        (Check::Passed, [passed(), passed()], stopped),
+    ] {
+        let check = main
+            .and_part("First", results[0].as_ref())
+            .and_part("Second", results[1].as_ref());
+
+        assert_eq!(
+            status(check, &[PauseCause::Operator], &[], now),
+            expected,
+            "{main:?} with {results:?}"
         );
     }
 }
@@ -262,7 +313,13 @@ fn checks(now: DateTime<Utc>) -> [(Check<'static>, Vec<Part<'static>>); 5] {
             },
             vec![],
         ),
-        (Check::Failed { reason: REFUSED }, vec![]),
+        (
+            Check::Failed {
+                part: None,
+                reason: REFUSED,
+            },
+            vec![],
+        ),
         (Check::Passed, vec![main(Some(SyncStatus::Succeeded))]),
         (Check::Passed, vec![main(Some(SyncStatus::Failed))]),
     ]

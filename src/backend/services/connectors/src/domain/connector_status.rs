@@ -126,8 +126,14 @@ pub(crate) enum PauseCause {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Check<'a> {
-    Waiting { saved_at: DateTime<Utc> },
-    Failed { reason: &'a str },
+    Waiting {
+        saved_at: DateTime<Utc>,
+    },
+    /// `part` is the title of the bundled connector whose check failed.
+    Failed {
+        part: Option<&'a str>,
+        reason: &'a str,
+    },
     Passed,
 }
 
@@ -139,10 +145,22 @@ impl<'a> Check<'a> {
         saved_at: DateTime<Utc>,
     ) -> Self {
         match result {
-            Some(RunOutcome::CheckFailed { reason }) => Self::Failed { reason },
+            Some(RunOutcome::CheckFailed { reason }) => Self::Failed { part: None, reason },
             Some(RunOutcome::Configured) => Self::Passed,
             None if applied => Self::Passed,
             None => Self::Waiting { saved_at },
+        }
+    }
+
+    pub(crate) fn and_part(self, title: &'a str, result: Option<&'a RunOutcome>) -> Self {
+        match result {
+            Some(RunOutcome::CheckFailed { reason }) if !matches!(self, Self::Failed { .. }) => {
+                Self::Failed {
+                    part: Some(title),
+                    reason,
+                }
+            }
+            _ => self,
         }
     }
 }
@@ -166,7 +184,10 @@ fn status(
             Status::Checking
         }
         Check::Waiting { .. } => settings(CHECK_DID_NOT_RUN.to_owned()),
-        Check::Failed { reason } => settings(reported(reason)),
+        Check::Failed { part, reason } => {
+            let title = part.map_or_else(String::new, |title| format!("{title}: "));
+            settings(title + &reported(reason))
+        }
         Check::Passed => passed(pauses, parts),
     }
 }

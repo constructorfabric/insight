@@ -7,6 +7,7 @@ mod rows;
 pub(crate) mod store;
 
 use chrono::Utc;
+use futures_util::future::try_join_all;
 use futures_util::{FutureExt, TryFutureExt};
 use insight_clickhouse::Scoped;
 use kube::api::DynamicObject;
@@ -163,7 +164,7 @@ async fn one<T>(
         .map(|member| (member.connector(), member.source_id()))
         .collect();
     let (signals, health) = tokio::try_join!(
-        instance_signals(caller, instance, &main, &members, known),
+        instance_signals(caller, &main, &members, known),
         read_configured(caller.ledger, &keys).map_err(Error::from),
     )?;
     rows_of(caller, signals, &health, build).await
@@ -198,7 +199,6 @@ async fn tenant_signals(
 
 async fn instance_signals(
     caller: &Caller<'_>,
-    instance: &Instance,
     main: &Instance,
     members: &[Instance],
     known: Option<Vec<Stored>>,
@@ -207,11 +207,10 @@ async fn instance_signals(
         match (known, caller.store) {
             (Some(known), _) => Ok(known),
             (None, Some(store)) => {
-                let mut found = store.get(caller.tenant, main).await?;
-                if found.is_none() && !instance.matches(main.connector(), main.source_id()) {
-                    found = store.get(caller.tenant, instance).await?;
-                }
-                Ok(found.into_iter().collect())
+                let found = members
+                    .iter()
+                    .map(|member| store.get(caller.tenant, member));
+                Ok(try_join_all(found).await?.into_iter().flatten().collect())
             }
             (None, None) => Ok(Vec::new()),
         }

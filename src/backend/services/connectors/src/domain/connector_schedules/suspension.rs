@@ -329,13 +329,19 @@ mod tests {
             ),
             (
                 false,
-                Check::Failed { reason: refused },
+                Check::Failed {
+                    part: None,
+                    reason: refused,
+                },
                 failing.clone(),
                 vec![Action::Pause],
             ),
             (
                 true,
-                Check::Failed { reason: refused },
+                Check::Failed {
+                    part: None,
+                    reason: refused,
+                },
                 failing,
                 vec![Action::Resume],
             ),

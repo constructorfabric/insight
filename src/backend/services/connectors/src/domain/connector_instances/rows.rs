@@ -89,7 +89,7 @@ pub(crate) fn statuses(
 }
 
 fn listed<'a>(
-    catalog: &ConnectorCatalog,
+    catalog: &'a ConnectorCatalog,
     tenant: Tenant,
     stored: Vec<Stored>,
     facts: &Facts<'a>,
@@ -104,23 +104,40 @@ fn listed<'a>(
         facts.runs,
         facts.cron_workflows,
     );
-    let result_of = |stored: &Stored| {
-        results.iter().find(|result| {
+    let outcome = |instance: &Instance, stored: &Stored| {
+        let result = results.iter().find(|result| {
             result.instance.tenant_id == tenant_id
                 && result.revision == stored.revision.as_str()
-                && stored
-                    .instance
-                    .matches(&result.instance.connector, &result.instance.source_id)
+                && instance.matches(&result.instance.connector, &result.instance.source_id)
+        })?;
+        Some(&result.outcome)
+    };
+    let label =
+        |instance: &Instance| sync_label(facts.cron_workflows, tenant, instance, REVISION_LABEL);
+    let has_secret = |instance: &Instance| {
+        stored.iter().any(|stored| {
+            stored
+                .instance
+                .matches(instance.connector(), instance.source_id())
         })
     };
-    let applied = |stored: &Stored| {
-        sync_label(
-            facts.cron_workflows,
-            tenant,
-            &stored.instance,
-            REVISION_LABEL,
-        ) == Some(stored.revision.as_str())
+    let check_of = |stored: &Stored| {
+        let main = &stored.instance;
+        let applied = label(main) == Some(stored.revision.as_str());
+        let check = Check::of(outcome(main, stored), applied, saved_at(stored));
+        catalog
+            .entry(main.connector())
+            .into_iter()
+            .flat_map(|entry| &entry.bundled_connectors)
+            .filter_map(|part| Some((part, Instance::parse(&part.name, main.source_id()).ok()?)))
+            // INVARIANT: reconcile removes the revision label before it records a failure. A part with a label
+            // passed after its failure, on a Secret of its own that this service cannot read.
+            .filter(|(_, instance)| !has_secret(instance) && label(instance).is_none())
+            .fold(check, |check, (part, instance)| {
+                check.and_part(&part.title, outcome(&instance, stored))
+            })
     };
+    let checks: Vec<Check<'a>> = stored.iter().map(check_of).collect();
     let status_of = |connector: &str, source_id: &str, check: Check<'_>| {
         let parts = parts(catalog, &tenant_id, connector, source_id, facts.finished);
         decide(
@@ -134,9 +151,8 @@ fn listed<'a>(
 
     let mut rows: Vec<(ConnectorInstance, Check<'a>)> = stored
         .into_iter()
-        .map(|stored| {
-            let outcome = result_of(&stored).map(|result| &result.outcome);
-            let check = Check::of(outcome, applied(&stored), saved_at(&stored));
+        .zip(checks)
+        .map(|(stored, check)| {
             let decision = status_of(
                 stored.instance.connector(),
                 stored.instance.source_id(),

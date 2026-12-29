@@ -459,6 +459,80 @@ async fn a_bundled_connector_with_a_secret_of_its_own_shows_once_as_part_of_its_
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PartRunsOn {
+    SecretOfMain,
+    OwnSecret,
+    OwnSecretOfOperator,
+}
+
+#[tokio::test]
+async fn every_surface_shows_the_failed_check_of_a_bundled_connector_on_the_secret_of_its_main() -> R
+{
+    let failing = json!({
+        "status": {"state": "failing", "reason": "GitHub Directory: The token expired."},
+        "actions": ["pause"],
+    });
+    let paused = json!({"status": {"state": "paused", "cause": "operator"}, "actions": ["pause"]});
+    for (runs_on, expected) in [
+        (PartRunsOn::SecretOfMain, failing),
+        (PartRunsOn::OwnSecret, paused.clone()),
+        (PartRunsOn::OwnSecretOfOperator, paused),
+    ] {
+        let harness = Harness::with_pauses(ADMIN_ROLE, vec![pause(None, false, false)]).await?;
+        let main = Seed::of("github", "github-example");
+        let saved_at = Utc::now() - TimeDelta::minutes(5);
+        let revision = put_secret(&harness, &main, saved_at)
+            .await
+            .ok_or("revision")?;
+        if runs_on == PartRunsOn::OwnSecret {
+            let mut own = harness.stub.secrets().await.remove(0);
+            own["metadata"]["name"] = json!("insight-github-directory-example");
+            own["metadata"]["annotations"]["insight.cyberfabric.com/connector"] =
+                json!("github-directory");
+            harness.stub.put_secret(own).await;
+        }
+        for (connector, (event, reason)) in
+            [("github", CONFIGURED), ("github-directory", CHECK_FAILED)]
+        {
+            let mut job = cron_workflow(&main, connector, Job::Suspended)?;
+            if runs_on == PartRunsOn::OwnSecretOfOperator {
+                job["metadata"]["labels"]["insight.cyberfabric.com/secret-revision"] = json!("1");
+            }
+            harness.stub.put_cron_workflow(job).await;
+            let tenant = TENANT_A.to_string();
+            let key = [connector, &tenant, main.source_id].map(str::to_owned);
+            harness.configured.lock().map_err(|_| "ledger")?.push(key);
+            let row = [connector, &tenant, main.source_id, &revision, event, reason];
+            let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+            recorded.results.push(row.map(str::to_owned));
+        }
+
+        let (_, _, list) = harness
+            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+            .await?;
+        let url = format!("/v1/connectors/github/{}", main.source_id);
+        let (_, _, read) = harness.call(TENANT_A, Method::GET, &url, &[], None).await?;
+        for (surface, row) in [("list", &list["instances"][0]), ("single read", &read)] {
+            let row = json!({"status": row["status"], "actions": row["actions"]});
+            assert_eq!(row, expected, "{runs_on:?}: {surface}");
+        }
+        for connector in ["github", "github-directory"] {
+            let instance = Instance::parse(connector, main.source_id)?;
+            let gate = single(&harness, &instance).await?;
+            let status = listed(&harness, &instance).await?;
+            let case = format!("{runs_on:?}: {connector}");
+            assert_eq!(
+                shown(gate.as_ref()),
+                expected,
+                "{case}: schedule and sync now"
+            );
+            assert_eq!(shown(status.as_ref()), expected, "{case}: health page");
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_status_of_one_instance_reads_only_that_instance_and_its_bundled_connectors() -> R {
     let mut harness = seeded().await?;
@@ -493,6 +567,8 @@ async fn the_status_of_one_instance_reads_only_that_instance_and_its_bundled_con
     );
     let expected = [
         ("secrets", secrets.as_str(), Some(name.as_str())),
+        ("secrets", secrets.as_str(), Some(name.as_str())),
+        ("secrets", secrets.as_str(), None),
         ("workflows", runs.as_str(), None),
         ("cronworkflows", jobs.as_str(), None),
     ];
