@@ -171,55 +171,337 @@
   "whats_new": {
     "nav_label": "What's new",
     "eyebrow": "Insight · What's new",
-    "title": "What's new · 10 November 2026",
+    "title": "What's new · 29 December 2026",
     "stamp": {
       "release_label": "Release",
-      "release": "26.11.10"
+      "release": "26.12.5"
     },
     "improvements_label": "Improvements you'll notice",
     "other_changes": {
       "label": "Other changes and fixes",
       "items": {
-        "drilldown_records": "Changed drill-downs for line, active-day, task and ratio metrics to list the commit, pull request or issue behind each value.",
-        "reports_self": "Let employees with no reports build reports on themselves.",
-        "worth_a_look": "Renamed “Needs attention” to “Worth a look”.",
-        "folded_pages": "Folded the Contribution breakdown and Data coverage pages into other pages. Git output shows each person's share of merged PRs, and each section names the sources that feed it."
+        "added_verification_return_rate": "Added Verification return rate: how often a check sends an issue back to work. It appears once your verification statuses are set up.",
+        "changed_descriptions_git_ci": "Changed the descriptions of Git, CI, task, collaboration, wiki and AI metrics to say exactly what they count.",
+        "changed_what_happens_removed": "Changed what happens to a removed connector: built-in pages drop its data, but some custom metrics can still count it.",
+        "fixed_reopen_rate_task": "Fixed Reopen rate: a task counts as reopened only when finished work comes back within 14 days. Quick corrections and bulk moves do not count."
       }
     },
     "sections": {
-      "people": {
-        "title": "People"
-      },
-      "development": {
-        "title": "Development"
-      },
-      "delivery": {
-        "title": "Delivery"
-      },
       "connectors": {
         "title": "Connectors"
+      },
+      "collaboration": {
+        "title": "Collaboration"
       }
     },
     "items": {
-      "metrics_view": {
-        "title": "Metrics view",
-        "description_html": "See every metric for everyone in scope in one table, under People. Drill into a team or a person, compare people or whole teams side by side, and share the view by link."
+      "set_up_connectors_administrators": {
+        "title": "Set up connectors (administrators)",
+        "description_html": "You can now set up these connectors yourself under Manage, Connectors: Active Directory, Allure TestOps, BambooHR, Bitbucket Cloud, ChatGPT Team, Claude Enterprise, Claude Team, Claude Team Invoices, Compass, Confluence, Cursor, GitHub, Jira, Microsoft 365, Microsoft Entra ID, Outline, SonarQube Server, YouTrack, Zendesk, Zoom and Zulip. The rest come in the next release."
       },
-      "merged_prs": {
-        "title": "Merged PRs over commits",
-        "description_html": "Commit counts carry less weight: with AI-assisted work, hundreds of commits can say nothing about delivered work. Home, Development Overview and Git output open with PRs merged and PR size, and repositories rank by merged PRs. Git output ranks people by merged PRs, and each name opens that person's PRs."
-      },
-      "unattributed": {
-        "title": "Unattributed work",
-        "description_html": "At organization level, the Delivery headline shows task work that reaches no person, such as unassigned issues, beside the team total. With reporting lines on, seeing it requires identity administrator access."
-      },
-      "hubspot": {
-        "title": "HubSpot",
-        "description_html": "Adds notes, communications, deal and ticket pipelines, tickets and stage history, and matches deal owners to people."
+      "calendar_meeting_hours": {
+        "title": "Calendar Meeting Hours",
+        "description_html": "A new metric: time booked in Microsoft 365 calendars for meetings with others, once an administrator allows calendar access. All-day meetings and meetings over eight hours do not count."
       }
     },
     "history_label": "Earlier releases",
     "history": {
+      "release_2026_12_22": {
+        "title": "What's new — 22 December 2026",
+        "release": "26.12.4",
+        "summary": "Account review in one table, GitLab matching, personal tokens only",
+        "sections": {
+          "identity": {
+            "title": "Identity"
+          },
+          "delivery": {
+            "title": "Delivery"
+          },
+          "what_stops_working": {
+            "title": "What stops working"
+          }
+        },
+        "items": {
+          "account_review_one_table": {
+            "title": "Account review in one table (administrators)",
+            "description_html": "Identities lists the accounts that need review in one table, grouped by email. You can confirm or assign many at once."
+          },
+          "gitlab_accounts": {
+            "title": "GitLab accounts",
+            "description_html": "Active GitLab accounts are now matched to people automatically. Accounts that could belong to more than one person wait for review."
+          },
+          "stale_progress": {
+            "title": "Stale in progress",
+            "description_html": "Counts only issues in progress whose status has not changed for more than 14 days. Issues that nobody started no longer count, so the number can drop."
+          },
+          "shared_api_tokens": {
+            "title": "Shared API tokens",
+            "description_html": "Scripts that used a shared token need a personal API token from an administrator."
+          },
+          "old_custom_metrics_api": {
+            "title": "Old custom metrics API",
+            "description_html": "Metrics created through it are deleted for good, so an administrator has to build them again as custom metrics. Metrics on custom dashboards are not affected."
+          },
+          "personal_ai_keys_portal": {
+            "title": "Personal AI keys in the portal",
+            "description_html": "The Ingestion and AI assistant config pages are gone from Manage, so you can no longer add your own AI key there."
+          }
+        },
+        "other_changes": {
+          "items": {
+            "added_choice_columns_records": "Added a choice of columns for the records behind a personal metric. Administrators set it through MCP.",
+            "added_records_combined_widgets": "Added records to combined widgets: a click can list the records of up to four metrics, if the widget's author turned it on.",
+            "changed_sync_history_put": "Changed sync history to put the running sync first and say why another one waits.",
+            "fixed_youtrack_statuses_had": "Fixed YouTrack statuses that had no name."
+          }
+        }
+      },
+      "release_2026_12_15": {
+        "title": "What's new — 15 December 2026",
+        "release": "26.12.3",
+        "summary": "Metrics view for everyone, account matches that stay",
+        "sections": {
+          "people": {
+            "title": "People"
+          },
+          "identity": {
+            "title": "Identity"
+          }
+        },
+        "items": {
+          "metrics_view_everyone": {
+            "title": "Metrics view for everyone",
+            "description_html": "People with no direct reports can open the Metrics view and see their own metrics."
+          },
+          "matches_stay": {
+            "title": "Matches that stay",
+            "description_html": "An account matched to a person stays with that person until an administrator moves it. A new account with an address that two people share waits for review, unless its employee ID names one of them."
+          }
+        },
+        "other_changes": {
+          "items": {
+            "added_choice_access_api": "Added a choice of access to API tokens: a new token can also open dashboards and metrics to scripts and AI agents. Existing tokens still open the SQL API only.",
+            "changed_documentation_files_test": "Changed documentation files in test folders to count as documentation.",
+            "fixed_records_behind_lines": "Fixed the records behind Lines added, which showed an error."
+          }
+        }
+      },
+      "release_2026_12_08": {
+        "title": "What's new — 8 December 2026",
+        "release": "26.12.2",
+        "summary": "Redrawn custom dashboards, records behind a widget, external Zoom meetings",
+        "sections": {
+          "dashboards": {
+            "title": "Dashboards"
+          },
+          "collaboration": {
+            "title": "Collaboration"
+          }
+        },
+        "items": {
+          "redrawn_dashboards": {
+            "title": "Redrawn dashboards",
+            "description_html": "Custom dashboards have a new look, with values on the charts. Widgets can also show readable names, money, trends and the previous period."
+          },
+          "records_behind_widget": {
+            "title": "Records behind a widget",
+            "description_html": "Everyone who can view a dashboard can now open the records behind its widgets, with links to the source. Widgets on combined metrics do not open records yet."
+          },
+          "external_zoom_meetings": {
+            "title": "External Zoom meetings",
+            "description_html": "Meetings your people join in other companies' Zoom accounts can now count, once an administrator allows it in Zoom. Meetings joined without signing in do not count."
+          }
+        },
+        "other_changes": {
+          "items": {
+            "added_sync_now_connectors": "Added Sync now on the Connectors page: administrators can start or cancel a sync of one connector.",
+            "added_claude_team_chat": "Added Claude Team chat and Cowork usage to the AI pages, not only Claude Code.",
+            "added_personal_tokens_sql": "Added personal tokens for the SQL API, where it is turned on. Administrators create them under API tokens in the account menu.",
+            "added_changing_widgets_width": "Added changing a widget's width and chart type right on the dashboard, for administrators.",
+            "added_distinct_counts_percentiles": "Added distinct counts, percentiles, top groups and sums of several sources to custom metrics.",
+            "added_description_metric_compare": "Added a description of each metric to Compare in the Metrics view.",
+            "changed_code_lines_count": "Changed code lines to count only programming and markup files, so they can drop for past periods too. The rest is in a new Other category.",
+            "changed_people_search_match": "Changed people search to match the start of a name, email or word.",
+            "moved_my_team_behind": "Moved My team behind Show planned sections.",
+            "fixed_comparison_previous_month": "Fixed the comparison with the previous month and quarter on custom dashboards.",
+            "fixed_toggles_light_theme": "Fixed toggles in the light theme that did not show which option was selected.",
+            "fixed_sidebar_phones_did": "Fixed the sidebar on phones, which did not scroll."
+          }
+        }
+      },
+      "release_2026_12_01": {
+        "title": "What's new — 1 December 2026",
+        "release": "26.12.1",
+        "summary": "Clearer Metrics view, team over time, pausing a connector",
+        "sections": {
+          "people": {
+            "title": "People"
+          },
+          "connectors": {
+            "title": "Connectors"
+          },
+          "what_stops_working": {
+            "title": "What stops working"
+          }
+        },
+        "items": {
+          "metrics_view": {
+            "title": "Metrics view",
+            "description_html": "Opens on nine key metrics and remembers your own choice. Compare marks the best value in each row and shows how far the others are from it."
+          },
+          "team_over_time": {
+            "title": "Team over time",
+            "description_html": "Compare a team's totals before and after a date you choose, in the Metrics view. Built-in medians and rates are not available for a team yet."
+          },
+          "pause_resume_administrators": {
+            "title": "Pause and resume (administrators)",
+            "description_html": "Pause a connector's scheduled syncs and resume them later, from the Connectors page."
+          },
+          "hubspot_deal_amounts": {
+            "title": "HubSpot deal amounts",
+            "description_html": "Deal amounts and other money fields are no longer collected. Custom metrics that use them get no new values: check amounts in HubSpot."
+          }
+        },
+        "other_changes": {
+          "items": {
+            "added_custom_metrics_as": "Added custom metrics as columns in the Metrics view, with a value for each person. Administrators create and share them through MCP; the portal cannot do it yet.",
+            "added_combining_two_four": "Added combining two to four custom metrics into one, such as incidents per deployment. The portal has no form for it yet.",
+            "added_bitbucket_cloud_pipelines": "Added Bitbucket Cloud pipelines and deployments to CI metrics, where those are turned on. Earlier runs of a repository appear only after its next push.",
+            "added_metric_pr_comments": "Added a metric: PR comments on others' PRs.",
+            "added_installed_insight_version": "Added the installed Insight version to the settings menu.",
+            "changed_connectors_page_show": "Changed the Connectors page to show when a sync waits for another one, and what it waits for.",
+            "fixed_hour_metrics_minutes": "Fixed hour metrics: minutes always show, and the parts add up to the total.",
+            "fixed_sidebar_picking_section": "Fixed the sidebar: picking the section you are in no longer closes your page."
+          }
+        }
+      },
+      "release_2026_11_24": {
+        "title": "What's new — 24 November 2026",
+        "release": "26.11.12",
+        "summary": "Chat active days, a refreshed look, matching by employee ID",
+        "sections": {
+          "collaboration": {
+            "title": "Collaboration"
+          },
+          "new_ui": {
+            "title": "New UI"
+          },
+          "identity": {
+            "title": "Identity"
+          }
+        },
+        "items": {
+          "chat_active_days": {
+            "title": "Chat active days",
+            "description_html": "A new Messaging metric: the days on which a person sent at least one chat message, in any tool."
+          },
+          "refreshed_look": {
+            "title": "Refreshed look",
+            "description_html": "New colors, cards, controls and charts across the product."
+          },
+          "matching_by_employee_id": {
+            "title": "Matching by employee ID",
+            "description_html": "An account whose email matches nobody can now be matched by its employee ID, if you have an HR roster. Slack accounts are not matched this way yet."
+          }
+        },
+        "other_changes": {
+          "items": {
+            "changed_schedule_states_connectors": "Changed schedule states on the Connectors page to plain words.",
+            "removed_people_using_ai": "Removed the People using AI card from Home. The AI adoption pages stay under AI & Cost.",
+            "fixed_cost_claude_team": "Fixed the cost of Claude Team seats that changed tier after billing."
+          }
+        }
+      },
+      "release_2026_11_17": {
+        "title": "What's new — 17 November 2026",
+        "release": "26.11.11",
+        "summary": "Metrics view download, connector schedules, Slack on every plan",
+        "sections": {
+          "people": {
+            "title": "People"
+          },
+          "connectors": {
+            "title": "Connectors"
+          },
+          "what_stops_working": {
+            "title": "What stops working"
+          }
+        },
+        "items": {
+          "metrics_view_download": {
+            "title": "Metrics view download",
+            "description_html": "Download the Metrics view as Excel or CSV: the people and metrics on screen, for the period you picked."
+          },
+          "connector_schedules_administrators": {
+            "title": "Connector schedules (administrators)",
+            "description_html": "Set how often each connector syncs, see the next runs, and see who changed the schedule. Connector health is now called Connectors."
+          },
+          "slack_free_pro": {
+            "title": "Slack on Free and Pro",
+            "description_html": "Message activity now counts for Slack Free and Pro workspaces too. Private channels and direct messages count only where the person who connected Slack takes part."
+          },
+          "old_links_bookmarks": {
+            "title": "Old links and bookmarks",
+            "description_html": "Every page has a new address, so old ones no longer open. Find the page in the sidebar and save the link again."
+          }
+        },
+        "other_changes": {
+          "items": {
+            "added_bars_split_by": "Added bars split by a value, such as outcome or severity, to custom dashboards.",
+            "added_page_name_browser": "Added the page name to the browser tab, so open tabs are easy to tell apart.",
+            "added_button_at_foot": "Added a button at the foot of the sidebar that shows or hides the section names.",
+            "removed_pop_up_descriptions": "Removed the pop-up descriptions on metric names.",
+            "fixed_microsoft_365_meetings": "Fixed Microsoft 365 meetings that counted twice for some people, so meeting numbers can go down.",
+            "fixed_claude_code_usage": "Fixed Claude Code usage that arrived late from Claude Team and never reached the charts.",
+            "fixed_slack_activity_split": "Fixed Slack activity that split between two people after an email change."
+          }
+        }
+      },
+      "release_2026_11_10": {
+        "title": "What's new — 10 November 2026",
+        "release": "26.11.10",
+        "summary": "Metrics view, merged PRs over commits, unattributed work",
+        "sections": {
+          "people": {
+            "title": "People"
+          },
+          "development": {
+            "title": "Development"
+          },
+          "delivery": {
+            "title": "Delivery"
+          },
+          "connectors": {
+            "title": "Connectors"
+          }
+        },
+        "items": {
+          "metrics_view": {
+            "title": "Metrics view",
+            "description_html": "See every metric for everyone in scope in one table, under People. Drill into a team or a person, compare people or whole teams side by side, and share the view by link."
+          },
+          "merged_prs": {
+            "title": "Merged PRs over commits",
+            "description_html": "Commit counts carry less weight: with AI-assisted work, hundreds of commits can say nothing about delivered work. Home, Development Overview and Git output open with PRs merged and PR size, and repositories rank by merged PRs. Git output ranks people by merged PRs, and each name opens that person's PRs."
+          },
+          "unattributed": {
+            "title": "Unattributed work",
+            "description_html": "At organization level, the Delivery headline shows task work that reaches no person, such as unassigned issues, beside the team total. With reporting lines on, seeing it requires identity administrator access."
+          },
+          "hubspot": {
+            "title": "HubSpot",
+            "description_html": "Adds notes, communications, deal and ticket pipelines, tickets and stage history, and matches deal owners to people."
+          }
+        },
+        "other_changes": {
+          "items": {
+            "drilldown_records": "Changed drill-downs for line, active-day, task and ratio metrics to list the commit, pull request or issue behind each value.",
+            "reports_self": "Let employees with no reports build reports on themselves.",
+            "worth_a_look": "Renamed “Needs attention” to “Worth a look”.",
+            "folded_pages": "Folded the Contribution breakdown and Data coverage pages into other pages. Git output shows each person's share of merged PRs, and each section names the sources that feed it."
+          }
+        }
+      },
       "release_2026_11_08": {
         "title": "What's new — 8 November 2026",
         "release": "26.11.3",
@@ -268,7 +550,7 @@
           },
           "rail": {
             "title": "New sidebar",
-            "description_html": "Six sections: Home, Dashboards, Explore, People, Reports and Manage. Directions and AI & Cost are under Explore, Person and People under People. Old links still work."
+            "description_html": "Six sections: Home, Dashboards, Explore, People, Reports and Manage. Directions and AI & Cost are under Explore, Person and People under People."
           },
           "home": {
             "title": "Home",
@@ -465,7 +747,7 @@
         }
       }
     },
-    "footer": "Insight · what's new · 10 November 2026"
+    "footer": "Insight · what's new · 29 December 2026"
   },
   "auth": {
     "loginFailedAccessDenied": "Your account is not authorized to access this application. Contact your administrator if you believe this is a mistake.",
