@@ -129,6 +129,60 @@ describe("stored choices", () => {
     expect(storedSearchForPath("/people/team/roster", ANN).q).toBeUndefined();
   });
 
+  it.each([
+    ["from", undefined, "2026-07-01"],
+    ["to", undefined, "2026-07-15"],
+    ["from", "platform-usage", "2026-07-01"],
+    ["to", "platform-usage", "2026-07-15"],
+    ["change", "over-time", "2026-10-15"],
+    ["members", "my-team", BOB],
+    ["compare", "metrics", `${ANN},${BOB}`],
+    ["tag", "dashboards", JSON.stringify(["Ops"])],
+    ["src", "identities", "github"],
+    ["kind", "identities", "confirm"],
+  ])("keeps %s of page %s only until the tab closes", (key, page, value) => {
+    const saved = () => {
+      const choices = readStoredChoices(ANN);
+      return page ? choices.pages?.[page]?.[key] : choices[key as "from" | "to"];
+    };
+    rememberChoice(ANN, key, value, page);
+    expect(saved()).toBe(value);
+
+    window.sessionStorage.clear();
+    expect(saved()).toBeUndefined();
+  });
+
+  it.each([
+    ["period", undefined, "quarter"],
+    ["slice", undefined, "role"],
+    ["team", undefined, BOB],
+    ["direct", undefined, BOB],
+    ["role", "work-profiles", "00000000-0000-4000-8000-0000000000a1"],
+    ["sort", "my-team", "name"],
+    ["metrics", "metrics", "git.commits"],
+    ["weeks", "over-time", "4"],
+    ["grain", "reports", "week"],
+    ["owned", "dashboards", "me"],
+    ["range", "metric-page", "30d"],
+  ])("keeps %s of page %s after the tab closes", (key, page, value) => {
+    rememberChoice(ANN, key, value, page);
+    window.sessionStorage.clear();
+
+    const choices = readStoredChoices(ANN);
+    expect(page ? choices.pages?.[page]?.[key] : choices[key as "period"]).toBe(value);
+  });
+
+  it("keeps the other choices of a page when one choice changes", () => {
+    rememberChoice(ANN, "sort", "name", "my-team");
+    rememberChoice(ANN, "members", BOB, "my-team");
+    rememberChoice(ANN, "members", undefined, "my-team");
+    expect(readStoredChoices(ANN).pages?.["my-team"]).toEqual({ sort: "name" });
+
+    rememberChoice(ANN, "members", CY, "my-team");
+    rememberChoice(ANN, "sort", undefined, "my-team");
+    expect(readStoredChoices(ANN).pages?.["my-team"]).toEqual({ members: CY });
+  });
+
   it("puts the stored team on Explore as scope when it is not the reader", () => {
     rememberChoice(ANN, "team", BOB);
     expect(storedSearchForPath("/explore/dev/git-output", ANN)).toMatchObject({ scope: BOB });
@@ -139,7 +193,7 @@ describe("stored choices", () => {
     expect(storedSearchForPath("/explore/dev/git-output", ANN).scope).toBeUndefined();
   });
 
-  it("puts stored custom dates on the next visit", () => {
+  it("restores stored custom dates", () => {
     rememberChoice(ANN, "from", "2026-07-01");
     rememberChoice(ANN, "to", "2026-07-15");
     expect(storedSearchForPath("/home", ANN)).toMatchObject({

@@ -18,6 +18,23 @@ export interface StoredChoices {
 
 const PERIODS = new Set<PeriodValue>(["week", "month", "quarter", "year"]);
 
+const TAB_ONLY_KEYS = new Set([
+  "from",
+  "to",
+  "change",
+  "members",
+  "compare",
+  "tag",
+  "src",
+  "kind",
+]);
+
+type ChoiceLife = "browser" | "tab";
+
+function lifeOf(key: string): ChoiceLife {
+  return TAB_ONLY_KEYS.has(key) ? "tab" : "browser";
+}
+
 function storageKey(personId: string): string {
   return `insight.choices.${normalizePersonId(personId)}`;
 }
@@ -42,6 +59,10 @@ function sessionStore(): Storage | null {
   }
 }
 
+function storeOf(life: ChoiceLife): Storage | null {
+  return life === "tab" ? sessionStore() : localStore();
+}
+
 function readJson(store: Storage | null, key: string): unknown {
   if (!store) return null;
   try {
@@ -61,14 +82,17 @@ function writeJson(store: Storage | null, key: string, value: unknown): void {
   }
 }
 
-function storedPages(raw: unknown): Record<string, Record<string, string>> | undefined {
+function storedPages(
+  raw: unknown,
+  life: ChoiceLife,
+): Record<string, Record<string, string>> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const pages: Record<string, Record<string, string>> = {};
   for (const [page, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!value || typeof value !== "object" || Array.isArray(value)) continue;
     const next: Record<string, string> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (typeof entry === "string" && entry !== "") next[key] = entry;
+      if (typeof entry === "string" && entry !== "" && lifeOf(key) === life) next[key] = entry;
     }
     pages[page] = next;
   }
@@ -105,19 +129,40 @@ export function pageKey(pathname: string): string {
   return path;
 }
 
+function readChoices(personId: string, life: ChoiceLife): StoredChoices {
+  const raw = readJson(storeOf(life), storageKey(personId));
+  if (!raw || typeof raw !== "object") return {};
+  const { pages, ...shared } = raw as Record<string, unknown>;
+  const own = Object.entries(shared).filter(
+    ([key, value]) => typeof value === "string" && lifeOf(key) === life,
+  );
+  return { ...Object.fromEntries(own), pages: storedPages(pages, life) };
+}
+
+function joinPages(
+  kept: StoredChoices["pages"],
+  tab: StoredChoices["pages"],
+): StoredChoices["pages"] {
+  if (!kept || !tab) return kept ?? tab;
+  const joined = { ...kept };
+  for (const [page, choices] of Object.entries(tab)) {
+    joined[page] = { ...joined[page], ...choices };
+  }
+  return joined;
+}
+
 export function readStoredChoices(personId: string | null): StoredChoices {
   if (!personId) return {};
-  const raw = readJson(localStore(), storageKey(personId));
-  if (!raw || typeof raw !== "object") return {};
-  const value = raw as StoredChoices;
+  const kept = readChoices(personId, "browser");
+  const tab = readChoices(personId, "tab");
   return {
-    period: value.period && PERIODS.has(value.period) ? value.period : undefined,
-    from: typeof value.from === "string" ? value.from : undefined,
-    to: typeof value.to === "string" ? value.to : undefined,
-    slice: typeof value.slice === "string" ? value.slice : undefined,
-    team: typeof value.team === "string" ? normalizePersonId(value.team) : undefined,
-    direct: typeof value.direct === "string" ? normalizePersonId(value.direct) : undefined,
-    pages: storedPages(value.pages),
+    period: kept.period && PERIODS.has(kept.period) ? kept.period : undefined,
+    from: tab.from,
+    to: tab.to,
+    slice: kept.slice,
+    team: kept.team && normalizePersonId(kept.team),
+    direct: kept.direct && normalizePersonId(kept.direct),
+    pages: joinPages(kept.pages, tab.pages),
   };
 }
 
@@ -128,20 +173,12 @@ export function rememberChoice(
   page?: string,
 ): void {
   if (!personId) return;
-  const current = readStoredChoices(personId);
-  if (page) {
-    const pages = { ...(current.pages ?? {}) };
-    const nextPage = { ...(pages[page] ?? {}) };
-    if (value == null || value === "") delete nextPage[key];
-    else nextPage[key] = value;
-    pages[page] = nextPage;
-    writeJson(localStore(), storageKey(personId), { ...current, pages });
-    return;
-  }
-  const next = { ...current };
-  if (value == null || value === "") delete next[key as keyof StoredChoices];
-  else (next as Record<string, unknown>)[key] = value;
-  writeJson(localStore(), storageKey(personId), next);
+  const life = lifeOf(key);
+  const { pages = {}, ...shared } = readChoices(personId, life);
+  const group: Record<string, string | undefined> = page ? { ...pages[page] } : shared;
+  group[key] = value || undefined;
+  const next = page ? { ...shared, pages: { ...pages, [page]: group } } : { ...group, pages };
+  writeJson(storeOf(life), storageKey(personId), next);
 }
 
 export function rememberVisitSearch(personId: string | null, path: string, q: string): void {

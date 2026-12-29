@@ -51,7 +51,7 @@ describe("the stored period", () => {
     expect(screen.getByRole("button", { name: /Quarter/ })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("keeps custom dates on the next visit", async () => {
+  it("keeps custom dates on the next visit in the same tab", async () => {
     signedInAs(ANN);
     const first = renderAt("/home?from=2026-07-01&to=2026-07-15");
     await userEvent.click(await screen.findByText("1 Jul – 15 Jul"));
@@ -63,6 +63,18 @@ describe("the stored period", () => {
       expect(router.state.location.pathname).toBe("/home");
       expect(router.state.location.search).toMatchObject({ from: "2026-07-01", to: "2026-07-15" });
     });
+  });
+
+  it("opens a new tab on the stored period, without the custom dates of the closed tab", async () => {
+    rememberChoice(ANN, "period", "quarter");
+    rememberChoice(ANN, "from", "2026-07-01");
+    rememberChoice(ANN, "to", "2026-07-15");
+    window.sessionStorage.clear();
+    signedInAs(ANN);
+    const { router } = renderAt("/");
+
+    await waitForPath(router, "/home");
+    expect({ ...router.state.location.search }).toStrictEqual({ period: "quarter" });
   });
 
   it("goes with the stored team to the Explore entry that the reader picks after a link", async () => {
