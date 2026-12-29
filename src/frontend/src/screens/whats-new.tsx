@@ -16,7 +16,7 @@ const OTHER_CHANGES = [
   "added_verification_return_rate",
   "changed_descriptions_git_ci",
   "changed_what_happens_removed",
-  "fixed_reopened_tasks_count",
+  "fixed_reopen_rate_task",
 ] as const;
 
 const PAST_RELEASES = [
