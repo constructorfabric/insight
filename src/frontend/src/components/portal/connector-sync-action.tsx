@@ -19,6 +19,8 @@ import { isActiveRun } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncAction } from "@/queries/connector-health";
 
+import { RunTooltip } from "./connector-run-state";
+
 function blockedReason({ actions, condition }: ConnectorHealth) {
   if (actions?.includes("sync_now")) return null;
   if (condition?.connection.state === "checking")
@@ -182,20 +184,13 @@ function ActionButton({
     />
   );
 
+  if (reason !== null)
+    return <RunTooltip lines={[reason]}>{button}</RunTooltip>;
+
   return (
     <Tooltip>
-      <TooltipTrigger
-        render={
-          reason !== null ? (
-            <span tabIndex={0} className="inline-flex">
-              {button}
-            </span>
-          ) : (
-            button
-          )
-        }
-      />
-      <TooltipContent>{reason ?? label}</TooltipContent>
+      <TooltipTrigger render={button} />
+      <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
 }

@@ -109,6 +109,23 @@ describe("connector sync actions", () => {
     }
   );
 
+  it("tells assistive technology the name and the reason of a disabled Sync now", async () => {
+    render(actionFor(checking), { wrapper: AppTooltips });
+
+    await userEvent.tab();
+
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAccessibleDescription(
+        "Available after the connection check."
+      )
+    );
+    expect(
+      within(document.activeElement as HTMLElement).getByRole("button", {
+        name: "Sync now",
+      })
+    ).toBeDisabled();
+  });
+
   it("offers Edit when the connection failed", async () => {
     render(actionFor(failed), { wrapper: AppTooltips });
 
