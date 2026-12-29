@@ -1635,7 +1635,7 @@ _reconcile_one_connector() {
     return 1
   fi
 
-  local instance=("${name}" "${source_id_label}" "${secret_name}" "${secret_revision}" "${opt_source_id}")
+  local instance=("${name}" "${source_id_label}" "${secret_name}" "${secret_revision}" "${opt_source_id}" "${managed_by}")
   local cannot_build="Insight cannot prepare the settings of this connector. Ask your operator."
 
   # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
@@ -1820,7 +1820,7 @@ _reconcile_one_connector() {
   fi
   if [[ "${check}" != passed && "${needed}" -eq 0 ]]; then
     printf '%s' "${check#failed$'\t'}" \
-      | _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" check_failed "${opt_source_id}"
+      | _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" check_failed "${opt_source_id}" "${managed_by}"
     reconcile_unlock_instance
     reconcile__log WARN "${name}" "The connection check of instance ${source_id_label} failed."
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
@@ -2160,12 +2160,12 @@ _reconcile_lock_revision() {
 }
 
 # ---------------------------------------------------------------------------
-# _reconcile_refuse_instance <connector> <source_id> <secret> <revision> <opt_source_id> <reason>
+# _reconcile_refuse_instance <connector> <source_id> <secret> <revision> <opt_source_id> <managed_by> <reason>
 # Ends a run that stops before the check, with the outcome `refused` of
 # _reconcile_end_instance and <reason>. Returns 1 when the lock failed.
 # ---------------------------------------------------------------------------
 _reconcile_refuse_instance() {
-  local connector="$1" source_id="$2" secret="$3" revision="$4" opt_source_id="$5" reason="$6" held=0
+  local connector="$1" source_id="$2" secret="$3" revision="$4" opt_source_id="$5" managed_by="$6" reason="$7" held=0
   [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]] || return 0  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
   _reconcile_lock_revision "${connector}" "${source_id}" "${secret}" "${revision}" || held=$?
   case "${held}" in
@@ -2173,27 +2173,31 @@ _reconcile_refuse_instance() {
     3) return 0 ;;
     *) return 1 ;;
   esac
-  printf '%s' "${reason}" | _reconcile_end_instance "${connector}" "${source_id}" "${revision}" refused "${opt_source_id}"
+  printf '%s' "${reason}" | _reconcile_end_instance "${connector}" "${source_id}" "${revision}" refused "${opt_source_id}" "${managed_by}"
   reconcile_unlock_instance
 }
 
 # ---------------------------------------------------------------------------
-# _reconcile_end_instance <connector> <source_id> <secret_revision> <outcome> <opt_source_id> [managed_by]
+# _reconcile_end_instance <connector> <source_id> <secret_revision> <outcome> <opt_source_id> <managed_by>
 # Records the result of a run that holds the instance lock, when the instance
 # owes one: in a run for one instance always, in a tick when its sync
 # CronWorkflow does not carry <secret_revision> or the run failed. <outcome>
 # `refused` is a run that stopped before the check, and a tick owes no result
 # for it while the CronWorkflow carries <secret_revision>. It is recorded as
 # check_failed. Each failure suspends the sync schedule before its result. The
-# reason of a failure is on stdin. A configured instance gets the managed-by
-# label of its Secret with the revision.
+# reason of a failure is on stdin. The CronWorkflow gets the managed-by label of
+# the Secret after each outcome, and loses it when the Secret has none.
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
-  local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"
+  local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="$6"
   local tenant="${INSIGHT_TENANT_ID:-}" reason applied present=0 carried=0 owed=1
   reason="$(cat)"
   applied="$(argo_applied_revision "${connector}" "${tenant}" "${source_id}")" || present=$?
   [[ "${present}" -ne 0 || "${applied}" != "${revision}" ]] || carried=1
+  if [[ "${present}" -eq 0 ]] \
+      && ! argo_label_managed_by "${connector}" "${tenant}" "${source_id}" "${managed_by}" >/dev/null; then
+    reconcile__log ERROR "${connector}" "The managed-by label of instance ${source_id} was not written. The next tick tries again."
+  fi
   [[ "${outcome}" != configured || "${present}" -ne 1 ]] || outcome=provisioning_failed
   if [[ -z "${opt_source_id}" && "${carried}" -eq 1 ]]; then
     case "${outcome}" in
@@ -2222,8 +2226,8 @@ _reconcile_end_instance() {
     reconcile__log WARN "${connector}" "The result of instance ${source_id} is not in the ledger. The next tick records it."
     return 0
   fi
-  if [[ "${outcome}" == configured ]] && [[ "${carried}" -eq 0 || -n "${managed_by}" ]]; then
-    argo_label_revision "${connector}" "${tenant}" "${source_id}" "${revision}" "${managed_by}" >/dev/null \
+  if [[ "${outcome}" == configured && "${carried}" -eq 0 ]]; then
+    argo_label_revision "${connector}" "${tenant}" "${source_id}" "${revision}" >/dev/null \
       || reconcile__log ERROR "${connector}" "The secret-revision label of instance ${source_id} was not written."
   fi
 }

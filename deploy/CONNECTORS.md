@@ -229,7 +229,7 @@ Before the upgrade, give the token of each `github` Secret the `user:email` perm
 
 The upgrade does not change the instance of a separate `github-directory` Secret. The instance keeps its token, organizations and schedule:
 
-- **The separate Secret has the source id of the `github` Secret.** Reconcile logs a WARN that names both Secrets. While the separate Secret exists, a change of the GitHub token in the portal does not reach `github-directory`, and removal of the `github` connector does not stop it.
+- **The separate Secret has the source id of the `github` Secret.** Reconcile logs a WARN that names both Secrets. While the separate Secret exists, a change of the GitHub token in the portal does not reach `github-directory`, and removal of the `github` connector does not stop it. The removal dialog in the portal still names GitHub Directory. Its syncs continue, and its data stays visible, until you delete the separate Secret.
 - **The separate Secret has a different source id.** The `github` Secret also gives an instance, so the member list loads two times until you delete the separate Secret. When you delete the separate Secret, reconcile removes its instance and hides its data. First make sure that the `github-directory` instance of the `github` Secret has a finished sync.
 
 Do not delete the separate Secret before the upgrade. Reconcile then removes its instance, and hides the member data until the upgrade creates the bundled instance.
