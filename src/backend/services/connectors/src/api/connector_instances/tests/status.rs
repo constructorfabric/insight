@@ -326,6 +326,10 @@ fn shown(decision: Option<&Decision>) -> Value {
     )
 }
 
+fn condition_of(decision: Option<Decision>) -> Value {
+    decision.map_or(Value::Null, |decision| json!(decision.condition))
+}
+
 fn pause_reads(harness: &mut Harness) -> Result<String, &'static str> {
     let state = Arc::get_mut(&mut harness.state).ok_or("the state is shared")?;
     let log = std::mem::take(&mut state.db).into_transaction_log();
@@ -721,6 +725,13 @@ async fn every_surface_gives_a_main_and_the_parts_on_its_secret_one_status() -> 
                 "schedule and sync now of {case}"
             );
             assert_eq!(shown(health.as_ref()), expected, "health page of {case}");
+            for condition in [
+                &read["condition"],
+                &condition_of(gate),
+                &condition_of(health),
+            ] {
+                assert_eq!(*condition, list["instances"][0]["condition"], "{case}");
+            }
         }
     }
     Ok(())
@@ -749,10 +760,20 @@ async fn no_surface_waits_for_a_bundled_connector_with_a_stored_secret_of_its_ow
         }
         for connector in ["github", "github-directory"] {
             let instance = Instance::parse(connector, BUNDLE_SOURCE)?;
-            let gate = shown(single(&harness, &instance).await?.as_ref());
-            let health = shown(listed(&harness, &instance).await?.as_ref());
-            assert_eq!(gate, working, "sync now of {connector}: {given:?}");
-            assert_eq!(health, working, "health page of {connector}: {given:?}");
+            let gate = single(&harness, &instance).await?;
+            let health = listed(&harness, &instance).await?;
+            let case = format!("{connector}: {given:?}");
+            assert_eq!(shown(gate.as_ref()), working, "sync now of {case}");
+            assert_eq!(shown(health.as_ref()), working, "health page of {case}");
+            let confirmed = json!({"connection": {"state": "confirmed"}, "pause": null});
+            for condition in [
+                &list["instances"][0]["condition"],
+                &read["condition"],
+                &condition_of(gate),
+                &condition_of(health),
+            ] {
+                assert_eq!(*condition, confirmed, "{case}");
+            }
         }
     }
     Ok(())
@@ -788,6 +809,8 @@ async fn a_failure_that_lands_during_a_read_never_shows_the_main_as_working() ->
 
         let status = &shown(decision.as_ref())["status"];
         assert_eq!(*status, json!({"state": "checking"}), "{surface}");
+        let checking = json!({"connection": {"state": "checking"}, "pause": null});
+        assert_eq!(condition_of(decision), checking, "{surface}");
     }
     Ok(())
 }
