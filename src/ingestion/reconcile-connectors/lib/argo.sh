@@ -401,19 +401,28 @@ argo_applied_revision() {
     || return 1
 }
 
-# argo_label_revision <connector> <tenant> <source_id> [revision [managed_by]]
+# argo_label_revision <connector> <tenant> <source_id> [revision]
 # Writes <revision> to the secret-revision label of the sync CronWorkflow of the
-# instance, and <managed_by> to its managed-by label. Removes the secret-revision
-# label when <revision> is empty.
+# instance. Removes the label when <revision> is empty.
 argo_label_revision() {
-  local connector="$1" tenant="$2" source_id="$3" revision="${4:-}" managed_by="${5:-}" name
+  local connector="$1" tenant="$2" source_id="$3" revision="${4:-}" name
   name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
   if [[ -n "${revision}" ]]; then
-    kubectl -n "${INSIGHT_NAMESPACE}" label --overwrite cronworkflow.argoproj.io/"${name}" "${ARGO_REVISION_LABEL}=${revision}" \
-      ${managed_by:+"${ARGO_MANAGED_BY_LABEL}=${managed_by}"}
+    kubectl -n "${INSIGHT_NAMESPACE}" label --overwrite cronworkflow.argoproj.io/"${name}" "${ARGO_REVISION_LABEL}=${revision}"
   else
     kubectl -n "${INSIGHT_NAMESPACE}" label cronworkflow.argoproj.io/"${name}" "${ARGO_REVISION_LABEL}-"
   fi
+}
+
+# argo_label_managed_by <connector> <tenant> <source_id> [managed_by]
+# Writes <managed_by> to the managed-by label of the sync CronWorkflow of the
+# instance. Removes the label when <managed_by> is empty.
+argo_label_managed_by() {
+  local connector="$1" tenant="$2" source_id="$3" managed_by="${4:-}" name label
+  name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
+  label="${ARGO_MANAGED_BY_LABEL}-"
+  [[ -z "${managed_by}" ]] || label="${ARGO_MANAGED_BY_LABEL}=${managed_by}"
+  kubectl -n "${INSIGHT_NAMESPACE}" label --overwrite cronworkflow.argoproj.io/"${name}" "${label}"
 }
 
 # argo_list_api_instances

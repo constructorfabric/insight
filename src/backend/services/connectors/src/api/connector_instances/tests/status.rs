@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::super::{instance_rows, instance_status};
 use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause};
 use crate::domain::connector_health::read_health;
+use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::connector_status::Decision;
 use crate::test_support::audited_caller;
@@ -49,7 +50,7 @@ impl Seed {
     }
 }
 
-fn seeds() -> [Seed; 13] {
+fn seeds() -> [Seed; 18] {
     [
         Seed {
             result: None,
@@ -103,6 +104,32 @@ fn seeds() -> [Seed; 13] {
             jobs: &[("gitlab", Job::Live)],
             run: true,
             ..Seed::of("gitlab", "deleted")
+        },
+        Seed {
+            result: Some(CHECK_FAILED),
+            ..Seed::of("github-directory", "without-main")
+        },
+        Seed {
+            result: Some(CHECK_FAILED),
+            ..Seed::of("github-directory", "main-deleted")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            run: true,
+            ..Seed::of("github", "main-deleted")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            jobs: &[("github-directory", Job::Live)],
+            ..Seed::of("github-directory", "operated")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            run: true,
+            ..Seed::of("github", "operated")
         },
         Seed {
             tenant: TENANT_B,
@@ -251,6 +278,14 @@ async fn single(harness: &Harness, instance: &Instance) -> Result<Option<Decisio
 }
 
 async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decision>, String> {
+    Ok(all_listed(harness)
+        .await?
+        .into_iter()
+        .find(|row| instance.matches(&row.connector, &row.source_id))
+        .map(|row| row.decision))
+}
+
+async fn all_listed(harness: &Harness) -> Result<Vec<InstanceStatus>, String> {
     let ctx = audited_caller(TENANT_A, PERSON, None).map_err(|error| error.to_string())?;
     let store = harness.store.as_deref();
     let scoped = harness
@@ -261,7 +296,7 @@ async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decisio
     let health = read_health(scoped)
         .await
         .map_err(|error| error.to_string())?;
-    let rows = instance_rows(
+    instance_rows(
         &harness.state,
         &harness.catalog,
         store,
@@ -269,11 +304,7 @@ async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decisio
         &health.summaries,
     )
     .await
-    .map_err(|error| format!("{error:?}"))?;
-    Ok(rows
-        .into_iter()
-        .find(|row| instance.matches(&row.connector, &row.source_id))
-        .map(|row| row.decision))
+    .map_err(|error| format!("{error:?}"))
 }
 
 fn shown(decision: Option<&Decision>) -> Value {
@@ -342,6 +373,25 @@ async fn the_status_of_one_instance_is_the_status_the_list_gives_it() -> R {
             json!(["sync_now", "pause"]),
         ),
         ("gitlab", "deleted", Value::Null, Value::Null),
+        ("github", "main-deleted", Value::Null, Value::Null),
+        (
+            "github-directory",
+            "operated",
+            json!("working"),
+            json!(["sync_now", "pause"]),
+        ),
+        (
+            "github-directory",
+            "without-main",
+            json!("failing"),
+            json!([]),
+        ),
+        (
+            "github-directory",
+            "main-deleted",
+            json!("failing"),
+            json!([]),
+        ),
     ] {
         let instance = Instance::parse(connector, source_id)?;
 
@@ -354,6 +404,58 @@ async fn the_status_of_one_instance_is_the_status_the_list_gives_it() -> R {
         assert_eq!(one["status"]["state"], state, "{case}: {one}");
         assert_eq!(one["actions"], actions, "{case}: {one}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bundled_connector_with_a_secret_of_its_own_shows_once_as_part_of_its_main() -> R {
+    let harness = Harness::with_pauses(ADMIN_ROLE, vec![pause(None, false, false)]).await?;
+    let tenant = TENANT_A.to_string();
+    let main = Seed::of("github", "github-example");
+    put_secret(&harness, &main, Utc::now() - TimeDelta::minutes(5)).await;
+    let mut own = harness.stub.secrets().await.remove(0);
+    own["metadata"]["name"] = json!("insight-github-directory-example");
+    own["metadata"]["annotations"]["insight.cyberfabric.com/connector"] = json!("github-directory");
+    harness.stub.put_secret(own).await;
+    for secret in harness.stub.secrets().await {
+        let connector = secret["metadata"]["annotations"]["insight.cyberfabric.com/connector"]
+            .as_str()
+            .ok_or("connector")?;
+        let revision = secret["metadata"]["resourceVersion"]
+            .as_str()
+            .ok_or("revision")?;
+        let (event, reason) = if connector == "github" {
+            CONFIGURED
+        } else {
+            CHECK_FAILED
+        };
+        let row = [connector, &tenant, main.source_id, revision, event, reason];
+        let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+        recorded.results.push(row.map(str::to_owned));
+        let mut configured = harness.configured.lock().map_err(|_| "ledger")?;
+        configured.push([connector, &tenant, main.source_id].map(str::to_owned));
+    }
+    let bundled = Instance::parse("github-directory", main.source_id)?;
+
+    let (_, _, list) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    let statuses = all_listed(&harness).await?;
+    let one = single(&harness, &bundled).await?;
+
+    let rows = list["instances"].as_array().ok_or("instances")?;
+    assert_eq!(rows.len(), 1, "{list}");
+    assert_eq!(rows[0]["connector"], "github");
+    assert_eq!(rows[0]["bundled"], json!(["github-directory"]));
+    let of_bundled: Vec<&Decision> = statuses
+        .iter()
+        .filter(|row| bundled.matches(&row.connector, &row.source_id))
+        .map(|row| &row.decision)
+        .collect();
+    assert_eq!(of_bundled.len(), 1, "{statuses:?}");
+    let one = shown(one.as_ref());
+    assert_eq!(one, shown(Some(of_bundled[0])));
+    assert_eq!(one["status"]["state"], "working", "the check of the main");
     Ok(())
 }
 

@@ -87,8 +87,6 @@ PY
 # and each of them replaces the app-namespace Secret of the same tenant,
 # connector and source id. A failed listing of either namespace fails this
 # function.
-# A connector whose descriptor sets `secret.from_connector` gets one row per
-# Secret of that connector (see disc_secret_borrowers).
 disc_load_secrets() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-list-secrets
   local namespace="${1:-${INSIGHT_NAMESPACE}}"
@@ -138,12 +136,6 @@ disc_get_secret() {
   kubectl -n "${namespace}" get secret "${secret}" "$@"
 }
 
-# ---------------------------------------------------------------------------
-# disc_secret_borrowers
-# One `CONNECTOR=OWNER` line per descriptor that sets `secret.from_connector`:
-# CONNECTOR has no Secret of its own and runs on OWNER's credentials, one
-# instance per OWNER instance. It lets one API account feed connections with
-# different schedules (zoom-joined runs on the zoom Secret).
 disc_secret_borrowers() {
   python3 - "${CONNECTORS_DIR}" <<'PY'
 import sys
@@ -163,8 +155,6 @@ for path in sorted(Path(sys.argv[1]).glob("*/*/descriptor.yaml")):
 PY
 }
 
-# The connector whose Secrets carry <connector>'s credentials: its
-# `secret.from_connector`, or itself.
 disc_secret_owner() {
   local connector="$1" pair
   while IFS= read -r pair; do

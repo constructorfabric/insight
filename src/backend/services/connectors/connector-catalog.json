@@ -844,12 +844,17 @@
     },
     {
       "area": "git",
-      "bundled_connectors": [],
+      "bundled_connectors": [
+        {
+          "name": "github-directory",
+          "title": "GitHub Directory"
+        }
+      ],
       "fields": [
         {
           "credential_route": false,
           "default": null,
-          "description": "Needs the permissions repo, read:org and read:project, or their fine-grained equivalents.",
+          "description": "Needs the permissions repo, read:org, read:project and user:email, or their fine-grained equivalents.",
           "format": null,
           "items": null,
           "key": "github_token",
@@ -899,18 +904,6 @@
       ],
       "title": "GitHub",
       "ui_supported": true
-    },
-    {
-      "area": "git",
-      "bundled_connectors": [],
-      "fields": [],
-      "name": "github-directory",
-      "readme": "src/ingestion/connectors/git/github-directory/README.md",
-      "schedule": [
-        "30 * * * *"
-      ],
-      "title": "GitHub Directory",
-      "ui_supported": false
     },
     {
       "area": "git",
