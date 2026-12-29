@@ -321,6 +321,28 @@ def test_a_part_is_stopped_while_another_part_on_its_secret_has_unapplied_settin
     assert suspension.bundle_changes(parts, stored) == changes
 
 
+def test_no_schedule_changes_when_the_marks_exceed_the_read_limit(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = [("example", "main", 0, 1), ("example-bundled", "main", 1, 0)]
+
+    @contextmanager
+    def lock(*_: object, **__: object) -> Iterator[None]:
+        yield
+
+    monkeypatch.setattr(suspension, "MAX_ROWS", 1)
+    monkeypatch.setattr(suspension, "instance_lock", lock)
+    monkeypatch.setattr(suspension, "instance_cronworkflows", MagicMock(return_value=[]))
+    database.fetchall.side_effect = lambda: stored[: database.execute.call_args.args[1][1]]
+    connection = database.connection
+    connection.cursor.return_value.__enter__.return_value = database
+
+    with pytest.raises(suspension.ScheduleReadError):
+        suspension.settle_bundles(connection, TENANT.bytes, str(TENANT), [MAIN, BUNDLED], "example")
+
+    assert not any("INSERT" in call.args[0] for call in database.execute.call_args_list)
+
+
 @pytest.mark.parametrize("manual", [True, False], ids=["manual-pause", "no-pause"])
 def test_a_resume_of_a_bundle_holds_one_instance_lock_at_a_time_and_keeps_manual_pauses_and_retired_schedules(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, manual: bool

@@ -274,11 +274,12 @@ def read_marks(connection: pymysql.Connection, tenant: bytes) -> dict[tuple[str,
         cursor.execute(
             """SELECT connector, source_id, settings_unapplied, bundle_unapplied FROM connector_suspensions
                WHERE insight_tenant_id = %s AND (settings_unapplied OR bundle_unapplied) LIMIT %s""",
-            (tenant, MAX_ROWS),
+            (tenant, MAX_ROWS + 1),
         )
-        return {
-            (connector, source): Marks(bool(own), bool(other)) for connector, source, own, other in cursor.fetchall()
-        }
+        rows = cursor.fetchall()
+    if len(rows) > MAX_ROWS:
+        raise ScheduleReadError("mark snapshot exceeds limit")
+    return {(connector, source): Marks(bool(own), bool(other)) for connector, source, own, other in rows}
 
 
 def settle_bundles(
