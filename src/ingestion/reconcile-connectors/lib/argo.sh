@@ -250,6 +250,15 @@ argo_unapplied_instances() {
   python3 "${ARGO_PY_DIR}/connector_suspension.py" unapplied
 }
 
+# argo_settle_bundles <tenant>
+# Reads `<connector>\t<source_id>\t<secret>` lines on stdin. Suspends each part
+# while another part on its Secret has the settings_unapplied mark, and resumes
+# it when none has. Does nothing without the schedule database.
+argo_settle_bundles() {
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" settle-bundles --namespace "${INSIGHT_NAMESPACE}" --tenant "$1"
+}
+
 argo_apply_cronworkflow() {
   local schedule_origin="${7:?schedule origin must be supplied as argument 7 (api, annotation, descriptor or default)}"
   local connector="$1" connection_name="$2" schedule="$3" tenant="$4"

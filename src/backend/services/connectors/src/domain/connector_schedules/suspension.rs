@@ -206,7 +206,8 @@ pub(super) async fn read(
                      s.manual_revision AS revision,
                      CAST(COALESCE(s.legacy_paused, FALSE) AS UNSIGNED) AS legacy,
                      {TECHNICAL} AS technical,
-                     CAST(COALESCE(s.settings_unapplied, FALSE) AS UNSIGNED) AS settings_unapplied
+                     CAST(COALESCE(s.settings_unapplied OR s.bundle_unapplied, FALSE) AS UNSIGNED)
+                         AS settings_unapplied
                  FROM (SELECT 1 AS id) AS scope
                  LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                  LEFT JOIN connector_suspensions s

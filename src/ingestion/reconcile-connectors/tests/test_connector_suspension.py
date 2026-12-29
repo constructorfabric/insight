@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from unittest.mock import MagicMock
 from uuid import UUID
 
@@ -277,9 +279,148 @@ def test_unapplied_settings_suspend_each_cronworkflow_of_the_instance_under_any_
     assert sorted(patched) == ["example-earlier-name", "example-main"], "a schedule under an earlier name syncs too"
 
 
-def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(
-    monkeypatch: pytest.MonkeyPatch,
+MAIN = suspension.Part("example", "main", "secrets/example")
+BUNDLED = suspension.Part("example-bundled", "main", "secrets/example")
+SECOND = suspension.Part("example-second", "main", "secrets/example")
+OWN_SECRET = suspension.Part("example-bundled", "main", "secrets/example-bundled")
+FAILED = suspension.Marks(settings_unapplied=True)
+STOPPED = suspension.Marks(bundle_unapplied=True)
+FAILED_AND_STOPPED = suspension.Marks(settings_unapplied=True, bundle_unapplied=True)
+
+
+@pytest.mark.parametrize(
+    ("parts", "marks", "changes"),
+    [
+        ([MAIN, BUNDLED, SECOND], {}, {}),
+        ([MAIN, BUNDLED, SECOND], {BUNDLED: FAILED}, {MAIN: True, SECOND: True}),
+        ([MAIN, BUNDLED], {MAIN: FAILED}, {BUNDLED: True}),
+        ([MAIN, BUNDLED], {MAIN: STOPPED, BUNDLED: FAILED}, {}),
+        ([MAIN, BUNDLED], {MAIN: FAILED, BUNDLED: FAILED}, {MAIN: True, BUNDLED: True}),
+        ([MAIN, BUNDLED], {MAIN: STOPPED, BUNDLED: FAILED_AND_STOPPED}, {BUNDLED: False}),
+        ([MAIN, BUNDLED, SECOND], {MAIN: STOPPED, SECOND: STOPPED}, {MAIN: False, SECOND: False}),
+        ([MAIN, OWN_SECRET], {OWN_SECRET: FAILED}, {}),
+        ([MAIN, OWN_SECRET], {MAIN: STOPPED, OWN_SECRET: FAILED}, {MAIN: False}),
+    ],
+    ids=[
+        "all-passed",
+        "a-failed-part-stops-every-other-part",
+        "a-failed-main-stops-its-parts",
+        "a-part-stays-stopped-while-another-fails",
+        "two-failed-parts-stop-each-other",
+        "two-failed-parts-never-wait-for-each-other",
+        "the-last-pass-resumes-every-part",
+        "a-part-with-its-own-secret-stops-nothing",
+        "a-part-that-moved-to-its-own-secret-resumes-the-main",
+    ],
+)
+def test_a_part_is_stopped_while_another_part_on_its_secret_has_unapplied_settings(
+    parts: list[suspension.Part], marks: dict[suspension.Part, suspension.Marks], changes: dict[suspension.Part, bool]
 ) -> None:
+    stored = {(part.connector, part.source_id): mark for part, mark in marks.items()}
+
+    assert suspension.bundle_changes(parts, stored) == changes
+
+
+@pytest.mark.parametrize("manual", [True, False], ids=["manual-pause", "no-pause"])
+def test_a_resume_of_a_bundle_holds_one_instance_lock_at_a_time_and_keeps_manual_pauses_and_retired_schedules(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    marks = {("example", "main"): STOPPED, ("example-second", "main"): STOPPED}
+    events: list[str] = []
+
+    @contextmanager
+    def lock(_connection: object, _tenant: bytes, connector: str, _source: str, *, timeout_secs: int) -> Iterator[None]:
+        events.append(f"lock {connector}")
+        yield
+        events.append(f"unlock {connector}")
+
+    def write(_query: str, parameters: tuple[bytes, str, str, bool]) -> None:
+        _, connector, source_id, stop = parameters
+        marks[connector, source_id] = suspension.Marks(bundle_unapplied=stop)
+
+    def read(_connection: object, _tenant: bytes, connector: str, source_id: str) -> suspension.Suspension:
+        stopped = marks[connector, source_id].bundle_unapplied
+        return suspension.Suspension(manual, False, False, "0", settings_unapplied=stopped)
+
+    def jobs(_namespace: str, _tenant: str, connector: str, _source: str) -> list[dict]:
+        managed = {suspension.MANAGED: "true"}
+        return [
+            {
+                "metadata": {"name": connector, "namespace": "example", "annotations": managed},
+                "spec": {"suspend": True},
+            },
+            {"metadata": {"name": "retired", "annotations": managed | {suspension.RETIRED: "true"}}},
+        ]
+
+    monkeypatch.setattr(suspension, "instance_lock", lock)
+    monkeypatch.setattr(suspension, "read_marks", lambda *_: marks)
+    monkeypatch.setattr(suspension, "read", read)
+    monkeypatch.setattr(suspension, "instance_cronworkflows", jobs)
+    monkeypatch.setattr(
+        suspension,
+        "patch",
+        lambda job, suspended, _choice, _manifest=None: events.append(f"{job['metadata']['name']} suspend={suspended}"),
+    )
+    database.execute.side_effect = write
+    connection = database.connection
+    connection.cursor.return_value.__enter__.return_value = database
+
+    for _ in range(2):
+        suspension.settle_bundles(connection, TENANT.bytes, str(TENANT), [MAIN, BUNDLED, SECOND], "example")
+
+    assert events == [
+        event
+        for connector in ("example", "example-second")
+        for event in (f"lock {connector}", f"{connector} suspend={manual}", f"unlock {connector}")
+    ], "a second pass changes nothing"
+
+
+@pytest.mark.parametrize("manual", [True, False], ids=["manual-pause", "no-pause"])
+def test_the_main_resumes_only_after_every_part_passed_and_a_manual_pause_stays(
+    live_schedules: dict[str, str], monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    patched: list[tuple[str, bool]] = []
+
+    def jobs(_namespace: str, _tenant: str, connector: str, _source_id: str) -> list[dict]:
+        metadata = {"name": connector, "namespace": "example", "annotations": {suspension.MANAGED: "true"}}
+        return [{"metadata": metadata, "spec": {"suspend": False}}]
+
+    monkeypatch.setattr(suspension, "instance_cronworkflows", jobs)
+    monkeypatch.setattr(
+        suspension,
+        "patch",
+        lambda job, suspended, _choice, _manifest=None: patched.append((job["metadata"]["name"], suspended)),
+    )
+
+    with connect(live_schedules) as connection, connection.cursor() as cursor:
+
+        def settle() -> list[tuple[str, bool]]:
+            patched.clear()
+            suspension.settle_bundles(connection, TENANT.bytes, str(TENANT), [MAIN, BUNDLED], "example")
+            return list(patched)
+
+        if manual:
+            cursor.execute(
+                """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, manual_paused)
+                   VALUES (%s, 'example', 'main', TRUE)""",
+                (TENANT.bytes,),
+            )
+        suspension.suspend_unapplied_settings(
+            connection, TENANT.bytes, str(TENANT), "example-bundled", "main", "example"
+        )
+        assert settle() == [("example", True)]
+
+        suspension.lift_unapplied_settings(connection, TENANT.bytes, "example", "main")
+        assert settle() == []
+        assert suspension.read(connection, TENANT.bytes, "example", "main").effective
+
+        suspension.lift_unapplied_settings(connection, TENANT.bytes, "example-bundled", "main")
+        assert settle() == [("example", manual)]
+        state = suspension.read(connection, TENANT.bytes, "example", "main")
+        assert (state.manual, state.effective) == (manual, manual)
+
+
+def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(monkeypatch: pytest.MonkeyPatch) -> None:
     live = {
         "metadata": {
             "name": "example-connector-example-sync",
@@ -287,7 +428,12 @@ def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(
             "uid": "1",
             "resourceVersion": "1",
         },
-        "spec": {"workflowSpec": {"serviceAccountName": "example-reconcile", "workflowTemplateRef": {"name": "example-template"}}},
+        "spec": {
+            "workflowSpec": {
+                "serviceAccountName": "example-reconcile",
+                "workflowTemplateRef": {"name": "example-template"},
+            }
+        },
     }
     manifest = yaml.safe_load(_render("0 2 * * *").stdout)
     calls: list[list[str]] = []

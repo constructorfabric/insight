@@ -5,9 +5,10 @@ import json
 import os
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import UUID, uuid4
 
 import pymysql
@@ -52,7 +53,7 @@ def read(connection: pymysql.Connection, tenant: bytes, connector: str, source_i
             """SELECT COALESCE(s.manual_paused, FALSE), COALESCE(s.legacy_paused, FALSE),
                  COALESCE(p.phase = 'active' OR (p.phase = 'catalog'
                    AND NOT (s.catalog_generation <=> p.generation)), FALSE),
-                 COALESCE(s.manual_revision, '0'), COALESCE(s.settings_unapplied, FALSE)
+                 COALESCE(s.manual_revision, '0'), COALESCE(s.settings_unapplied OR s.bundle_unapplied, FALSE)
                FROM (SELECT 1 AS id) AS scope
                LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                LEFT JOIN connector_suspensions s
@@ -249,6 +250,58 @@ def unapplied(connection: pymysql.Connection, tenant: bytes) -> list[tuple[str, 
         return [(connector, source_id) for connector, source_id in cursor.fetchall()]
 
 
+class Part(NamedTuple):
+    connector: str
+    source_id: str
+    secret: str
+
+
+class Marks(NamedTuple):
+    settings_unapplied: bool = False
+    bundle_unapplied: bool = False
+
+
+def bundle_changes(parts: list[Part], marks: Mapping[tuple[str, str], Marks]) -> dict[Part, bool]:
+    """The bundle_unapplied mark of each part whose mark does not match the other parts on its Secret."""
+    held = {part: marks.get((part.connector, part.source_id), Marks()) for part in parts}
+    failed = Counter((part.source_id, part.secret) for part in parts if held[part].settings_unapplied)
+    needed = {part: failed[part.source_id, part.secret] > held[part].settings_unapplied for part in parts}
+    return {part: stop for part, stop in needed.items() if stop != held[part].bundle_unapplied}
+
+
+def read_marks(connection: pymysql.Connection, tenant: bytes) -> dict[tuple[str, str], Marks]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT connector, source_id, settings_unapplied, bundle_unapplied FROM connector_suspensions
+               WHERE insight_tenant_id = %s AND (settings_unapplied OR bundle_unapplied) LIMIT %s""",
+            (tenant, MAX_ROWS),
+        )
+        return {
+            (connector, source): Marks(bool(own), bool(other)) for connector, source, own, other in cursor.fetchall()
+        }
+
+
+def settle_bundles(
+    connection: pymysql.Connection, tenant: bytes, tenant_label: str, parts: list[Part], namespace: str
+) -> None:
+    for part in bundle_changes(parts, read_marks(connection, tenant)):
+        connector, source_id, _ = part
+        # INVARIANT: one instance lock at a time, and the marks are read again under it. Two runs cannot wait on each other.
+        with instance_lock(connection, tenant, connector, source_id, timeout_secs=lock_timeout_secs(os.environ)):
+            stop = bundle_changes(parts, read_marks(connection, tenant)).get(part)
+            if stop is None:
+                continue
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, bundle_unapplied)
+                       VALUES (%s, %s, %s, %s) ON DUPLICATE KEY UPDATE bundle_unapplied = VALUES(bundle_unapplied)""",
+                    (tenant, connector, source_id, stop),
+                )
+            for job in instance_cronworkflows(namespace, tenant_label, connector, source_id):
+                if job["metadata"].get("annotations", {}).get(RETIRED) != "true":
+                    sync(connection, tenant, connector, source_id, job)
+
+
 def set_phase(connection: pymysql.Connection, command: Literal["start", "catalog", "abort"]) -> None:
     with cutover_lock(connection, timeout_secs=lock_timeout_secs(os.environ)), connection.cursor() as cursor:
         if command == "abort":
@@ -301,6 +354,7 @@ def main() -> int:
             "settings-unapplied",
             "settings-applied",
             "unapplied",
+            "settle-bundles",
         ),
     )
     parser.add_argument("--namespace")
@@ -336,6 +390,11 @@ def main() -> int:
             elif args.command == "unapplied":
                 for connector, source_id in unapplied(connection, install_tenant(os.environ)):
                     print(f"{connector}\t{source_id}")
+            elif args.command == "settle-bundles":
+                if not args.namespace or not args.tenant:
+                    parser.error("settle-bundles requires --namespace and --tenant")
+                parts = [Part(*line.rstrip("\n").split("\t")) for line in sys.stdin]
+                settle_bundles(connection, install_tenant(os.environ), args.tenant, parts, args.namespace)
             elif args.command == "generation":
                 print(catalog_generation(connection) or "")
             else:
