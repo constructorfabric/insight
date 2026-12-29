@@ -166,7 +166,7 @@ function LocalMembersGrid(props: MembersGridProps) {
 }
 
 function UrlMembersGrid(props: MembersGridProps) {
-  return <MembersGridBody {...props} {...useUrlSort()} />;
+  return <MembersGridBody {...props} {...useUrlSort(props.metricKeys)} />;
 }
 
 function MembersGridBody({

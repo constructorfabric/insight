@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { ANN, BOB, DEV } from "./fixtures";
+import { ANN, ANN_ROSTER, BOB, DEV, EVE, person, ZOE } from "./fixtures";
 import {
   installPortalPages,
   loadedPage,
@@ -102,6 +102,49 @@ describe("the team in the path", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Hide menu" }));
     expect(screen.queryByRole("navigation", { name: "Section navigation" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a visible person outside the reporting lines of the reader", () => {
+  const zoe = person(ZOE, "Zoe Granted");
+  const roster = [...ANN_ROSTER, zoe, person(EVE, "Eve Report", zoe)];
+
+  it.each([
+    ["My team", "team", "page-people-roster"],
+    ["Roster", "team/roster", "page-people-employees"],
+  ])("shows their own team on %s", async (_page, path, testId) => {
+    signedInAs(ANN, { roster });
+    renderAt(`/people/${ZOE}/${path}`);
+
+    const team = await loadedPage(testId);
+    expect(await team.findByRole("link", { name: "Zoe Granted" })).toBeInTheDocument();
+    expect(team.getByRole("link", { name: "Eve Report" })).toBeInTheDocument();
+    expect(team.queryByRole("link", { name: "Ann Lead" })).not.toBeInTheDocument();
+  });
+
+  it("stays in the Roster of the reader", async () => {
+    signedInAs(ANN, { roster });
+    renderAt(`/people/${ANN}/team/roster`);
+
+    const list = await loadedPage("page-people-employees");
+    expect(await list.findByRole("link", { name: "Zoe Granted" })).toBeInTheDocument();
+    expect(list.getAllByRole("link").map((link) => link.textContent)).toStrictEqual([
+      "Ann Lead",
+      "Bob Lead",
+      "Dev Report",
+      "Eve Report",
+      "Zoe Granted",
+    ]);
+  });
+
+  it("leaves the Roster of the reader with Direct reports only", async () => {
+    signedInAs(ANN, { roster });
+    renderAt(`/people/${ANN}/team/roster?direct=true`);
+
+    const list = await loadedPage("page-people-employees");
+    expect(await list.findByRole("link", { name: "Bob Lead" })).toBeInTheDocument();
+    expect(list.queryByRole("link", { name: "Zoe Granted" })).not.toBeInTheDocument();
+    expect(list.queryByRole("link", { name: "Dev Report" })).not.toBeInTheDocument();
   });
 });
 

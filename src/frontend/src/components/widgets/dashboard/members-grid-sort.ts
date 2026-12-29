@@ -25,8 +25,8 @@ export function useLocalSort(): GridSort {
   };
 }
 
-export function useUrlSort(): GridSort {
-  const sort = sortFromParam(usePortalSearch().sort);
+export function useUrlSort(metricKeys: readonly string[]): GridSort {
+  const sort = sortFromParam(usePortalSearch().sort, metricKeys);
   const setPageChoice = useSetPageChoice();
   return {
     sort,
@@ -35,11 +35,10 @@ export function useUrlSort(): GridSort {
   };
 }
 
-function sortFromParam(raw: string | undefined): SortState {
+function sortFromParam(raw: string | undefined, metricKeys: readonly string[]): SortState {
   const sort = parseSortParam(raw);
-  return sort
-    ? { key: sort.key, direction: sort.descending ? "descending" : "ascending" }
-    : { key: null };
+  if (!sort || !["name", "issues", ...metricKeys].includes(sort.key)) return { key: null };
+  return { key: sort.key, direction: sort.descending ? "descending" : "ascending" };
 }
 
 function sortToParam(sort: SortState): string | undefined {

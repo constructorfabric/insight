@@ -12,11 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@gears-frontx/ui-kit";
-import {
-  ARRIVED,
-  RecordTable,
-  type Ordering,
-} from "@/components/custom/record-table";
+import { RecordTable, type Ordering } from "@/components/custom/record-table";
 import { refusal } from "@/components/custom/refusal";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
@@ -27,8 +23,8 @@ import {
   metricQuery,
   ASSUMED_FIRST_PAGE_ROWS,
 } from "@/queries/custom";
+import { orderingFromSort, sortFromOrdering } from "@/lib/custom/dataset-sort";
 import { usePortalSearch } from "@/lib/portal/portal-search";
-import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
 import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -329,17 +325,4 @@ function Dependents({ name }: { name: string }) {
       }))}
     />
   );
-}
-
-function orderingFromSort(raw: string | undefined, fields: readonly DeclaredField[]): Ordering {
-  const sort = parseSortParam(raw);
-  const known = sort?.key === ARRIVED || fields.some((field) => field.name === sort?.key);
-  return sort && known
-    ? { by: sort.key, descending: sort.descending }
-    : { by: ARRIVED, descending: true };
-}
-
-function sortFromOrdering(next: Ordering): string | undefined {
-  if (next.by === ARRIVED && next.descending) return undefined;
-  return formatSortParam({ key: next.by, descending: next.descending });
 }

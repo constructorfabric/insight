@@ -17,13 +17,15 @@ import {
   TableRow,
 } from "@gears-frontx/ui-kit";
 import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
+import { useViewer } from "@/auth";
 import { personName } from "@/lib/identities/person-display";
+import { normalizePersonId } from "@/lib/metrics/entity";
+import { usePortalScope } from "@/lib/portal/portal-nav";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { useSearchText } from "@/lib/portal/use-search-text";
-import { useOrgScope } from "@/lib/portal/use-org-scope";
+import { type ResolvedScope, useOrgScope } from "@/lib/portal/use-org-scope";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
-import type { TeamMember } from "@/types/insight";
 
 interface EmployeeRow {
   personId: string;
@@ -36,38 +38,49 @@ interface EmployeeRow {
 }
 
 function rosterEmployees(
-  members: readonly TeamMember[],
   roster: readonly PeopleListItem[],
   unnamed: string,
 ): EmployeeRow[] {
-  const byId = new Map(roster.map((person) => [person.person_id.toLowerCase(), person]));
-  return members
-    .map((member) => {
-      const person = byId.get(member.person_id.toLowerCase());
-      return {
-        personId: member.person_id,
-        displayName: (person ? personName(person) : member.name) || unnamed,
-        jobTitle: person?.attributes.job_title ?? "",
-        department: person?.attributes.department ?? "",
-        division: person?.attributes.division ?? "",
-        supervisorName: person?.manager_name ?? "",
-        status: person?.attributes.status ?? "",
-      };
-    })
+  return roster
+    .map((person) => ({
+      personId: person.person_id,
+      displayName: personName(person) || unnamed,
+      jobTitle: person.attributes.job_title ?? "",
+      department: person.attributes.department ?? "",
+      division: person.attributes.division ?? "",
+      supervisorName: person.manager_name ?? "",
+      status: person.attributes.status ?? "",
+    }))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+function useShownRoster(orgScope: ResolvedScope): PeopleListItem[] {
+  const { personId } = useViewer();
+  const { directOnly } = usePortalScope();
+  const { roster } = useVisibleRoster(true);
+  const { pivot, members, canDirectOnly } = orgScope;
+  const ownTeam =
+    pivot !== null && normalizePersonId(pivot.person_id) === normalizePersonId(personId ?? "");
+  const everyone = ownTeam && !(directOnly && canDirectOnly);
+
+  return useMemo(() => {
+    if (everyone) return roster;
+    const shown = new Set(members.map((member) => normalizePersonId(member.person_id)));
+    return roster.filter((person) => shown.has(normalizePersonId(person.person_id)));
+  }, [everyone, members, roster]);
 }
 
 export function EmployeesView() {
   const { t } = useTranslation();
   const { isFlat } = useVisibilityPolicy();
-  const visibleRoster = useVisibleRoster(true);
   const orgScope = useOrgScope();
+  const shownRoster = useShownRoster(orgScope);
   const [query, setQuery] = useSearchText("q");
 
   const unnamed = t("identities.person.unnamed");
   const employees = useMemo(
-    () => rosterEmployees(orgScope.members, visibleRoster.roster, unnamed),
-    [orgScope.members, visibleRoster.roster, unnamed],
+    () => rosterEmployees(shownRoster, unnamed),
+    [shownRoster, unnamed],
   );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

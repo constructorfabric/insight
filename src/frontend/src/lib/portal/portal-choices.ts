@@ -1,5 +1,6 @@
 import { useRouterState } from "@tanstack/react-router";
 
+import { toInterval } from "@/lib/custom/time-range";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import type { KnownChoices } from "@/lib/portal/known-choices";
 import { keysReadByPath, teamPersonOnPath } from "@/lib/portal/portal-page-search";
@@ -33,8 +34,9 @@ const TEAM_KEYS = new Set(["members", "compare"]);
 
 type ChoiceLife = "browser" | "tab";
 
-function lifeOf(key: string): ChoiceLife {
-  return TAB_ONLY_KEYS.has(key) ? "tab" : "browser";
+function lifeOf(key: string, value?: string): ChoiceLife {
+  if (TAB_ONLY_KEYS.has(key)) return "tab";
+  return key === "range" && value && toInterval(value) ? "tab" : "browser";
 }
 
 function storageKey(personId: string): string {
@@ -94,7 +96,9 @@ function storedPages(
     if (!value || typeof value !== "object" || Array.isArray(value)) continue;
     const next: Record<string, string> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (typeof entry === "string" && entry !== "" && lifeOf(key) === life) next[key] = entry;
+      if (typeof entry === "string" && entry !== "" && lifeOf(key, entry) === life) {
+        next[key] = entry;
+      }
     }
     pages[page] = next;
   }
@@ -176,7 +180,18 @@ export function rememberChoice(
   page?: string,
 ): void {
   if (!personId) return;
-  const life = lifeOf(key);
+  const life = lifeOf(key, value);
+  if (key === "range" && life === "browser") writeChoice(personId, "tab", key, undefined, page);
+  writeChoice(personId, life, key, value, page);
+}
+
+function writeChoice(
+  personId: string,
+  life: ChoiceLife,
+  key: string,
+  value: string | undefined,
+  page?: string,
+): void {
   const { pages = {}, ...shared } = readChoices(personId, life);
   const group: Record<string, string | undefined> = page ? { ...pages[page] } : shared;
   group[key] = value || undefined;
@@ -229,12 +244,14 @@ export function storedSearchForPath(
   const stored = readStoredChoices(personId);
   const allowed = new Set(keysReadByPath(pathname));
   const next: Record<string, unknown> = {};
+
   const usage = pageKey(pathname) === "platform-usage";
   if (!usage && allowed.has("period") && stored.period) next.period = stored.period;
   if (!usage && allowed.has("from") && stored.from && stored.to) {
     next.from = stored.from;
     next.to = stored.to;
   }
+
   if (allowed.has("slice") && stored.slice) next.slice = stored.slice;
   if (
     allowed.has("scope") &&
@@ -245,6 +262,7 @@ export function storedSearchForPath(
   ) {
     next.scope = stored.team;
   }
+
   const shownTeam = teamPersonOnPath(pathname) ?? next.scope ?? personId ?? "";
   if (
     stored.direct &&
@@ -253,6 +271,7 @@ export function storedSearchForPath(
   ) {
     next.direct = true;
   }
+
   const page: Record<string, string | undefined> = {};
   for (const key of allowed) page[key] = stored.pages?.[choicePage(key, pathname)]?.[key];
   const parsed = validatePortalSearch({ ...page, tag: storedTag(page.tag) });
@@ -262,9 +281,11 @@ export function storedSearchForPath(
     const kept = typeof value === "string" ? stillKnown(key, value, known) : value;
     if (kept !== undefined) next[key] = kept;
   }
+
   const visit = readVisitSearch(personId, pathname);
   if (visit && allowed.has("q")) next.q = visit;
   if (visit && allowed.has("find")) next.find = visit;
+
   return next;
 }
 

@@ -37,6 +37,21 @@ describe("a read that fails shows Retry", () => {
     expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["fails", () => Promise.reject(new Error("roster"))],
+    ["does not end", () => new Promise<never>(() => {})],
+  ])("opens the pages of the reader when the roster read %s", async (_state, listPeople) => {
+    signedInAs(ANN);
+    vi.mocked(identityClient.listPeople).mockImplementation(listPeople);
+
+    const page = renderAt(`/people/${ANN}`);
+    expect(await screen.findByRole("heading", { level: 1, name: "Ann Lead" })).toBeInTheDocument();
+    page.unmount();
+
+    renderAt(`/people/${ANN}/work-profile`);
+    expect(await screen.findByTestId("scoring-total")).toBeInTheDocument();
+  });
+
   it("shows Retry and no profile on Work profiles when the roster read fails", async () => {
     signedInAs(ANN);
     vi.mocked(identityClient.listPeople).mockRejectedValue(new Error("roster"));

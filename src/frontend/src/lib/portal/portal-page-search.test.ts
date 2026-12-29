@@ -19,6 +19,7 @@ describe("searchKeptOnPath", () => {
     [`/people/${ANN}/team/metrics`, { direct: true, sort: "name" }, { sort: "name" }],
     [`/people/${ANN}/team/roster`, { direct: true, sort: "name" }, { direct: true }],
     ["/explore/ai", { sort: "-name" }, { sort: "-name" }],
+    ["/explore/ai/funnel", { sort: "-name", scope: BOB }, { scope: BOB }],
     ["/people/work-profiles", { role: "00000000-0000-4000-8000-0000000000a1", period: "quarter", scope: ANN }, { role: "00000000-0000-4000-8000-0000000000a1" }],
     [`/people/${BOB}/work-profile`, { role: "00000000-0000-4000-8000-0000000000a1", sort: "name", period: "month" }, { role: "00000000-0000-4000-8000-0000000000a1" }],
     ["/people/work-profiles", { role: "00000000-0000-4000-8000-0000000000a1", sort: "name" }, { role: "00000000-0000-4000-8000-0000000000a1", sort: "name" }],

@@ -37,6 +37,15 @@ export interface ResolvedScope {
 
 export const WHOLE_ORG_LABEL = "Whole organisation";
 
+const NO_SCOPE: ResolvedScope = {
+  pivot: null,
+  roster: null,
+  members: [],
+  label: "",
+  managerNodes: [],
+  canDirectOnly: false,
+};
+
 function teamMember(person: IdentityPerson | RosterEntry): TeamMember {
   return { person_id: person.person_id, name: personDisplayName(person) };
 }
@@ -78,21 +87,15 @@ export function resolveScopeRoster(
   tree: IdentityPerson | null,
   viewerPersonId: string | null,
   scope: OrgScope,
+  grantedTree: IdentityPerson | null = null,
 ): ResolvedScope {
-  if (!tree) {
-    return {
-      pivot: null,
-      roster: null,
-      members: [],
-      label: "",
-      managerNodes: [],
-      canDirectOnly: false,
-    };
-  }
+  if (!tree) return NO_SCOPE;
   const viewerNode =
     (viewerPersonId ? findIdentityNode(tree, viewerPersonId) : null) ?? tree;
   const pivot =
-    (scope.root ? findIdentityNode(viewerNode, scope.root) : null) ?? viewerNode;
+    grantedTree ??
+    (scope.root ? findIdentityNode(viewerNode, scope.root) : null) ??
+    viewerNode;
   const full = flattenSubordinates(pivot);
   const canDirectOnly = hasIndirectReports(full);
   const roster = scopeRosterToDirectReports(full, canDirectOnly && scope.directOnly);
@@ -163,27 +166,18 @@ export function useOrgScope(): ResolvedScope & {
         scope.root &&
         !roster.some((person) => person.person_id === scope.root)
       ) {
-        return {
-          pivot: null,
-          roster: null,
-          members: [],
-          label: "",
-          managerNodes: [],
-          canDirectOnly: false,
-        };
+        return NO_SCOPE;
       }
       return flatOrgScope(roster);
     }
+
     if (tree && scope.root && !findIdentityNode(tree, scope.root)) {
-      return {
-        pivot: null,
-        roster: null,
-        members: [],
-        label: "",
-        managerNodes: [],
-        canDirectOnly: false,
-      };
+      const grantedTree = rosterTree(visibleRoster.roster, scope.root);
+      return grantedTree
+        ? resolveScopeRoster(tree, personId, scope, grantedTree)
+        : NO_SCOPE;
     }
+
     return resolveScopeRoster(tree, personId, scope);
   }, [
     isFlat,

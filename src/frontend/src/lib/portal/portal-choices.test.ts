@@ -269,6 +269,27 @@ describe("stored choices", () => {
     expect(storedSearchForPath("/dashboards/widgets/lines", ANN)).toEqual({});
   });
 
+  it("keeps custom dates of a dashboard until the tab closes, and then its last preset", () => {
+    rememberPageChoice(ANN, "/dashboards/board-1", "range", "P7D");
+    rememberPageChoice(ANN, "/dashboards/board-1", "range", "2026-12-01/2026-12-08");
+    expect(storedSearchForPath("/dashboards/board-1", ANN)).toEqual({
+      range: "2026-12-01/2026-12-08",
+    });
+
+    window.sessionStorage.clear();
+    expect(storedSearchForPath("/dashboards/board-1", ANN)).toEqual({ range: "P7D" });
+  });
+
+  it.each([
+    ["P30D", { range: "P30D" }],
+    [undefined, {}],
+  ])("replaces custom dates of a dashboard with %s", (range, search) => {
+    rememberPageChoice(ANN, "/dashboards/board-1", "range", "2026-12-01/2026-12-08");
+    rememberPageChoice(ANN, "/dashboards/board-1", "range", range);
+
+    expect(storedSearchForPath("/dashboards/board-1", ANN)).toEqual(search);
+  });
+
   it("restores the direct-reports choice of a team on My team and on the sections that follow the team", () => {
     rememberChoice(ANN, "team", BOB);
     rememberChoice(ANN, "direct", BOB);

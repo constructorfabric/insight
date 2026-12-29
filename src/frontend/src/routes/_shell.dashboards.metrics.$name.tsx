@@ -110,7 +110,7 @@ function Run({ id, windowed }: { id: string; windowed: boolean }) {
   const setRange = (next: string | undefined) => setPageChoice({ range: next });
   const sorting = useTableSort();
   const result = useQuery(
-    metricResultQuery(id, range ? { range } : undefined)
+    metricResultQuery(id, range && windowed ? { range } : undefined)
   );
 
   return (

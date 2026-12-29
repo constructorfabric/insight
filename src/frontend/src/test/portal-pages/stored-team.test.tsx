@@ -145,14 +145,14 @@ describe("the stored team", () => {
     rememberChoice(ANN, "team", BOB);
     signedInAs(ANN);
     vi.mocked(identityClient.listPeople).mockRejectedValue(new Error("roster"));
-    const { router } = renderAt("/home");
+    const { router, queryClient } = renderAt("/home");
 
     await openFromMenu("People");
-    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    await waitForPath(router, `/people/${ANN}`);
     expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
 
     signedInAs(ANN);
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await queryClient.refetchQueries();
     await userEvent.click(await screen.findByText("My team"));
     await waitForPath(router, `/people/${BOB}/team`);
   });

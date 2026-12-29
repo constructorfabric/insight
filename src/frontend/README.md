@@ -232,9 +232,11 @@ Every page sits under one shell route (`routes/_shell.tsx`), so the rail, the
 pane and the top bar stay mounted while the page changes. The path names the
 page and the thing on it. The query holds only the keys that the page reads.
 `scope` stays on Explore, AI & Cost and Reports. It names a team that is not
-the team of the reader. The browser stores the choices that a reader makes on a
-page. The menu, `/`, the dashboard, metric, widget and dataset lists, and the
-Compare picker put them into the URL that they open. A page reads only its URL.
+the team of the reader.
+
+The browser stores the choices that a reader makes on a page. The menu, `/`, the
+dashboard, metric, widget and dataset lists, and the Compare picker put them into
+the URL that they open. A page reads only its URL.
 
 | Path | Screen |
 |---|---|
@@ -261,6 +263,7 @@ policy is written against are mapped in `src/lib/portal/portal-routes.ts`.
 On a metric or widget page, `c0` is the first column and `c1` the second. The
 page writes this form when it cannot use the column name. Examples are a name
 with a space, a name that starts with `-`, and the second of two equal names.
+
 `members` holds the people that My team shows. `-` before the list removes
 those people instead.
 

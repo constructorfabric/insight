@@ -38,14 +38,11 @@ function folderShown(folder: string | undefined): FolderShown | undefined {
   return folder === UNFILED ? "unfiled" : "named";
 }
 
-interface Shown {
-  folder?: string;
-  heading: string;
-  pending?: boolean;
-  denied?: boolean;
-  failed?: boolean;
-  retry?: () => void;
-}
+type Shown =
+  | { state: "ready"; heading: string; folder?: string }
+  | { state: "pending"; heading: string }
+  | { state: "denied" }
+  | { state: "failed"; retry: () => void };
 
 function useShownFolder(): Shown {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -55,15 +52,15 @@ function useShownFolder(): Shown {
     enabled: asked != null && asked !== UNFILED,
   });
 
-  if (!asked) return { heading: HEADING };
-  if (asked === UNFILED) return { folder: UNFILED, heading: "Unfiled" };
-  if (folders.isError) {
-    return { heading: HEADING, failed: true, retry: () => void folders.refetch() };
-  }
-  if (!folders.data) return { heading: HEADING, pending: true };
+  if (!asked) return { state: "ready", heading: HEADING };
+  if (asked === UNFILED) return { state: "ready", folder: UNFILED, heading: "Unfiled" };
+  if (folders.isError) return { state: "failed", retry: () => void folders.refetch() };
+  if (!folders.data) return { state: "pending", heading: HEADING };
 
   const found = folders.data.folders.find((folder) => folder.id === asked);
-  return found ? { folder: found.id, heading: found.name } : { heading: HEADING, denied: true };
+  return found
+    ? { state: "ready", folder: found.id, heading: found.name }
+    : { state: "denied" };
 }
 
 export function DashboardsIndex() {
@@ -71,23 +68,24 @@ export function DashboardsIndex() {
   const { isAdmin } = useIsAdmin();
   const assistant = useAssistantAvailable();
   const shown = useShownFolder();
+  const folder = shown.state === "ready" ? shown.folder : undefined;
   const tags = useTagPicks();
   const catalogue = useDefinitionCatalogue("dashboards", {
-    folder: shown.folder,
+    folder,
     tags: tags.picked,
     owned,
-    enabled: !shown.pending && !shown.denied && !shown.failed && !tags.pending,
+    enabled: shown.state === "ready" && !tags.pending,
   });
   const unnarrowed =
-    !shown.folder &&
-    !shown.pending &&
+    shown.state === "ready" &&
+    !folder &&
     !owned &&
     !tags.pending &&
     tags.picked.length === 0 &&
     !catalogue.paging.searching;
 
-  if (shown.failed) return <LoadError onRetry={shown.retry ?? (() => undefined)} />;
-  if (shown.denied) return <NoAccessPage />;
+  if (shown.state === "failed") return <LoadError onRetry={shown.retry} />;
+  if (shown.state === "denied") return <NoAccessPage />;
 
   return (
     <>
@@ -112,19 +110,19 @@ export function DashboardsIndex() {
           searching={catalogue.paging.searching}
         />
       </div>
-      {shown.folder || shown.pending || tags.pending ? null : (
+      {folder || shown.state === "pending" || tags.pending ? null : (
         <BrowseChips owned={owned} tag={tag} counted={tags.picked} />
       )}
       <CustomDashboardList
         dashboards={catalogue.items}
-        isLoading={catalogue.isLoading || Boolean(shown.pending)}
+        isLoading={catalogue.isLoading || shown.state === "pending"}
         isError={catalogue.isError}
         onRetry={catalogue.refetch}
         paging={catalogue.paging}
         empty={
           <DashboardsEmpty
             owned={owned}
-            folder={folderShown(shown.folder)}
+            folder={folderShown(folder)}
             searching={catalogue.paging.searching}
             tagged={tags.picked.length > 0}
             isAdmin={isAdmin}

@@ -325,6 +325,21 @@ describe("AiCostView", () => {
     expect(portalRouter.search).toMatchObject({ sort: "name" });
   });
 
+  it("keeps the default order when the URL names an unknown column", () => {
+    portalRouter.reset("/explore/ai");
+    mocks.tree = person("boss", {}, [...LABELS].reverse().map((l) => person(l)));
+    mocks.roster = peopleFromIdentityTree(mocks.tree);
+    const names = () => screen.getAllByRole("rowheader").map((cell) => cell.textContent);
+
+    const page = render(<AiCostView item={null} />);
+    const byDefault = names();
+    page.unmount();
+
+    act(() => portalRouter.set({ sort: "no-such-column" }));
+    render(<AiCostView item={null} />);
+    expect(names()).toStrictEqual(byDefault);
+  });
+
   it("gates on an empty scope instead of rendering zero KPIs", () => {
     mocks.members = [];
     mocks.tree = undefined;

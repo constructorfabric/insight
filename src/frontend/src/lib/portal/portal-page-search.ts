@@ -87,7 +87,7 @@ export function keysReadByPath(pathname: string): string[] {
     keys.add("change");
   }
 
-  if (path.startsWith("/explore/ai")) keys.add("sort");
+  if (path === "/explore/ai") keys.add("sort");
 
   if (/\/team\/roster$/.test(path)) keys.add("q");
   if (/\/people\/(?:team|[^/]+\/team)$/.test(path)) {
