@@ -334,19 +334,21 @@ pub(crate) async fn read_health(
                 .map(|query| query.bind(tick.tick_id.as_str()))
         })
         .transpose()?;
-    let (interval, syncs, configured) = tokio::try_join!(
+    let removed = async {
+        Ok(read_removed(tenant).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Read of the connector removals failed. The answer can name removed connectors.");
+            HashSet::new()
+        }))
+    };
+    let (interval, syncs, configured, removed) = tokio::try_join!(
         tenant
             .unfiltered(&READ_INTERVAL_SQL)
             .bind(INTERVAL_SAMPLE)
             .fetch_one::<IntervalRow>(),
         last_syncs.fetch_all::<SyncRow>(),
         configured_set(configured),
+        removed,
     )?;
-
-    let removed = read_removed(tenant).await.unwrap_or_else(|error| {
-        tracing::warn!(%error, "Read of the connector removals failed. The answer can name removed connectors.");
-        HashSet::new()
-    });
 
     let has_history = sealed.is_some() || !syncs.is_empty();
     let mut summaries = merge(syncs, configured);
