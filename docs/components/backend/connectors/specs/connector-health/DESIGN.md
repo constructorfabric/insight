@@ -413,8 +413,8 @@ by the service, an excessive job-name length, an identity mismatch or an invalid
 only that row's schedule and observation and sets `schedule_request.read_error`; the page shows
 Unavailable with its reason while the other rows retain their statuses. A job with `spec.suspend`
 reports `paused` (Paused), regardless of the saved request, and shows no next runs. Pure functions merge them into
-connector summaries, resolve the quiet states from the configured set, order rows by
-attention (FR-8), and mark unknowns explicitly (FR-7). Serves the bounded sync history for
+connector summaries, resolve the quiet states from the instance list, order the rows
+(FR-8; section 7.4 of the [management spec](../management/SPEC.md)), and mark unknowns explicitly (FR-7). Serves the bounded sync history for
 the expansion (FR-6), and measures the interval between the recent sealed ticks so the pane
 can date the picture it is showing (FR-12). The configured-set read identifies the instances; live enrichment supplies the applied schedule,
 timezone, origin and suspension (FR-13).
@@ -422,7 +422,7 @@ timezone, origin and suspension (FR-13).
 ##### Responsibility boundaries
 
 Holds no bronze access; never calls the mover; never classifies freshness; ships no verdict
-enum — the attention order sorts the rows and is not serialised, and neither is the judgement
+enum — the rank that sorts the rows is not serialised, and neither is the judgement
 that recording has stopped. A missing ledger table leaves nothing to serve: the endpoint
 answers an empty list rather than erroring (FR-10).
 
@@ -579,7 +579,7 @@ Shape rules that the generated contract enforces:
   knows what cadence was intended, and reading one from chart values would assert a schedule
   the surface cannot verify.
 - **No field says recording has stopped.** The service ships the two clocks and the interval;
-  the pane words the conclusion. Same rule as the attention order, which sorts the rows and is
+  the pane words the conclusion. Same rule as the rank that sorts the rows, which is
   never serialised — a verdict on the wire is a verdict some other client will read
   differently (FR-7).
 - `history_available` is false when nothing has been recorded at all, so the page can say so
@@ -723,7 +723,8 @@ sequenceDiagram
     A->>L: gaps between the recent sealed ticks
     A->>L: newest sync per connector instance
     A->>L: configured set at that tick
-    A-->>P: one row per connector instance, ordered by attention
+    A->>L: removal records
+    A-->>P: one row per connector instance, in the order of FR-8
     P->>A: GET /v1/connector-health/{connector}/syncs (optionally scoped to one instance)
     A->>L: that connector's recent syncs, narrowed to the instance when one was named
     A-->>P: bounded window, newest first, echoing the scope it answered for

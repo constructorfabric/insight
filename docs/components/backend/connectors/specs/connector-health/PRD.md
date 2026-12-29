@@ -95,7 +95,7 @@ Two failure classes are invisible today even to a diligent operator reading dash
 | **Sync** | one execution of the data mover for one connector's connection |
 | **Sync ledger** | the append-only record of sync outcomes this PRD introduces |
 | **Sweep** | the periodic reconciliation that copies sync outcomes from the mover's job history into the ledger, and records which connectors the install has configured |
-| **Configured connector** | a connector the install has supplied credentials for — which is the criterion the controller itself acts on — and which is present in its newest COMPLETE snapshot; absence from that snapshot means no longer configured. A snapshot still being written is not one. Every connector the build ships is a wider set and is not this one |
+| **Configured connector** | a connector in the instance list of the connectors service, or one bundled with it. When the service cannot read that list, the newest COMPLETE snapshot of the controller decides. A snapshot still being written is not one. Section 7.4 of the [management spec](../management/SPEC.md) gives the rule. Every connector the build ships is a wider set and is not this one |
 | **Reported records** | the record count the mover states for a sync. It describes what the mover sent, not what storage kept |
 
 ## 2. Actors
@@ -245,9 +245,10 @@ picked up by a later one.
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-configured-set`
 
-Each tick records which connectors the controller manages, as one complete snapshot. A
-connector present in the newest complete snapshot is configured; one absent from it but
-holding sync history is no longer configured. A snapshot still being written is never read as
+Each tick records which connectors the controller manages, as one complete snapshot.
+The page takes the configured set from the instance list of the connectors service, and from the
+newest complete snapshot when it cannot read that list. Section 7.4 of the
+[management spec](../management/SPEC.md) gives the rule. A snapshot still being written is never read as
 a complete one. A tick that cannot read its inputs records nothing rather than recording an
 empty set, because an empty set is indistinguishable from "everything was removed".
 
@@ -287,9 +288,10 @@ unknown; it never substitutes zero, and never lets an unreadable value read as h
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-attention-order`
 
-Rows sort by what needs acting on: failing syncs first, then states the page cannot read,
-then everything quiet, with never-ran and never-configured connectors last. Within a band the
-most recent activity comes first.
+Rows sort by what needs acting on: a failed connection first, then a failed sync, then the other
+syncs. Connectors that never ran and connectors that are no longer configured come last. Bundled
+connectors stay with their main connector. Within a band the most recent activity comes first.
+Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
 
 #### FR-9 — Operator-only, in the caller's tenant
 
@@ -457,13 +459,13 @@ intended schedule.
 
 On a new install the operator configures a subset of connectors. The page lists configured
 connectors with their first recorded syncs, and sorts a connector that has dropped out of
-configuration — one holding sync history but absent from the newest snapshot — to the bottom
+configuration — one holding sync history but absent from the instance list — to the bottom
 rather than reporting it as a failure (FR-4). Before the first controller cadence completes,
 the page says nothing has been read from the mover yet rather than implying anything.
 
-A connector that was never configured and has never synced is not listed at all. FR-11 gives
-the read surface one relation and nothing else, and such a connector has left no record in
-it; listing it would mean reading storage the reader deliberately holds no access to.
+A connector that was never configured and has never synced is not listed at all. A
+configured connector is listed before its first sync, and a removed connector leaves the list.
+Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
 
 ## 9. Acceptance Criteria
 

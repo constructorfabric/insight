@@ -144,7 +144,7 @@ reconcile into Rust is Phase 2.
 
 | Concept | Identity | Notes |
 |---|---|---|
-| Connector instance | `(connector, source_id)` within one tenant | configured when the newest sealed sweep tick in `ingestion_history.sync_events` lists it, as the Connectors page reads it |
+| Connector instance | `(connector, source_id)` within one tenant | a schedule needs the newest sealed sweep tick in `ingestion_history.sync_events` to list it; section 7.4 of the [management spec](management/SPEC.md) says when the Connectors page shows it as configured |
 | Instance CronWorkflow | `<connector>-<key>-sync` | `key` is the first 20 hex characters of the SHA-256 of `<tenant>/<connector>/<source_id>`; the shared test vectors are in `src/ingestion/reconcile-connectors/testdata/object-names.json`; verified by its labels (`insight.cyberfabric.com/connector`, `insight.cyberfabric.com/tenant`, `app.kubernetes.io/component: connector-sync`) and its `insight_source_id` parameter; the label `insight.cyberfabric.com/source-id` holds the source id |
 | Schedule request | `(insight_tenant_id, connector, source_id)`, a revision | 1–10 five-field UTC crons; a cleared request is a tombstone (empty list) that keeps the revision counting |
 | Deployment schedule | rendered by the legacy loop | the annotation > descriptor > default fallback, recorded on every CronWorkflow it renders as annotation `insight.cyberfabric.com/deployment-schedule` |
@@ -266,7 +266,8 @@ with the current `ETag`; 409 when the counter is exhausted) → write → apply 
 A client-refused save or an unknown patch fenced at the confirmed previous schedule restores the
 previous row and returns 503. The detail says that the schedule did not change, and the service
 logs the reason. When Kubernetes refuses the patch of a schedule save, `context.reason` is
-`CLUSTER_REFUSED`. A conflict with another writer does not have this code. Pool exhaustion before any
+`CLUSTER_REFUSED`. A conflict with another writer (409) and a rate
+limit (429) do not have this code, because a retry can pass. Pool exhaustion before any
 write, a busy instance or exhausted save slots return a response that says to try again. Reset without
 its deployment annotation returns 409. If restoration fails, the 503 detail says that the schedule is
 saved but not in use yet, and the service logs the failure. The detail names no cluster error.
@@ -659,8 +660,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
   `class_git_deployment_events` (`full_refresh=false`), so a custom metric on them still counts the
   rows, but gold does not. A SonarQube instance that an operator adds again with the same `source_id`
   can miss analyses in silver after three copies, until a full refresh. The service reads
-  `connector_removals` and does not write it. A connector with a removal record and no Secret is in
-  no answer. When the read fails, the service logs a warning and shows these connectors. Section 7.2 of the management spec gives the rules.
+  `connector_removals` and does not write it. The instance list and the health answer
+  leave out a connector that has a removal record and no Secret that the service can read. A read of
+  one instance does not use the record. When the read of the records fails, the service logs a
+  warning and shows these connectors. Section 7.2 of the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
   more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that
