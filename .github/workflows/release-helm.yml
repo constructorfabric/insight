@@ -386,7 +386,7 @@ jobs:
       - name: Require connector images built from their current sources
         run: scripts/ci/connector_images_current.sh
 
-      # queue-gate drained the queue before this job started, and the steps
+      # queue-gate checked the queue before this job started, and the steps
       # since took minutes. A short budget suffices: an entry that joined
       # within it cannot be far enough into its checks for a reset to cost.
       # INVARIANT: checked before `helm push`, not just before the commit — a

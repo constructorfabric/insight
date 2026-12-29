@@ -11,6 +11,10 @@ BRANCH="${GITHUB_REF_NAME}"
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 
 deadline=$(( $(date +%s) + 10#$MAX_MINUTES * 60 ))
+priority_at=
+if [ "$BRANCH" = main ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+  priority_at="$(bash .github/workflows/scripts/release-priority.sh deadline)"
+fi
 
 answer() {
   echo "clear=$1" >> "$OUTPUT"
@@ -66,6 +70,16 @@ while :; do
   fi
   if [ "$count" = 0 ]; then
     echo "merge queue on ${BRANCH} is empty; proceeding"
+    answer true 0
+  fi
+  if [ -n "$priority_at" ] && [ "$(date +%s)" -ge "$priority_at" ]; then
+    tip="$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)"
+    if [ "$tip" != "$GITHUB_SHA" ]; then
+      echo "Another commit reached main. The release waits for its build. tip=$tip"
+      answer false 0
+    fi
+    echo "The last release is at least two hours old. The current build takes priority. queue_size=$count"
+    echo 'priority=true' >> "$OUTPUT"
     answer true 0
   fi
   retry 'merge queue is still occupied'

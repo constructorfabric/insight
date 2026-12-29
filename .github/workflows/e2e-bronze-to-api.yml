@@ -17,7 +17,7 @@ on:
         required: false
       CI_CACHE_RW_SECRET:
         required: false
-  # WORKAROUND: skipped required checks must still report on PR/queue events.
+  # WORKAROUND: The required check must report even when the data-path jobs skip.
   merge_group:
   pull_request:
     branches: [main]
@@ -545,10 +545,26 @@ jobs:
       - build-backend
       - e2e-datapath
       - metric-coverage-gate
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name != 'push' || inputs.candidate_artifact != '') }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'push' || inputs.candidate_artifact != '') }}
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
-    timeout-minutes: 5
+    timeout-minutes: ${{ github.event_name == 'merge_group' && 65 || 5 }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main'
+        id: main
+        continue-on-error: true
+        with:
+          ref: main
+          fetch-depth: 0
+          sparse-checkout: .github/workflows/scripts
+          persist-credentials: false
+      - name: Give the current release time to finish
+        if: github.event_name == 'merge_group' && steps.main.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/workflows/scripts/release-priority.sh wait
+
       # A skipped shard has two possible meanings, and they are opposites:
       # `changes` decided the diff cannot reach the data path (a pass), or an
       # upstream job went red and took it along (a failure). So the results are
@@ -556,6 +572,7 @@ jobs:
       # `contains(needs.*.result, 'skipped')` — that expression cannot tell the
       # two apart, and it would also fold in `changes`'s own result.
       - name: Require every data-path shard and the gate to have succeeded
+        if: github.event_name != 'merge_group'
         env:
           CHANGES: ${{ needs.changes.result }}
           RELEVANT: ${{ needs.changes.outputs.relevant }}
