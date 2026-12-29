@@ -208,7 +208,7 @@ schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains
 `schedule_request {revision, crons, last_observation: {status, observed_at}, read_error}` read from the service's
 own database. Each summary request lists the live CronWorkflows once, joins by verified instance
 identity, and computes each status against the saved request. It replaces the row's schedule with
-the live schedule so Next sync follows it immediately. A database or cluster read failure leaves sync history available, sets `schedule_read_error`, and
+the live schedule so Next sync follows it immediately. When only the read of the CronWorkflows fails, the summary keeps the sync history, sets `schedule_read_error`, and
 clears schedule fields instead of guessing a status. An invalid source id, excessive job-name length, identity mismatch or invalid schedule affects only its own row: that row has no schedule or observation and carries `schedule_request.read_error`, shown as Unavailable. Other rows keep their statuses. `last_observation` dates this request's read;
 it is a response field, with no observation cache in MariaDB.
 
@@ -759,8 +759,20 @@ comes from the session. An instance of another tenant answers 404. The full cont
   of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
   instance, until the read succeeds again. Without the CronWorkflow list, each key counts as a key
   without a CronWorkflow (`Job::Missing`). So each row shows its status with an empty `actions`
-  list, and a sync now answers 409. A failed Secret list, ClickHouse read or
-  pause read still answers 503. The health rows and the schedule answer then have no status, and
+  list, and a sync now answers 409.
+
+  The instance list and the health answer fail as a whole when the Secret list, the pause read or a
+  ClickHouse read fails. The read of the removal records is the exception: the service logs its
+  failure, and the answer continues without the records. Both give the same status for the same
+  failure of the instance list:
+
+  - 503 for a failed read.
+  - 500 when Kubernetes refuses the Secret list or the tenant has more than 1000 connector Secrets.
+    A retry does not help then.
+  - 429 when the ClickHouse quota of the tenant is spent.
+
+  The health answer reads the ledger before the instance list. A failure of that first read answers
+  500, or 429 for a spent quota. When its status read fails, the schedule answer has no status, and
   the service logs a warning. A sync now without a status answers 503. A resume reads only the
   admin pause.
 

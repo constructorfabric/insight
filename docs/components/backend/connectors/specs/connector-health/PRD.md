@@ -95,7 +95,7 @@ Two failure classes are invisible today even to a diligent operator reading dash
 | **Sync** | one execution of the data mover for one connector's connection |
 | **Sync ledger** | the append-only record of sync outcomes this PRD introduces |
 | **Sweep** | the periodic reconciliation that copies sync outcomes from the mover's job history into the ledger, and records which connectors the install has configured |
-| **Configured connector** | a connector in the instance list of the connectors service, or one bundled with it. When the service cannot read that list, the newest COMPLETE snapshot of the controller decides. A snapshot still being written is not one. Section 7.4 of the [management spec](../management/SPEC.md) gives the rule. Every connector the build ships is a wider set and is not this one |
+| **Configured connector** | a connector in the instance list of the connectors service, or one bundled with it. Section 7.4 of the [management spec](../management/SPEC.md) gives the rule. Every connector the build ships is a wider set and is not this one |
 | **Reported records** | the record count the mover states for a sync. It describes what the mover sent, not what storage kept |
 
 ## 2. Actors
@@ -153,8 +153,9 @@ connector's recent syncs.
 Facts flow one way. On a fixed cadence the reconcile loop reads the mover's job history and
 records each sync's outcome into the sync ledger, alongside a snapshot of the connectors it
 manages. At read time the service reads sync history from the ledger and enriches schedules
-from saved requests and live sync jobs. Mover availability does not affect these reads; a failed
-cluster read leaves history available and explicitly marks schedules unavailable.
+from saved requests and live sync jobs. Mover availability does not affect these reads. When
+only the read of the sync jobs fails, history stays available and the page explicitly marks schedules
+unavailable. A failed read of the ledger or of the instance list fails the summary.
 
 ### 3.1 Module-Specific Environment Constraints
 
@@ -246,9 +247,8 @@ picked up by a later one.
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-configured-set`
 
 Each tick records which connectors the controller manages, as one complete snapshot.
-The page takes the configured set from the instance list of the connectors service, and from the
-newest complete snapshot when it cannot read that list. Section 7.4 of the
-[management spec](../management/SPEC.md) gives the rule. A snapshot still being written is never read as
+The page takes the configured set from the instance list of the connectors service. Section 7.4 of
+the [management spec](../management/SPEC.md) gives the rule. A snapshot still being written is never read as
 a complete one. A tick that cannot read its inputs records nothing rather than recording an
 empty set, because an empty set is indistinguishable from "everything was removed".
 
@@ -258,9 +258,10 @@ empty set, because an empty set is indistinguishable from "everything was remove
 
 - [ ] `p1` - **ID**: `cpt-insightspec-connhealth-fr-summary-row`
 
-Each connector occupies one row carrying: its name, whether it is configured now, when its
+Each connector occupies one row carrying: its title, the name of its instance, whether an admin
+can change it, the connector it is included with, whether it is configured now, when its
 last sync started, how long that sync took, how it ended, and the record count the mover
-reported for it. It also shows the applied schedule of FR-13. Values the ledger does not
+reported for it. One answer carries all of these values. It also shows the applied schedule of FR-13. Values the ledger does not
 hold render as unknown.
 
 #### FR-6 — A row expands to its recent syncs

@@ -554,16 +554,20 @@ class ConnectorHealth(BaseModel):
     )
     actions: list[ConnectorAction] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
     condition: ConnectorCondition | None = None
-    configured: bool = Field(..., description='The instance list holds the connector. When that list cannot be read, the newest sealed\nsnapshot decides.')
+    configured: bool = Field(..., description='The instance list holds the connector.')
     connector: str
+    display_name: str | None = Field(None, description='The name of the instance in the instance list. A bundled connector has the name of its main\ninstance. Absent when the instance list does not hold the instance.')
+    included_with: str | None = Field(None, description='The main connector that this connector comes with. The row of the main connector has the\nsame `source_id`. Absent for a connector that does not come with another one, and when the\ninstance list does not hold the instance.')
     last_successful_run: Run | None = None
     last_sync: SyncFact | None = None
     latest_run: Run | None = None
+    read_only: bool | None = Field(None, description='True for an instance that only an operator can change. A bundled connector has the value of\nits main instance. Absent when the instance list does not hold the instance.')
     schedule: AppliedSchedule | None = None
     schedule_request: HealthScheduleRequest | None = None
     source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent when the ledger row has no source id.")
     status: Status | None = None
     tenant_id: str = Field(..., description="The caller's tenant. The summary holds only the rows of this tenant.")
+    title: str = Field(..., description='The catalog title of the connector. The connector key when the catalog does not hold it.')
 
 
 class ConnectorHealthResponse(BaseModel):

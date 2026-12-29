@@ -32,6 +32,9 @@ pub(crate) struct Facts<'a> {
 pub(crate) struct InstanceStatus {
     pub(crate) connector: String,
     pub(crate) source_id: String,
+    pub(crate) display_name: String,
+    pub(crate) read_only: bool,
+    pub(crate) included_with: Option<String>,
     pub(crate) decision: Decision,
 }
 
@@ -98,12 +101,18 @@ pub(crate) fn statuses(
             statuses.push(InstanceStatus {
                 connector: bundled.name.clone(),
                 source_id: row.source_id.clone(),
+                display_name: row.display_name.clone(),
+                read_only: row.read_only,
+                included_with: Some(row.connector.clone()),
                 decision: decide(check, job, &pauses, &[part], facts.now),
             });
         }
         statuses.push(InstanceStatus {
             connector: row.connector,
             source_id: row.source_id,
+            display_name: row.display_name,
+            read_only: row.read_only,
+            included_with: None,
             decision: Decision {
                 condition: row.condition,
                 status: row.status,

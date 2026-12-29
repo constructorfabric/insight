@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use toolkit_canonical_errors::{CanonicalError, Problem};
 
 use super::*;
-use crate::domain::connector_health::InstanceKey;
-use crate::domain::connector_status::{Action, Condition, Connection, Status};
+use crate::domain::connector_health::{InstanceKey, LedgerFacts};
+use crate::domain::connector_status::{Action, Condition, Connection, Decision, Status};
 
 const NAMESPACE: &str = "gts.cf.insight.analytics_api.connector_health.v1~";
 
@@ -310,12 +310,8 @@ async fn syncs_returns_only_the_fifty_newest_runs() -> anyhow::Result<()> {
 
 #[tokio::test]
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
-async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Result<()> {
+async fn clickhouse_outage_still_serves_stored_syncs() -> anyhow::Result<()> {
     let (app, ids, upstream) = saved_history_api(&[(Some("failed"), false)], true).await?;
-    let summary: serde_json::Value = get_json(&app, "/v1/connector-health").await?;
-    assert!(summary["schedule_read_error"].is_string());
-    assert_eq!(summary["connectors"][0]["latest_run"]["sync_id"], ids[0]);
-
     let history: SyncHistoryResponse = get_json(&app, SYNCS_PATH).await?;
     upstream.abort();
 
@@ -366,6 +362,9 @@ fn listed(connector: &str, decision: Decision) -> InstanceStatus {
     InstanceStatus {
         connector: connector.to_owned(),
         source_id: "main".to_owned(),
+        display_name: "Example".to_owned(),
+        read_only: false,
+        included_with: None,
         decision,
     }
 }
@@ -451,6 +450,21 @@ fn a_connector_is_configured_exactly_when_the_instance_list_holds_it() {
     );
     let added = &rows[2];
     assert!(added.condition.is_some() && added.last_sync.is_none() && added.latest_run.is_none());
+}
+
+#[test]
+fn a_health_row_has_the_catalog_title_or_its_own_key() -> Result<(), Box<dyn std::error::Error>> {
+    let catalog = crate::domain::connector_catalog::load(true)?;
+    let mut rows =
+        ["zoom", "zoom-joined", "not-in-the-catalog"].map(|name| row(name, Some("main"), true));
+
+    attach_titles(&mut rows, &catalog);
+
+    assert_eq!(
+        rows.map(|row| row.title),
+        ["Zoom", "Zoom Joined Meetings", "not-in-the-catalog"]
+    );
+    Ok(())
 }
 
 #[test]

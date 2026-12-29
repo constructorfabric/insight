@@ -48,7 +48,8 @@ role to see bronze is not acceptable for a page that reports on it.
 
 What remains is a ledger: the reconcile loop reads the mover's job history on its own cadence
 and records what it found. The request path then reads the sync history from the ledger alone, and
-the page keeps that history when everything above the ledger is down.
+the page keeps that history when the mover is down. The page also keeps it when only the read of the
+CronWorkflows fails. A failed read of the ledger or of the instance list fails the summary.
 
 The ledger buys a second thing the mover cannot: **history that outlives its source.** Delete
 a connection in the mover and its job history goes with it; the ledger keeps six months.
@@ -407,8 +408,11 @@ instance of it — which is domain logic that belongs in one tested module, not 
 
 Ledger reads provide sync history and the configured set. Schedule enrichment reads saved requests
 from MariaDB and lists CronWorkflows once per summary request. It verifies instance identity and
-computes status and the row schedule from the live object. A database or list failure sets
-`schedule_read_error` and clears schedule fields while preserving history. A source id rejected
+computes status and the row schedule from the live object. A failed read of the ledger or
+of the instance list fails the summary. The instance list includes the pauses, which are in the same
+database as the saved requests. So a MariaDB outage answers 503. When only the read of the
+CronWorkflows fails, the summary sets `schedule_read_error` and clears schedule fields while
+preserving history. A source id rejected
 by the service, an excessive job-name length, an identity mismatch or an invalid schedule clears
 only that row's schedule and observation and sets `schedule_request.read_error`; the page shows
 Unavailable with its reason while the other rows retain their statuses. A job with `spec.suspend`
@@ -506,8 +510,12 @@ design.
   "connectors": [
     {
       "connector": "example-tracker",
+      "title": "Example Tracker",
       "tenant_id": "example-tenant",
       "source_id": "example-tracker-main",
+      "display_name": "Example team",
+      "read_only": false,
+      "included_with": null,
       "configured": true,
       "schedule": {
         "crons": ["0 22 * * *"],

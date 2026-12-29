@@ -253,9 +253,12 @@ fn names(items: &[Value]) -> Vec<String> {
 async fn list(
     State(state): State<Arc<Mutex<StubState>>>,
     Query(query): Query<ListQuery>,
-) -> Json<Value> {
+) -> Response {
     let mut state = state.lock().await;
     let selector = query.label_selector.unwrap_or_default();
+    if state.refused_lists.contains("secrets") {
+        return status(403, "Forbidden");
+    }
     if let Some(delay) = state.endless_pages {
         state.lists.push(ListCall {
             resource: "secrets",
@@ -268,7 +271,8 @@ async fn list(
         return Json(json!({
             "apiVersion": "v1", "kind": "SecretList",
             "metadata": {"continue": "example-next-page"}, "items": []
-        }));
+        }))
+        .into_response();
     }
     let every_label = state.ignore_label_selector;
     let name = query
@@ -293,6 +297,7 @@ async fn list(
         put(&mut state, secret);
     }
     Json(json!({"apiVersion": "v1", "kind": "SecretList", "metadata": {}, "items": items}))
+        .into_response()
 }
 
 async fn create(

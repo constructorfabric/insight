@@ -412,11 +412,17 @@ The instance row and the health row also carry `condition`, the facts behind the
 - `pause` follows rule 3 below. A recorded pause also counts while the connection is not `confirmed`. A sync CronWorkflow that is suspended with no recorded pause counts only while the connection is `confirmed`, because reconcile suspends it after a failed check.
 - The health row of a bundled connector carries the check of its main instance. Only while reconcile did not resume one of the two (rule 3) can their `connection` differ.
 - A failed sync is not part of `condition`.
-- In a health row, `condition` is `null` when the service cannot read the instance list or the list does not hold the instance.
 
 The service computes `condition` first. The status and the actions come from it.
 
-The health answer has one row for each instance in the instance list and for each of its bundled connectors, also before the first sync. `configured` is true for these rows and false for every other row. When the service cannot read the instance list, the last reconcile tick decides `configured`.
+A health row also names the instance that it shows:
+
+- `title` is the catalog title of the connector. It is the connector key when the catalog does not hold the connector.
+- `display_name` and `read_only` are the values of the instance in the instance list. A bundled connector has the values of its main instance.
+- `included_with` is the key of the main connector for a bundled connector. The row of the main connector has the same `source_id`. For every other row, `included_with` is `null`.
+- `display_name`, `read_only`, `included_with`, `condition`, `status` and `actions` are `null` for a row that the instance list does not hold.
+
+The health answer has one row for each instance in the instance list and for each of its bundled connectors, also before the first sync. `configured` is true for these rows and false for every other row. When the service cannot read the instance list or the sync ledger, the health answer fails as a whole. A row that the instance list holds never has only a part of its values.
 
 A removed connector leaves both answers when reconcile writes its removal record (section 7.2). Until then, the health answer shows it with `configured` false. The record hides only a connector that has no settings: a connector with a Secret that the service can read stays in the answers. A connector without a removal record stays in the health answer until its history expires. The service reads the newest 500 removal records of the tenant. With more records, the health answer shows the connectors of the oldest ones again, with `configured` false.
 

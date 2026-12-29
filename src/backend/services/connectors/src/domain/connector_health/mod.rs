@@ -10,9 +10,11 @@ mod tests;
 #[cfg(test)]
 mod live_tests;
 
+#[cfg(test)]
+pub(crate) use model::LedgerFacts;
 pub(crate) use model::{
-    ConnectorHealth, ConnectorHealthResponse, ConnectorSummary, InstanceKey, LedgerFacts,
-    RunOutcome, RunResult, SyncHistoryResponse, SyncStatus,
+    ConnectorHealth, ConnectorHealthResponse, ConnectorSummary, InstanceKey, RunOutcome, RunResult,
+    SyncHistoryResponse, SyncStatus,
 };
 pub(crate) use name::{ConnectorName, SourceId};
 pub(crate) use order::order;
