@@ -5,7 +5,7 @@ use sea_orm_migration::MigratorTrait;
 
 use super::{assert_schema_compatible, connect};
 
-static LEDGER_MUTEX: LazyLock<tokio::sync::Mutex<()>> =
+pub(crate) static LEDGER_MUTEX: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
@@ -63,6 +63,14 @@ async fn newer_ledger_rows_do_not_block_boot() -> anyhow::Result<()> {
     };
     let _serialized = LEDGER_MUTEX.lock().await;
     let db = connect(&url).await?;
+
+    insight_migration::with_migration_session(
+        &url,
+        super::MIGRATION_LOCK,
+        super::MIGRATION_LOCK_TIMEOUT,
+        |session| async move { Ok(crate::migration::Migrator::up(&session, None).await?) },
+    )
+    .await?;
 
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::MySql,
