@@ -265,7 +265,8 @@ with the current `ETag`; 409 when the counter is exhausted) → write → apply 
 
 A client-refused save or an unknown patch fenced at the confirmed previous schedule restores the
 previous row and returns 503. The detail says that the schedule did not change, and the service
-logs the reason. Pool exhaustion before any
+logs the reason. When Kubernetes refuses the patch of a schedule save, `context.reason` is
+`CLUSTER_REFUSED`. A conflict with another writer does not have this code. Pool exhaustion before any
 write, a busy instance or exhausted save slots return a response that says to try again. Reset without
 its deployment annotation returns 409. If restoration fails, the 503 detail says that the schedule is
 saved but not in use yet, and the service logs the failure. The detail names no cluster error.

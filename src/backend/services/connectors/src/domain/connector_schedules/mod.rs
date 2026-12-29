@@ -73,7 +73,7 @@ pub(crate) enum Error {
     #[error("cluster read failed: {0}")]
     Cluster(#[from] crate::infra::cluster::Error),
     #[error("The schedule did not change. Try again. If this repeats, ask your operator.")]
-    NotChanged(String),
+    NotChanged(Failure),
     #[error("The schedule is saved but not in use yet. If this lasts, ask your operator.")]
     RestoreFailed(String),
     #[error("The default schedule is not known yet. Try again after the next check.")]
@@ -90,6 +90,20 @@ pub(crate) enum Error {
     WorkflowName,
     #[error("CronWorkflow identity does not match")]
     ClusterIdentity,
+}
+
+#[derive(Debug)]
+pub(crate) enum Failure {
+    Refused(String),
+    Other(String),
+}
+
+impl Failure {
+    fn into_reason(self) -> String {
+        match self {
+            Self::Refused(reason) | Self::Other(reason) => reason,
+        }
+    }
 }
 
 impl Error {
@@ -405,7 +419,8 @@ async fn save_locked(
             .await
             {
                 let reason = match error {
-                    Error::NotChanged(reason) | Error::ResourcesNotChanged(reason) => reason,
+                    Error::NotChanged(failure) => failure.into_reason(),
+                    Error::ResourcesNotChanged(reason) => reason,
                     error => error.to_string(),
                 };
                 tracing::error!(error = reason, restore = %restore, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "schedule rollback failed");
