@@ -228,6 +228,7 @@ mod tests {
         let mut config = shipped_config();
         section(&mut config, "analytics").insert("database_url".to_owned(), url.into());
 
+        let _serialized = crate::infra::db::live_tests::LEDGER_MUTEX.lock().await;
         super::migrate(&config).await
     }
 }
