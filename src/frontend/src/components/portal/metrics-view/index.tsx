@@ -40,11 +40,16 @@ import {
   withCombinedResults,
 } from "@/lib/portal/metrics-view-combined";
 import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { usePickTeam } from "@/lib/portal/portal-nav";
 import { searchForOtherTeam } from "@/lib/portal/portal-page-search";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
-import { linkTo } from "@/lib/portal/portal-routes";
+import { storedSearchForPath } from "@/lib/portal/portal-choices";
+import {
+  usePortalSearch,
+  useSetPortalSearch,
+  validatePortalSearch,
+} from "@/lib/portal/portal-search";
+import { filledPath, linkTo, type NavTarget } from "@/lib/portal/portal-routes";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
@@ -88,7 +93,8 @@ export function MetricsView() {
   const { dateRange } = usePortalPeriod();
   const orgScope = useOrgScope();
   const definitions = useMetricDefinitionsResponse();
-  const personalDefinitions = usePersonalMetricDefinitions().data ?? NO_PERSONAL;
+  const personalCatalog = usePersonalMetricDefinitions();
+  const personalDefinitions = personalCatalog.data ?? NO_PERSONAL;
   const showPlanned = usePortalShowPlanned();
 
   const catalog = useMemo(
@@ -124,44 +130,42 @@ export function MetricsView() {
     weeks: weeksParam,
   } = usePortalSearch();
   const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const navigate = useNavigate();
   const { item, person } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
   const overTime = item === "over-time";
   const { personId } = useViewer();
   const pickTeam = usePickTeam();
-  const path = usePagePath();
   const picked = useMemo(
     () => (metricsParam == null ? null : metricsParam === "none" ? [] : metricsParam.split(",")),
     [metricsParam],
   );
   const setPicked = (next: string[] | null) => {
-    const value = next == null ? null : next.length === 0 ? "none" : next.join(",");
-    setSearch({ metrics: value ?? undefined }, { replace: true });
-    rememberChoice(personId, "metrics", value ?? undefined, pageKey(path));
+    setPageChoice({ metrics: next == null ? undefined : next.join(",") || "none" });
   };
   const defaultKeys = useMemo(() => defaultMetricKeys(catalogKeys), [catalogKeys]);
   const offered = useMemo(() => new Set(catalogKeys), [catalogKeys]);
+  const catalogSettled =
+    definitions.data != null && !personalCatalog.isPending && catalogKeys.length > 0;
+  const catalogComplete = catalogSettled && !personalCatalog.isError;
   const pickedKnown = useMemo(() => {
     if (picked == null) return null;
-    if (catalogKeys.length === 0) return picked;
+    if (!catalogSettled) return picked;
     return picked.filter((key) => offered.has(key));
-  }, [picked, catalogKeys.length, offered]);
+  }, [picked, catalogSettled, offered]);
   const selected =
     pickedKnown == null ||
-    (picked != null &&
-      picked.length > 0 &&
-      pickedKnown.length === 0 &&
-      catalogKeys.length > 0)
+    (picked != null && picked.length > 0 && pickedKnown.length === 0 && catalogSettled)
       ? defaultKeys
       : pickedKnown;
   useEffect(() => {
-    if (metricsParam == null || metricsParam === "none" || catalogKeys.length === 0) return;
+    if (metricsParam == null || metricsParam === "none" || !catalogComplete) return;
     const keys = metricsParam.split(",");
     const kept = keys.filter((key) => offered.has(key));
     if (kept.length === keys.length) return;
     setSearch({ metrics: kept.length > 0 ? kept.join(",") : undefined }, { replace: true });
-  }, [metricsParam, catalogKeys.length, offered, setSearch]);
+  }, [metricsParam, catalogComplete, offered, setSearch]);
   const setSelected = (action: SetStateAction<string[]>) =>
     setPicked(typeof action === "function" ? action(selected) : action);
   const metricKeys = useMemo(() => {
@@ -242,17 +246,20 @@ export function MetricsView() {
   const byKey = useMemo(() => withCombinedResults(data.byKey), [data.byKey]);
   const beforeByKey = useMemo(() => withCombinedResults(before.byKey), [before.byKey]);
   const compareTeamOverTime = (teamId: string) => {
+    const target: NavTarget = {
+      zone: "people",
+      person: isFlat ? undefined : teamId,
+      item: "over-time",
+    };
+    const stored = validatePortalSearch(storedSearchForPath(filledPath(target), personId));
+    const teamWeeks = weeksParam ?? stored.weeks ?? DEFAULT_TEAM_TIME_WEEKS;
     if (!isFlat) pickTeam(teamId);
     void navigate({
-      ...linkTo({
-        zone: "people",
-        person: isFlat ? undefined : teamId,
-        item: "over-time",
-      }),
+      ...linkTo(target),
       search: (prev) => ({
         ...(teamId === person ? { ...prev, compare: undefined } : searchForOtherTeam(prev)),
-        change,
-        weeks,
+        change: resolveChangeDate(changeParam ?? stored.change, teamWeeks, today),
+        weeks: teamWeeks,
       }),
     });
   };

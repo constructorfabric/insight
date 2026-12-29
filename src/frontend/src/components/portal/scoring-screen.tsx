@@ -2,9 +2,8 @@ import { useCallback, useEffect } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 
 import { CustomApiError } from "@/api/custom-client";
-import { useViewer } from "@/auth";
 import { ScoreDetailView, ScoreListView, Status } from "@/components/portal/scoring-view";
-import { pageKey, rememberChoice } from "@/lib/portal/portal-choices";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { roleChoices } from "@/lib/portal/score-role-choices";
@@ -14,6 +13,7 @@ export function ScoringScreen({ person }: { person?: string }) {
   const search = usePortalSearch();
   const navigate = useNavigate();
   const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const list = useScoreList(search.role);
   const roster = useScoreList(undefined);
   const detail = useScoreDetail(person, search.role);
@@ -25,14 +25,12 @@ export function ScoringScreen({ person }: { person?: string }) {
     list.error instanceof CustomApiError &&
     list.error.status === 404;
 
-  const { personId } = useViewer();
   const listSort = useRouterState({ select: (state) => state.location.state.listSort });
   const chooseRole = useCallback(
     (role: string | undefined) => {
-      rememberChoice(personId, "role", role, pageKey("/people/work-profiles"));
-      void setSearch({ role }, { replace: true });
+      setPageChoice({ role });
     },
-    [setSearch, personId],
+    [setPageChoice],
   );
 
   const openProfile = useCallback(

@@ -6,7 +6,7 @@ vi.mock("@tanstack/react-router", async () => {
 
 import { portalRouter } from "@/test/portal-router";
 
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
@@ -315,6 +315,14 @@ describe("AiCostView", () => {
     render(<AiCostView item={null} />);
     expect(screen.getByText(/boss's org · 5 people/)).toBeInTheDocument();
     expect(screen.getByText("boss")).toBeInTheDocument();
+  });
+
+  it("keeps the sort of the person table in the URL", () => {
+    render(<AiCostView item={null} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Person" }));
+
+    expect(portalRouter.search).toMatchObject({ sort: "name" });
   });
 
   it("gates on an empty scope instead of rendering zero KPIs", () => {

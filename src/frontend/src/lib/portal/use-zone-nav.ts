@@ -12,8 +12,7 @@ import {
 import { useGo } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
-import { storedPeopleTeam } from "@/lib/portal/portal-choices";
-import { teamPersonOnPath } from "@/lib/portal/portal-page-search";
+import { peopleTeamOf } from "@/lib/portal/portal-choices";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import { useIsAdmin, useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
@@ -41,9 +40,6 @@ export function useZoneNav(): ZoneNav {
     visibleRoster.isPending || visibleRoster.isError
       ? undefined
       : new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
-  const storedTeam = storedPeopleTeam(viewerPersonId, visible);
-  const teamOnPath = teamPersonOnPath(pathname);
-  const peopleTeam = teamOnPath ?? storedTeam ?? me;
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;
@@ -52,6 +48,11 @@ export function useZoneNav(): ZoneNav {
 
     return orgZonesVisible || (z.id === "manage" && isAdmin);
   });
+
+  function openTeam(item?: string) {
+    const person = peopleTeamOf(pathname, viewerPersonId, visible, me);
+    if (person) go({ zone: "people", person, item }, { stored: true });
+  }
 
   function selectZone(zone: Zone, item?: string) {
     switch (zone.id) {
@@ -65,7 +66,7 @@ export function useZoneNav(): ZoneNav {
           return;
         }
         if (isFlat) go({ zone: "people", item }, { stored: true });
-        else if (peopleTeam) go({ zone: "people", person: peopleTeam, item }, { stored: true });
+        else openTeam(item);
         return;
       case "directions":
         go({ zone: "directions" }, { stored: true });

@@ -27,10 +27,9 @@ import {
   metricQuery,
   ASSUMED_FIRST_PAGE_ROWS,
 } from "@/queries/custom";
-import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -171,11 +170,9 @@ function Records({
   fields: readonly DeclaredField[];
 }) {
   const [page, setPage] = useState(0);
-  const { personId } = useViewer();
-  const path = usePagePath();
   const sortParam = usePortalSearch().sort;
-  const setSearch = useSetPortalSearch();
-  const ordering = orderingFromSort(sortParam);
+  const setPageChoice = useSetPageChoice();
+  const ordering = orderingFromSort(sortParam, fields);
   const [shown, setShown] = useLocalStorageState<string[]>({
     key: `insight.custom.dataset.${name}.columns`,
     defaultValue: fields.slice(0, COLUMNS_AT_FIRST).map((field) => field.name),
@@ -198,9 +195,7 @@ function Records({
   if (held !== undefined && held !== servedPageSize) setServedPageSize(held);
 
   const order = (next: Ordering) => {
-    const value = sortFromOrdering(next);
-    setSearch({ sort: value }, { replace: true });
-    rememberChoice(personId, "sort", value, pageKey(path));
+    setPageChoice({ sort: sortFromOrdering(next) });
     setPage(0);
   };
 
@@ -336,9 +331,10 @@ function Dependents({ name }: { name: string }) {
   );
 }
 
-function orderingFromSort(raw: string | undefined): Ordering {
+function orderingFromSort(raw: string | undefined, fields: readonly DeclaredField[]): Ordering {
   const sort = parseSortParam(raw);
-  return sort
+  const known = sort?.key === ARRIVED || fields.some((field) => field.name === sort?.key);
+  return sort && known
     ? { by: sort.key, descending: sort.descending }
     : { by: ARRIVED, descending: true };
 }

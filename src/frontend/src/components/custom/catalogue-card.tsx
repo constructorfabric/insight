@@ -16,6 +16,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { PREVIEWED, type PreviewedKind } from "@/lib/custom/catalogue-paths";
 import { changedAgo } from "@/lib/custom/changed-ago";
+import { useDefinitionLink } from "@/lib/custom/use-definition-link";
 import { TEXT_LABEL, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 import { useRemoveDataset, useRemoveDefinition } from "@/queries/custom";
@@ -46,11 +47,13 @@ export function CatalogueCard({
   name: string;
   title: string;
 } & Omit<CardFrameProps, "open" | "title" | "menu" | "control">) {
+  const link = useDefinitionLink(PREVIEWED[kind], id);
+
   return (
     <CardFrame
       {...frame}
       title={title}
-      open={{ to: PREVIEWED[kind], params: { name: id } }}
+      open={link}
       menu={<CatalogueMenu kind={kind} id={id} name={name} title={title} />}
     />
   );
@@ -85,8 +88,8 @@ export function CardFrame({
       <CardContent className="flex flex-1 gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <Link
-            {...open}
             search
+            {...open}
             className="flex min-w-0 items-start gap-3 transition-opacity hover:opacity-80"
           >
             <Icon
@@ -120,8 +123,8 @@ export function CardFrame({
         <div className="-my-1 flex shrink-0 flex-col items-center justify-between">
           {menu}
           <Link
-            {...open}
             search
+            {...open}
             aria-label={`Open ${title}`}
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -146,6 +149,7 @@ function CatalogueMenu({
 }) {
   const [removing, setRemoving] = useState(false);
   const navigate = useNavigate();
+  const link = useDefinitionLink(PREVIEWED[kind], id);
 
   return (
     <>
@@ -163,9 +167,7 @@ function CatalogueMenu({
         />
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuItem
-            onClick={() =>
-              void navigate({ to: PREVIEWED[kind], params: { name: id }, search: true })
-            }
+            onClick={() => void navigate(link)}
           >
             <Eye />
             Open

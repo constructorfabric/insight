@@ -7,6 +7,7 @@ import * as scoringClient from "@/api/scoring-client";
 import { ANN, DEV, rosterOf } from "./fixtures";
 import {
   installPortalPages,
+  NO_ACCESS,
   openFromMenu,
   renderAt,
   signedInAs,
@@ -68,9 +69,9 @@ describe("Work profile paths", () => {
   });
 });
 
-describe("an install that hides Work profiles", () => {
+describe.each(["hide", "planned"])("an install that marks Work profiles as %s", (mark) => {
   beforeEach(() => {
-    window.__INSIGHT_CONFIG__ = { nav: { hide: ["zone:people/item:scoring"] } };
+    window.__INSIGHT_CONFIG__ = { nav: { [mark]: ["zone:people/item:scoring"] } };
   });
 
   afterEach(() => {
@@ -79,9 +80,10 @@ describe("an install that hides Work profiles", () => {
 
   it("shows no menu entry and no list on the list path", async () => {
     signedInAs(ANN, { admin: true });
-    renderAt("/people/work-profiles");
+    const { router } = renderAt("/people/work-profiles");
 
-    expect(await screen.findByTestId("lens-rail")).toBeInTheDocument();
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/people/work-profiles");
     await openFromMenu("People");
     expect(screen.queryByText("Work profiles")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Work profiles" })).toBeNull();
@@ -90,9 +92,10 @@ describe("an install that hides Work profiles", () => {
 
   it("shows no profile on the person path", async () => {
     signedInAs(ANN, { admin: true });
-    renderAt(`/people/${DEV}/work-profile`);
+    const { router } = renderAt(`/people/${DEV}/work-profile`);
 
-    expect(await screen.findByTestId("lens-rail")).toBeInTheDocument();
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/people/${DEV}/work-profile`);
     expect(screen.queryByRole("heading", { name: /Work profile/ })).toBeNull();
     expect(scoringClient.fetchScoreDetail).not.toHaveBeenCalled();
     expect(scoringClient.fetchScoreList).not.toHaveBeenCalled();

@@ -23,26 +23,22 @@ import {
   reviewRows,
 } from "@/lib/identities/review-rows";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
-import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
 import { useSearchText } from "@/lib/portal/use-search-text";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { useReviewQueue } from "@/lib/identities/use-review-queue";
 import { DEFAULT_SCOPE, parseScope, SCOPES } from "@/lib/portal/identity-scopes";
 import {
   type IdentitiesSearch,
   usePortalSearch,
-  useSetPortalSearch,
 } from "@/lib/portal/portal-search";
 import { MAX_SEARCH_CHARS, useAccountSources } from "@/queries/identity-resolution";
 
 export function Workbench({ scope }: { scope?: string }) {
   const { t } = useTranslation();
-  const { personId } = useViewer();
-  const path = usePagePath();
   const navigate = useNavigate();
   const active = parseScope(scope) ?? DEFAULT_SCOPE;
   const { src, kind: kindParam } = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const searchField = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useSearchText("find");
   const sources = useMemo(() => parseSources(src), [src]);
@@ -72,8 +68,7 @@ export function Workbench({ scope }: { scope?: string }) {
           label: t("identities.review.clear_sources"),
           description: t("identities.review.no_matches_sources"),
           run: () => {
-            setSearch({ src: undefined });
-            rememberChoice(personId, "src", undefined, pageKey(path));
+            setPageChoice({ src: undefined }, { replace: false });
             searchField.current?.focus();
           },
         }
@@ -87,8 +82,7 @@ export function Workbench({ scope }: { scope?: string }) {
             label: t("identities.review.all_reasons"),
             description: t("identities.review.no_matches_reason"),
             run: () => {
-              setSearch({ kind: undefined }, { replace: true });
-              rememberChoice(personId, "kind", undefined, pageKey(path));
+              setPageChoice({ kind: undefined });
               searchField.current?.focus();
             },
           };
@@ -128,11 +122,7 @@ export function Workbench({ scope }: { scope?: string }) {
           <KindChips
             counts={queue.data ? reviewKindCounts(searched) : null}
             active={kind}
-            onChange={(next) => {
-              const kind = next === "all" ? undefined : next;
-              setSearch({ kind }, { replace: true });
-              rememberChoice(personId, "kind", kind, pageKey(path));
-            }}
+            onChange={(next) => setPageChoice({ kind: next === "all" ? undefined : next })}
           />
         ) : null}
         <div className="flex w-full items-center gap-2 @3xl:ms-auto @3xl:w-auto">
@@ -154,11 +144,7 @@ export function Workbench({ scope }: { scope?: string }) {
             sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
             picked={sources}
             failed={observedSources.isError}
-            onChange={(next) => {
-              const src = formatSources(next);
-              setSearch({ src });
-              rememberChoice(personId, "src", src, pageKey(path));
-            }}
+            onChange={(next) => setPageChoice({ src: formatSources(next) }, { replace: false })}
           />
         </div>
       </div>

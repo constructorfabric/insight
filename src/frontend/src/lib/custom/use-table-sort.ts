@@ -1,6 +1,5 @@
-import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 
 export interface TableSort {
   sort: string | undefined;
@@ -8,16 +7,8 @@ export interface TableSort {
 }
 
 export function useTableSort(): TableSort {
-  const { personId } = useViewer();
-  const path = usePagePath();
   const { sort } = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
 
-  return {
-    sort,
-    onSort: (next) => {
-      setSearch({ sort: next }, { replace: true });
-      rememberChoice(personId, "sort", next, pageKey(path));
-    },
-  };
+  return { sort, onSort: (next) => setPageChoice({ sort: next }) };
 }

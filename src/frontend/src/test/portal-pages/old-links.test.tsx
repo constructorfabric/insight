@@ -54,7 +54,7 @@ const MOVED_LINKS: OldLink[] = [
     name: "Team over time",
     from: `/people/${ANN}/team/metrics?scope=${ANN}&team=${BOB}&weeks=2&change=2026-10-15&direct=true`,
     to: `/people/${BOB}/team/over-time`,
-    search: { weeks: 2, change: "2026-10-15", direct: true },
+    search: { weeks: 2, change: "2026-10-15" },
   },
   {
     name: "flat My team",
@@ -90,7 +90,7 @@ const MOVED_LINKS: OldLink[] = [
     name: "flat Metrics view",
     from: `/people/${ANN}/team/metrics?scope=${ANN}&metrics=git.default_branch_prs_merged&direct=true`,
     to: "/people/team/metrics",
-    search: { metrics: "git.default_branch_prs_merged", direct: true },
+    search: { metrics: "git.default_branch_prs_merged" },
     policy: "flat",
   },
   {
@@ -113,6 +113,27 @@ const MOVED_LINKS: OldLink[] = [
     search: {},
     admin: true,
   },
+  ...["person", "people"].map((alias) => ({
+    name: `one identity person from the old ${alias} list`,
+    from: `/manage/identities/${alias}?person=${DEV}`,
+    to: `/manage/identities/people/${DEV}`,
+    search: {},
+    admin: true,
+  })),
+  {
+    name: "one identity account from the old accounts list",
+    from: `/manage/identities/accounts?acct=${encodeURIComponent(ACCOUNT)}`,
+    to: `/manage/identities/accounts/${encodePathValue(ACCOUNT)}`,
+    search: {},
+    admin: true,
+  },
+  ...["review", "queue"].map((alias) => ({
+    name: `one row of the identity queue from the old ${alias} list`,
+    from: `/manage/identities/${alias}?acct=${encodeURIComponent(ACCOUNT)}`,
+    to: `/manage/identities/review/${encodePathValue(ACCOUNT)}`,
+    search: {},
+    admin: true,
+  })),
   {
     name: "one row of the identity queue",
     from: `/manage/identities?acct=${encodeURIComponent(ACCOUNT)}&kind=no_match`,

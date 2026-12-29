@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   definitions: [] as MetricDefinition[],
   personal: [] as PersonalMetricDefinition[],
   personalCatalogError: false,
+  personalCatalogPending: false,
   requestedKeys: [] as readonly string[],
   requestedIds: [] as readonly string[],
   requestedPeriods: [] as Array<{ ids: readonly string[]; from: string; to: string }>,
@@ -122,8 +123,8 @@ vi.mock("@/queries/metrics-view", () => ({
     return byKey ? { ...mocks.data, byKey, teamValues } : { ...mocks.data, teamValues };
   },
   usePersonalMetricDefinitions: () => ({
-    data: mocks.personalCatalogError ? undefined : mocks.personal,
-    isPending: false,
+    data: mocks.personalCatalogError || mocks.personalCatalogPending ? undefined : mocks.personal,
+    isPending: mocks.personalCatalogPending,
     isError: mocks.personalCatalogError,
   }),
 }));
@@ -275,6 +276,7 @@ beforeEach(() => {
   mocks.data.personalFailed = new Set();
   mocks.personal = [];
   mocks.personalCatalogError = false;
+  mocks.personalCatalogPending = false;
   mocks.requestedPeriods = [];
   mocks.byPeriod = new Map();
   mocks.teamByPeriod = new Map();
@@ -1919,6 +1921,22 @@ describe("MetricsView personal metrics", () => {
 
     expect(new Set(mocks.requestedKeys)).toEqual(new Set(["personal.load", "collab.messages_sent"]));
   });
+
+  it.each(["personalCatalogPending", "personalCatalogError"] as const)(
+    "keeps a linked personal metric in the URL while the personal catalog has no answer: %s",
+    (state) => {
+      const linked = "collab.messages_sent,personal.load";
+      act(() => portalRouter.set({ metrics: linked }));
+      mocks[state] = true;
+      const { rerender } = render(<MetricsView />);
+
+      expect(portalRouter.search.metrics).toBe(linked);
+
+      mocks[state] = false;
+      rerender(<MetricsView />);
+      expect(mocks.requestedKeys).toContain("personal.load");
+    },
+  );
 
   it("keeps the built-in metrics when the personal catalog fails", () => {
     mocks.personalCatalogError = true;

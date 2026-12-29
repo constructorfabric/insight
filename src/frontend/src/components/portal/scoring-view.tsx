@@ -25,10 +25,9 @@ import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
 import { personalKey, type PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
-import { pageKey, rememberChoice } from "@/lib/portal/portal-choices";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
-import { useViewer } from "@/auth";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -48,9 +47,8 @@ export function ScoreListView({
   roleChoices: ScoreList["roles"];
 }) {
   const { t } = useTranslation();
-  const { personId } = useViewer();
   const search = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const sort = sortFromSearch(search.sort);
   const rows = useMemo(() => sortRows(list.people, sort), [list.people, sort]);
   const chipRowShown = roleChoices.length >= 2 || list.role != null;
@@ -60,9 +58,7 @@ export function ScoreListView({
       sort.key === key
         ? { key, dir: sort.dir === 1 ? -1 : 1 }
         : { key, dir: key === "name" || key === "rank" ? 1 : -1 };
-    const value = formatSortParam({ key: next.key, descending: next.dir === -1 });
-    setSearch({ sort: value }, { replace: true });
-    rememberChoice(personId, "sort", value, pageKey("/people/work-profiles"));
+    setPageChoice({ sort: formatSortParam({ key: next.key, descending: next.dir === -1 }) });
   }
 
   function open(id: string) {

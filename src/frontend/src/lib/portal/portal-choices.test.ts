@@ -4,6 +4,7 @@ import {
   readStoredChoices,
   readVisitSearch,
   rememberChoice,
+  rememberPageChoice,
   rememberVisitSearch,
   storedPeopleTeam,
   storedSearchForPath,
@@ -203,8 +204,8 @@ describe("stored choices", () => {
   });
 
   it("restores stored Team over time weeks and change", () => {
-    rememberChoice(ANN, "weeks", "4", "over-time");
-    rememberChoice(ANN, "change", "2026-10-15", "over-time");
+    rememberPageChoice(ANN, `/people/${BOB}/team/over-time`, "weeks", "4");
+    rememberPageChoice(ANN, `/people/${BOB}/team/over-time`, "change", "2026-10-15");
     expect(storedSearchForPath(`/people/${ANN}/team/over-time`, ANN)).toMatchObject({
       weeks: 4,
       change: "2026-10-15",
@@ -212,7 +213,7 @@ describe("stored choices", () => {
   });
 
   it("restores a stored Metrics view compare list", () => {
-    rememberChoice(ANN, "compare", `${ANN},${BOB}`, "metrics");
+    rememberPageChoice(ANN, `/people/${ANN}/team/metrics`, "compare", `${ANN},${BOB}`);
     expect(storedSearchForPath(`/people/${ANN}/team/metrics`, ANN).compare).toBe(`${ANN},${BOB}`);
   });
 
@@ -220,7 +221,7 @@ describe("stored choices", () => {
     { stored: `${ANN},${BOB},${CY}`, kept: `${ANN},${BOB}`, reason: "drops the person who is not in the team" },
     { stored: `${ANN},${CY}`, kept: undefined, reason: "drops a list with fewer than two people of the team" },
   ])("$reason from the stored compare list", ({ stored, kept }) => {
-    rememberChoice(ANN, "compare", stored, "metrics");
+    rememberPageChoice(ANN, `/people/${ANN}/team/metrics`, "compare", stored);
 
     expect(
       storedSearchForPath(`/people/${ANN}/team/metrics`, ANN, undefined, {
@@ -229,22 +230,43 @@ describe("stored choices", () => {
     ).toBe(kept);
   });
 
-  it("drops the stored members of a different team from My team, and keeps an empty choice", () => {
+  it("drops a stored member who left the team from My team, and keeps an empty choice", () => {
     const people = new Set([ANN, BOB]);
-    rememberChoice(ANN, "members", CY, "my-team");
+    const team = `/people/${ANN}/team`;
+    rememberPageChoice(ANN, team, "members", CY);
     expect(
       storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members,
     ).toBeUndefined();
 
-    rememberChoice(ANN, "members", `-${BOB},${CY}`, "my-team");
+    rememberPageChoice(ANN, team, "members", `-${BOB},${CY}`);
     expect(storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members).toBe(
       `-${BOB}`,
     );
 
-    rememberChoice(ANN, "members", "none", "my-team");
+    rememberPageChoice(ANN, team, "members", "none");
     expect(storedSearchForPath(`/people/${ANN}/team`, ANN, undefined, { people }).members).toBe(
       "none",
     );
+  });
+
+  it.each([
+    { key: "members", page: "team", value: "none" },
+    { key: "compare", page: "team/metrics", value: `${ANN},${BOB}` },
+  ])("keeps $key for its own team only", ({ key, page, value }) => {
+    rememberPageChoice(ANN, `/people/${ANN}/${page}`, key, value);
+
+    expect(storedSearchForPath(`/people/${ANN}/${page}`, ANN)).toEqual({ [key]: value });
+    expect(storedSearchForPath(`/people/${BOB}/${page}`, ANN)).toEqual({});
+  });
+
+  it("keeps the range and the sort of a dashboard, metric or widget for that one only", () => {
+    rememberPageChoice(ANN, "/dashboards/board-1", "range", "P7D");
+    rememberPageChoice(ANN, "/dashboards/metrics/lines", "sort", "-author");
+
+    expect(storedSearchForPath("/dashboards/board-1", ANN)).toEqual({ range: "P7D" });
+    expect(storedSearchForPath("/dashboards/board-2", ANN)).toEqual({});
+    expect(storedSearchForPath("/dashboards/metrics/lines", ANN)).toEqual({ sort: "-author" });
+    expect(storedSearchForPath("/dashboards/widgets/lines", ANN)).toEqual({});
   });
 
   it("restores the direct-reports choice of a team on My team and on the sections that follow the team", () => {

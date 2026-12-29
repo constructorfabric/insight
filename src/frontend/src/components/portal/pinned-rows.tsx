@@ -13,6 +13,7 @@ import {
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
 import { dashboardIdFromPath } from "@/lib/custom/dashboard-path";
+import { useDefinitionLink } from "@/lib/custom/use-definition-link";
 import { dashboardQuery, pinsQuery } from "@/queries/custom";
 
 export function PinnedGroup() {
@@ -40,12 +41,13 @@ export function PinnedGroup() {
 
 function PinnedRow({ pin, active }: { pin: Listed; active: boolean }) {
   const { data } = useQuery(dashboardQuery(pin.id));
+  const link = useDefinitionLink("/dashboards/$name", pin.id);
 
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         isActive={active}
-        render={<Link to="/dashboards/$name" params={{ name: pin.id }} search />}
+        render={<Link {...link} />}
       >
         <Pin />
         <span>{data?.title || pin.name}</span>

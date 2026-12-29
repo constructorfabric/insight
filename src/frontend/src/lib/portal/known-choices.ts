@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { MetricDefinitionListResponse } from "@/api/metric-definitions-client";
 import type { PersonalMetric } from "@/api/personal-metrics-client";
 import type { ScoreList } from "@/api/scoring-client";
+import { withCombinedColumns } from "@/lib/portal/metrics-view-combined";
 
 export interface KnownChoices {
   roles?: ReadonlySet<string>;
@@ -34,7 +35,9 @@ function rolesFromCache(client: QueryClient): ReadonlySet<string> | undefined {
 function metricsFromCache(client: QueryClient): ReadonlySet<string> | undefined {
   const definitions = client.getQueryData<MetricDefinitionListResponse>(["metric-definitions"]);
   if (!definitions) return undefined;
-  const metrics = new Set(definitions.metrics.map((metric) => metric.metric_key));
+  const metrics = new Set(
+    withCombinedColumns(definitions.metrics).map((metric) => metric.metric_key),
+  );
   const personal = client.getQueryData<PersonalMetric[]>(["personal-metrics"]);
   if (!personal) return undefined;
   for (const metric of personal) metrics.add(`personal.${metric.id}`);

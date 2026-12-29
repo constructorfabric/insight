@@ -16,10 +16,9 @@ import {
   type MembersGridProps,
 } from "@/components/widgets/dashboard/members-grid";
 import { Button, Switch, Card, CardContent } from "@gears-frontx/ui-kit";
-import { useViewer } from "@/auth";
 import { usePortalPeriod } from "@/hooks/use-portal-period";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { formatMetricValue } from "@/lib/format";
 import {
   attentionSummary,
@@ -53,16 +52,11 @@ const EMPTY_COLLECTION: MetricCollectionConfig = { metrics: [] };
 
 function TeamMembersSection({ members, ...gridProps }: MembersGridProps) {
   const { t } = useTranslation();
-  const { personId } = useViewer();
-  const path = usePagePath();
   const membersParam = usePortalSearch().members;
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const selection = selectionFromParam(membersParam, members);
-  const setSelection = (next: MemberSelection) => {
-    const value = paramFromSelection(next, members);
-    setSearch({ members: value }, { replace: true });
-    rememberChoice(personId, "members", value, pageKey(path));
-  };
+  const setSelection = (next: MemberSelection) =>
+    setPageChoice({ members: paramFromSelection(next, members) });
   const visibleMembers = useMemo(
     () => selectedMembers(members, selection),
     [members, selection],

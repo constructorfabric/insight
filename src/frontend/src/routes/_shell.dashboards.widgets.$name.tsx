@@ -18,11 +18,10 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { previousOptions } from "@/lib/custom/board-range";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { metricQuery, metricResultQuery, widgetQuery } from "@/queries/custom";
-import { useViewer } from "@/auth";
 import { RANGE_PRESETS } from "@/lib/custom/time-range";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
 import { useTableSort } from "@/lib/custom/use-table-sort";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -107,14 +106,9 @@ function WidgetPage() {
 }
 
 function Drawn({ name, widget }: { name: string; widget: Widget }) {
-  const { personId } = useViewer();
-  const path = usePagePath();
   const range = usePortalSearch().range;
-  const setSearch = useSetPortalSearch();
-  const setRange = (next: string | undefined) => {
-    setSearch({ range: next }, { replace: true });
-    rememberChoice(personId, "range", next, pageKey(path));
-  };
+  const setPageChoice = useSetPageChoice();
+  const setRange = (next: string | undefined) => setPageChoice({ range: next });
   const sorting = useTableSort();
   const metric = useQuery(metricQuery(widget.metric));
   const clocked = metric.data?.clock !== undefined;

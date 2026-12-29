@@ -369,6 +369,14 @@ describe("PlatformUsage", () => {
     expect(header("Who opened it", /Visits/)).toHaveAttribute("aria-sort", "descending");
   });
 
+  it("reads visitors in the default order when the link names an unknown column", () => {
+    portalRouter.set({ sort: "-not_a_column" });
+    render(<PlatformUsage />);
+
+    expect(mocks.peopleAsked.at(-1)).toBeNull();
+    expect(header("Who opened it", /Visits/)).toHaveAttribute("aria-sort", "descending");
+  });
+
   it("keeps the visitor sort from the URL", () => {
     portalRouter.set({ sort: "-last_seen" });
     render(<PlatformUsage />);

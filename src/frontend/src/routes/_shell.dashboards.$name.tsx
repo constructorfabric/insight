@@ -12,11 +12,8 @@ import { DashboardPageActions } from "@/components/custom/dashboard-page-actions
 import { RangePicker } from "@/components/custom/range-picker";
 import { cellRuns, runOptions, selectedRange } from "@/lib/custom/board-range";
 import { dashboardIdFromPath, reservedDashboardName } from "@/lib/custom/dashboard-path";
-import {
-  useSetPortalSearch,
-  usePortalSearch,
-  validateDashboardSearch,
-} from "@/lib/portal/portal-search";
+import { usePortalSearch, validateDashboardSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { NoAccessPage } from "@/components/portal/no-access-page";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
@@ -49,7 +46,7 @@ function CustomDashboardPage() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const id = dashboardIdFromPath(pathname);
   const search = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const {
     data: read,
     isLoading,
@@ -77,7 +74,7 @@ function CustomDashboardPage() {
       onRetry={() => void refetch()}
       range={range}
       offered={offered}
-      onSelectRange={(token) => setSearch({ range: token })}
+      onSelectRange={(token) => setPageChoice({ range: token }, { replace: false })}
     />
   );
 }

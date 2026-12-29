@@ -8,8 +8,8 @@ import { normalizePersonId } from "@/lib/metrics/entity";
 import { type OrgScope, usePortalShowPlanned } from "@/lib/portal/portal-store";
 import {
   forgetStoredTeam,
+  peopleTeamOf,
   rememberChoice,
-  storedPeopleTeam,
   storedSearchForPath,
 } from "@/lib/portal/portal-choices";
 import { knownChoicesFromCache } from "@/lib/portal/known-choices";
@@ -113,14 +113,12 @@ export function usePortalNavActions(): PortalNavActions {
   const { personId } = useViewer();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const roster = useVisibleRoster(true);
-  const peopleTeam =
-    teamPersonOnPath(pathname) ??
-    storedPeopleTeam(personId, visibleIds(roster)) ??
-    personId ??
-    person;
 
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const own = personId ?? person;
+    const peopleTeam = () => peopleTeamOf(pathname, personId, visibleIds(roster), own);
+
+    return {
       setItem: (item) => {
         const picked = item ?? undefined;
         if (zone === "person") go({ zone, person, section: picked }, { stored: true });
@@ -129,8 +127,9 @@ export function usePortalNavActions(): PortalNavActions {
             go({ zone: "people", item: "scoring" }, { stored: true });
             return;
           }
+          const team = peopleTeam();
           if (isFlat) go({ zone, item: picked }, { stored: true });
-          else if (peopleTeam) go({ zone, person: peopleTeam, item: picked }, { stored: true });
+          else if (team) go({ zone, person: team, item: picked }, { stored: true });
         }
         else if (zone === "overview" || zone === "aicost" || zone === "reports" || zone === "manage") {
           go({ zone, item: picked }, { stored: true });
@@ -149,11 +148,11 @@ export function usePortalNavActions(): PortalNavActions {
         void setSearch({ slice: slice || undefined });
       },
       setDirectOnly: (directOnly) => {
-        recordUsageEvent("scope", scopeLabel({ root: peopleTeam, directOnly }));
-        rememberChoice(personId, "direct", directOnly ? normalizePersonId(peopleTeam) : undefined);
+        const team = peopleTeam();
+        recordUsageEvent("scope", scopeLabel({ root: team, directOnly }));
+        rememberChoice(personId, "direct", directOnly ? normalizePersonId(team) : undefined);
         void setSearch({ direct: directOnly });
       },
-    }),
-    [setSearch, go, zone, person, dir, lens, isFlat, personId, peopleTeam],
-  );
+    };
+  }, [setSearch, go, zone, person, dir, lens, isFlat, personId, pathname, roster]);
 }

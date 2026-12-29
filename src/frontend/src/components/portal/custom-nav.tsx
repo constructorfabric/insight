@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
@@ -20,7 +19,6 @@ import {
 } from "@gears-frontx/ui-kit";
 import { useViewer } from "@/auth";
 import { folderFromPath } from "@/lib/portal/thing-on-path";
-import { knownChoicesFromCache } from "@/lib/portal/known-choices";
 import { rememberChoice, storedSearchForPath } from "@/lib/portal/portal-choices";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
@@ -87,7 +85,6 @@ function CatalogueGroup({
   showPlanned: boolean;
 }) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const { personId } = useViewer();
   return (
     <SidebarGroup>
@@ -103,12 +100,7 @@ function CatalogueGroup({
                   render={
                     <Link
                       to={to}
-                      search={storedSearchForPath(
-                        to,
-                        personId,
-                        undefined,
-                        knownChoicesFromCache(queryClient),
-                      )}
+                      search={() => storedSearchForPath(to, personId)}
                     />
                   }
                   className={planned ? "" : undefined}

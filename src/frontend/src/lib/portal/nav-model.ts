@@ -353,7 +353,10 @@ export function teamViewItem(
   showPlanned: boolean,
   policy: InstanceNavPolicy = navPolicy(),
 ): string | null {
-  if (item === "over-time") return "over-time";
+  if (item === "over-time") {
+    const metrics = teamViewItem("metrics", showPlanned, policy);
+    return metrics === "metrics" ? item : metrics;
+  }
   const resolved = resolveZoneItem("people", item, policy);
   if (resolved == null || showPlanned || !itemPlanned("people", resolved, policy)) {
     return resolved;

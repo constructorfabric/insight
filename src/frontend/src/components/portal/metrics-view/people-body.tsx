@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -35,14 +35,13 @@ import {
 import { usePickTeam } from "@/lib/portal/portal-nav";
 import { searchForOtherTeam, searchKeptOnPath } from "@/lib/portal/portal-page-search";
 import { filledPath, linkTo } from "@/lib/portal/portal-routes";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import type { IdentityPerson } from "@/types/insight";
 
 import { EmptyNote } from "./empty-note";
-import { LEAVE_TEAM_TIME } from "./leave-team-time";
 
 function sortFromParam(raw: string | undefined): MetricsSort | null {
   const sort = parseSortParam(raw);
@@ -85,23 +84,19 @@ export function PeopleBody({
   const { isFlat } = useVisibilityPolicy();
   const search = usePortalSearch();
   const { compare: compareParam, sort: sortParam } = search;
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const { personId } = useViewer();
   const pickTeam = usePickTeam();
-  const path = usePagePath();
   const setComparing = (ids: string[] | null) => {
-    const value = ids?.length ? ids.join(",") : undefined;
-    setSearch({ ...LEAVE_TEAM_TIME, compare: value });
-    rememberChoice(personId, "compare", value, pageKey(path));
+    setPageChoice({ compare: ids?.length ? ids.join(",") : undefined }, { replace: false });
   };
   const sort = sortFromParam(sortParam);
   const setSort = (next: MetricsSort | null) => {
-    const value =
-      next === null
-        ? undefined
-        : formatSortParam({ key: next.key, descending: next.direction === "descending" });
-    setSearch({ sort: value }, { replace: true });
-    rememberChoice(personId, "sort", value, pageKey(path));
+    setPageChoice({
+      sort: next
+        ? formatSortParam({ key: next.key, descending: next.direction === "descending" })
+        : undefined,
+    });
   };
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(pivot ? [normalizePersonId(pivot.person_id)] : []),

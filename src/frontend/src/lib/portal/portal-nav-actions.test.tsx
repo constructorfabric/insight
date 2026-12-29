@@ -8,7 +8,12 @@ vi.mock("@/queries/identity-me", () => ({
   useVisibilityPolicy: () => ({ policy: "org_chart", isFlat: false, isPending: false }),
 }));
 vi.mock("@/queries/visible-roster", () => ({
-  useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
+  useVisibleRoster: () => ({
+    roster: [{ person_id: "bob-1", attributes: {} }],
+    isPending: false,
+    isError: false,
+    retry: () => {},
+  }),
 }));
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,6 +23,7 @@ import type { ReactNode } from "react";
 
 import { portalRouter } from "@/test/portal-router";
 
+import { rememberChoice } from "./portal-choices";
 import { usePortalNavActions } from "./portal-nav";
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -61,6 +67,17 @@ describe("one navigation per intent", () => {
     act(() => result.current.setItem(item));
 
     expect(portalRouter.pathname, `${from} + ${item}`).toBe(to);
+  });
+
+  it("opens a team view for the team that is stored at the time of the click", () => {
+    act(() => portalRouter.go("/people/work-profiles"));
+    const { result } = renderHook(() => usePortalNavActions(), { wrapper });
+
+    rememberChoice("me-1", "team", "bob-1");
+    act(() => result.current.setItem("metrics"));
+
+    expect(portalRouter.pathname).toBe("/people/bob-1/team/metrics");
+    window.localStorage.clear();
   });
 
   it("keeps the reader's place when only the page's setup changes", () => {

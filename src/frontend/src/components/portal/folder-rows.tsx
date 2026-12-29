@@ -57,7 +57,7 @@ export function FoldersGroup() {
   const { isAdmin } = useIsAdmin();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const shown = folderFromPath(pathname);
-  const listSearch = useDashboardListSearch();
+  const { q, tag } = useDashboardListSearch();
   const onList = useRouterState({
     select: (s) => LIST_PATH.test(s.location.pathname),
   });
@@ -94,7 +94,7 @@ export function FoldersGroup() {
                   render={
                     <Link
                       {...linkTo({ zone: "custom", folder: folder.id })}
-                      search={listSearch}
+                      search={{ q, tag }}
                     />
                   }
                 >
@@ -123,7 +123,7 @@ export function FoldersGroup() {
                 render={
                   <Link
                     {...linkTo({ zone: "custom", folder: "unfiled" })}
-                    search={listSearch}
+                    search={{ q, tag }}
                   />
                 }
               >

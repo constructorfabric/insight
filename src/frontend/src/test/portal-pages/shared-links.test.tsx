@@ -105,7 +105,7 @@ describe("a link does not change the stored choices of the reader", () => {
     renderAt(`/people/${ANN}/team/over-time?weeks=4&change=2026-10-15`);
 
     expect(await screen.findByRole("heading", { name: "Metrics view" })).toBeInTheDocument();
-    expect(readStoredChoices(ANN).pages?.["over-time"]).toBeUndefined();
+    expect(readStoredChoices(ANN).pages?.metrics).toBeUndefined();
   });
 
   it("keeps the stored role when a link names a role that does not exist", async () => {

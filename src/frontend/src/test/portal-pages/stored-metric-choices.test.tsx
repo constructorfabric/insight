@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import * as metricDefinitions from "@/api/metric-definitions-client";
 import * as metricResults from "@/api/metric-results-client";
-import { readStoredChoices, rememberChoice } from "@/lib/portal/portal-choices";
+import { rememberChoice, rememberPageChoice } from "@/lib/portal/portal-choices";
 
 import { ANN, BOB, metricDefinition } from "./fixtures";
 import { installPortalPages, openFromMenu, renderAt, signedInAs, waitForPath } from "./harness";
@@ -58,7 +58,7 @@ describe("the stored choices of Metrics view", () => {
   });
 
   it("restore the compared people from the menu", async () => {
-    rememberChoice(ANN, "compare", `${ANN},${BOB}`, "metrics");
+    rememberPageChoice(ANN, `/people/${ANN}/team/metrics`, "compare", `${ANN},${BOB}`);
     signedInAs(ANN);
     const { router } = renderAt("/home");
 
@@ -69,7 +69,7 @@ describe("the stored choices of Metrics view", () => {
 });
 
 describe("the stored choices of Team over time", () => {
-  it("hold the weeks that the reader picks and the change date", async () => {
+  it("return when the reader compares a team again", async () => {
     signedInAs(ANN);
     const { router } = renderAt(`/people/${ANN}/team/over-time?weeks=2&change=2026-10-15`);
 
@@ -78,8 +78,16 @@ describe("the stored choices of Team over time", () => {
     await waitFor(() => {
       expect(router.state.location.search).toMatchObject({ weeks: 4 });
     });
-    expect(readStoredChoices(ANN).pages?.["over-time"]?.weeks).toBe("4");
-    expect(readStoredChoices(ANN).pages?.["over-time"]?.change).toBeDefined();
+
+    await userEvent.click(screen.getByRole("button", { name: "Exit compare" }));
+    await waitForPath(router, `/people/${ANN}/team/metrics`);
+    expect(router.state.location.search).not.toHaveProperty("weeks");
+    await userEvent.click(await screen.findByRole("button", { name: "Compare" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Team over time" }));
+    await userEvent.click(await screen.findByRole("radio", { name: /Bob Lead/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    await waitForPath(router, `/people/${BOB}/team/over-time`);
+    expect(router.state.location.search).toMatchObject({ weeks: 4, change: "2026-10-15" });
   });
 });
 

@@ -55,7 +55,7 @@ describe("old links", () => {
       },
       viewer: { personId: ANN, hasReports: true },
       to: `/people/${DEV}/team/over-time`,
-      searchOut: { weeks: 2, change: "2026-10-15", metrics: "git.commits", direct: true },
+      searchOut: { weeks: 2, change: "2026-10-15", metrics: "git.commits" },
     },
     {
       name: "Team over time with the flat policy",

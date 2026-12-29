@@ -7,12 +7,14 @@ import { DashboardByline } from "@/components/custom/dashboard-byline";
 import { DashboardMenu } from "@/components/custom/dashboard-menu";
 import { DashboardTags } from "@/components/custom/dashboard-tags";
 import { Card, CardContent } from "@gears-frontx/ui-kit";
+import { useDefinitionLink } from "@/lib/custom/use-definition-link";
 import { dashboardQuery, dashboardTagsQuery } from "@/queries/custom";
 import { TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
 export function DashboardCard({ dashboard }: { dashboard: DashboardListed }) {
   const { id, name, access } = dashboard;
+  const link = useDefinitionLink("/dashboards/$name", id);
   const listed = dashboard.tags !== undefined;
   const { data } = useQuery({ ...dashboardQuery(id), enabled: !listed });
   const read = useQuery({ ...dashboardTagsQuery(id), enabled: !listed });
@@ -25,9 +27,7 @@ export function DashboardCard({ dashboard }: { dashboard: DashboardListed }) {
       <CardContent className="flex flex-1 gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <Link
-            to="/dashboards/$name"
-            params={{ name: id }}
-            search
+            {...link}
             className="flex min-w-0 items-start gap-3 transition-opacity hover:opacity-80"
           >
             <LayoutDashboard
@@ -59,9 +59,7 @@ export function DashboardCard({ dashboard }: { dashboard: DashboardListed }) {
             access={access}
           />
           <Link
-            to="/dashboards/$name"
-            params={{ name: id }}
-            search
+            {...link}
             aria-label={`Open ${name}`}
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >

@@ -1,5 +1,6 @@
 import { reservedDashboardName } from "@/lib/custom/dashboard-path";
 import { normalizePersonId } from "@/lib/metrics/entity";
+import { parseScope, type Scope } from "@/lib/portal/identity-scopes";
 import {
   validatePortalSearch,
   type PortalSearch,
@@ -9,7 +10,6 @@ const RANGE_KEYS = ["period", "from", "to"] as const;
 const PERIOD_KEYS = ["slice", ...RANGE_KEYS] as const;
 const SCOPE_KEYS = ["scope", "direct"] as const;
 const IDENTITY_KEYS = ["src", "find"] as const;
-const DASHBOARD_LIST_KEYS = ["tag", "owned"] as const;
 
 function trimPath(pathname: string): string {
   return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
@@ -39,6 +39,11 @@ function isDashboardPage(path: string): boolean {
   return match != null && !reservedDashboardName(match[1] ?? "");
 }
 
+function identityScopeOnPath(path: string): Scope | undefined {
+  const match = /^\/manage\/identities(?:\/([^/]+))?$/.exec(path);
+  return match ? parseScope(match[1]) : undefined;
+}
+
 export function keysReadByPath(pathname: string): string[] {
   const path = trimPath(pathname);
   const keys = new Set<string>();
@@ -65,7 +70,7 @@ export function keysReadByPath(pathname: string): string[] {
     for (const key of SCOPE_KEYS) keys.add(key);
   }
 
-  if (isTeamPage(path)) keys.add("direct");
+  if (isTeamPage(path) && !/\/(?:metrics|over-time)$/.test(path)) keys.add("direct");
 
   if (isWorkProfilePage(path)) keys.add("role");
   if (path === "/people/work-profiles") keys.add("sort");
@@ -81,6 +86,8 @@ export function keysReadByPath(pathname: string): string[] {
     keys.add("weeks");
     keys.add("change");
   }
+
+  if (path.startsWith("/explore/ai")) keys.add("sort");
 
   if (/\/team\/roster$/.test(path)) keys.add("q");
   if (/\/people\/(?:team|[^/]+\/team)$/.test(path)) {
@@ -105,7 +112,7 @@ export function keysReadByPath(pathname: string): string[] {
   }
 
   if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) {
-    for (const key of DASHBOARD_LIST_KEYS) keys.add(key);
+    keys.add("tag");
     keys.add("q");
   }
 
@@ -136,12 +143,13 @@ export function keysReadByPath(pathname: string): string[] {
   if (/^\/explore\/[^/]+\/[^/]+$/.test(path) && !path.startsWith("/explore/ai")) {
     keys.add("repo");
   }
-  if (path === "/manage/identities/find") {
-    keys.add("acct");
-    keys.add("person");
+  const identityScope = identityScopeOnPath(path);
+  if (identityScope) keys.add("acct");
+  if (identityScope === "find") keys.add("person");
+  if (path === "/dashboards") {
+    keys.add("owned");
+    keys.add("folder");
   }
-  if (path === "/manage/identities") keys.add("acct");
-  if (path === "/dashboards") keys.add("folder");
   if (/^\/people\/[^/]+\/team\/score$/.test(path)) {
     keys.add("focus");
     keys.add("role");
@@ -174,11 +182,7 @@ export function searchKeptOnPath(
       key === "scope" &&
       reader !== "" &&
       typeof value === "string" &&
-      normalizePersonId(value) === reader &&
-      (trimPath(pathname) === "/explore" ||
-        trimPath(pathname).startsWith("/explore/") ||
-        trimPath(pathname) === "/reports" ||
-        trimPath(pathname).startsWith("/reports/"))
+      normalizePersonId(value) === reader
     ) {
       continue;
     }

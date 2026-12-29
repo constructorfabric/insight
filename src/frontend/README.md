@@ -105,7 +105,7 @@ src/
     theme-provider.tsx   #   Light/dark/system theme (localStorage-backed)
     app-error-boundary.tsx
     error-fallback.tsx
-  hooks/                 # Shared hooks (use-mobile)
+  hooks/                 # Shared hooks (use-portal-period, use-tag-picks, …)
   lib/                   # Domain helpers (format, status, scoring, peers, …)
   mocks/                 # MSW handlers, factories, registry (dev-only, tree-shaken in prod)
   locales/en/            # i18next translation files
@@ -232,8 +232,9 @@ Every page sits under one shell route (`routes/_shell.tsx`), so the rail, the
 pane and the top bar stay mounted while the page changes. The path names the
 page and the thing on it. The query holds only the keys that the page reads.
 `scope` stays on Explore, AI & Cost and Reports. It names a team that is not
-the team of the reader. The menu and `/` read the stored choices. They put
-those choices into the URL.
+the team of the reader. The browser stores the choices that a reader makes on a
+page. The menu, `/`, the dashboard, metric, widget and dataset lists, and the
+Compare picker put them into the URL that they open. A page reads only its URL.
 
 | Path | Screen |
 |---|---|
@@ -245,8 +246,8 @@ those choices into the URL.
 | `/people/work-profiles` | The list of Work profiles |
 | `/people/$person/work-profile` | One Work profile |
 | `/people/$person`, `/people/$person/$section` | One person, and one of their sections |
-| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics`, `/people/$person/team/over-time` | That person's team. Metrics view reads `period`, `direct`, `sort`, `metrics` and `compare` |
-| `/people/team`, `/people/team/roster`, `/people/team/metrics` | Team pages with the `flat` policy. Metrics view reads `period`, `direct`, `sort`, `metrics` and `compare` |
+| `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics`, `/people/$person/team/over-time` | That person's team. My team reads `period`, `direct`, `sort` and `members`. Metrics view reads `period`, `sort`, `metrics` and `compare`. Team over time reads `metrics`, `weeks` and `change` |
+| `/people/team`, `/people/team/roster`, `/people/team/metrics` | Team pages with the `flat` policy. They read the same keys |
 | `/reports/$view` | Reports |
 | `/manage/$surface`, `/manage/identities/$mode` | Manage |
 | `/manage/identities/accounts/$`, `/manage/identities/people/$person`, `/manage/identities/review/$` | One identity account, person, or review row. The splat holds the account key |

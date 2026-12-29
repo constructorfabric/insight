@@ -1,9 +1,8 @@
 import { useState } from "react";
 
-import { useViewer } from "@/auth";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 
 export type SortKey = "name" | "issues" | string;
 export type SortDirection = "ascending" | "descending";
@@ -27,17 +26,12 @@ export function useLocalSort(): GridSort {
 }
 
 export function useUrlSort(): GridSort {
-  const { personId } = useViewer();
-  const path = usePagePath();
   const sort = sortFromParam(usePortalSearch().sort);
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   return {
     sort,
-    toggleSort: (key, firstDirection = "ascending") => {
-      const value = sortToParam(nextSort(sort, key, firstDirection));
-      void setSearch({ sort: value }, { replace: true });
-      rememberChoice(personId, "sort", value, pageKey(path));
-    },
+    toggleSort: (key, firstDirection = "ascending") =>
+      setPageChoice({ sort: sortToParam(nextSort(sort, key, firstDirection)) }),
   };
 }
 

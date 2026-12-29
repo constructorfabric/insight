@@ -22,6 +22,19 @@ describe("knownChoicesFromCache", () => {
     expect(known.metrics?.has("personal.Focus_Hours-2")).toBe(true);
   });
 
+  it("knows the Lines column when the catalogue has both of its metrics", () => {
+    const client = new QueryClient();
+    client.setQueryData(["personal-metrics"], []);
+    client.setQueryData(["metric-definitions"], {
+      metrics: [
+        { metric_key: "git.default_branch_lines_added" },
+        { metric_key: "git.default_branch_lines_removed" },
+      ],
+    });
+
+    expect(knownChoicesFromCache(client).metrics?.has("git.default_branch_lines")).toBe(true);
+  });
+
   it("leaves roles and metrics unknown when the cache is cold", () => {
     expect(knownChoicesFromCache(new QueryClient())).toEqual({});
   });

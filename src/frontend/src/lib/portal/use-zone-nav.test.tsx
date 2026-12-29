@@ -37,9 +37,15 @@ vi.mock("@/queries/identity-me", () => ({
   useVisibilityPolicy: () => ({ policy: "org_chart", isFlat: false, isPending: false }),
 }));
 vi.mock("@/queries/visible-roster", () => ({
-  useVisibleRoster: () => ({ roster: [], isPending: false, isError: false, retry: () => {} }),
+  useVisibleRoster: () => ({
+    roster: [{ person_id: "bob-1", attributes: {} }],
+    isPending: false,
+    isError: false,
+    retry: () => {},
+  }),
 }));
 
+import { forgetStoredTeam, rememberChoice } from "./portal-choices";
 import { useZoneNav } from "./use-zone-nav";
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -106,6 +112,20 @@ describe("useZoneNav", () => {
     mocks.reachPending = false;
     mocks.showPlanned = false;
     expect(zoneIds()).toContain("reports");
+  });
+
+  it("opens the team that is stored at the time of the click", () => {
+    const { result } = renderHook(() => useZoneNav(), { wrapper });
+    const people = result.current.zones.find((zone) => zone.id === "people")!;
+    const openedTeam = () => mocks.navigate.mock.lastCall?.[0].params.person;
+
+    rememberChoice("me-1", "team", "bob-1");
+    result.current.selectZone(people, "employees");
+    expect(openedTeam()).toBe("bob-1");
+
+    forgetStoredTeam("me-1");
+    result.current.selectZone(people, "employees");
+    expect(openedTeam()).toBe("me-1");
   });
 
   it("opens Person on the viewer's own page, not on the person on screen", () => {

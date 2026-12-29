@@ -29,6 +29,6 @@ describe("useTableSort", () => {
     act(() => result.current.onSort("author"));
 
     expect(portalRouter.search.sort).toBe("author");
-    expect(readStoredChoices(ANN).pages?.["metric-page"]?.sort).toBe("author");
+    expect(readStoredChoices(ANN).pages?.["/dashboards/metrics/lines"]?.sort).toBe("author");
   });
 });

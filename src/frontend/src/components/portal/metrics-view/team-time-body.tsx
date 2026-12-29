@@ -9,7 +9,6 @@ import { MetricsTeamTimeTable } from "@/components/portal/metrics-team-time-tabl
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import type { MembersGridMember } from "@/components/widgets/dashboard/members-grid";
 import { Button } from "@gears-frontx/ui-kit";
-import { useViewer } from "@/auth";
 import {
   latestChangeDate,
   resolveChangeDate,
@@ -18,9 +17,8 @@ import {
 } from "@/lib/portal/metrics-team-time";
 import { keysWithData, type CompareTeam } from "@/lib/portal/metrics-view";
 import { teamTimeFilename, teamTimeMatrix } from "@/lib/portal/metrics-view-export";
-import { pageKey, rememberChoice, usePagePath } from "@/lib/portal/portal-choices";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { linkTo } from "@/lib/portal/portal-routes";
-import { useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
@@ -57,12 +55,10 @@ export function TeamTimeBody({
   onCompareTeam: (teamId: string) => void;
 }) {
   const { t } = useTranslation();
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
   const navigate = useNavigate();
   const { person } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
-  const { personId } = useViewer();
-  const path = usePagePath();
   const loading =
     after.isPending ||
     before.isPending ||
@@ -156,14 +152,10 @@ export function TeamTimeBody({
             weeks={weeks}
             latest={latestChangeDate(weeks, today)}
             onChange={(next) => {
-              setSearch({ change: next }, { replace: true });
-              rememberChoice(personId, "change", next, pageKey(path));
+              setPageChoice({ change: next });
             }}
             onWeeks={(next) => {
-              const nextChange = resolveChangeDate(change, next, today);
-              setSearch({ weeks: next, change: nextChange }, { replace: true });
-              rememberChoice(personId, "weeks", String(next), pageKey(path));
-              rememberChoice(personId, "change", nextChange, pageKey(path));
+              setPageChoice({ weeks: next, change: resolveChangeDate(change, next, today) });
             }}
           />
         </div>

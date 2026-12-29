@@ -29,6 +29,8 @@ const TAB_ONLY_KEYS = new Set([
   "kind",
 ]);
 
+const TEAM_KEYS = new Set(["members", "compare"]);
+
 type ChoiceLife = "browser" | "tab";
 
 function lifeOf(key: string): ChoiceLife {
@@ -109,17 +111,13 @@ export function pageKey(pathname: string): string {
   if (/\/team\/roster$/.test(path) || /\/people\/(?:team|[^/]+\/team)$/.test(path)) {
     return path.endsWith("/roster") ? "roster" : "my-team";
   }
-  if (path.endsWith("/team/metrics") || path === "/people/team/metrics") return "metrics";
-  if (path.endsWith("/over-time")) return "over-time";
+  if (path.endsWith("/team/metrics") || path.endsWith("/team/over-time")) return "metrics";
   if (path.startsWith("/reports")) return "reports";
   if (path === "/dashboards" || path.startsWith("/dashboards/folders/")) return "dashboards";
   if (path === "/dashboards/metrics") return "metric-list";
   if (path === "/dashboards/widgets") return "widget-list";
   if (path === "/dashboards/datasets") return "dataset-list";
   if (path === "/dashboards/alerts") return "alert-list";
-  if (path.startsWith("/dashboards/datasets/")) return "dataset-records";
-  if (path.startsWith("/dashboards/metrics/")) return "metric-page";
-  if (path.startsWith("/dashboards/widgets/")) return "widget-page";
   if (path === "/manage/usage") return "platform-usage";
   if (path.startsWith("/manage/identities")) return "identities";
   if (path.startsWith("/explore/ai")) return "aicost";
@@ -127,6 +125,11 @@ export function pageKey(pathname: string): string {
   if (path.startsWith("/home")) return "home";
   if (path.startsWith("/people/")) return "person";
   return path;
+}
+
+function choicePage(key: string, path: string): string {
+  const team = TEAM_KEYS.has(key) ? teamPersonOnPath(path) : undefined;
+  return team ? `${pageKey(path)}/${normalizePersonId(team)}` : pageKey(path);
 }
 
 function readChoices(personId: string, life: ChoiceLife): StoredChoices {
@@ -179,6 +182,15 @@ export function rememberChoice(
   group[key] = value || undefined;
   const next = page ? { ...shared, pages: { ...pages, [page]: group } } : { ...group, pages };
   writeJson(storeOf(life), storageKey(personId), next);
+}
+
+export function rememberPageChoice(
+  personId: string | null,
+  path: string,
+  key: string,
+  value: string | undefined,
+): void {
+  rememberChoice(personId, key, value, choicePage(key, path));
 }
 
 export function rememberVisitSearch(personId: string | null, path: string, q: string): void {
@@ -241,7 +253,8 @@ export function storedSearchForPath(
   ) {
     next.direct = true;
   }
-  const page = stored.pages?.[pageKey(pathname)] ?? {};
+  const page: Record<string, string | undefined> = {};
+  for (const key of allowed) page[key] = stored.pages?.[choicePage(key, pathname)]?.[key];
   const parsed = validatePortalSearch({ ...page, tag: storedTag(page.tag) });
   for (const key of allowed) {
     const value = parsed[key as keyof typeof parsed];
@@ -307,4 +320,13 @@ export function storedPeopleTeam(
   if (team === normalizePersonId(personId)) return team;
   if (visible === undefined) return team;
   return visible.has(team) ? team : undefined;
+}
+
+export function peopleTeamOf(
+  pathname: string,
+  personId: string | null,
+  visible: ReadonlySet<string> | undefined,
+  own: string,
+): string {
+  return teamPersonOnPath(pathname) ?? storedPeopleTeam(personId, visible) ?? own;
 }
