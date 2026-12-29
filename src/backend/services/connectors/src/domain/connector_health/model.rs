@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +103,7 @@ pub(crate) struct LedgerFacts {
     pub typical_read_interval_ms: Option<u64>,
     pub summaries: Vec<ConnectorSummary>,
     pub has_history: bool,
+    pub removed: HashSet<InstanceKey>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -284,6 +287,17 @@ impl From<LastSync> for SyncFact {
 }
 
 impl ConnectorHealth {
+    pub(crate) fn is_removed(&self, removed: &HashSet<InstanceKey>) -> bool {
+        !self.configured
+            && self.source_id.as_ref().is_some_and(|source_id| {
+                removed.contains(&InstanceKey {
+                    connector: self.connector.clone(),
+                    tenant_id: self.tenant_id.clone(),
+                    source_id: source_id.clone(),
+                })
+            })
+    }
+
     pub(crate) fn unrecorded(
         connector: String,
         tenant_id: String,

@@ -63,6 +63,7 @@ FIXTURE = [
 
 ALLOWED = [
     ("insight_connectors", "SELECT count() FROM ingestion_history.sync_events"),
+    ("insight_connectors", "SELECT count() FROM ingestion_history.connector_removals"),
     ("insight_connectors", f"SELECT count() FROM {APP_DB}.bronze_insert_events"),
     ("insight_connectors", "SELECT count() FROM system.query_log"),
     ("insight_v3", "CREATE TABLE insight_datasets.declared_probe (x UInt8) ENGINE=MergeTree ORDER BY x"),
@@ -117,7 +118,7 @@ DENIED = [
     ("insight_reconcile", "ALTER TABLE ingestion_history.sync_events DELETE WHERE 1"),
     ("insight_reconcile", "SELECT count() FROM ingestion_history.other"),
     ("insight_reconcile", "ALTER TABLE ingestion_history.connector_removals DELETE WHERE 1"),
-    ("insight_connectors", "SELECT count() FROM ingestion_history.connector_removals"),
+    ("insight_connectors", "INSERT INTO ingestion_history.connector_removals VALUES ('example-main')"),
     ("insight_reconcile", f"INSERT INTO {BRONZE_DB}.events VALUES ('t', 's')"),
     ("insight_reconcile", "CREATE DATABASE IF NOT EXISTS ingestion_history"),
 ]

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{instance_rows, instance_status};
-use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause, pause_of};
+use super::{ADMIN_ROLE, Harness, PERSON, R, Removals, TENANT_A, TENANT_B, pause, pause_of};
 use crate::domain::connector_health::read_health;
 use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::{Instance, Tenant};
@@ -891,6 +891,74 @@ async fn the_health_page_reads_the_health_of_the_ledger_once() -> R {
         .find(|row| row["connector"] == "gitlab" && row["source_id"] == "operated")
         .map(|row| row["status"].clone());
     assert_eq!(shown, Some(json!({"state": "working"})), "{health}");
+    Ok(())
+}
+
+async fn both_answers(
+    harness: &Harness,
+) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
+    let mut answers = Vec::new();
+    for (path, field) in [
+        ("/v1/connectors", "instances"),
+        ("/v1/connector-health", "connectors"),
+    ] {
+        let (status, _, body) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows = body[field].as_array().ok_or("rows")?;
+        let names = rows
+            .iter()
+            .filter_map(|row| {
+                Some(format!(
+                    "{}/{}",
+                    row["connector"].as_str()?,
+                    row["source_id"].as_str()?
+                ))
+            })
+            .collect();
+        answers.push(names);
+    }
+    let health = answers.pop().ok_or("health")?;
+    let list = answers.pop().ok_or("list")?;
+    Ok((list, health))
+}
+
+#[tokio::test]
+async fn a_removal_record_hides_a_connector_that_has_no_settings() -> R {
+    let harness = seeded().await?;
+    let tenant = TENANT_A.to_string();
+    let removed = [
+        ["gitlab", &tenant, "operated"],
+        ["github", &tenant, "working"],
+    ]
+    .map(|instance| instance.map(str::to_owned));
+    let (operated, stored) = ("gitlab/operated".to_owned(), "github/working".to_owned());
+
+    let (list, health) = both_answers(&harness).await?;
+    assert!(
+        list.contains(&operated) && health.contains(&operated),
+        "without a record"
+    );
+
+    harness.recorded.lock().map_err(|_| "ledger")?.removals = Removals::Rows(removed.to_vec());
+    let (list, health) = both_answers(&harness).await?;
+
+    assert!(!list.contains(&operated), "{list:?}");
+    assert!(!health.contains(&operated), "{health:?}");
+    assert!(list.contains(&stored), "it has settings: {list:?}");
+    assert!(health.contains(&stored), "it has settings: {health:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_read_of_the_removals_leaves_every_connector_in_the_answers() -> R {
+    let harness = seeded().await?;
+    harness.recorded.lock().map_err(|_| "ledger")?.removals = Removals::Refused;
+
+    let (list, health) = both_answers(&harness).await?;
+
+    let operated = "gitlab/operated".to_owned();
+    assert!(list.contains(&operated), "{list:?}");
+    assert!(health.contains(&operated), "{health:?}");
     Ok(())
 }
 

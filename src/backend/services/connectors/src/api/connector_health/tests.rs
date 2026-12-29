@@ -1,6 +1,9 @@
+use std::collections::HashSet;
+
 use toolkit_canonical_errors::{CanonicalError, Problem};
 
 use super::*;
+use crate::domain::connector_health::InstanceKey;
 use crate::domain::connector_status::{Action, Condition, Connection, Status};
 
 const NAMESPACE: &str = "gts.cf.insight.analytics_api.connector_health.v1~";
@@ -448,4 +451,22 @@ fn a_connector_is_configured_exactly_when_the_instance_list_holds_it() {
     );
     let added = &rows[2];
     assert!(added.condition.is_some() && added.last_sync.is_none() && added.latest_run.is_none());
+}
+
+#[test]
+fn a_removed_connector_that_only_an_old_run_names_is_removed() {
+    let removed = HashSet::from([InstanceKey {
+        connector: "github".to_owned(),
+        tenant_id: TENANT.to_string(),
+        source_id: "main".to_owned(),
+    }]);
+
+    for (row, expected) in [
+        (row("github", Some("main"), false), true),
+        (row("github", Some("main"), true), false),
+        (row("github", Some("other"), false), false),
+        (row("github", None, false), false),
+    ] {
+        assert_eq!(row.is_removed(&removed), expected, "{row:?}");
+    }
 }

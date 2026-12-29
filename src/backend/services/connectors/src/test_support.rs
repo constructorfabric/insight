@@ -113,13 +113,14 @@ struct Front {
     configured: Configured,
 }
 
-const STATUS_READS: [&str; 6] = [
+const STATUS_READS: [&str; 7] = [
     "AS sealed_at",
     "AS interval_ms",
     "AS winner",
     "schedule_suspended",
     "finished_status",
     "result_event",
+    "connector_removals",
 ];
 
 static MEMBERSHIP: LazyLock<regex::Regex> = LazyLock::new(|| {

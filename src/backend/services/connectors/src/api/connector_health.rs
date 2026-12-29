@@ -38,7 +38,7 @@ pub async fn get_connector_health(
     let tenant = caller_tenant(&ctx)?;
     let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
-    let (facts, ledger_error) = match read_health(scoped).await {
+    let (mut facts, ledger_error) = match read_health(scoped).await {
         Ok(facts) => (facts, None),
         Err(error) if state.cluster.client.is_some() => (LedgerFacts::default(), Some(error)),
         Err(error) => return Err(read_error(error)),
@@ -52,6 +52,7 @@ pub async fn get_connector_health(
         None
     };
     let checked_at = facts.sealed_at;
+    let removed = std::mem::take(&mut facts.removed);
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
     if let Some(listed) = listed {
         attach_listed(&mut response.connectors, tenant, listed);
@@ -84,6 +85,7 @@ pub async fn get_connector_health(
         response.schedule_read_error =
             Some("The connectors and their schedules cannot be read now.".into());
     }
+    response.connectors.retain(|row| !row.is_removed(&removed));
     response.connectors = order(response.connectors, checked_at, &catalog);
     Ok(Json(response))
 }

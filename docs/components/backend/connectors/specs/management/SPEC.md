@@ -418,6 +418,8 @@ The service computes `condition` first. The status and the actions come from it.
 
 The health answer has one row for each instance in the instance list and for each of its bundled connectors, also before the first sync. `configured` is true for these rows and false for every other row. When the service cannot read the instance list, the last reconcile tick decides `configured`.
 
+A removed connector leaves both answers when reconcile writes its removal record (section 7.2). Until then, the health answer shows it with `configured` false. The record hides only a connector that has no settings: a connector with a Secret stays in the answers. A connector without a removal record stays in the health answer until its history expires.
+
 The service sorts the health rows. A main connector and its bundled connectors with the same `source_id` stay together, the main connector first. The group takes the first of these ranks that one of its rows has:
 
 1. The connection failed.

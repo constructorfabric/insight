@@ -249,6 +249,7 @@ fn the_answer_carries_two_clocks_and_the_measured_interval() {
                 Some(sync(SyncStatus::Succeeded, Some(0))),
             )],
             has_history: true,
+            ..LedgerFacts::default()
         },
         moment(600),
     );

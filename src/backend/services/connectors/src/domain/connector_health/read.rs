@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
@@ -12,6 +12,7 @@ use super::model::{
 use super::name::SourceId;
 
 const TABLE: &str = "ingestion_history.sync_events";
+const REMOVALS_TABLE: &str = "ingestion_history.connector_removals";
 
 const SYNC_COMPLETED: &str = "sync.completed";
 const CONNECTOR_CONFIGURED: &str = "connector.configured";
@@ -21,6 +22,8 @@ const SWEEP_COMPLETED: &str = "sweep.completed";
 pub(crate) const HISTORY_WINDOW: u32 = 50;
 
 const SYNC_ROW_LIMIT: u32 = 500;
+
+const REMOVAL_ROW_LIMIT: u32 = 500;
 
 const INTERVAL_SAMPLE: u32 = 20;
 
@@ -130,6 +133,13 @@ fn configured_set_sql(scope: &str) -> String {
     )
 }
 
+static REMOVED_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {INSTANCE_COLUMNS} FROM {REMOVALS_TABLE} FINAL \
+         WHERE removed ORDER BY removed_at DESC LIMIT ?"
+    )
+});
+
 static RUN_RESULTS_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT {INSTANCE_COLUMNS}, secret_revision, latest.1 AS result_event, \
@@ -223,6 +233,13 @@ struct HistoryRow {
     duration_ms: Option<u64>,
     #[serde(rename = "resolved_records_reported")]
     records_reported: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, clickhouse::Row)]
+struct RemovedRow {
+    connector: String,
+    insight_tenant_id: String,
+    source_id: String,
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
@@ -326,15 +343,47 @@ pub(crate) async fn read_health(
         configured_set(configured),
     )?;
 
+    let removed = read_removed(tenant).await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "Read of the connector removals failed. The answer can name removed connectors.");
+        HashSet::new()
+    });
+
     let has_history = sealed.is_some() || !syncs.is_empty();
-    let summaries = merge(syncs, configured);
+    let mut summaries = merge(syncs, configured);
+    for summary in &mut summaries {
+        summary.configured &= !removed.contains(&summary.instance);
+    }
     Ok(LedgerFacts {
         sealed_at: sealed.map(|tick| tick.sealed_at),
         typical_read_interval_ms: (interval.gaps >= MIN_GAPS_FOR_INTERVAL)
             .then_some(interval.interval_ms),
         has_history,
         summaries,
+        removed,
     })
+}
+
+async fn read_removed(
+    tenant: Scoped<'_>,
+) -> Result<HashSet<InstanceKey>, insight_clickhouse::Error> {
+    let rows = match tenant
+        .query(&REMOVED_SQL)?
+        .bind(REMOVAL_ROW_LIMIT)
+        .fetch_all::<RemovedRow>()
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if absent_ledger(&error) => return Ok(HashSet::new()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(rows
+        .into_iter()
+        .map(|row| InstanceKey {
+            connector: row.connector,
+            tenant_id: row.insight_tenant_id,
+            source_id: row.source_id,
+        })
+        .collect())
 }
 
 pub(crate) async fn read_configured(
@@ -563,8 +612,9 @@ mod guards {
         include_str!("../../../../../../../deploy/gitops/system/grafana/values.yaml");
     const SYNC_FAILED_RULE: &str = "uid: insight-connector-sync-failed";
 
-    fn statements() -> [(&'static str, &'static str); 9] {
+    fn statements() -> [(&'static str, &'static str); 10] {
         [
+            ("REMOVED_SQL", REMOVED_SQL.as_str()),
             ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
             ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
             ("SEALED_TICK_SQL", SEALED_TICK_SQL.as_str()),
@@ -649,6 +699,7 @@ mod guards {
         for (name, sql) in [
             ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
             ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
+            ("REMOVED_SQL", REMOVED_SQL.as_str()),
             ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
             ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
             (
@@ -809,13 +860,14 @@ mod guards {
     }
 
     #[test]
-    fn every_statement_reads_only_the_ledger() {
+    fn every_statement_reads_only_the_ledger_or_the_removals() {
         for (name, sql) in statements() {
             for tail in normalised(sql).split("from ").skip(1) {
                 assert!(
-                    tail.starts_with('(') || tail.starts_with(TABLE),
-                    "{name} reads something other than the ledger \
-                     (`from {}`); the page must answer from one relation (FR-11)",
+                    ["(", TABLE, REMOVALS_TABLE]
+                        .iter()
+                        .any(|relation| tail.starts_with(relation)),
+                    "{name} reads something other than the ledger and the removals (`from {}`)",
                     tail.split_whitespace().next().unwrap_or(""),
                 );
             }
@@ -866,6 +918,7 @@ mod guards {
         for (name, sql) in [
             ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),
             ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
+            ("REMOVED_SQL", REMOVED_SQL.as_str()),
             ("SEALED_TICK_SQL", SEALED_TICK_SQL.as_str()),
             ("READ_INTERVAL_SQL", READ_INTERVAL_SQL.as_str()),
         ] {

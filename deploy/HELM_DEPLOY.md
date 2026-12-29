@@ -523,11 +523,12 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
 - `--wait=legacy --timeout 15m` waits for Kubernetes resources that the legacy readiness checks cover.
 - The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.232 first, then this release.
 - Before an upgrade that changes the Keycloak minor version, back up the Keycloak database: see [Keycloak upgrade](../docs/operations/KEYCLOAK-UPGRADE.md).
-- With `clickhouse.provisionAccess: false`, run these grants before the upgrade that adds the table `ingestion_history.connector_removals`. ClickHouse accepts them before the table exists. Without the first grant, every silver build fails. Without the second grant, reconcile removes no connector, so a deleted connector continues to sync. Replace `insight_sync` with your `clickhouse.syncUser.username` value. On a cluster without a replicated user directory, run them on every replica.
+- With `clickhouse.provisionAccess: false`, run these grants before the upgrade that adds the table `ingestion_history.connector_removals`. ClickHouse accepts them before the table exists. Without the first grant, every silver build fails. Without the second grant, reconcile removes no connector, so a deleted connector continues to sync. Without the third grant, the portal continues to list a removed connector as no longer configured. Replace `insight_sync` with your `clickhouse.syncUser.username` value. On a cluster without a replicated user directory, run them on every replica.
 
   ```sql
   GRANT SELECT ON ingestion_history.connector_removals TO insight_sync;
   GRANT SELECT, INSERT ON ingestion_history.connector_removals TO insight_reconcile_rw;
+  GRANT SELECT ON ingestion_history.connector_removals TO insight_connectors_ro;
   ```
 
 - With `clickhouse.createDatabases: false`, no job creates that table before the upgrade. Silver builds fail from the upgrade until the `insight-clickhouse-migrate` hook creates it.
