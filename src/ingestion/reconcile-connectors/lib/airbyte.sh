@@ -569,11 +569,33 @@ print(json.dumps({
 }
 
 ab_list_sources() {
-  local workspace_id="$1"
-  local body
-  body=$(printf '{"workspaceId":"%s"}' "${workspace_id}")
-  ab__curl POST /api/v1/sources/list "${body}" \
-    | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d.get("sources",[])))'
+  local workspace_id="$1" body page metadata total count cursor="" next_cursor expected="" received=0
+  local -a pages=()
+  while true; do
+    body="$(jq -cn --arg workspace "${workspace_id}" --arg cursor "${cursor}" '
+      {workspaceId: $workspace, pageSize: 100}
+      + (if $cursor == "" then {} else {cursor: $cursor} end)
+    ')" || return 1
+    page="$(ab__curl POST /api/v1/sources/list "${body}" "" "" 30)" || return 1
+    metadata="$(jq -ser '
+      select(length == 1) | .[0]
+      | select(.sources | type == "array")
+      | select(.num_connections | type == "number" and . >= 0 and . == floor)
+      | select(all(.sources[]; all(.sourceId, .name; type == "string" and length > 0)))
+      | [.num_connections, (.sources | length), .sources[-1].sourceId] | @tsv
+    ' <<<"${page}")" || return 1
+    IFS=$'\t' read -r total count next_cursor <<<"${metadata}"
+    expected="${expected:-${total}}"
+    received=$((received + count))
+    [[ "${total}" == "${expected}" && "${received}" -le "${expected}" ]] || return 1
+    pages+=("${page}")
+    [[ "${received}" -eq "${expected}" ]] && break
+    [[ "${count}" -gt 0 && "${next_cursor}" != "${cursor}" ]] || return 1
+    cursor="${next_cursor}"
+  done
+  printf '%s\n' "${pages[@]}" | jq -sce '
+    [.[].sources[]] | select((unique_by(.sourceId) | length) == length)
+  '
 }
 
 ab_create_source() {
