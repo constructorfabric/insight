@@ -103,6 +103,7 @@ fn attach_statuses(
             .source_id
             .as_deref()
             .and_then(|source_id| statuses.get(&(row.connector.as_str(), source_id)));
+        row.condition = decision.map(|decision| decision.condition.clone());
         row.status = decision.map(|decision| decision.status.clone());
         row.actions = decision.map(|decision| decision.actions.clone());
     }

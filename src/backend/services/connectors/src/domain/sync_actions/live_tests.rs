@@ -22,6 +22,7 @@ use tower::ServiceExt;
 use insight_identity::IdentityClient;
 
 use super::*;
+use crate::domain::connector_status::{Condition, Connection};
 use crate::{api::register_routes, infra::cluster::Cluster};
 
 const TENANT: &str = "10000000-0000-4000-8000-000000000001";
@@ -719,6 +720,10 @@ async fn an_admin_pause_saved_after_the_status_read_refuses_the_sync_now() -> an
         audit: insight_audit::Emitter::disabled("connectors"),
     };
     let read_before_the_pause = Decision {
+        condition: Condition {
+            connection: Connection::Confirmed,
+            pause: None,
+        },
         status: Status::Working,
         actions: vec![Action::SyncNow, Action::Pause],
     };

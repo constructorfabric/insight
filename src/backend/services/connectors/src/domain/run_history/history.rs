@@ -458,6 +458,7 @@ pub(crate) async fn enrich(
                 last_sync: None,
                 latest_run: None,
                 last_successful_run: None,
+                condition: None,
                 status: None,
                 actions: None,
             });

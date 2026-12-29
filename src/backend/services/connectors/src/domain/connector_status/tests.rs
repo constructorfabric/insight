@@ -1,6 +1,8 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
-use super::{Action, Check, Decision, Job, Part, PauseCause, Status, decide, resume_gate};
+use super::{
+    Action, Check, Condition, Connection, Job, Part, PauseCause, Status, decide, resume_gate,
+};
 use crate::domain::connector_health::{RunOutcome, SyncStatus};
 
 const DID_NOT_RUN: &str =
@@ -439,9 +441,10 @@ fn a_job_suspended_without_a_recorded_pause_is_an_operator_pause() {
     ] {
         let job = Job::Scheduled { suspended };
 
+        let decision = decide(Check::Passed, job, &recorded, &parts, now);
         assert_eq!(
-            decide(Check::Passed, job, &recorded, &parts, now),
-            Decision { status, actions },
+            (decision.status, decision.actions),
+            (status, actions),
             "{job:?} {recorded:?}"
         );
     }
@@ -474,5 +477,105 @@ fn the_served_actions_are_exactly_the_actions_that_the_gates_accept() {
                 );
             }
         }
+    }
+}
+
+fn condition(check: Check<'_>, job: Job, recorded: &[PauseCause]) -> Condition {
+    decide(check, job, recorded, &[], now()).condition
+}
+
+#[test]
+fn a_failed_part_is_named_apart_from_the_reason_and_the_old_status_still_joins_them() {
+    let check = Check::Failed {
+        part: Some("GitHub Directory"),
+        reason: REFUSED,
+    };
+
+    let decision = decide(check, SCHEDULED, &[], &[], now());
+
+    assert_eq!(
+        decision.condition.connection,
+        Connection::Failed {
+            reason: REFUSED.to_owned(),
+            part: Some("GitHub Directory".to_owned()),
+        }
+    );
+    assert_eq!(
+        decision.status,
+        failing(&format!("GitHub Directory: {REFUSED}"))
+    );
+}
+
+#[test]
+fn a_recorded_pause_counts_beside_every_connection_state() {
+    use PauseCause::{Admin, Upgrade};
+
+    for (check, _) in checks(now()) {
+        for (recorded, pause) in [
+            (vec![], None),
+            (vec![Admin], Some(Admin)),
+            (vec![Admin, Upgrade], Some(Upgrade)),
+        ] {
+            assert_eq!(
+                condition(check, SCHEDULED, &recorded).pause,
+                pause,
+                "{check:?} {recorded:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_job_suspended_without_a_record_is_a_pause_only_after_a_passed_check() {
+    for (check, _) in checks(now()) {
+        let passed = matches!(check, Check::Passed);
+
+        assert_eq!(
+            condition(check, Job::Scheduled { suspended: true }, &[]).pause,
+            passed.then_some(PauseCause::Operator),
+            "{check:?}"
+        );
+    }
+}
+
+#[test]
+fn the_api_serialises_the_condition_as_a_connection_beside_a_pause() {
+    let failed = |part| Check::Failed {
+        part,
+        reason: REFUSED,
+    };
+    for (check, recorded, expected) in [
+        (
+            Check::Passed,
+            vec![],
+            serde_json::json!({"connection": {"state": "confirmed"}, "pause": null}),
+        ),
+        (
+            Check::Waiting { saved_at: now() },
+            vec![PauseCause::Upgrade],
+            serde_json::json!({"connection": {"state": "checking"}, "pause": "upgrade"}),
+        ),
+        (
+            failed(None),
+            vec![],
+            serde_json::json!({
+                "connection": {"state": "failed", "reason": REFUSED, "part": null},
+                "pause": null,
+            }),
+        ),
+        (
+            failed(Some("GitHub Directory")),
+            vec![PauseCause::Admin],
+            serde_json::json!({
+                "connection": {"state": "failed", "reason": REFUSED, "part": "GitHub Directory"},
+                "pause": "admin",
+            }),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(condition(check, SCHEDULED, &recorded)).ok(),
+            Some(expected),
+            "{check:?} {recorded:?}"
+        );
     }
 }

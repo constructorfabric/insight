@@ -38,6 +38,45 @@ class ConnectorAction(StrEnum):
     resume = 'resume'
 
 
+class State(StrEnum):
+    confirmed = 'confirmed'
+
+
+class ConnectorConnection1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State
+
+
+class State1(StrEnum):
+    checking = 'checking'
+
+
+class ConnectorConnection2(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State1
+
+
+class State2(StrEnum):
+    failed = 'failed'
+
+
+class ConnectorConnection3(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    part: str | None = None
+    reason: str
+    state: State2
+
+
+class ConnectorConnection(RootModel[ConnectorConnection1 | ConnectorConnection2 | ConnectorConnection3]):
+    root: ConnectorConnection1 | ConnectorConnection2 | ConnectorConnection3
+
+
 class CreateRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -178,7 +217,7 @@ class SecretFieldState(BaseModel):
     set: bool = Field(..., description='Whether the Secret holds a value for the field. The value itself is never served.')
 
 
-class State(StrEnum):
+class State3(StrEnum):
     checking = 'checking'
 
 
@@ -189,10 +228,10 @@ class Status1(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    state: State
+    state: State3
 
 
-class State1(StrEnum):
+class State4(StrEnum):
     working = 'working'
 
 
@@ -200,10 +239,10 @@ class Status2(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    state: State1
+    state: State4
 
 
-class State2(StrEnum):
+class State5(StrEnum):
     failing = 'failing'
 
 
@@ -212,10 +251,10 @@ class Status3(BaseModel):
         extra='forbid',
     )
     reason: str = Field(..., description='A plain sentence for the admin. Never holds a secret value.')
-    state: State2
+    state: State5
 
 
-class State3(StrEnum):
+class State6(StrEnum):
     paused = 'paused'
 
 
@@ -224,7 +263,7 @@ class Status4(BaseModel):
         extra='forbid',
     )
     cause: PauseCause
-    state: State3
+    state: State6
 
 
 class Status(RootModel[Status1 | Status2 | Status3 | Status4]):
@@ -306,12 +345,21 @@ class ConnectionWait(BaseModel):
     started_at: AwareDatetime
 
 
+class ConnectorCondition(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    connection: ConnectorConnection
+    pause: PauseCause | None = None
+
+
 class ConnectorInstance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     actions: list[ConnectorAction] = Field(..., description='The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.')
     bundled: list[str] = Field(..., description='The bundled connectors that come with this instance.')
+    condition: ConnectorCondition
     connector: str
     created_at: str | None = None
     created_by: str | None = None
@@ -505,6 +553,7 @@ class ConnectorHealth(BaseModel):
         extra='forbid',
     )
     actions: list[ConnectorAction] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
+    condition: ConnectorCondition | None = None
     configured: bool = Field(..., description='Present in the newest sealed snapshot of the set the controller manages.')
     connector: str
     last_successful_run: Run | None = None

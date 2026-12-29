@@ -14,7 +14,9 @@ use crate::domain::connector_instances::dto::ConnectorInstance;
 use crate::domain::connector_instances::store::Stored;
 use crate::domain::connector_instances::{Fields, ManagedBy, Revision, StoredData};
 use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
-use crate::domain::connector_status::{Action, Decision, PauseCause, Status};
+use crate::domain::connector_status::{
+    Action, Condition, Connection, Decision, PauseCause, Status,
+};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -614,6 +616,10 @@ fn a_bundled_connector_reads_its_own_sync_job() -> R {
     assert_eq!(
         decision_of(&statuses, "zoom"),
         Some(Decision {
+            condition: Condition {
+                connection: Connection::Confirmed,
+                pause: None,
+            },
             status: Status::Working,
             actions: vec![],
         })
@@ -621,12 +627,54 @@ fn a_bundled_connector_reads_its_own_sync_job() -> R {
     assert_eq!(
         decision_of(&statuses, "zoom-joined"),
         Some(Decision {
+            condition: Condition {
+                connection: Connection::Confirmed,
+                pause: Some(PauseCause::Operator),
+            },
             status: Status::Paused {
                 cause: PauseCause::Operator,
             },
             actions: vec![Action::Pause],
         })
     );
+    Ok(())
+}
+
+#[test]
+fn a_failed_check_of_a_bundled_connector_is_the_connection_of_every_row_on_its_secret() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let given = Given {
+        results: vec![
+            result(owner, "main", REVISION, RunOutcome::Configured),
+            RunResult {
+                outcome: refused(),
+                ..bundled_passed(owner, "main")
+            },
+        ],
+        ..Given::default()
+    };
+    let expected = json!({"state": "failed", "reason": REFUSED, "part": "GitHub Directory"});
+
+    let listed = listed(
+        &catalog,
+        owner,
+        vec![github(&catalog, "main", TOKEN)?],
+        &given,
+    )?;
+    let stored = vec![github(&catalog, "main", TOKEN)?];
+    let statuses = statuses(&catalog, owner, stored, &facts(&given)?);
+
+    let row = find(&listed, "github", "main").ok_or("row")?;
+    assert_eq!(serde_json::to_value(&row.condition.connection)?, expected);
+    for connector in ["github", "github-directory"] {
+        let decision = decision_of(&statuses, connector).ok_or(connector)?;
+        assert_eq!(
+            serde_json::to_value(&decision.condition.connection)?,
+            expected,
+            "{connector}"
+        );
+    }
     Ok(())
 }
 

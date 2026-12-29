@@ -146,6 +146,7 @@ async fn connector_summary_survives_a_history_read_error() {
             last_sync: None,
             latest_run: None,
             last_successful_run: None,
+            condition: None,
             status: None,
             actions: None,
         });
@@ -343,9 +344,16 @@ async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Re
 
 #[test]
 fn a_health_row_shows_the_status_and_actions_of_its_own_instance() {
-    use crate::domain::connector_status::{Action, Decision, Status};
+    use crate::domain::connector_status::{Action, Condition, Connection, Decision, Status};
 
-    let decision = |status: Status, actions: Vec<Action>| Decision { status, actions };
+    let decision = |status: Status, actions: Vec<Action>| Decision {
+        condition: Condition {
+            connection: Connection::Confirmed,
+            pause: None,
+        },
+        status,
+        actions,
+    };
     let working = decision(Status::Working, vec![Action::SyncNow, Action::Pause]);
     let failing = decision(
         Status::Failing {
@@ -368,6 +376,7 @@ fn a_health_row_shows_the_status_and_actions_of_its_own_instance() {
         last_sync: None,
         latest_run: None,
         last_successful_run: None,
+        condition: None,
         status: None,
         actions: None,
     };
@@ -384,9 +393,11 @@ fn a_health_row_shows_the_status_and_actions_of_its_own_instance() {
     let shown: Vec<Option<Decision>> = rows
         .into_iter()
         .map(|row| {
-            row.status
-                .zip(row.actions)
-                .map(|(status, actions)| Decision { status, actions })
+            Some(Decision {
+                condition: row.condition?,
+                status: row.status?,
+                actions: row.actions?,
+            })
         })
         .collect();
     assert_eq!(

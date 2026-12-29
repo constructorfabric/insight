@@ -678,7 +678,7 @@ comes from the session. An instance of another tenant answers 404. The full cont
   answers success, with the status `checking`, and the service logs a warning. The reconcile loop
   then applies the change at its next tick.
 - **Status.** The pure function `connector_status::decide` is the entry point. It decides the
-  status and the actions of each instance together. Its inputs are values: the check of the saved
+  condition of each instance, and from it the status and the actions. Its inputs are values: the check of the saved
   `resourceVersion`, the sync job, the pause causes, the latest finished sync of each part, the
   time of the last save and the time of the request. The instance list and the health rows gather
   these values once for the tenant and call the function for each row. The schedule answer, sync

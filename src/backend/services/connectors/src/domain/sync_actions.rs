@@ -340,6 +340,7 @@ async fn workflow_name(
 
 #[cfg(test)]
 mod tests {
+    use super::super::connector_status::{Condition, Connection};
     use super::*;
 
     fn cron(connection: &str) -> Result<DynamicObject, serde_json::Error> {
@@ -448,6 +449,10 @@ mod tests {
             &instance,
             Uuid::now_v7(),
             Some(&Decision {
+                condition: Condition {
+                    connection: Connection::Confirmed,
+                    pause: None,
+                },
                 status: Status::Working,
                 actions: vec![Action::SyncNow],
             }),

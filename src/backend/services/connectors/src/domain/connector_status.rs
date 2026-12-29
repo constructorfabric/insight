@@ -24,14 +24,17 @@ pub(crate) enum Status {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Condition {
-    connection: Connection,
-    pause: Option<PauseCause>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[schema(as = ConnectorCondition)]
+pub(crate) struct Condition {
+    pub(crate) connection: Connection,
+    pub(crate) pause: Option<PauseCause>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Connection {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[schema(as = ConnectorConnection)]
+pub(crate) enum Connection {
     Confirmed,
     Checking,
     Failed {
@@ -51,6 +54,7 @@ pub(crate) enum Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Decision {
+    pub(crate) condition: Condition,
     pub(crate) status: Status,
     pub(crate) actions: Vec<Action>,
 }
@@ -76,13 +80,13 @@ pub(crate) fn decide(
     Decision {
         status: status(&condition, parts),
         actions: actions(&condition, job, recorded),
+        condition,
     }
 }
 
 // INVARIANT: reconcile suspends the sync job after a failed check, and that is not a pause.
 fn pause(connection: &Connection, job: Job, recorded: &[PauseCause]) -> Option<PauseCause> {
-    let by_hand =
-        *connection == Connection::Confirmed && job == Job::Scheduled { suspended: true };
+    let by_hand = *connection == Connection::Confirmed && job == Job::Scheduled { suspended: true };
     recorded
         .iter()
         .copied()

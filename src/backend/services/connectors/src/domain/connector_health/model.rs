@@ -216,6 +216,7 @@ pub struct ConnectorHealth {
     pub last_sync: Option<SyncFact>,
     pub latest_run: Option<crate::domain::run_history::history::Run>,
     pub last_successful_run: Option<crate::domain::run_history::history::Run>,
+    pub condition: Option<crate::domain::connector_status::Condition>,
     /// The status of the connector of this row. A bundled connector has a status of its own.
     /// Absent when it cannot be read or the instance list does not list the instance.
     pub status: Option<crate::domain::connector_status::Status>,
@@ -330,6 +331,7 @@ impl From<ConnectorSummary> for ConnectorHealth {
             latest_run: None,
             last_successful_run: None,
             last_sync: summary.last_sync.map(Into::into),
+            condition: None,
             status: None,
             actions: None,
         }

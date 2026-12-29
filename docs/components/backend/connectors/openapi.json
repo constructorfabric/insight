@@ -302,6 +302,83 @@
         ],
         "type": "object"
       },
+      "ConnectorCondition": {
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/ConnectorConnection"
+          },
+          "pause": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PauseCause"
+              }
+            ]
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "type": "object"
+      },
+      "ConnectorConnection": {
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "enum": [
+                  "confirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "state": {
+                "enum": [
+                  "checking"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "part": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "failed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ConnectorHealth": {
         "properties": {
           "actions": {
@@ -312,6 +389,16 @@
             "type": [
               "array",
               "null"
+            ]
+          },
+          "condition": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConnectorCondition"
+              }
             ]
           },
           "configured": {
@@ -475,6 +562,9 @@
             },
             "type": "array"
           },
+          "condition": {
+            "$ref": "#/components/schemas/ConnectorCondition"
+          },
           "connector": {
             "type": "string"
           },
@@ -552,6 +642,7 @@
           "fields",
           "secret_fields",
           "bundled",
+          "condition",
           "status",
           "actions"
         ],

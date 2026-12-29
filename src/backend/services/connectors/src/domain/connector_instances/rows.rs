@@ -105,6 +105,7 @@ pub(crate) fn statuses(
             connector: row.connector,
             source_id: row.source_id,
             decision: Decision {
+                condition: row.condition,
                 status: row.status,
                 actions: row.actions,
             },
@@ -463,6 +464,7 @@ fn secret_row(catalog: &ConnectorCatalog, stored: Stored, decision: Decision) ->
             .map(|(key, set)| (key, SecretFieldState { set }))
             .collect(),
         bundled: entry.map(CatalogEntry::bundled_names).unwrap_or_default(),
+        condition: decision.condition,
         status: decision.status,
         actions: decision.actions,
         created_by: stored.created_by,
@@ -495,6 +497,7 @@ fn operator_row(
             .entry(&instance.connector)
             .map(CatalogEntry::bundled_names)
             .unwrap_or_default(),
+        condition: decision.condition,
         status: decision.status,
         actions: decision.actions,
         created_by: None,
