@@ -28,9 +28,7 @@ import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 import { instanceKey } from "@/lib/portal/connector-health";
 import { isActiveRun } from "@/lib/portal/connector-runs";
-import { HEALTH_KEY } from "@/queries/connector-instances";
-
-const KEY = HEALTH_KEY;
+import { HEALTH_KEY as KEY } from "@/queries/connector-instances";
 
 const RECHECK_MS = 60_000;
 const PENDING_POLL_MS = 30_000;

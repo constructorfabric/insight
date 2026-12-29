@@ -157,7 +157,7 @@ export type PauseCause = "operator" | "upgrade" | "admin";
 
 export type ConnectorAction = "sync_now" | "pause" | "resume";
 
-export type ConnectorConnection =
+type ConnectorConnection =
   | { state: "confirmed" }
   | { state: "checking" }
   | { state: "failed"; reason: string; part?: string | null };

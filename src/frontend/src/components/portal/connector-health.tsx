@@ -245,9 +245,6 @@ export function ConnectorHealthPane() {
                 const open = expanded === key;
                 const panelId = panelIdFor(row);
                 const muted = !isConnectionConfirmed(row.condition);
-                const failure = row.included_with
-                  ? null
-                  : connectionFailure(row.condition);
                 const edit = () => {
                   if (isEditable(row)) setDialog({ kind: "edit", row });
                 };
@@ -282,7 +279,7 @@ export function ConnectorHealthPane() {
                     {...rowActivation(toggle)}
                     className="cursor-pointer select-text [&>td]:px-3!"
                   >
-                    <TableCell>
+                    <TableCell className="whitespace-normal">
                       <span
                         className={cn(
                           "inline-flex items-center gap-1.5",
@@ -305,7 +302,7 @@ export function ConnectorHealthPane() {
                         {row.title}
                       </span>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-normal">
                       <InstanceName
                         row={row}
                         mainTitle={mainRow(connectors, row)?.title}
@@ -386,27 +383,7 @@ export function ConnectorHealthPane() {
                         inert={!open}
                         className="min-w-0 overflow-clip! [contain:inline-size] motion-safe:transition-[height,opacity] motion-safe:duration-350 motion-safe:ease-out motion-safe:data-[ending-style]:opacity-0 motion-safe:data-[starting-style]:opacity-0"
                       >
-                        {failure && (
-                          <Alert
-                            variant="destructive"
-                            className="sticky left-4 mt-2 w-[calc(100cqw-2rem)]"
-                          >
-                            <TriangleAlert />
-                            <AlertDescription>{failure}</AlertDescription>
-                            {isEditable(row) && (
-                              <AlertAction>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={edit}
-                                >
-                                  {t("common.actions.edit")}
-                                </Button>
-                              </AlertAction>
-                            )}
-                          </Alert>
-                        )}
+                        <ConnectionAlert row={row} onEdit={edit} />
                         <ConnectorSyncHistory
                           instance={row}
                           asOf={data.as_of}
@@ -489,6 +466,35 @@ function ConnectionLine({ condition }: Pick<ConnectorHealth, "condition">) {
         <Info aria-hidden="true" className="size-3 shrink-0" />
       </span>
     </RunTooltip>
+  );
+}
+
+function ConnectionAlert({
+  row,
+  onEdit,
+}: {
+  row: ConnectorHealth;
+  onEdit: () => void;
+}) {
+  const { t } = useTranslation();
+  const failure = connectionFailure(row.condition);
+  if (failure === null || row.included_with) return null;
+
+  return (
+    <Alert
+      variant="destructive"
+      className="sticky left-4 mt-2 w-[calc(100cqw-2rem)]"
+    >
+      <TriangleAlert />
+      <AlertDescription>{failure}</AlertDescription>
+      {isEditable(row) && (
+        <AlertAction>
+          <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+            {t("common.actions.edit")}
+          </Button>
+        </AlertAction>
+      )}
+    </Alert>
   );
 }
 
