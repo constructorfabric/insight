@@ -265,8 +265,8 @@ def bundle_changes(parts: list[Part], marks: Mapping[tuple[str, str], Marks]) ->
     """The bundle_unapplied mark of each part whose mark does not match the other parts on its Secret."""
     held = {part: marks.get((part.connector, part.source_id), Marks()) for part in parts}
     failed = Counter((part.source_id, part.secret) for part in parts if held[part].settings_unapplied)
-    needed = {part: failed[part.source_id, part.secret] > held[part].settings_unapplied for part in parts}
-    return {part: stop for part, stop in needed.items() if stop != held[part].bundle_unapplied}
+    others_failed = {part: failed[part.source_id, part.secret] - held[part].settings_unapplied for part in parts}
+    return {part: count > 0 for part, count in others_failed.items() if (count > 0) != held[part].bundle_unapplied}
 
 
 def read_marks(connection: pymysql.Connection, tenant: bytes) -> dict[tuple[str, str], Marks]:

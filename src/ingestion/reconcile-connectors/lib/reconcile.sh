@@ -2756,10 +2756,10 @@ _reconcile_retry_unapplied_last() {
 # runs on the same Secret. Prints nothing when no Secret names the instance.
 _reconcile_bundle_rows() {
   printf '%s\n' "$1" | awk -F'\t' -v connector="$2" -v source_id="$3" '
-    $8 != source_id || $9 == "" { next }
+    ($8 "") != source_id || $9 == "" { next }
     $1 == connector { print; secret = $9; next }
     { others[++count] = $0; secrets[count] = $9 }
-    END { for (i = 1; i <= count; i++) if (secret == secrets[i]) print others[i] }'
+    END { for (i = 1; i <= count; i++) if ((secret "") == secrets[i]) print others[i] }'
 }
 
 # One tenant: INSIGHT_TENANT_ID. <plan_tsv> holds only the rows of this tenant,

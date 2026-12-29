@@ -372,6 +372,18 @@ def test_a_run_for_one_instance_checks_the_main_then_its_bundled_connectors_then
     ]
 
 
+def test_source_ids_that_are_equal_as_numbers_name_different_bundles(run: Run) -> None:
+    plan = "\n".join(
+        "\t".join([connector, "dir", "1", "nocode", "", "", "bronze_example", source_id, secret, "hash"])
+        for source_id, secret in (("07", "7"), ("7", "7.0"))
+        for connector in ("example-connector", "example-bundled")
+    )
+
+    _, calls = run.script(f'_reconcile_bundle_rows {shlex.quote(plan)} example-connector 07 | cut -f1,8 >> "$CALLS"')
+
+    assert calls == ["example-connector\t07", "example-bundled\t07"]
+
+
 def test_a_tick_settles_every_part_of_its_plan_after_the_last_check(run: Run) -> None:
     calls = bundle_run(run, failed="", source_id="")
 

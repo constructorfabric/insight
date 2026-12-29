@@ -344,7 +344,9 @@ mark, the run suspends the sync CronWorkflows of the others. The mark of this
 suspension is the column `bundle_unapplied`. When no other instance has the
 `settings_unapplied` mark, the run clears `bundle_unapplied`. Then the
 CronWorkflow resumes, unless another suspension holds it. When a change fails,
-the run logs an ERROR, and the next tick compares the instances again.
+the run logs an ERROR. When the mark is not saved, the next tick compares the
+instances again. When the mark is saved but the patch of the CronWorkflow
+failed, the next tick applies the CronWorkflow, and that apply reads the mark.
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A

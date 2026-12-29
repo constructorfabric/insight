@@ -420,7 +420,9 @@ def test_the_main_resumes_only_after_every_part_passed_and_a_manual_pause_stays(
         assert (state.manual, state.effective) == (manual, manual)
 
 
-def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     live = {
         "metadata": {
             "name": "example-connector-example-sync",
@@ -428,12 +430,7 @@ def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(monkeypat
             "uid": "1",
             "resourceVersion": "1",
         },
-        "spec": {
-            "workflowSpec": {
-                "serviceAccountName": "example-reconcile",
-                "workflowTemplateRef": {"name": "example-template"},
-            }
-        },
+        "spec": {"workflowSpec": {"serviceAccountName": "example-reconcile", "workflowTemplateRef": {"name": "example-template"}}},
     }
     manifest = yaml.safe_load(_render("0 2 * * *").stdout)
     calls: list[list[str]] = []
