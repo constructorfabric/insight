@@ -104,6 +104,17 @@ kubectl apply -f src/ingestion/secrets/connectors/gitlab.yaml
 | `group_members` | `/groups/{g}/members/all`, `/projects/{p}/members/all` | full refresh, per configured scope | — |
 | `users` | `/users` (keyset) | full refresh, on by default | — |
 
+### Pipelines started by another pipeline
+
+When another pipeline triggered a pipeline, `pipelines` keeps the trigger:
+
+- `upstream_pipeline_id`: the ID of the pipeline that triggered it.
+- `upstream_project_path`: the project of that pipeline.
+- `upstream_source`: how that pipeline started, such as `push`, `schedule` or `web`.
+
+The ID is null and the other two are empty when nothing triggered the pipeline, or when the token cannot read the upstream project.
+Pipelines synced before version 4.6.0 get these fields after a reset of the `pipelines` stream.
+
 ### Child pipelines
 
 `child_pipelines` stores the status of each child under its own GitLab ID.
