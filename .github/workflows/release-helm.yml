@@ -403,7 +403,14 @@ jobs:
         if: steps.queue.outputs.clear == 'true'
         run: |
           set -euo pipefail
-          tip="$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)"
+          read_tip() {
+            timeout 15 git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1
+          }
+          if ! tip="$(read_tip)"; then
+            echo '::warning::The branch lookup failed. Retry in 5 seconds.'
+            sleep 5
+            tip="$(read_tip)"
+          fi
           if [ "$tip" = "$GITHUB_SHA" ]; then
             echo 'matches=true' >> "$GITHUB_OUTPUT"
           else

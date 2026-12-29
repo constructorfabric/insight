@@ -7,37 +7,6 @@ on:
     # because trunk's minor version is bumped right after a release branch is
     # cut, so the branch's patch stream can never collide with main's.
     branches: [main, "release-**"]
-    paths:
-      - "src/backend/**"
-      - "src/frontend/**"
-      - "src/ingestion/**"
-      - "charts/insight/**"
-      - ".github/workflows/build-images.yml"
-      - ".github/workflows/release-helm.yml"
-      - ".github/workflows/e2e-stand.yml"
-      - ".github/workflows/gateway.yml"
-      - ".github/workflows/scripts/discover-image-matrix.py"
-      - ".github/workflows/scripts/rust-image-filters.py"
-      - ".github/workflows/scripts/bump-service-appversions.sh"
-      - ".github/workflows/scripts/wait-for-empty-merge-queue.sh"
-      - ".github/workflows/scripts/release-priority.sh"
-      - ".github/workflows/scripts/pin-chart-images.sh"
-      - ".github/workflows/scripts/verify-chart-candidate.sh"
-      - ".github/workflows/deploy-test-stand.yml"
-      - "scripts/ci/prebuilt_images.py"
-      - "scripts/ci/candidate_inputs.py"
-      - "tests/datapath/**"
-      - "tests/stand/**"
-      - "docs/components/backend/*/openapi.json"
-      - "tests/lib/**"
-      - "tests/pyproject.toml"
-      - "tests/uv.lock"
-      - "dev-compose.sh"
-      - "docker-compose.yml"
-      - "deploy/compose/**"
-      - ".env.compose.example"
-      - ".github/workflows/e2e-bronze-to-api.yml"
-      - ".github/workflows/scripts/start-candidate-stand.sh"
   pull_request:
     branches: ["release-**"]
     paths:
@@ -2084,6 +2053,7 @@ jobs:
         id: wait
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_REQUESTED: ${{ needs.changes.outputs.release_requested }}
         run: .github/workflows/scripts/wait-for-empty-merge-queue.sh 45
 
   # After build-image succeeds on every matrix leg, patch each connector's

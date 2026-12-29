@@ -557,7 +557,6 @@ jobs:
           ref: main
           fetch-depth: 0
           sparse-checkout: .github/workflows/scripts
-          persist-credentials: false
       - name: Give the current release time to finish
         if: github.event_name == 'merge_group' && steps.main.outcome == 'success'
         continue-on-error: true
