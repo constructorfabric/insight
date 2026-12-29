@@ -225,6 +225,8 @@ stringData:
 
 The `github` Secret also runs the `github-directory` connector (organization members, hourly). It needs no Secret of its own. Sign-in through GitHub needs this connector: without the member rows, a GitHub login resolves to no person and the callback returns 403.
 
+Before the upgrade, give the token of each `github` Secret the `user:email` permission (or `read:user`). Without it, the connection check of `github-directory` fails, and reconcile suspends the syncs of `github` too.
+
 The upgrade does not change the instance of a separate `github-directory` Secret. The instance keeps its token, organizations and schedule:
 
 - **The separate Secret has the source id of the `github` Secret.** Reconcile logs a WARN that names both Secrets. While the separate Secret exists, a change of the GitHub token in the portal does not reach `github-directory`, and removal of the `github` connector does not stop it.
@@ -232,7 +234,7 @@ The upgrade does not change the instance of a separate `github-directory` Secret
 
 Do not delete the separate Secret before the upgrade. Reconcile then removes its instance, and hides the member data until the upgrade creates the bundled instance.
 
-Do not delete the separate Secret before the token of the `github` Secret has the `user:email` permission. The connection check then fails, and reconcile suspends the syncs of `github-directory` until a check passes.
+Do not delete the separate Secret before the token of the `github` Secret has the `user:email` permission. The connection check then fails, and reconcile suspends the syncs of `github` and `github-directory` until the check passes.
 
 To run `github-directory` only on the `github` Secret, do these steps after the upgrade:
 

@@ -422,7 +422,7 @@ The rules, in this order:
    - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.
    - `admin`: an admin paused the schedule. The admin can resume it.
 
-   When no recorded pause holds and the `bundle_unapplied` mark still stands, the status is `checking` for at most 1 hour after the last save. Reconcile did not resume the schedules yet. After 1 hour, the status is `failing` with the reason of rule 1.
+   When no recorded pause holds and the `bundle_unapplied` mark still stands, the status is `checking` for at most 1 hour after the last save. Reconcile did not resume the schedules yet. After 1 hour, the status is `failing` with the reason of rule 1. This reason can also show for a short time when a part passes a later check and reconcile did not resume the schedules yet.
 4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync failed." When it did not finish, the reason is "The last sync did not finish." For a bundled connector, the reason in the row of the main instance names it by its catalog title: "The last sync of <title> failed." Otherwise, and before the first sync, the status is `working`.
 
 An operator instance has no Secret. The same function decides its status, and its check counts as passed.
