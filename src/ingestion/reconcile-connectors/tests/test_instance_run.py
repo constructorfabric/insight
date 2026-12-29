@@ -63,6 +63,7 @@ kubectl() {
       [[ -f "$STATE/cronworkflow" ]] || return 0
       printf '{"metadata": {"labels": {"insight.cyberfabric.com/tenant": "%s", "insight.cyberfabric.com/secret-revision": "%s"}}}' \
         "$INSIGHT_TENANT_ID" "$(cat "$STATE/cronworkflow")" ;;
+    *' label '*managed-by*) ;;
     *' label '*)
       calls "LABEL ${*: -1}"
       case "${*: -1}" in
@@ -432,45 +433,67 @@ def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run)
     assert "RESULT 4712 configured" in calls
 
 
-@pytest.mark.parametrize(
-    ("labels", "marker"),
-    [
-        (
-            {"insight.cyberfabric.com/managed-by": "connectors-api"},
-            " insight.cyberfabric.com/managed-by=connectors-api",
-        ),
-        ({}, ""),
-    ],
-    ids=["connectors-api", "operator"],
-)
-def test_a_configured_instance_carries_the_managed_by_label_of_its_secret(
-    run: Run, labels: dict[str, str], marker: str
-) -> None:
-    _, calls = run(stubs=secret_labelled(labels))
-
-    assert f"LABEL insight.cyberfabric.com/secret-revision=4711{marker}" in calls
+MANAGED_BY = "insight.cyberfabric.com/managed-by"
+API_MADE = {MANAGED_BY: "connectors-api"}
 
 
 @pytest.mark.parametrize(
-    ("labels", "written"),
-    [
-        (
-            {"insight.cyberfabric.com/managed-by": "connectors-api"},
-            ["LABEL insight.cyberfabric.com/secret-revision=4711 insight.cyberfabric.com/managed-by=connectors-api"],
-        ),
-        ({}, []),
-    ],
-    ids=["connectors-api", "operator"],
+    ("secret_labels", "job_labels", "made_by"),
+    [({}, API_MADE, None), ({}, {}, None), (API_MADE, {}, "connectors-api"), (API_MADE, API_MADE, "connectors-api")],
+    ids=["operator-takes-over", "operator", "api-takes-over", "api"],
 )
-def test_a_tick_gives_the_managed_by_label_to_a_cronworkflow_that_carries_the_revision(
-    run: Run, labels: dict[str, str], written: list[str]
+@pytest.mark.parametrize("applied", ["4700", "4711"], ids=["new-revision", "carried-revision"])
+@pytest.mark.parametrize(
+    ("verdict", "stub"),
+    [
+        ("passed", ""),
+        ("failed\tThe token expired.", ""),
+        ("passed", "valsec_check_secret() { printf token; return 2; }"),
+    ],
+    ids=["configured", "check-failed", "refused"],
+)
+def test_the_managed_by_label_names_the_maker_of_the_secret_that_gives_the_instance_now(
+    run: Run,
+    secret_labels: dict[str, str],
+    job_labels: dict[str, str],
+    made_by: str | None,
+    applied: str,
+    verdict: str,
+    stub: str,
 ) -> None:
-    run.airbyte(source=True)
-    run.cronworkflow("4711")
+    run.airbyte(source=True, cfg_hash="f" * 64)
+    run.verdict(verdict)
+    job = run.state / "job-labels.json"
+    job.write_text(
+        json.dumps(
+            {"insight.cyberfabric.com/tenant": TENANT, "insight.cyberfabric.com/secret-revision": applied, **job_labels}
+        )
+    )
 
-    _, calls = run(source_id="", stubs=secret_labelled(labels))
+    run(source_id="", stubs=secret_labelled(secret_labels) + JOB_THAT_KEEPS_ITS_LABELS + stub)
 
-    assert [call for call in calls if call.startswith(("LABEL", "RESULT"))] == written
+    assert json.loads(job.read_text()).get(MANAGED_BY) == made_by
+
+
+JOB_THAT_KEEPS_ITS_LABELS = """
+eval "$(declare -f kubectl | sed '1s/^kubectl /labelled_secret_kubectl /')"
+kubectl() {
+  local labels="$STATE/job-labels.json" word
+  case "$*" in
+    *' get cronworkflow.argoproj.io/'*) jq '{metadata: {labels: .}}' "$labels" ;;
+    *' label '*)
+      for word in "${@:4}"; do
+        case "$word" in
+          insight.*=*) jq --arg k "${word%%=*}" --arg v "${word#*=}" '.[$k] = $v' "$labels" > "$labels.new" ;;
+          insight.*-) jq --arg k "${word%-}" 'del(.[$k])' "$labels" > "$labels.new" ;;
+          *) continue ;;
+        esac
+        mv "$labels.new" "$labels"
+      done ;;
+    *) labelled_secret_kubectl "$@" ;;
+  esac
+}
+"""
 
 
 def secret_labelled(labels: dict[str, str]) -> str:
@@ -481,7 +504,6 @@ def secret_labelled(labels: dict[str, str]) -> str:
     kubectl() {{
       case "$*" in
         *' get secret '*) printf '%s' {shlex.quote(secret)} ;;
-        *' label '*) calls "LABEL ${{*:6}}" ;;
         *) harness_kubectl "$@" ;;
       esac
     }}

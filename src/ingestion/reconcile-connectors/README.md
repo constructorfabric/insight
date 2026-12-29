@@ -145,7 +145,8 @@ its objects. When the last Secret of a tenant is deleted, only the run for that
 instance removes them. The one exception is an instance that the connectors API
 made. Its Secret carries the label
 `insight.cyberfabric.com/managed-by: connectors-api`, and reconcile copies this
-label to the sync CronWorkflow of the instance. A full run removes such an
+label to the sync CronWorkflow of the instance. When a Secret without the label
+gives the instance, reconcile removes the label. A full run removes such an
 instance as the run for that instance does. So a full run removes what a failed
 run left after the delete of the last Secret of a tenant.
 
