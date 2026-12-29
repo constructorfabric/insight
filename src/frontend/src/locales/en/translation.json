@@ -182,7 +182,8 @@
       "items": {
         "added_verification_return_rate": "Added Verification return rate: how often a check sends an issue back to work. It appears once your verification statuses are set up.",
         "changed_descriptions_git_ci": "Changed the descriptions of Git, CI, task, collaboration, wiki and AI metrics to say exactly what they count.",
-        "changed_what_happens_removed": "Changed what happens to a removed connector: built-in pages drop its data, but some custom metrics can still count it."
+        "changed_what_happens_removed": "Changed what happens to a removed connector: built-in pages drop its data, but some custom metrics can still count it.",
+        "fixed_reopened_tasks_count": "Fixed Reopened tasks: a task counts only when finished work comes back within 14 days. Quick corrections, cancelled work, bulk moves and returns to verification do not count."
       }
     },
     "sections": {
@@ -191,23 +192,16 @@
       },
       "collaboration": {
         "title": "Collaboration"
-      },
-      "delivery": {
-        "title": "Delivery"
       }
     },
     "items": {
       "set_up_connectors_administrators": {
         "title": "Set up connectors (administrators)",
-        "description_html": "Add, change and remove connectors under Manage, Connectors. Not available there yet: Slack, GitLab, HubSpot, GitHub Directory, and connectors that your operator set up earlier."
+        "description_html": "Add, change and remove connectors under Manage, Connectors. For now, your operator sets up Slack, GitLab, HubSpot and GitHub Directory, and manages the connectors they set up earlier."
       },
       "calendar_meeting_hours": {
         "title": "Calendar Meeting Hours",
         "description_html": "A new metric: time booked in Microsoft 365 calendars for meetings with others, once an administrator allows calendar access. All-day meetings and meetings over eight hours do not count."
-      },
-      "reopened_tasks": {
-        "title": "Reopened tasks",
-        "description_html": "A task counts as reopened when finished work comes back within 14 days, for the person who had it when it was closed. Quick corrections, cancelled work, bulk moves and returns to verification do not count."
       }
     },
     "history_label": "Earlier releases",

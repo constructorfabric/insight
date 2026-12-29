@@ -10,13 +10,13 @@ import {
 const RELEASE_SECTIONS = [
   { id: "connectors", itemKeys: ["set_up_connectors_administrators"] },
   { id: "collaboration", itemKeys: ["calendar_meeting_hours"] },
-  { id: "delivery", itemKeys: ["reopened_tasks"] },
 ] as const;
 
 const OTHER_CHANGES = [
   "added_verification_return_rate",
   "changed_descriptions_git_ci",
   "changed_what_happens_removed",
+  "fixed_reopened_tasks_count",
 ] as const;
 
 const PAST_RELEASES = [
