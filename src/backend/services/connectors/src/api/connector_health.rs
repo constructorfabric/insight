@@ -20,7 +20,6 @@ use crate::domain::connector_health::{
 };
 use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::Tenant;
-use crate::domain::connector_status::Decision;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
@@ -86,6 +85,7 @@ pub async fn get_connector_health(
             Some("The connectors and their schedules cannot be read now.".into());
     }
     response.connectors.retain(|row| !row.is_removed(&removed));
+    attach_titles(&mut response.connectors, &catalog);
     response.connectors = order(response.connectors, checked_at, &catalog);
     Ok(Json(response))
 }
@@ -95,36 +95,47 @@ fn attach_listed(
     tenant: Tenant,
     listed: Vec<InstanceStatus>,
 ) {
-    let mut listed: BTreeMap<(String, String), Decision> = listed
+    let mut listed: BTreeMap<(String, String), InstanceStatus> = listed
         .into_iter()
-        .map(|row| ((row.connector, row.source_id), row.decision))
+        .map(|row| ((row.connector.clone(), row.source_id.clone()), row))
         .collect();
 
     for row in connectors.iter_mut() {
-        let decision = row
+        let instance = row
             .source_id
             .clone()
             .and_then(|source_id| listed.remove(&(row.connector.clone(), source_id)));
-        attach(row, decision);
+        attach(row, instance);
     }
     connectors.extend(
         listed
             .into_iter()
-            .map(|((connector, source_id), decision)| {
+            .map(|((connector, source_id), instance)| {
                 let mut row =
                     ConnectorHealth::unrecorded(connector, tenant.to_string(), Some(source_id));
-                attach(&mut row, Some(decision));
+                attach(&mut row, Some(instance));
                 row
             }),
     );
 }
 
-fn attach(row: &mut ConnectorHealth, decision: Option<Decision>) {
-    row.configured = decision.is_some();
-    if let Some(decision) = decision {
-        row.condition = Some(decision.condition);
-        row.status = Some(decision.status);
-        row.actions = Some(decision.actions);
+fn attach(row: &mut ConnectorHealth, instance: Option<InstanceStatus>) {
+    row.configured = instance.is_some();
+    if let Some(instance) = instance {
+        row.display_name = Some(instance.display_name);
+        row.read_only = Some(instance.read_only);
+        row.included_with = instance.included_with;
+        row.condition = Some(instance.decision.condition);
+        row.status = Some(instance.decision.status);
+        row.actions = Some(instance.decision.actions);
+    }
+}
+
+fn attach_titles(connectors: &mut [ConnectorHealth], catalog: &ConnectorCatalog) {
+    for row in connectors {
+        if let Some(title) = catalog.title_of(&row.connector) {
+            title.clone_into(&mut row.title);
+        }
     }
 }
 

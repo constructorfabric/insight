@@ -408,6 +408,20 @@
           "connector": {
             "type": "string"
           },
+          "display_name": {
+            "description": "The name of the instance in the instance list. A bundled connector has the name of its main\ninstance. Absent when the instance list does not hold the instance.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "included_with": {
+            "description": "The main connector that this connector comes with. The row of the main connector has the\nsame `source_id`. Absent for a connector that does not come with another one, and when the\ninstance list does not hold the instance.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "last_successful_run": {
             "oneOf": [
               {
@@ -437,6 +451,13 @@
               {
                 "$ref": "#/components/schemas/Run"
               }
+            ]
+          },
+          "read_only": {
+            "description": "True for an instance that only an operator can change. A bundled connector has the value of\nits main instance. Absent when the instance list does not hold the instance.",
+            "type": [
+              "boolean",
+              "null"
             ]
           },
           "schedule": {
@@ -481,10 +502,15 @@
           "tenant_id": {
             "description": "The caller's tenant. The summary holds only the rows of this tenant.",
             "type": "string"
+          },
+          "title": {
+            "description": "The catalog title of the connector. The connector key when the catalog does not hold it.",
+            "type": "string"
           }
         },
         "required": [
           "connector",
+          "title",
           "tenant_id",
           "configured"
         ],

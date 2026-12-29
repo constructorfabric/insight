@@ -258,9 +258,10 @@ empty set, because an empty set is indistinguishable from "everything was remove
 
 - [ ] `p1` - **ID**: `cpt-insightspec-connhealth-fr-summary-row`
 
-Each connector occupies one row carrying: its name, whether it is configured now, when its
+Each connector occupies one row carrying: its title, the name of its instance, whether an admin
+can change it, the connector it is included with, whether it is configured now, when its
 last sync started, how long that sync took, how it ended, and the record count the mover
-reported for it. It also shows the applied schedule of FR-13. Values the ledger does not
+reported for it. One answer carries all of these values. It also shows the applied schedule of FR-13. Values the ledger does not
 hold render as unknown.
 
 #### FR-6 — A row expands to its recent syncs

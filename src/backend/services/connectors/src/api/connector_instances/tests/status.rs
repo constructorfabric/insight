@@ -219,6 +219,7 @@ async fn put_secret(
                 "annotations": {
                     "insight.cyberfabric.com/connector": seed.connector,
                     "insight.cyberfabric.com/source-id": seed.source_id,
+                    "insight.cyberfabric.com/display-name": format!("Example {}", seed.source_id),
                     "insight.cyberfabric.com/updated-at": saved_at.to_rfc3339(),
                 }
             },
@@ -961,6 +962,65 @@ async fn the_health_page_reads_the_health_of_the_ledger_once() -> R {
         .find(|row| row["connector"] == "gitlab" && row["source_id"] == "operated")
         .map(|row| row["status"].clone());
     assert_eq!(shown, Some(json!({"state": "working"})), "{health}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_health_row_names_its_instance_as_the_instance_list_does() -> R {
+    let harness = seeded_with(vec![finished_run("gitlab", "gone")]).await?;
+    let operated = ["zoom", &TENANT_A.to_string(), "operated"].map(str::to_owned);
+    harness
+        .configured
+        .lock()
+        .map_err(|_| "ledger")?
+        .push(operated);
+
+    let (status, _, list) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{health}");
+    let instances = list["instances"].as_array().ok_or("instances")?;
+    let rows = health["connectors"].as_array().ok_or("connectors")?;
+
+    let find = |rows: &[Value], connector: &str, source_id: &str| {
+        rows.iter()
+            .find(|row| row["connector"] == connector && row["source_id"] == source_id)
+            .cloned()
+    };
+    for (connector, source_id, title, included_with) in [
+        ("zoom", "main", "Zoom", None),
+        ("zoom-joined", "main", "Zoom Joined Meetings", Some("zoom")),
+        ("zoom", "operated", "Zoom", None),
+        (
+            "zoom-joined",
+            "operated",
+            "Zoom Joined Meetings",
+            Some("zoom"),
+        ),
+        ("gitlab", "gone", "GitLab", None),
+    ] {
+        let case = format!("{connector}/{source_id}");
+        let instance = find(instances, included_with.unwrap_or(connector), source_id);
+        let row = find(rows, connector, source_id).ok_or("row")?;
+
+        assert_eq!(instance.is_none(), source_id == "gone", "{case}");
+        let instance = instance.unwrap_or_default();
+        for fact in ["display_name", "read_only"] {
+            assert_eq!(row[fact], instance[fact], "{case} {fact}");
+        }
+        assert_eq!(row["included_with"], json!(included_with), "{case}");
+        assert_eq!(row["title"], title, "{case}");
+        let bundled = instance["bundled"].as_array().cloned().unwrap_or_default();
+        assert_eq!(
+            bundled.contains(&json!(connector)),
+            included_with.is_some(),
+            "{case}"
+        );
+    }
     Ok(())
 }
 

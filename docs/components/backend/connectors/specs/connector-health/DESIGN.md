@@ -506,8 +506,12 @@ design.
   "connectors": [
     {
       "connector": "example-tracker",
+      "title": "Example Tracker",
       "tenant_id": "example-tenant",
       "source_id": "example-tracker-main",
+      "display_name": "Example team",
+      "read_only": false,
+      "included_with": null,
       "configured": true,
       "schedule": {
         "crons": ["0 22 * * *"],

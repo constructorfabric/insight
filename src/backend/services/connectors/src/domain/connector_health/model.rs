@@ -166,10 +166,22 @@ impl AppliedSchedule {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConnectorHealth {
     pub connector: String,
+    /// The catalog title of the connector. The connector key when the catalog does not hold it.
+    pub title: String,
     /// The caller's tenant. The summary holds only the rows of this tenant.
     pub tenant_id: String,
     /// The installation's own id within that tenant. Absent when the ledger row has no source id.
     pub source_id: Option<String>,
+    /// The name of the instance in the instance list. A bundled connector has the name of its main
+    /// instance. Absent when the instance list does not hold the instance.
+    pub display_name: Option<String>,
+    /// True for an instance that only an operator can change. A bundled connector has the value of
+    /// its main instance. Absent when the instance list does not hold the instance.
+    pub read_only: Option<bool>,
+    /// The main connector that this connector comes with. The row of the main connector has the
+    /// same `source_id`. Absent for a connector that does not come with another one, and when the
+    /// instance list does not hold the instance.
+    pub included_with: Option<String>,
     /// The instance list holds the connector. When that list cannot be read, the newest sealed
     /// snapshot decides.
     pub configured: bool,
@@ -304,9 +316,13 @@ impl ConnectorHealth {
         source_id: Option<String>,
     ) -> Self {
         Self {
+            title: connector.clone(),
             connector,
             tenant_id,
             source_id,
+            display_name: None,
+            read_only: None,
+            included_with: None,
             configured: false,
             schedule: None,
             schedule_request: None,

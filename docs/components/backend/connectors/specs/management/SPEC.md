@@ -416,6 +416,12 @@ The instance row and the health row also carry `condition`, the facts behind the
 
 The service computes `condition` first. The status and the actions come from it.
 
+A health row also names the instance that it shows:
+
+- `title` is the catalog title of the connector. It is the connector key when the catalog does not hold the connector.
+- `display_name` and `read_only` are the values of the instance in the instance list. A bundled connector has the values of its main instance.
+- `included_with` is the key of the main connector for a bundled connector. The row of the main connector has the same `source_id`. For every other row, `included_with` is `null`.
+
 The health answer has one row for each instance in the instance list and for each of its bundled connectors, also before the first sync. `configured` is true for these rows and false for every other row. When the service cannot read the instance list, the last reconcile tick decides `configured`.
 
 A removed connector leaves both answers when reconcile writes its removal record (section 7.2). Until then, the health answer shows it with `configured` false. The record hides only a connector that has no settings: a connector with a Secret that the service can read stays in the answers. A connector without a removal record stays in the health answer until its history expires. The service reads the newest 500 removal records of the tenant. With more records, the health answer shows the connectors of the oldest ones again, with `configured` false.
