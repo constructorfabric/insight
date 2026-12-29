@@ -79,6 +79,10 @@ export function DefinitionPicker({
         {...describe}
         placeholder={`Search ${noun.many}`}
         className="w-full"
+        onKeyDown={(event) => {
+          // WORKAROUND: Base UI removes the chosen value on Escape when the list is closed, so its key handler does not run.
+          if (event.key === "Escape") event.preventBaseUIHandler();
+        }}
       />
       <ComboboxContent>
         {/* WORKAROUND: the kit pads the empty part even while it hides its
