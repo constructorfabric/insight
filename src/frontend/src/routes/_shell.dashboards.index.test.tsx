@@ -27,10 +27,9 @@ import * as customClient from "@/api/custom-client";
 import type { DashboardAccess, DashboardListed } from "@/api/custom-client";
 import { portalRouter } from "@/test/portal-router";
 
-import { Route } from "./_shell.dashboards.index";
+import { DashboardsIndex } from "@/components/custom/dashboards-index";
 
-const Component = (Route as unknown as { component: () => React.ReactNode })
-  .component;
+const Component = DashboardsIndex;
 
 function wrapper({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient({
@@ -172,7 +171,7 @@ describe("/dashboards in a folder", () => {
     vi.mocked(customClient.fetchDashboards).mock.calls.map(([page]) => page?.folder);
 
   it("lists one folder's dashboards and names it in the heading", async () => {
-    portalRouter.set({ folder: "f1" });
+    portalRouter.go("/dashboards/folders/f1");
     vi.mocked(customClient.fetchDashboards).mockResolvedValue(listing("delivery"));
 
     render(<Component />, { wrapper });
@@ -183,7 +182,7 @@ describe("/dashboards in a folder", () => {
   });
 
   it("lists the unfiled under a heading of their own", async () => {
-    portalRouter.set({ folder: "unfiled" });
+    portalRouter.go("/dashboards/folders/unfiled");
     vi.mocked(customClient.fetchDashboards).mockResolvedValue(listing("hiring"));
 
     render(<Component />, { wrapper });
@@ -193,21 +192,18 @@ describe("/dashboards in a folder", () => {
     expect(askedFor()).toEqual(["unfiled"]);
   });
 
-  it("shows every dashboard for a folder that is not there, and says so", async () => {
-    portalRouter.set({ folder: "gone" });
+  it("shows the no-access page for a folder that is not there", async () => {
+    portalRouter.go("/dashboards/folders/gone");
     vi.mocked(customClient.fetchDashboards).mockResolvedValue(listing("delivery"));
 
     render(<Component />, { wrapper });
 
-    expect(await screen.findByText(/that folder no longer exists/i)).toBeInTheDocument();
-    await screen.findByRole("link", { name: "delivery" });
-    expect(askedFor()).toContain(undefined);
-    expect(askedFor()).not.toContain("gone");
-    expect(screen.getByRole("heading", { level: 1, name: "Dashboards" })).toBeInTheDocument();
+    expect(await screen.findByText("You cannot open this page.")).toBeInTheDocument();
+    expect(customClient.fetchDashboards).not.toHaveBeenCalled();
   });
 
   it("says an empty folder is empty rather than that nothing exists", async () => {
-    portalRouter.set({ folder: "f1" });
+    portalRouter.go("/dashboards/folders/f1");
     vi.mocked(customClient.fetchDashboards).mockResolvedValue(listing());
 
     render(<Component />, { wrapper });
@@ -219,7 +215,7 @@ describe("/dashboards in a folder", () => {
   });
 
   it("says every dashboard is filed when Unfiled is empty", async () => {
-    portalRouter.set({ folder: "unfiled" });
+    portalRouter.go("/dashboards/folders/unfiled");
     vi.mocked(customClient.fetchDashboards).mockResolvedValue(listing());
 
     render(<Component />, { wrapper });
@@ -345,7 +341,8 @@ describe("/dashboards filtered by tag", () => {
       ],
       unfiled: 0,
     });
-    portalRouter.set({ folder: "f1", tag: ["Ops", "Platform"] });
+    portalRouter.go("/dashboards/folders/f1");
+    portalRouter.set({ tag: ["Ops", "Platform"] });
 
     render(<Component />, { wrapper });
 
@@ -671,11 +668,12 @@ describe("/dashboards orphaned dashboards", () => {
   });
 
   it.each([
-    { folder: "unfiled" },
-    { owned: "me" as const },
-    { owned: "shared" as const },
-    { tag: ["Ops"] },
-  ])("stays off a narrowed list: %o", async (search) => {
+    { path: "/dashboards/folders/unfiled", search: {} },
+    { path: "/dashboards", search: { owned: "me" as const } },
+    { path: "/dashboards", search: { owned: "shared" as const } },
+    { path: "/dashboards", search: { tag: ["Ops"] } },
+  ])("stays off a narrowed list: %o", async ({ path, search }) => {
+    portalRouter.go(path);
     portalRouter.set(search);
     render(<Component />, { wrapper });
 

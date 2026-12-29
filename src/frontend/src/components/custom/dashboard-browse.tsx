@@ -2,8 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import type { OwnedFilter } from "@/api/custom-client";
+import { useViewer } from "@/auth";
 import { resolveText } from "@/i18n/localized-text";
 import { useDashboardBrowse } from "@/lib/custom/dashboard-browse";
+import { rememberChoice } from "@/lib/portal/portal-choices";
 import { cn } from "@/lib/utils";
 
 export function BrowseChips({
@@ -16,6 +18,7 @@ export function BrowseChips({
   counted: string[];
 }) {
   const { t } = useTranslation();
+  const { personId } = useViewer();
   const rows = useDashboardBrowse(counted);
 
   return (
@@ -26,7 +29,8 @@ export function BrowseChips({
           <Link
             key={row.owned ?? "all"}
             to="/dashboards"
-            search={{ owned: row.owned, tag }}
+            search={(prev) => ({ ...prev, owned: row.owned, tag })}
+            onClick={() => rememberChoice(personId, "owned", row.owned, "dashboards")}
             aria-current={current ? "page" : undefined}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors",

@@ -1,4 +1,12 @@
 // @vitest-environment jsdom
+vi.mock("@tanstack/react-router", async () => {
+  const { portalRouterMock } = await import("@/test/portal-router");
+  return portalRouterMock();
+});
+vi.mock("@/auth", () => ({
+  useViewer: () => ({ email: "reader@example.com", personId: "00000000-0000-0000-0000-000000000001" }),
+}));
+
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,6 +59,7 @@ vi.mock("@/telemetry", async () => {
 });
 
 import { ReportBuilderView } from "@/components/portal/report-builder-view";
+import { portalRouter } from "@/test/portal-router";
 import { AppTooltips, openTooltip } from "@/test/tooltip";
 
 const personId = "00000000-0000-0000-0000-000000000001";
@@ -90,6 +99,7 @@ function metric(overrides: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  portalRouter.reset("/reports");
   mocks.dateRange = { from: "2026-05-13", to: "2026-08-12" };
   mocks.definitions = [
     metric({}),

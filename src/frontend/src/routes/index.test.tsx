@@ -28,13 +28,13 @@ afterEach(() => {
 });
 
 const route = Route as unknown as {
-  beforeLoad: (context: { search: Record<string, unknown> }) => void;
+  beforeLoad: (context: { search: Record<string, unknown> }) => Promise<void>;
   component?: () => React.ReactNode;
 };
 
-function thrownByBeforeLoad(search: Record<string, unknown> = {}): unknown {
+async function thrownByBeforeLoad(search: Record<string, unknown> = {}): Promise<unknown> {
   try {
-    route.beforeLoad({ search });
+    await route.beforeLoad({ search });
   } catch (error) {
     return error;
   }
@@ -42,22 +42,22 @@ function thrownByBeforeLoad(search: Record<string, unknown> = {}): unknown {
 }
 
 describe("/", () => {
-  it("sends the reader Home", () => {
-    expect(thrownByBeforeLoad()).toEqual({ redirect: { to: "/home", params: {}, search: {} } });
+  it("sends the reader Home", async () => {
+    expect(await thrownByBeforeLoad()).toEqual({ redirect: { to: "/home", params: {}, search: {} } });
   });
 
-  it("sends the reader to their own page where the install leaves Home out", () => {
+  it("sends the reader to their own page where the install leaves Home out", async () => {
     policy.hidden.add("overview");
 
-    expect(thrownByBeforeLoad()).toEqual({
+    expect(await thrownByBeforeLoad()).toEqual({
       redirect: { to: "/people/$person", params: { person: viewer.personId }, search: {} },
     });
   });
 
-  it("keeps the shared scope and period through the bounce", () => {
+  it("keeps the shared scope and period through the bounce", async () => {
     const search = { scope: "bbbbbbbb-2222-4222-8222-222222222222", period: "quarter" };
 
-    expect(thrownByBeforeLoad(search)).toEqual({
+    expect(await thrownByBeforeLoad(search)).toEqual({
       redirect: { to: "/home", params: {}, search },
     });
   });

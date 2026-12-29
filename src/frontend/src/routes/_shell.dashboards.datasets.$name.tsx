@@ -12,11 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@gears-frontx/ui-kit";
-import {
-  ARRIVED,
-  RecordTable,
-  type Ordering,
-} from "@/components/custom/record-table";
+import { RecordTable, type Ordering } from "@/components/custom/record-table";
 import { refusal } from "@/components/custom/refusal";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
@@ -27,6 +23,9 @@ import {
   metricQuery,
   ASSUMED_FIRST_PAGE_ROWS,
 } from "@/queries/custom";
+import { orderingFromSort, sortFromOrdering } from "@/lib/custom/dataset-sort";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { TEXT_BODY, TEXT_HEADING, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +58,7 @@ function DatasetPage() {
         </p>
         <Link
           to="/dashboards/datasets"
+          search
           className={cn(
             TEXT_BODY,
             "underline decoration-dotted underline-offset-4"
@@ -79,6 +79,7 @@ function DatasetPage() {
           <h1 className={cn(TEXT_HEADING, "font-mono")}>{name}</h1>
           <Link
             to="/dashboards/datasets"
+            search
             className={cn(
               TEXT_BODY,
               "self-start underline decoration-dotted underline-offset-4"
@@ -165,10 +166,9 @@ function Records({
   fields: readonly DeclaredField[];
 }) {
   const [page, setPage] = useState(0);
-  const [ordering, setOrdering] = useState<Ordering>({
-    by: ARRIVED,
-    descending: true,
-  });
+  const sortParam = usePortalSearch().sort;
+  const setPageChoice = useSetPageChoice();
+  const ordering = orderingFromSort(sortParam, fields);
   const [shown, setShown] = useLocalStorageState<string[]>({
     key: `insight.custom.dataset.${name}.columns`,
     defaultValue: fields.slice(0, COLUMNS_AT_FIRST).map((field) => field.name),
@@ -191,7 +191,7 @@ function Records({
   if (held !== undefined && held !== servedPageSize) setServedPageSize(held);
 
   const order = (next: Ordering) => {
-    setOrdering(next);
+    setPageChoice({ sort: sortFromOrdering(next) });
     setPage(0);
   };
 

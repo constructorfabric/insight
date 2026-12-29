@@ -47,6 +47,24 @@ describe("screenPath", () => {
   });
 
   it.each([
+    ["/people/work-profiles", "/people/work-profiles"],
+    ["/people/cccccccc-0000-0000-0000-000000000001/work-profile", "/people/:id/work-profile"],
+    ["/people/team", "/people/team"],
+    ["/people/team/roster", "/people/team/roster"],
+    ["/people/cccccccc-0000-0000-0000-000000000001/team/over-time", "/people/:id/team/over-time"],
+    ["/explore/dev/repositories/acme/web.api", "/explore/dev/repositories/:id"],
+    ["/explore/dev/delivery/acme/web.api", "/explore/dev/delivery/:id"],
+    ["/explore/ai/cost", "/explore/ai/cost"],
+    ["/manage/identities/accounts/github:1:dev", "/manage/identities/accounts/:id"],
+    ["/manage/identities/people/cccccccc-0000-0000-0000-000000000001", "/manage/identities/people/:id"],
+    ["/manage/identities/review/github:1:dev", "/manage/identities/review/:id"],
+    ["/dashboards/folders/f1", "/dashboards/folders/:id"],
+    ["/dashboards/folders/unfiled", "/dashboards/folders/:id"],
+  ])("hides the thing on %s as %s", (path, shown) => {
+    expect(screenPath(path), `path: ${path}`).toBe(shown);
+  });
+
+  it.each([
     ["/dashboards", "/dashboards"],
     ["/dashboards/", "/dashboards/"],
     ["/dashboards/q3-hiring-plan", "/dashboards/:id"],

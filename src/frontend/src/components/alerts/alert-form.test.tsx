@@ -191,6 +191,7 @@ describe("NewAlertPage", { timeout: 20_000 }, () => {
     expect(portalRouter.navigations).toContainEqual({
       to: "/dashboards/alerts/$id",
       params: { id: "a1" },
+      search: true,
     });
   });
 
@@ -1207,6 +1208,7 @@ describe("EditAlertPage", () => {
       expect(portalRouter.navigations).toContainEqual({
         to: "/dashboards/alerts/$id",
         params: { id: "a1" },
+        search: true,
       })
     );
   });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AttentionList } from "@/components/portal/attention-list";
@@ -6,7 +6,10 @@ import { MemberFilter } from "@/components/portal/member-filter";
 import {
   selectedMembers,
   type MemberSelection,
+  paramFromSelection,
+  selectionFromParam,
 } from "@/components/portal/member-selection";
+import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
 import { orgScopeGate } from "@/components/portal/org-scope-gate";
 import {
   MembersGrid,
@@ -14,6 +17,8 @@ import {
 } from "@/components/widgets/dashboard/members-grid";
 import { Button, Switch, Card, CardContent } from "@gears-frontx/ui-kit";
 import { usePortalPeriod } from "@/hooks/use-portal-period";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { formatMetricValue } from "@/lib/format";
 import {
   attentionSummary,
@@ -47,7 +52,11 @@ const EMPTY_COLLECTION: MetricCollectionConfig = { metrics: [] };
 
 function TeamMembersSection({ members, ...gridProps }: MembersGridProps) {
   const { t } = useTranslation();
-  const [selection, setSelection] = useState<MemberSelection>({ kind: "all" });
+  const membersParam = usePortalSearch().members;
+  const setPageChoice = useSetPageChoice();
+  const selection = selectionFromParam(membersParam, members);
+  const setSelection = (next: MemberSelection) =>
+    setPageChoice({ members: paramFromSelection(next, members) });
   const visibleMembers = useMemo(
     () => selectedMembers(members, selection),
     [members, selection],
@@ -68,7 +77,7 @@ function TeamMembersSection({ members, ...gridProps }: MembersGridProps) {
       {visibleMembers.length > 0 ? (
         <Card>
           <CardContent>
-            <MembersGrid members={visibleMembers} {...gridProps} />
+            <MembersGrid {...gridProps} members={visibleMembers} persistSort />
           </CardContent>
         </Card>
       ) : (
@@ -96,7 +105,7 @@ export function TeamStateView() {
 
   const orgScope = useOrgScope();
   const portalScope = usePortalScope();
-  const { setScope } = usePortalNavActions();
+  const { setDirectOnly } = usePortalNavActions();
   const { pivot, members } = orgScope;
 
   const memberIds = useMemo(
@@ -249,6 +258,7 @@ export function TeamStateView() {
           <h1 className="text-lg font-semibold tracking-tight">
             {teamName ? t("people.team_possessive", { name: teamName }) : t("common.table.team")}
           </h1>
+          <ScopeChip label={orgScope.label} />
           <p className="text-sm text-muted-foreground">
             {t("people.people_state", { count: members.length })}
           </p>
@@ -258,7 +268,7 @@ export function TeamStateView() {
             <span>{t("people.direct_reports_only")}</span>
             <Switch
               checked={portalScope.directOnly}
-              onCheckedChange={(directOnly) => setScope({ directOnly })}
+              onCheckedChange={setDirectOnly}
             />
           </label>
         ) : null}

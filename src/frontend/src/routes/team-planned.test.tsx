@@ -17,6 +17,9 @@ vi.mock("@tanstack/react-router", async () => {
 vi.mock("@/components/portal/people-view", () => ({
   PeopleView: (props: object) => <output>{JSON.stringify(props)}</output>,
 }));
+vi.mock("@/components/portal/team-page", () => ({
+  TeamPage: (props: object) => <output>{JSON.stringify(props)}</output>,
+}));
 
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

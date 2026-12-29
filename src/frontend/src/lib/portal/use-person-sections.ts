@@ -21,6 +21,7 @@ import { usePersonCohort } from "@/lib/portal/use-person-cohort";
 import type { Status } from "@/lib/status";
 import { usePortalPeriod } from "@/hooks/use-portal-period";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
+import { usePersonAccess } from "@/lib/portal/use-person-access";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useMetricDefinitionsResponse } from "@/queries/metric-definitions";
 import {
@@ -49,7 +50,8 @@ export function usePersonSectionCollection(
   personId: string
 ): Map<string, MetricCollectionResult> {
   const { dateRange, compareTo } = usePortalPeriod();
-  const entityId = normalizePersonId(personId);
+  const access = usePersonAccess(personId);
+  const entityId = access === "allow" ? normalizePersonId(personId) : "";
   const showPlanned = usePortalShowPlanned();
   const selectedSection = useSelectedPersonSection();
 
@@ -58,7 +60,7 @@ export function usePersonSectionCollection(
       key: def.id,
       collection: projectViews(def.collection, ["period", "peer"]),
     })),
-    { type: "person" as const, ids: [entityId] },
+    { type: "person" as const, ids: entityId ? [entityId] : [] },
     dateRange,
     selectedSection == null ? compareTo : undefined
   );

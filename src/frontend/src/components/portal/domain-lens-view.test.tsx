@@ -5,9 +5,12 @@ vi.mock("@tanstack/react-router", async () => {
 });
 
 import { portalRouter } from "@/test/portal-router";
+import { encodePathValue } from "@/lib/portal/path-value";
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
@@ -239,6 +242,11 @@ const HEADLINE_CONFIG: LensConfig = {
   sections: [{ kind: "headline", metrics: ["t.commits"] }],
 };
 
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 beforeEach(() => {
   mocks.requested = [];
   mocks.isAdmin = false;
@@ -250,7 +258,8 @@ beforeEach(() => {
   mocks.grid.isPending = false;
   mocks.grid.isError = false;
   act(() => {
-    portalRouter.set({ slice: undefined, repo: undefined });
+    portalRouter.set({ slice: undefined });
+    portalRouter.go("/explore/dev/repositories");
     portalRouter.set({ scope: undefined, direct: false });
     setPortalShowPlanned(true);
   });
@@ -1929,7 +1938,7 @@ describe("descending into one dimension value", () => {
     render(<DomainLensView config={SCOPED_CONFIG} />);
 
     await user.click(screen.getByRole("button", { name: "acme/api" }));
-    expect(portalRouter.search.repo).toBe("src:acme/api");
+    expect(portalRouter.pathname).toBe("/explore/dev/repositories/src:acme/api");
 
     expect(
       screen.getByRole("heading", { level: 1, name: /acme\/api/ }),
@@ -1941,11 +1950,11 @@ describe("descending into one dimension value", () => {
     await user.click(
       screen.getByRole("button", { name: "Dev · Repositories" }),
     );
-    expect(portalRouter.search.repo).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/explore/dev/repositories");
   });
 
   it("filters every request it makes to the value under inspection", () => {
-    act(() => portalRouter.set({ repo: "src:acme/api" }));
+    act(() => portalRouter.go(`/explore/dev/repositories/${encodePathValue("src:acme/api")}`));
     render(<DomainLensView config={SCOPED_CONFIG} />);
 
     const asked = mocks.requested.flatMap((c) => c.metrics);
@@ -1990,7 +1999,7 @@ describe("descending into one dimension value", () => {
         } as Partial<NormalizedMetricResult>),
       ],
     ]);
-    act(() => portalRouter.set({ repo: "src:acme/api" }));
+    act(() => portalRouter.go(`/explore/dev/repositories/${encodePathValue("src:acme/api")}`));
 
     render(
       <EvidenceDialogContext.Provider
@@ -2023,7 +2032,7 @@ describe("descending into one dimension value", () => {
   });
 
   it("ignores a value the lens has no screen for", () => {
-    act(() => portalRouter.set({ repo: "src:acme/api" }));
+    act(() => portalRouter.go(`/explore/dev/repositories/${encodePathValue("src:acme/api")}`));
     render(
       <DomainLensView
         config={{
@@ -2058,7 +2067,7 @@ describe("descending into one dimension value", () => {
       },
     } as never);
     mocks.collections = { hours };
-    act(() => portalRouter.set({ repo: "src:acme/api" }));
+    act(() => portalRouter.go(`/explore/dev/repositories/${encodePathValue("src:acme/api")}`));
     render(<DomainLensView config={SCOPED_CONFIG} />);
 
     expect(screen.getByText(/When commits land · 12/)).toBeInTheDocument();

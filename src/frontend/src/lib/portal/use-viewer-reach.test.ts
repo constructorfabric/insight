@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   roster: [] as PeopleListItem[],
   isFlat: false,
   policyPending: false,
+  policyError: false,
   rosterPending: false,
 }));
 
@@ -23,6 +24,7 @@ vi.mock("@/queries/identity-me", () => ({
     policy: mocks.isFlat ? "flat" : "org_chart",
     isFlat: mocks.isFlat,
     isPending: mocks.policyPending,
+    isError: mocks.policyError,
   }),
 }));
 
@@ -95,5 +97,18 @@ describe("useViewerReach", () => {
     const { result } = renderHook(() => useViewerReach());
 
     expect(result.current.isPending).toBe(true);
+  });
+
+  it("reports an error when the visibility policy cannot be read", () => {
+    mocks.roster = [person("me")];
+    mocks.isFlat = false;
+    mocks.rosterPending = false;
+    mocks.policyPending = false;
+    mocks.policyError = true;
+
+    const { result } = renderHook(() => useViewerReach());
+
+    expect(result.current.isError).toBe(true);
+    expect(result.current.canSeeOthers).toBe(false);
   });
 });
