@@ -470,8 +470,9 @@ def test_the_managed_by_label_names_the_maker_of_the_secret_that_gives_the_insta
         )
     )
 
-    run(source_id="", stubs=secret_labelled(secret_labels) + JOB_THAT_KEEPS_ITS_LABELS + stub)
+    code, _ = run(source_id="", stubs=secret_labelled(secret_labels) + JOB_THAT_KEEPS_ITS_LABELS + stub)
 
+    assert code == 0
     assert json.loads(job.read_text()).get(MANAGED_BY) == made_by
 
 
