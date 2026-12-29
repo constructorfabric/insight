@@ -323,7 +323,7 @@ async fn refused_patches_keep_the_cluster_message_and_unverified_reads_are_expli
 }
 
 #[tokio::test]
-async fn only_a_patch_that_the_cluster_refuses_is_a_refusal() -> R {
+async fn only_an_answer_that_a_retry_cannot_change_is_a_refusal() -> R {
     for (name, scenario, refused) in [
         ("forbidden", Scenario::Refuse(403), true),
         ("invalid", Scenario::Refuse(422), true),

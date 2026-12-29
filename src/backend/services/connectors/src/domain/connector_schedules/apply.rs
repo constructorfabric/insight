@@ -331,7 +331,7 @@ impl Target {
 enum PatchOutcome {
     #[default]
     NotSent,
-    Conflicted,
+    Postponed,
     Refused,
     Unconfirmed(Observation),
     Accepted(Observation),
@@ -520,16 +520,16 @@ async fn attempt_once(
         super::save_hooks::checkpoint(instance, "patch").await;
         match cluster.patch(name, &patch).await {
             Err(error) if retry && error.conflict() => {
-                *outcome = PatchOutcome::Conflicted;
+                *outcome = PatchOutcome::Postponed;
                 continue;
             }
             Err(error) => {
                 tracing::error!(error = %error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "schedule patch failed");
                 let message = if error.refused() {
-                    *outcome = if error.conflict() {
-                        PatchOutcome::Conflicted
-                    } else {
+                    *outcome = if error.refused_for_good() {
                         PatchOutcome::Refused
+                    } else {
+                        PatchOutcome::Postponed
                     };
                     format!("the cluster refused the change: {error}")
                 } else if error.server_error() {
