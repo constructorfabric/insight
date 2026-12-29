@@ -2212,7 +2212,7 @@ _reconcile_end_instance() {
     reconcile__log ERROR "${connector}" "The suspension of the sync CronWorkflow of instance ${source_id} failed. The next tick records the result."
     return 0
   fi
-  if [[ "${outcome}" != configured && "${carried}" -eq 1 ]] \
+  if [[ "${outcome}" != configured && -n "${applied}" ]] \
       && ! argo_label_revision "${connector}" "${tenant}" "${source_id}" >/dev/null; then
     reconcile__log ERROR "${connector}" "The removal of the secret-revision label of instance ${source_id} failed. The next tick records the result."
     return 0
@@ -2751,6 +2751,17 @@ _reconcile_retry_unapplied_last() {
   printf '%s' "${ordered}"
 }
 
+# _reconcile_bundle_rows <plan_tsv> <connector> <source_id>
+# Prints the row of the instance, then the row of each other connector that
+# runs on the same Secret. Prints nothing when no Secret names the instance.
+_reconcile_bundle_rows() {
+  printf '%s\n' "$1" | awk -F'\t' -v connector="$2" -v source_id="$3" '
+    $8 != source_id || $9 == "" { next }
+    $1 == connector { print; secret = $9; next }
+    { others[++count] = $0; secrets[count] = $9 }
+    END { for (i = 1; i <= count; i++) if (secret == secrets[i]) print others[i] }'
+}
+
 # One tenant: INSIGHT_TENANT_ID. <plan_tsv> holds only the rows of this tenant,
 # without the tenant column.
 _reconcile_tenant() {
@@ -2764,7 +2775,12 @@ _reconcile_tenant() {
   fi
   connector_schedules_read
   connector_schedules_writable || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
-  [[ -n "${opt_source_id}" ]] || plan_tsv="$(_reconcile_retry_unapplied_last "${plan_tsv}")"
+  local walk
+  if [[ -n "${opt_source_id}" ]]; then
+    walk="$(_reconcile_bundle_rows "${plan_tsv}" "${opt_connector}" "${opt_source_id}")"
+  else
+    walk="$(_reconcile_retry_unapplied_last "${plan_tsv}")"
+  fi
 
   _reconcile_mark_colliding_connectors "${plan_tsv}"
 
@@ -2778,23 +2794,33 @@ _reconcile_tenant() {
   # coalescing) so empty fields are preserved. Process substitution (not a pipe)
   # keeps the loop in the current shell so _RECONCILE_* counters persist.
   local name connector_dir version type cdk_image dbt_select ns_format
-  local source_id secret_name
+  local source_id secret_name only
   while IFS=$'\037' read -r name connector_dir version type cdk_image dbt_select \
         ns_format source_id secret_name _; do
     [[ -n "${name}" ]] || continue
+    only="${opt_connector}"
+    [[ -z "${opt_source_id}" ]] || only="${name}"
     if [[ "${_RECONCILE_REFUSED}" == *"|${name}|"* ]]; then
       _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
       continue
     fi
     if ! _reconcile_one_connector "${name}" "${connector_dir}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" \
          "${ns_format}" "${source_id}" "${secret_name}" \
-         "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}" "${workspace_id}"; then
+         "${opt_dry_run}" "${opt_no_sync_trigger}" "${only}" "${opt_source_id}" "${workspace_id}"; then
       log_line ERROR "${name}: reconcile failed (continuing with next)"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     fi
-  done < <(printf '%s\n' "${plan_tsv}" | tr '\t' '\037')
+  done < <(printf '%s\n' "${walk}" | tr '\t' '\037')
   # shellcheck disable=SC2034
   : "${connector_dir:=}"  # silence unused-variable warning when no descriptors
+
+  local parts
+  parts="$(awk -F'\t' -v OFS='\t' '$9 != "" { print $1, $8, $9 }' <<<"${walk}")"
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 && -n "${parts}" ]] \
+      && ! argo_settle_bundles "${INSIGHT_TENANT_ID:-}" <<<"${parts}" >/dev/null; then
+    log_line ERROR "The schedules of the connectors that share a Secret did not all change. The next tick tries again."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  fi
 
   if [[ -n "${opt_source_id}" ]]; then
     reconcile_remove_instance "${plan_tsv}" "${opt_connector}" "${opt_source_id}"
