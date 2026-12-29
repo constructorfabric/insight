@@ -83,10 +83,8 @@ def test_an_unrecorded_install_says_so_rather_than_implying_health(
     assert summary.typical_read_interval_ms is None, (
         "an interval measured from no reads is not a measurement"
     )
-    assert summary.connectors == [], (
-        "no history recorded, yet connectors are reported: "
-        f"{[row.connector for row in summary.connectors]}"
-    )
+    synced = [row.connector for row in summary.connectors if row.last_sync is not None]
+    assert synced == [], f"no history recorded, yet syncs are reported: {synced}"
 
 
 @pytest.mark.requires_seed("admin_operator")

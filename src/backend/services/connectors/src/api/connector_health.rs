@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -18,6 +18,7 @@ use crate::domain::connector_health::{
     ConnectorHealth, ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
     SyncHistoryResponse, read_health, read_syncs,
 };
+use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::Tenant;
 use crate::domain::connector_status::Decision;
 
@@ -43,7 +44,7 @@ pub async fn get_connector_health(
         Err(error) => return Err(read_error(error)),
     };
 
-    let statuses = if ledger_error.is_none() {
+    let listed = if ledger_error.is_none() {
         instance_rows(&state, &catalog, store.as_deref(), &ctx, &facts.summaries)
             .await
             .ok()
@@ -51,6 +52,9 @@ pub async fn get_connector_health(
         None
     };
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
+    if let Some(listed) = listed {
+        attach_listed(&mut response.connectors, tenant, listed);
+    }
     if let Err(error) = crate::domain::connector_health::schedules::enrich(
         &state.db,
         &state.cluster,
@@ -79,33 +83,44 @@ pub async fn get_connector_health(
         response.schedule_read_error =
             Some("The connectors and their schedules cannot be read now.".into());
     }
-    if let Some(rows) = statuses {
-        let statuses = rows
-            .iter()
-            .map(|row| {
-                (
-                    (row.connector.as_str(), row.source_id.as_str()),
-                    &row.decision,
-                )
-            })
-            .collect();
-        attach_statuses(&mut response.connectors, &statuses);
-    }
     Ok(Json(response))
 }
 
-fn attach_statuses(
-    connectors: &mut [ConnectorHealth],
-    statuses: &HashMap<(&str, &str), &Decision>,
+fn attach_listed(
+    connectors: &mut Vec<ConnectorHealth>,
+    tenant: Tenant,
+    listed: Vec<InstanceStatus>,
 ) {
-    for row in connectors {
+    let mut listed: BTreeMap<(String, String), Decision> = listed
+        .into_iter()
+        .map(|row| ((row.connector, row.source_id), row.decision))
+        .collect();
+
+    for row in connectors.iter_mut() {
         let decision = row
             .source_id
-            .as_deref()
-            .and_then(|source_id| statuses.get(&(row.connector.as_str(), source_id)));
-        row.condition = decision.map(|decision| decision.condition.clone());
-        row.status = decision.map(|decision| decision.status.clone());
-        row.actions = decision.map(|decision| decision.actions.clone());
+            .clone()
+            .and_then(|source_id| listed.remove(&(row.connector.clone(), source_id)));
+        attach(row, decision);
+    }
+    connectors.extend(
+        listed
+            .into_iter()
+            .map(|((connector, source_id), decision)| {
+                let mut row =
+                    ConnectorHealth::unrecorded(connector, tenant.to_string(), Some(source_id));
+                attach(&mut row, Some(decision));
+                row
+            }),
+    );
+}
+
+fn attach(row: &mut ConnectorHealth, decision: Option<Decision>) {
+    row.configured = decision.is_some();
+    if let Some(decision) = decision {
+        row.condition = Some(decision.condition);
+        row.status = Some(decision.status);
+        row.actions = Some(decision.actions);
     }
 }
 

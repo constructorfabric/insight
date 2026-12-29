@@ -554,7 +554,7 @@ class ConnectorHealth(BaseModel):
     )
     actions: list[ConnectorAction] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
     condition: ConnectorCondition | None = None
-    configured: bool = Field(..., description='Present in the newest sealed snapshot of the set the controller manages.')
+    configured: bool = Field(..., description='The instance list holds the connector. When that list cannot be read, the newest sealed\nsnapshot decides.')
     connector: str
     last_successful_run: Run | None = None
     last_sync: SyncFact | None = None

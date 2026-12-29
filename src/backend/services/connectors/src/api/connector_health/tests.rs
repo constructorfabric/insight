@@ -1,6 +1,7 @@
 use toolkit_canonical_errors::{CanonicalError, Problem};
 
 use super::*;
+use crate::domain::connector_status::{Action, Condition, Connection, Status};
 
 const NAMESPACE: &str = "gts.cf.insight.analytics_api.connector_health.v1~";
 
@@ -134,22 +135,7 @@ async fn connector_summary_survives_a_history_read_error() {
         .append_query_errors([sea_orm::DbErr::Custom("fixture query error".into())])
         .into_connection();
     let mut response = ConnectorHealthResponse::from_facts(LedgerFacts::default(), Utc::now());
-    response
-        .connectors
-        .push(crate::domain::connector_health::ConnectorHealth {
-            connector: "example".into(),
-            tenant_id: TENANT.to_string(),
-            source_id: None,
-            configured: true,
-            schedule: None,
-            schedule_request: None,
-            last_sync: None,
-            latest_run: None,
-            last_successful_run: None,
-            condition: None,
-            status: None,
-            actions: None,
-        });
+    response.connectors.push(row("example", None, true));
     let Some(tenant) = crate::domain::connector_schedules::Tenant::parse(TENANT) else {
         panic!("the test tenant is nil");
     };
@@ -342,53 +328,77 @@ async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Re
     Ok(())
 }
 
-#[test]
-fn a_health_row_shows_the_status_and_actions_of_its_own_instance() {
-    use crate::domain::connector_status::{Action, Condition, Connection, Decision, Status};
+fn row(connector: &str, source_id: Option<&str>, configured: bool) -> ConnectorHealth {
+    ConnectorHealth {
+        configured,
+        ..ConnectorHealth::unrecorded(
+            connector.to_owned(),
+            TENANT.to_string(),
+            source_id.map(str::to_owned),
+        )
+    }
+}
 
-    let decision = |status: Status, actions: Vec<Action>| Decision {
-        condition: Condition {
-            connection: Connection::Confirmed,
-            pause: None,
-        },
+fn decision(connection: Connection, status: Status, actions: Vec<Action>) -> Decision {
+    let condition = Condition {
+        connection,
+        pause: None,
+    };
+    Decision {
+        condition,
         status,
         actions,
+    }
+}
+
+fn working() -> Decision {
+    decision(
+        Connection::Confirmed,
+        Status::Working,
+        vec![Action::SyncNow, Action::Pause],
+    )
+}
+
+fn listed(connector: &str, decision: Decision) -> InstanceStatus {
+    InstanceStatus {
+        connector: connector.to_owned(),
+        source_id: "main".to_owned(),
+        decision,
+    }
+}
+
+fn attached(mut rows: Vec<ConnectorHealth>, listed: Vec<InstanceStatus>) -> Vec<ConnectorHealth> {
+    let Some(tenant) = Tenant::parse(TENANT) else {
+        panic!("the test tenant is nil");
     };
-    let working = decision(Status::Working, vec![Action::SyncNow, Action::Pause]);
+    attach_listed(&mut rows, tenant, listed);
+    rows
+}
+
+#[test]
+fn a_health_row_shows_the_decision_of_its_own_instance() {
     let failing = decision(
+        Connection::Confirmed,
         Status::Failing {
             reason: "The last sync of Zoom Joined Meetings failed.".to_owned(),
         },
         vec![Action::SyncNow, Action::Pause],
     );
-    let statuses = HashMap::from([
-        (("zoom", "main"), &working),
-        (("zoom-joined", "main"), &failing),
-        (("github", "main"), &working),
-    ]);
-    let row = |connector: &str, source_id: Option<&str>| ConnectorHealth {
-        connector: connector.to_owned(),
-        tenant_id: TENANT.to_string(),
-        source_id: source_id.map(str::to_owned),
-        configured: true,
-        schedule: None,
-        schedule_request: None,
-        last_sync: None,
-        latest_run: None,
-        last_successful_run: None,
-        condition: None,
-        status: None,
-        actions: None,
-    };
-    let mut rows = vec![
-        row("zoom", Some("main")),
-        row("zoom-joined", Some("main")),
-        row("github", Some("main")),
-        row("github", Some("other")),
-        row("github", None),
-    ];
 
-    attach_statuses(&mut rows, &statuses);
+    let rows = attached(
+        vec![
+            row("zoom", Some("main"), true),
+            row("zoom-joined", Some("main"), true),
+            row("github", Some("main"), true),
+            row("github", Some("other"), true),
+            row("github", None, true),
+        ],
+        vec![
+            listed("zoom", working()),
+            listed("zoom-joined", failing.clone()),
+            listed("github", working()),
+        ],
+    );
 
     let shown: Vec<Option<Decision>> = rows
         .into_iter()
@@ -402,12 +412,40 @@ fn a_health_row_shows_the_status_and_actions_of_its_own_instance() {
         .collect();
     assert_eq!(
         shown,
+        [Some(working()), Some(failing), Some(working()), None, None]
+    );
+}
+
+#[test]
+fn a_connector_is_configured_exactly_when_the_instance_list_holds_it() {
+    let checking = decision(Connection::Checking, Status::Checking, vec![]);
+
+    let rows = attached(
+        vec![
+            row("github", Some("removed"), true),
+            row("zoom", Some("main"), false),
+        ],
+        vec![listed("jira", checking), listed("zoom", working())],
+    );
+
+    let shown: Vec<(&str, Option<&str>, bool)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.connector.as_str(),
+                row.source_id.as_deref(),
+                row.configured,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
         [
-            Some(working.clone()),
-            Some(failing),
-            Some(working),
-            None,
-            None
+            ("github", Some("removed"), false),
+            ("zoom", Some("main"), true),
+            ("jira", Some("main"), true),
         ]
     );
+    let added = &rows[2];
+    assert!(added.condition.is_some() && added.last_sync.is_none() && added.latest_run.is_none());
 }

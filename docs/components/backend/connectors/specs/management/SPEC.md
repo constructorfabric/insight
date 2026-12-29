@@ -410,11 +410,13 @@ The instance row and the health row also carry `condition`, the facts behind the
 
 - `connection` follows rules 1 and 2 below. `part` is the catalog title of the bundled connector whose check failed. It is `null` for the main connector and for a check that did not run. `reason` does not repeat the title.
 - `pause` follows rule 3 below. A recorded pause also counts while the connection is not `confirmed`. A sync CronWorkflow that is suspended with no recorded pause counts only while the connection is `confirmed`, because reconcile suspends it after a failed check.
-- The health row of a bundled connector carries the `connection` of its main instance.
+- The health row of a bundled connector carries the check of its main instance. Only while reconcile did not resume one of the two (rule 3) can their `connection` differ.
 - A failed sync is not part of `condition`.
 - In a health row, `condition` is `null` when the service cannot read the instance list or the list does not hold the instance.
 
 The service computes `condition` first. The status and the actions come from it.
+
+The health answer has one row for each instance in the instance list and for each of its bundled connectors, also before the first sync. `configured` is true for these rows and false for every other row. When the service cannot read the instance list, the last reconcile tick decides `configured`.
 
 The rules, in this order:
 

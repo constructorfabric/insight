@@ -206,7 +206,8 @@ pub struct ConnectorHealth {
     pub tenant_id: String,
     /// The installation's own id within that tenant. Absent when the ledger row has no source id.
     pub source_id: Option<String>,
-    /// Present in the newest sealed snapshot of the set the controller manages.
+    /// The instance list holds the connector. When that list cannot be read, the newest sealed
+    /// snapshot decides.
     pub configured: bool,
     /// Applied schedule recorded on the newest sealed tick. Absent outside its
     /// configured set or when that row records no cron expressions.
@@ -319,21 +320,41 @@ impl From<LastSync> for SyncFact {
     }
 }
 
-impl From<ConnectorSummary> for ConnectorHealth {
-    fn from(summary: ConnectorSummary) -> Self {
+impl ConnectorHealth {
+    pub(crate) fn unrecorded(
+        connector: String,
+        tenant_id: String,
+        source_id: Option<String>,
+    ) -> Self {
         Self {
-            connector: summary.instance.connector,
-            tenant_id: summary.instance.tenant_id,
-            source_id: none_if_empty(summary.instance.source_id),
-            configured: summary.configured,
-            schedule: summary.schedule,
+            connector,
+            tenant_id,
+            source_id,
+            configured: false,
+            schedule: None,
             schedule_request: None,
+            last_sync: None,
             latest_run: None,
             last_successful_run: None,
-            last_sync: summary.last_sync.map(Into::into),
             condition: None,
             status: None,
             actions: None,
+        }
+    }
+}
+
+impl From<ConnectorSummary> for ConnectorHealth {
+    fn from(summary: ConnectorSummary) -> Self {
+        let InstanceKey {
+            connector,
+            tenant_id,
+            source_id,
+        } = summary.instance;
+        Self {
+            configured: summary.configured,
+            schedule: summary.schedule,
+            last_sync: summary.last_sync.map(Into::into),
+            ..Self::unrecorded(connector, tenant_id, none_if_empty(source_id))
         }
     }
 }

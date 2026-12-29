@@ -402,7 +402,7 @@
             ]
           },
           "configured": {
-            "description": "Present in the newest sealed snapshot of the set the controller manages.",
+            "description": "The instance list holds the connector. When that list cannot be read, the newest sealed\nsnapshot decides.",
             "type": "boolean"
           },
           "connector": {
