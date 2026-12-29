@@ -148,6 +148,8 @@ replay that dump. The key is a hash of the inputs that shape bronze:
 The dump also records the ClickHouse version. A dump for another version is not used. Local dumps go to
 `~/.cache/insight/bronze-ddl/`. Set `INSIGHT_BRONZE_DDL_CACHE` to another directory, or to `off` to run the
 connectors each time. CI keeps the dumps on S3 (`.github/actions/ci-cache`); only a push to `main` writes them.
+The two-tenant transform suites (`two-tenant-transform.yml`) replay the same dumps through
+`src/ingestion/dbt/tests/bronze.py` and never write one.
 When an input that shapes bronze is not in the key, the cache gives a stale shape. Add the input to `KEY_PATHS`
 in `bronze_cache.py` and to `tests/datapath/meta/test_bronze_ddl_key.py`.
 

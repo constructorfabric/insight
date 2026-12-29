@@ -28,7 +28,7 @@ DBT = INGESTION / "dbt"
 sys.path.insert(0, str(DBT / "tests"))
 sys.path.insert(0, str(INGESTION / "scripts"))
 
-from bronze import create_bronze  # noqa: E402
+from bronze import create_bronze, replay_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
 from removals import create_removals  # noqa: E402
 
@@ -165,15 +165,16 @@ def open_warehouse(connectors: Iterable[str], profile_dir: Path) -> Warehouse:
         schema="default",
     )
     connectors = tuple(connectors)
-    for connector in connectors:
-        create_bronze(
-            connector, port=connection.port, user=connection.user, password=connection.password, database="default"
-        )
-    (profile_dir / "profiles.yml").write_text(
-        yaml.safe_dump(build_profile("test", connection, correlated_subqueries=False, threads=4))
-    )
     client = clickhouse_connect.get_client(
         host=connection.host, port=connection.port, username=connection.user, password=connection.password
+    )
+    if not replay_bronze(connectors, client):
+        for connector in connectors:
+            create_bronze(
+                connector, port=connection.port, user=connection.user, password=connection.password, database="default"
+            )
+    (profile_dir / "profiles.yml").write_text(
+        yaml.safe_dump(build_profile("test", connection, correlated_subqueries=False, threads=4))
     )
     create_removals(client.command)
     bronze = tuple(f"bronze_{connector.replace('-', '_')}" for connector in connectors)
