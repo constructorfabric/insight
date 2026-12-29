@@ -328,9 +328,6 @@ pub(super) async fn instance_rows(
     let caller = caller(state, catalog, store, ctx)?;
     connector_instances::statuses(&caller, health)
         .await
-        .inspect_err(|error| {
-            tracing::warn!(%error, "Instance list read for the connector health answer did not complete. The request fails.");
-        })
         .map_err(domain_error)
 }
 

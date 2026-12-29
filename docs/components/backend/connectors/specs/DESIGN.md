@@ -761,8 +761,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
   without a CronWorkflow (`Job::Missing`). So each row shows its status with an empty `actions`
   list, and a sync now answers 409.
 
-  The instance list and the health answer fail as a whole when the Secret list, a ClickHouse read or
-  the pause read fails. Both give the same status for the same failure of the instance list:
+  The instance list and the health answer fail as a whole when the Secret list, the pause read or a
+  ClickHouse read fails. The read of the removal records is the exception: the service logs its
+  failure, and the answer continues without the records. Both give the same status for the same
+  failure of the instance list:
 
   - 503 for a failed read.
   - 500 when Kubernetes refuses the Secret list or the tenant has more than 1000 connector Secrets.

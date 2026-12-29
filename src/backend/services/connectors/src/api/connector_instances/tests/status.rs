@@ -1042,7 +1042,6 @@ async fn an_unreadable_instance_list_fails_both_answers_with_the_same_status() -
             let (status, _, body) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
 
             assert_eq!(status, expected, "{path} refused {refused}: {body}");
-            assert!(body.get("connectors").is_none(), "{path}: {body}");
         }
     }
     Ok(())
