@@ -197,7 +197,7 @@
     "items": {
       "set_up_connectors_administrators": {
         "title": "Set up connectors (administrators)",
-        "description_html": "Add, change and remove connectors under Manage, Connectors. For now, your operator sets up Slack, GitLab, HubSpot and GitHub Directory, and manages the connectors they set up earlier."
+        "description_html": "You can now set up these connectors yourself under Manage, Connectors: Active Directory, Allure TestOps, BambooHR, Bitbucket Cloud, ChatGPT Team, Claude Enterprise, Claude Team, Claude Team Invoices, Compass, Confluence, Cursor, GitHub, Jira, Microsoft 365, Microsoft Entra ID, Outline, SonarQube Server, YouTrack, Zendesk, Zoom and Zulip. The rest come in the next release."
       },
       "calendar_meeting_hours": {
         "title": "Calendar Meeting Hours",
