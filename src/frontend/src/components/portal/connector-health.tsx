@@ -1,4 +1,10 @@
-import { ChevronRight, Info, Plus, TriangleAlert } from "lucide-react";
+import {
+  ChevronRight,
+  CornerDownRight,
+  Info,
+  Plus,
+  TriangleAlert,
+} from "lucide-react";
 import {
   useId,
   useRef,
@@ -83,7 +89,7 @@ const COLUMNS = 8;
 
 export function ConnectorHealthPane() {
   const { t } = useTranslation();
-  const { data, isPending, refetch } = useConnectorHealth();
+  const { data, isError, isPending, refetch } = useConnectorHealth();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
   const addButton = useRef<HTMLButtonElement>(null);
@@ -149,6 +155,24 @@ export function ConnectorHealthPane() {
         {connectors.length > 0 && add}
       </div>
 
+      {isError && (
+        <Alert>
+          <TriangleAlert />
+          <AlertDescription>
+            {t("connectors.manage.refresh_failed")}
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => refetch()}
+            >
+              {t("common.actions.retry")}
+            </Button>
+          </AlertAction>
+        </Alert>
+      )}
       {data.schedule_read_error && (
         <p role="alert" className="text-sm text-warning">
           {data.schedule_read_error}
@@ -168,7 +192,10 @@ export function ConnectorHealthPane() {
         </Empty>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
-          <Table containerClassName="@container">
+          <Table
+            containerClassName="@container"
+            className="[--table-pinned-fill:var(--background)]"
+          >
             <TableHeader>
               <TableRow className="[&>th]:px-3!">
                 <TableHead className="whitespace-normal">
@@ -192,7 +219,11 @@ export function ConnectorHealthPane() {
                 <TableHead className="text-right whitespace-normal">
                   {t("connectors.records_reported")}
                 </TableHead>
-                <TableHead className="w-24 min-w-24 text-right">
+                <TableHead
+                  pinned
+                  style={{ insetInlineEnd: 0 }}
+                  className="w-24 min-w-24 text-right"
+                >
                   {t("connectors.actions.column")}
                 </TableHead>
               </TableRow>
@@ -252,7 +283,18 @@ export function ConnectorHealthPane() {
                     className="cursor-pointer select-text [&>td]:px-3!"
                   >
                     <TableCell>
-                      <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5",
+                          row.included_with && "ps-5"
+                        )}
+                      >
+                        {row.included_with && (
+                          <CornerDownRight
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                        )}
                         <ChevronRight
                           aria-hidden="true"
                           className={cn(
@@ -304,6 +346,8 @@ export function ConnectorHealthPane() {
                       {formatRecords(latest?.records_reported ?? null)}
                     </TableCell>
                     <TableCell
+                      pinned
+                      style={{ insetInlineEnd: 0 }}
                       className="w-24 min-w-24 text-right"
                       onClick={(event) => event.stopPropagation()}
                     >

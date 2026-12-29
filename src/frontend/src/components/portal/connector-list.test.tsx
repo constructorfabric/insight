@@ -68,9 +68,9 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-function renderPage() {
+function renderPage({ retry = 0 } = {}) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: { queries: { retry }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
@@ -301,6 +301,66 @@ describe("the connector list", () => {
     expect(
       screen.getByRole("button", { name: "Add connector" })
     ).toBeInTheDocument();
+  });
+});
+
+describe("a refresh of the list", () => {
+  const NOTICE = "Could not refresh. Showing the last loaded data.";
+  const REFRESH_MS = 60_000;
+
+  const passMinute = () =>
+    act(() => vi.advanceTimersByTimeAsync(REFRESH_MS + 5_000));
+
+  it("shows the error page, not the notice, when the first read fails", async () => {
+    server.use(http.get(HEALTH, refused(503)));
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: /retry/i })
+    ).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("keeps the rows, says so after the retry, and goes on until a read passes", async () => {
+    fakeTimers();
+    let fails = false;
+    let failedReads = 0;
+    server.use(
+      http.get(HEALTH, () => {
+        if (!fails) return healthAnswer(CORP_ROW);
+        failedReads += 1;
+        return refused(503)();
+      })
+    );
+    renderPage({ retry: 1 });
+    await rowOf(/GitHub\s*Example Corp/);
+
+    fails = true;
+    await passMinute();
+    expect(await screen.findByText(NOTICE)).toBeVisible();
+    expect(await rowOf(/GitHub\s*Example Corp/)).toBeVisible();
+    expect(failedReads).toBe(2);
+
+    await passMinute();
+    expect(failedReads).toBe(4);
+
+    fails = false;
+    await passMinute();
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+  });
+
+  it("reads again on Retry", async () => {
+    const user = userEvent.setup();
+    const client = renderPage();
+    await rowOf(/GitHub\s*Example Corp/);
+    server.use(http.get(HEALTH, refused(503), { once: true }));
+    await act(() => client.invalidateQueries({ queryKey: HEALTH_KEY }));
+    expect(await screen.findByText(NOTICE)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
   });
 });
 

@@ -1704,6 +1704,7 @@
       "saved": "Saved",
       "saved_checking": "Saved. Checking the connection.",
       "empty": "No connectors yet.",
+      "refresh_failed": "Could not refresh. Showing the last loaded data.",
       "areas": {
         "ai": "AI tools",
         "collaboration": "Collaboration",
