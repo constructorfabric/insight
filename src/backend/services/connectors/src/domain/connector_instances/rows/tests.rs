@@ -14,7 +14,7 @@ use crate::domain::connector_instances::dto::ConnectorInstance;
 use crate::domain::connector_instances::store::Stored;
 use crate::domain::connector_instances::{Fields, ManagedBy, Revision, StoredData};
 use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
-use crate::domain::connector_status::{Action, Decision, Failure, PauseCause, Status};
+use crate::domain::connector_status::{Action, Decision, PauseCause, Status};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -657,7 +657,6 @@ fn a_bundled_connector_reads_only_its_own_finished_sync() -> R {
         status_of("zoom"),
         Some(Status::Failing {
             reason: "The last sync failed.".to_owned(),
-            of: Failure::Sync,
         })
     );
     Ok(())

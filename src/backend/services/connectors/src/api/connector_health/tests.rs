@@ -343,14 +343,13 @@ async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Re
 
 #[test]
 fn a_health_row_shows_the_status_and_actions_of_its_own_instance() {
-    use crate::domain::connector_status::{Action, Decision, Failure, Status};
+    use crate::domain::connector_status::{Action, Decision, Status};
 
     let decision = |status: Status, actions: Vec<Action>| Decision { status, actions };
     let working = decision(Status::Working, vec![Action::SyncNow, Action::Pause]);
     let failing = decision(
         Status::Failing {
             reason: "The last sync of Zoom Joined Meetings failed.".to_owned(),
-            of: Failure::Sync,
         },
         vec![Action::SyncNow, Action::Pause],
     );
