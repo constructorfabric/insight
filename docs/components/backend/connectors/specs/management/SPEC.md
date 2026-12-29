@@ -319,6 +319,14 @@ The run for one instance:
 - **Revision.** Reconcile reads the `resourceVersion` of the Secret before the check. Under the lock, it reads the Secret again. When the `resourceVersion` changed, reconcile stops without a result: the run of the later write, or the next tick, handles the new revision. Before reconcile deletes an object of an instance, it also reads the Secret again under the lock. So a tick that listed the Secrets before the create does not delete the new source.
 - **Busy lock.** When reconcile does not get the instance lock or the destination lock in 60 seconds, the run ends without a result. The row stays "Checking", and the next tick handles the instance.
 - **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection, and when the config hash changed. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. The check call stops after 5 minutes, and then fails with the reason "The connection check did not finish." When Airbyte refuses the check call with a 4xx status, reconcile records a failed check with the reason "The connection check failed." The statuses 401, 403, 408 and 429 are faults of the call, not of the settings, so reconcile does not count them as a refusal. When Airbyte gives no answer, one of these four statuses, or another status than 200, reconcile records no result, and the next tick checks again. A failed check does not change the Airbyte source. An instance syncs only on saved settings that reconcile applied. So reconcile suspends the sync schedule of the instance before it records any failure: a failed check, a failed provisioning, or a save that it cannot use, for example a save without a required field. It suspends each sync CronWorkflow of the instance, also one with an earlier name. When a later check passes, or a later save needs no check, reconcile removes this suspension and provisions the instance. The apply of the sync CronWorkflow then resumes it. A manual pause stays.
+- **Bundle.** A main instance and the bundled instances that run on its Secret are the parts of one bundle. The rule is the same for each bundle:
+  - The run for a main instance handles the main instance first. Then it handles each other part of the bundle.
+  - After the last part, reconcile compares the parts. When a part has unapplied settings, reconcile suspends the sync CronWorkflow of each other part. When no other part has unapplied settings, it removes this suspension. So the parts resume only after every part passes.
+  - This suspension has a mark of its own (`bundle_unapplied`). A manual pause, a pause of the operator and a pause of an upgrade stay.
+  - Reconcile changes one part at a time, under the instance lock of that part only.
+  - A tick compares the parts of each bundle again. So it repairs a run that stopped at its deadline.
+  - A bundled instance with a Secret of its own is not a part of the bundle. Its failure does not stop the main instance.
+  - Limit: the check of a bundled instance ends after reconcile starts the first sync of the main instance. So one sync of the main instance can run before the suspension.
 - **Types.** The service saves each value as text. Before reconcile sends the config, it gives each value the type that the connector spec declares for its field: a whole number, a number, or true or false. When a value does not have that form, the instance fails with a reason that names the field, for example "The field page_size needs a whole number." The reason never shows the value.
 - **Result.** Each run that gets the lock ends in one result event for the instance, with the `resourceVersion` that it read: `connector.configured`, or `connector.check_failed` when the check or the provisioning failed. A write that changes no config field, for example the display name, gets `connector.configured` without a new check. Reconcile writes the applied `resourceVersion` on the sync CronWorkflow (label `insight.cyberfabric.com/secret-revision`). Each scheduled tick handles every instance that has no sync CronWorkflow, or whose label differs from the `resourceVersion` of its Secret. So a failed check is tried again every 15 minutes, with no action of the admin, and a lost run is repaired.
 - **First sync.** Reconcile already starts a one-shot sync when it creates a source (ADR-0008). This does not change.
@@ -375,7 +383,8 @@ Version 1 hides the data of a removed instance and keeps it (section 7.2). A lat
 One function in the service decides the status of an instance. The instance list, the health rows and the schedule answer show this status. No surface computes a status of its own, so two surfaces cannot disagree. The service stores no status. It decides the status from these values:
 
 - the `resourceVersion` of the Secret (the saved revision) and the time of the last save;
-- the latest result event for the saved revision, and the `secret-revision` label of the sync CronWorkflow;
+- the latest result event for the saved revision, for the main connector and for each bundled connector that runs on its Secret;
+- the `secret-revision` label of each sync CronWorkflow;
 - the pauses that hold for the instance;
 - whether the sync CronWorkflow exists, and whether it is suspended;
 - the latest finished sync of the main connector and of each bundled connector;
@@ -386,14 +395,23 @@ The API sends the status as an object. Its field `state` has one of four values:
 | `state` | Other field | When |
 |---|---|---|
 | `checking` | none | No result exists for the saved revision, and the last save is less than 1 hour old. |
-| `failing` | `reason` | The check of the saved revision failed or did not run in 1 hour, or the latest finished sync of a part failed. |
+| `failing` | `reason` | The check of the main connector did not run in 1 hour, the check of a part failed, or the latest finished sync of a part failed. |
 | `paused` | `cause` | The check passed, and a pause holds. |
 | `working` | none | The check passed, no pause holds, and no part failed its latest finished sync. |
 
 The rules, in this order:
 
 1. **No result.** While no result event has the saved revision, the status is `checking`. After 1 hour, the status is `failing` with the reason "The connection check did not run. Insight keeps trying. If this lasts, ask your operator." The `secret-revision` label with the saved revision counts as a passed check. Reconcile writes this label only after a passed check. So the status stays correct after the TTL of the ledger deletes the result event.
-2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. Only a later passed check ends it. A pause does not show while the check of the saved revision has no passed result. Reconcile suspends the sync CronWorkflow when it records a failure (section 7.1). This suspension is not a pause. It gives no `cause` and no `resume`.
+2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. The same rule applies to each bundled connector that runs on the Secret of the main instance. The check of the main connector comes first, and the first failure gives the reason. For a bundled connector, the reason starts with its catalog title: "<title>: <reason>". Only a later passed check ends the status. A pause does not show while the check of the saved revision has no passed result. Reconcile suspends the sync CronWorkflow when it records a failure (section 7.1). This suspension is not a pause. It gives no `cause` and no `resume`.
+
+   The service does not count the failure of a bundled connector in these cases:
+   - The bundled connector has a stored Secret of its own.
+   - Its sync CronWorkflow has a `secret-revision` label. Reconcile removes the label at each failure, so the label shows that a later check passed.
+
+   Limits:
+   - The status does not wait for the check of a bundled connector. So it can be `working` for a short time after the check of the main connector passes, and then change to `failing`.
+   - After the last part passes, the status of the main instance is `paused` with the cause `operator` until reconcile resumes the schedules.
+   - The service cannot read a Secret that is outside the connector Secrets namespace. When a bundled connector moves to such a Secret and its check fails there, the older failure stays in the status of the main instance until a check passes.
 3. **Pause.** After a passed check, a pause makes the status `paused`. When more than one pause holds, `cause` is the first of this list. The admin cannot lift the first two:
    - `operator`: the operator paused the schedule, or suspended the tenant in the settings of the install. A sync CronWorkflow that is suspended with no recorded pause also gives this cause. The pause stays until the operator lifts it.
    - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.
@@ -404,11 +422,11 @@ An operator instance has no Secret. The same function decides its status, and it
 
 A bundled connector has a status of its own. Its health row, its schedule answer and its sync now use this status. The same function decides it from these inputs:
 
-- the check of the main instance, also when the bundled connector has a Secret of its own;
+- the check of the main instance and of its parts, as in rule 2, also when the bundled connector has a Secret of its own;
 - the pauses of the bundled connector;
 - the latest finished sync of the bundled connector only.
 
-The row of the main instance in the instance list does not change. Its parts are the main connector and each bundled connector, and it reads only the pauses of the main instance.
+In the instance list, the row of the main instance uses the checks and the finished syncs of the main connector and of each bundled connector. It reads only the pauses of the main instance.
 
 The status controls sync now. Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`. A suspended sync CronWorkflow also gives this 409, also before the status shows the pause. The service also reads the saved pauses under the instance lock. A saved pause gives this 409, also when the CronWorkflow is not suspended. When the service cannot read the status, sync now answers 503.
 
