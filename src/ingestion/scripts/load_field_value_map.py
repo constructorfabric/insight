@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import re
 import urllib.error
@@ -674,7 +675,9 @@ def _http_client(
         _post(sql)
 
     def fetch_rows(sql: str) -> list[list[str]]:
-        return [line.split("\t") for line in _post(sql).splitlines() if line]
+        # INVARIANT: split on `\n` only. ClickHouse leaves U+0085 raw in JSON, and `splitlines()` splits on it.
+        body = _post(f"{sql.rstrip()} FORMAT JSONCompactEachRow")
+        return [[str(value) for value in json.loads(line)] for line in body.split("\n") if line]
 
     return execute, fetch_rows
 
