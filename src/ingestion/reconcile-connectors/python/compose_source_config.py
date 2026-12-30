@@ -9,9 +9,11 @@ Stdout: the source config as JSON, or the reason of exit 3.
 Exit:   0 on success, 1 on JSON decode error, 3 when a Secret value does not
         have the type that the spec in --spec-file declares for its key.
 
-A Secret value is a string. A string for a direct property of type `integer`,
-`number` or `boolean` gets that type, unless the property also allows `string`.
-An empty string for such a property is an absent value.
+A Secret value is a string. An empty string is an absent value.
+A string for a direct property of type `integer`, `number` or `boolean` gets
+that type, unless the property also allows `string`. A string that holds a JSON
+list or object becomes that value for a property of type `array` or `object`,
+and for a key without a declared type.
 
 The Secret carries connector-specific credentials only. Identity
 (`insight_tenant_id`, `insight_source_id`) and the fields in `--injected-file` are
@@ -34,7 +36,6 @@ SOURCE_FIELD = "insight_source_id"
 PLATFORM_FIELDS = frozenset({TENANT_FIELD, SOURCE_FIELD})
 WHOLE_NUMBER = re.compile(r"-?[0-9]+")
 NUMBER = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
-CONVERTED_TYPES = frozenset({"integer", "number", "boolean"})
 
 
 class UntypedValue(ValueError):
@@ -54,8 +55,16 @@ def _declared_types(field: JsonValue) -> frozenset[str]:
     return frozenset()
 
 
+def _list_or_object(value: str) -> JsonValue:
+    try:
+        parsed = json.loads(value)
+    except (ValueError, RecursionError):
+        return value
+    return parsed if isinstance(parsed, list | dict) else value
+
+
 def _typed_value(key: str, value: JsonValue, types: frozenset[str]) -> JsonValue:
-    if not isinstance(value, str) or not types or "string" in types:
+    if not isinstance(value, str) or "string" in types:
         return value
     if "integer" in types:
         if WHOLE_NUMBER.fullmatch(value):
@@ -77,23 +86,17 @@ def _typed_value(key: str, value: JsonValue, types: frozenset[str]) -> JsonValue
         if value in ("true", "false"):
             return value == "true"
         raise UntypedValue(f"The field {key} needs true or false.")
-    return value
+    return _list_or_object(value)
 
 
 def typed(secret_data: dict[str, JsonValue], spec_answer: str) -> dict[str, JsonValue]:
     try:
         fields = DefinitionSpec.model_validate_json(spec_answer).connectionSpecification.get("properties")
     except ValidationError:
-        return secret_data
+        fields = None
     if not isinstance(fields, dict):
-        return secret_data
-    converted: dict[str, JsonValue] = {}
-    for key, value in secret_data.items():
-        types = _declared_types(fields.get(key))
-        if value == "" and types & CONVERTED_TYPES and "string" not in types:
-            continue
-        converted[key] = _typed_value(key, value, types)
-    return converted
+        fields = {}
+    return {key: _typed_value(key, value, _declared_types(fields.get(key))) for key, value in secret_data.items()}
 
 
 def main() -> int:
@@ -105,19 +108,20 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        secret_data = json.loads(sys.stdin.read().strip() or "{}") or {}
+        saved = json.loads(sys.stdin.read().strip() or "{}") or {}
         injected_text = args.injected_file.read_text(encoding="utf-8") if args.injected_file else ""
         injected = json.loads(injected_text or "{}") or {}
     except json.JSONDecodeError as exc:
         print(f"compose_source_config: bad JSON: {exc}", file=sys.stderr)
         return 1
 
-    if args.spec_file:
-        try:
-            secret_data = typed(secret_data, args.spec_file.read_text(encoding="utf-8"))
-        except UntypedValue as error:
-            print(error)
-            return 3
+    secret_data = {key: value for key, value in saved.items() if value != ""}
+    spec_answer = args.spec_file.read_text(encoding="utf-8") if args.spec_file else ""
+    try:
+        secret_data = typed(secret_data, spec_answer)
+    except UntypedValue as error:
+        print(error)
+        return 3
     print(json.dumps(compose(secret_data, args.tenant_id, args.source_id, injected)))
     return 0
 

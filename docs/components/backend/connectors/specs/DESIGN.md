@@ -636,7 +636,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   namespace, the routes answer 503.
 - **Encoding.** The Secret data has the encoding that reconcile reads from operator Secrets: text as
   is, a number or a boolean as its text, and a list as JSON. Reconcile converts the stored text to
-  the type of the connector spec. The vectors in
+  the type of the connector spec. It reads JSON only for an `array`, an `object` or a key without a
+  type, so a `string` stays a text. The vectors in
   `src/ingestion/reconcile-connectors/testdata/connector-secrets.json` prove the round trip.
 - **Validation.** Before a write, the service checks the fields against the catalog. A field problem
   answers 400 and names the catalog key. A 21st instance and a change to an operator instance
@@ -665,10 +666,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
   one instance does not use the record. When the read of the records fails, the service logs a
   warning and shows these connectors. Section 7.2 of the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
-  with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
-  more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that
-  starts with `[` or `{` and ends with `]` or `}`, because reconcile can read that text as a list or
-  an object.
+  with more than 1 MiB of data. So the service refuses more than 1 MiB of values in one instance. It
+  refuses a text of more than 64 KiB. It refuses a list of more than `max_items` items, or of more
+  than 1000 items when the catalog field has no `max_items`. It refuses
+  regular expressions of more than 4 KiB together in one field, before it compiles one.
 - **Body.** A body must be a JSON object. `PATCH` takes only `application/merge-patch+json` and
   answers 415 to another media type. A merge patch cannot clear the display name or a required field.
 - **Revision.** The `ETag` is the quoted Secret `resourceVersion`. A change or a delete needs it in

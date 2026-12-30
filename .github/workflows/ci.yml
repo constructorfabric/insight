@@ -149,6 +149,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # INVARIANT: the connector version check needs the history of the base.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: "1.98.1"
@@ -188,12 +190,17 @@ jobs:
       - name: Connector wiring invariants
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_wiring.py
+      - name: A changed connector.yaml has a new version
+        if: ${{ !cancelled() }}
+        env:
+          COMPARE_REF: ${{ github.event.merge_group.base_sha || 'origin/main' }}
+        run: python3 scripts/ci/connector_versions.py --compare-ref "$COMPARE_REF"
       - name: Connector catalog is current
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_catalog.py --check
       # INVARIANT: this directory has no __init__.py, so the unittest run of
       # scripts/ci/tests in the changes job skips it. That job has no pydantic.
-      - name: Connector catalog generator tests
+      - name: Connector catalog and version check tests
         if: ${{ !cancelled() }}
         run: python3 -m pytest scripts/ci/tests/connector_catalog -q
       - name: Install pinned PyMySQL

@@ -21,7 +21,7 @@ from compose_source_config import PLATFORM_FIELDS
 from git_proxy_injection import GIT_PROXY_FIELDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 CONNECTORS_DIR = Path("src/ingestion/connectors")
 CATALOG_PATH = Path("src/backend/services/connectors/connector-catalog.json")
@@ -47,7 +47,7 @@ CREDENTIAL_WORDS = frozenset(
     }
 )
 KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
-LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
+OPTIONAL_KEYS = frozenset({"multiline", "minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
 # https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute
@@ -100,6 +100,8 @@ class _Combinators(_Schema):
 
 class Items(_Schema):
     type: JsonType = None
+    format: str | None = None
+    pattern: str | None = None
 
 
 class Property(_Combinators):
@@ -112,6 +114,7 @@ class Property(_Combinators):
     order: int | None = None
     format: str | None = None
     pattern: str | None = None
+    multiline: bool = False
     minimum: int | None = None
     maximum: int | None = None
     min_length: int | None = Field(default=None, alias="minLength", ge=0)
@@ -190,6 +193,7 @@ class CatalogField:
     pattern: str | None
     network: Network | None
     credential_route: bool
+    multiline: bool | None
     minimum: int | None
     maximum: int | None
     min_length: int | None
@@ -275,16 +279,31 @@ def _key_words(key: str) -> frozenset[str]:
 
 
 def _names_a_network_address(key: str, field: Property) -> bool:
-    return not NETWORK_WORDS.isdisjoint(_key_words(key)) or field.format == "uri"
+    formats = (field.format, field.items.format if field.items else None)
+    return not NETWORK_WORDS.isdisjoint(_key_words(key)) or "uri" in formats
 
 
 def _names_a_credential(key: str) -> bool:
     return not CREDENTIAL_WORDS.isdisjoint(_key_words(key))
 
 
+def _check_words(name: str, field: Property) -> None:
+    if field.multiline and field.type in ("integer", "number", "boolean"):
+        raise CatalogError(f"{name}: delete multiline, only a text or a list can have it")
+    if field.multiline and field.airbyte_secret:
+        raise CatalogError(f"{name}: delete multiline, the form cannot hide a secret in a box with many lines")
+    if field.type == "array":
+        for word, value in (("format", field.format), ("pattern", field.pattern)):
+            if value is not None:
+                raise CatalogError(f"{name}: move {word} from the list to its items")
+
+
 def check_connector(connector: Connector) -> None:
     descriptor = connector.descriptor
     form = form_properties(connector)
+
+    for key, field in form.items():
+        _check_words(f"{descriptor.name}.{key}", field)
 
     unlisted = sorted(
         key
@@ -325,6 +344,8 @@ def _field_problem(field: Property) -> str | None:
     combinator = field.combinator()
     if combinator:
         return f"uses {combinator}"
+    if field.items and "minLength" in (field.items.model_extra or {}):
+        return "sets minLength on its items. Delete it: the API refuses an empty item in every list"
     unknown = field.unknown_keywords() + (field.items.unknown_keywords() if field.items else [])
     if unknown:
         return f"uses {', '.join(unknown)}"
@@ -356,20 +377,22 @@ def unsupported_reason(connector: Connector) -> str | None:
 
 
 def _catalog_field(key: str, field: Property, connector: Connector) -> CatalogField:
+    text = field.items if field.type == "array" and field.items else field
     return CatalogField(
         key=key,
         title=field.title,
         description=field.description,
         type=str(field.type),
-        items=str(field.items.type) if field.type == "array" and field.items else None,
+        items=None if text is field else str(text.type),
         required=key in _required(connector),
         secret=field.airbyte_secret,
         default=field.default,
         order=field.order,
-        format=field.format,
-        pattern=field.pattern,
+        format=text.format,
+        pattern=text.pattern,
         network=connector.descriptor.egress_fields.get(key),
         credential_route=key in connector.descriptor.credential_route_fields,
+        multiline=field.multiline or None,
         minimum=field.minimum,
         maximum=field.maximum,
         min_length=field.min_length,
@@ -448,9 +471,22 @@ def check_patterns(entries: Iterable[CatalogEntry]) -> None:
         )
 
 
-def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
+def load_connectors(repo_root: Path) -> list[Connector]:
     descriptors = sorted((repo_root / CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
-    connectors = [load_connector(repo_root, path) for path in descriptors]
+    return [load_connector(repo_root, path) for path in descriptors]
+
+
+def missing_forms(connectors: Iterable[Connector]) -> list[str]:
+    main = (connector for connector in connectors if not connector.descriptor.secret.from_connector)
+    reasons = ((connector.descriptor.name, unsupported_reason(connector)) for connector in main)
+    return [f"{name} has no form: {reason}" for name, reason in reasons if reason]
+
+
+def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
+    return catalog_of(load_connectors(repo_root))
+
+
+def catalog_of(connectors: Sequence[Connector]) -> tuple[CatalogEntry, ...]:
     for connector in connectors:
         check_connector(connector)
 
@@ -475,12 +511,12 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
     return catalog
 
 
-def _without_absent_limits(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    return {key: value for key, value in pairs if value is not None or key not in LIMIT_KEYS}
+def _without_absent_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    return {key: value for key, value in pairs if value is not None or key not in OPTIONAL_KEYS}
 
 
 def render(entries: Iterable[CatalogEntry]) -> str:
-    document = {"connectors": [dataclasses.asdict(entry, dict_factory=_without_absent_limits) for entry in entries]}
+    document = {"connectors": [dataclasses.asdict(entry, dict_factory=_without_absent_keys) for entry in entries]}
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
@@ -511,7 +547,9 @@ def main(argv: list[str] | None = None) -> int:
 
     output = args.repo_root / CATALOG_PATH
     try:
-        generated = render(build_catalog(args.repo_root))
+        connectors = load_connectors(args.repo_root)
+        generated = render(catalog_of(connectors))
+        sys.stderr.writelines(f"connector catalog: {line}\n" for line in missing_forms(connectors))
         if not args.check:
             output.write_text(generated, encoding="utf-8")
             return 0

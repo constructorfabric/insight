@@ -29,6 +29,10 @@ pub(crate) struct BundledConnector {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent JSON key of the catalog"
+)]
 pub(crate) struct CatalogField {
     pub key: String,
     pub title: Option<String>,
@@ -40,11 +44,16 @@ pub(crate) struct CatalogField {
     pub secret: bool,
     pub default: Option<serde_json::Value>,
     pub order: Option<i64>,
+    /// For an array, the format of each item.
     pub format: Option<String>,
+    /// For an array, the pattern of each item.
     pub pattern: Option<String>,
     pub network: Option<Network>,
     /// True when the field picks the host, port, transport security or account that a saved credential is used for. A change to the field needs every secret field again in the same change.
     pub credential_route: bool,
+    /// True when the value can be long. The form shows a box with many lines. For an array, each line is one item.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiline: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minimum: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

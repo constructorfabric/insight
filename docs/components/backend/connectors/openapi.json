@@ -131,6 +131,7 @@
             ]
           },
           "format": {
+            "description": "For an array, the format of each item.",
             "type": [
               "string",
               "null"
@@ -195,6 +196,10 @@
               "null"
             ]
           },
+          "multiline": {
+            "description": "True when the value can be long. The form shows a box with many lines. For an array, each line is one item.",
+            "type": "boolean"
+          },
           "network": {
             "oneOf": [
               {
@@ -213,6 +218,7 @@
             ]
           },
           "pattern": {
+            "description": "For an array, the pattern of each item.",
             "type": [
               "string",
               "null"

@@ -83,16 +83,23 @@ A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` 
 Each connector entry holds:
 
 - `name`, area, title, link to its README, default schedule;
-- `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`, and the limits `minimum`, `maximum`, `min_length`, `max_length`, `min_items`, `max_items` (each one only when the spec sets it);
-- `ui_supported`: `false` when the portal cannot draw the form. Such a connector is shown, but only an operator can add it.
+- `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`, `multiline` (only when the spec sets it to `true`), and the limits `minimum`, `maximum`, `min_length`, `max_length`, `min_items`, `max_items` (each one only when the spec sets it);
+- `ui_supported`: `false` when the portal cannot draw the form. The generator prints one line with the reason for each such connector. Such a connector is shown, but only an operator can add it.
 
 An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.
 
 The generator leaves out the fields that reconcile adds by itself: `insight_tenant_id`, `insight_source_id` and the git-proxy fields.
 
-An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input.
+An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input. The `format` and the `pattern` of an `array` field come from the `items` of the spec, and each item must obey them.
 
-`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. Keywords that only document a value, for example `examples` or `description`, do not change it.
+The generator fails when `format` or `pattern` is beside `items`, and when a number, a boolean or a secret has `multiline`. The form cannot hide a secret in a box with many lines.
+
+Two words of the spec change how the portal shows a field:
+
+- `format: regex` marks a regular expression, in a text field or in the `items` of a list. A regular expression can contain a comma, so the portal must not split a list of them at commas.
+- `multiline: true` marks a value that can be long. The portal shows a box with many lines. For a list, each line is one item. The word does not change a limit. A list that can hold more than 1000 items also sets `maxItems`.
+
+`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. An item needs no `minLength`, because the API refuses an empty item in every list. Keywords that only document a value, for example `examples` or `description`, do not change it.
 
 A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector needs no Secret of its own. It has no form and no catalog entry of its own:
 
@@ -236,10 +243,14 @@ Rules:
   - So a `POST` that a client sends again after a lost answer makes no second instance while the first one keeps its name. The name is not an idempotency key.
   - The service holds one lock from the read of the names to the write. The chart runs exactly one replica, and stops it before it starts the next one, so two requests at the same moment cannot take one name. One case stays: a write that the caller or the timeout ended can still reach Kubernetes after the service freed the lock.
 - A tenant has at most 20 instances in version 1. The limit counts only the connector Secrets of the tenant, not the rows of the ledger. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
-- A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile converts the stored text to the type of the connector spec.
+- A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile converts the stored text to the type of the connector spec. An empty stored value is an absent value for every type, in the API and in reconcile.
 - An optional field can be absent. In a `PATCH`, `null` removes an optional field and is a violation for a required field.
 - A body with a key that the operation does not have answers 400. So a body cannot name a tenant or change the connector or the `source_id`.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
+- A list must not have an empty item, or an item with only white space. A problem in a list names the number of the item.
+- A `format: regex` value must compile. The connectors run Python expressions, and the API checks them with the Rust crate `fancy-regex`. The API accepts look-around, back references and the other common Python constructs. It refuses some rare forms that Python accepts, for example `(?a)`, `\012` and `(?=a)*`. It also refuses `[` inside a character class, for example `[^[]+`. Write `\[` there: `[^\[]+`. It accepts some forms that Python refuses, for example a look-behind of variable length. The connector reports such an expression when it runs.
+- A text has at most 64 KiB. The regular expressions of one field have at most 4 KiB together. A list has at most `maxItems` items, or 1000 when the spec sets no `maxItems`. The values of an instance have at most 1 MiB together, because one Secret holds no more.
+- By default, the gateway answers 413 to a request body of more than 1 MiB. The body also holds the keys, the punctuation and the other fields that the request sends. So one request carries less than 1 MiB of values.
 - A `pattern` must match the whole value, as in the `pattern` attribute of an HTML input. The API adds the anchors, so the text of the pattern does not need them. The classes `\d`, `\w` and `\s` match the same characters as in the browser. So `\d` matches only the ASCII digits 0 to 9.
 - The catalog marks each field that names a network address: `network: url` or `network: host`. The descriptor lists these fields (`egress_fields`). The generator splits a field key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and the descriptor does not list the field. A bare subdomain such as `zendesk_subdomain` is not a network field: the vendor domain is fixed. Fields that reconcile injects are not in the catalog.
 - The catalog marks with `credential_route: true` each other field that picks the host, the port, the transport security or the one account that a saved credential is used for. A field that selects data in that account, such as a list of organizations, has no mark. The descriptor lists these fields (`credential_route_fields`). Examples are `zendesk_subdomain`, `azure_tenant_id`, `claude_org_id`, `ad_port` and `ad_use_ssl`. With `ad_use_ssl` set to false, the saved bind password travels without TLS. The generator fails when the list names a key that is not a field of the form.

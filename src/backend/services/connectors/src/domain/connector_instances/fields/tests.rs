@@ -42,6 +42,15 @@ fn entry() -> Result<CatalogEntry, serde_json::Error> {
             field("example_code", "string", false, json!({"pattern": "[0-9]{3}|x"})),
             field("example_mirrors", "array", false,
                   json!({"items": "string", "network": "url"})),
+            field("example_exclude", "string", false, json!({"format": "regex"})),
+            field("example_excludes", "array", false,
+                  json!({"items": "string", "format": "regex"})),
+            field("example_codes", "array", false,
+                  json!({"items": "string", "pattern": "[0-9]{3}|x"})),
+            field("example_days", "array", false,
+                  json!({"items": "string", "format": "date"})),
+            field("example_names", "array", false,
+                  json!({"items": "string", "multiline": true, "max_items": 5_000})),
         ]
     }))
 }
@@ -64,6 +73,16 @@ fn complete() -> Map<String, Value> {
         "example_start_date": "2026-01-15",
         "example_domain": "example-domain",
     }))
+}
+
+fn problem_of(key: &str, value: Value) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let mut raw = complete();
+    raw.insert(key.to_owned(), value);
+    let violations = Fields::validate(&entry()?, &raw).err().unwrap_or_default();
+    Ok(violations
+        .into_iter()
+        .find(|violation| violation.field == key)
+        .map(|violation| violation.problem))
 }
 
 fn problems(raw: &Map<String, Value>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
@@ -388,38 +407,6 @@ fn every_pattern_of_the_catalog_can_be_checked() -> R {
 }
 
 #[test]
-fn a_text_field_refuses_text_that_reconcile_reads_as_a_list_or_an_object() -> R {
-    for (key, text) in [
-        ("example_filter", r#"["example-org"]"#),
-        ("example_filter", " {\"key\": 1}\n"),
-        ("example_token", "[]"),
-        ("example_token", r#"{"token": "example"}"#),
-        ("example_filter", "{example}"),
-        ("example_filter", "[NaN]"),
-        ("example_filter", "[Infinity]"),
-        ("example_filter", "[1e400]"),
-        ("example_filter", r#"["\ud800"]"#),
-        ("example_filter", r#"{"a": NaN}"#),
-        (
-            "example_token",
-            &format!("{}{}", "[".repeat(200), "]".repeat(200)),
-        ),
-    ] {
-        let mut raw = complete();
-        raw.insert(key.to_owned(), json!(text));
-
-        assert_eq!(problems(&raw)?, [key], "{key}={text:?}");
-    }
-    for text in ["123", "true", "null", r#""quoted""#, "[example", "example]"] {
-        let mut raw = complete();
-        raw.insert("example_filter".to_owned(), json!(text));
-
-        assert_eq!(problems(&raw)?, Vec::<String>::new(), "{text:?}");
-    }
-    Ok(())
-}
-
-#[test]
 fn a_value_must_stay_inside_the_limits_of_its_catalog_field() -> R {
     for (key, value, accepted) in [
         ("example_page_size", json!(1), true),
@@ -443,39 +430,238 @@ fn a_value_must_stay_inside_the_limits_of_its_catalog_field() -> R {
 }
 
 #[test]
-fn a_value_and_a_list_stay_inside_what_one_secret_can_store() -> R {
+fn a_text_and_a_list_stay_inside_their_limits() -> R {
     let long_text = "x".repeat(64 * 1024);
     let long_two_byte_text = "é".repeat(32 * 1024);
-    let many_ids: Vec<u32> = (0..1_000).collect();
-    for (key, value, accepted) in [
-        ("example_filter", json!(long_text), true),
-        ("example_filter", json!(format!("{long_text}x")), false),
-        ("example_filter", json!(long_two_byte_text), true),
+    let ids = |count: u32| json!((0..count).collect::<Vec<_>>());
+    let names = |count: usize| json!(vec!["example_object.example_property"; count]);
+    for (case, key, value, accepted) in [
+        ("64 KiB", "example_filter", json!(long_text), true),
         (
+            "over 64 KiB",
+            "example_filter",
+            json!(format!("{long_text}x")),
+            false,
+        ),
+        (
+            "64 KiB of two-byte text",
+            "example_filter",
+            json!(long_two_byte_text),
+            true,
+        ),
+        (
+            "over 64 KiB of two-byte text",
             "example_filter",
             json!(format!("{long_two_byte_text}é")),
             false,
         ),
-        ("example_token", json!(format!("{long_text}x")), false),
-        ("example_project_ids", json!(many_ids), true),
         (
+            "over 64 KiB in a secret",
+            "example_token",
+            json!(format!("{long_text}x")),
+            false,
+        ),
+        ("the default count", "example_project_ids", ids(1_000), true),
+        (
+            "over the default count",
             "example_project_ids",
-            json!([many_ids.clone(), vec![1_000]].concat()),
+            ids(1_001),
             false,
         ),
-        ("example_board_ids", json!(many_ids), true),
         (
+            "the count of the spec",
             "example_board_ids",
-            json!([many_ids, vec![1_000]].concat()),
+            ids(5_000),
+            true,
+        ),
+        (
+            "over the count of the spec",
+            "example_board_ids",
+            ids(5_001),
             false,
         ),
+        ("a list over 64 KiB", "example_names", names(5_000), true),
     ] {
         let mut raw = complete();
         raw.insert(key.to_owned(), value);
 
         let expected: &[&str] = if accepted { &[] } else { &[key] };
-        assert_eq!(problems(&raw)?, expected, "{key}");
+        assert_eq!(problems(&raw)?, expected, "{case}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_list_that_one_secret_cannot_hold_is_refused() -> R {
+    let mut raw = complete();
+    raw.insert(
+        "example_names".to_owned(),
+        json!(vec!["x".repeat(1024); 1024]),
+    );
+
+    assert_eq!(problems(&raw)?, ["fields"]);
+    Ok(())
+}
+
+#[test]
+fn a_list_problem_names_the_item_that_has_it() -> R {
+    for (key, value, problem) in [
+        (
+            "example_names",
+            json!(["a", ""]),
+            Some("Item 2: Remove this empty item."),
+        ),
+        (
+            "example_names",
+            json!([" \t"]),
+            Some("Item 1: Remove this empty item."),
+        ),
+        (
+            "example_mirrors",
+            json!([""]),
+            Some("Item 1: Remove this empty item."),
+        ),
+        ("example_codes", json!(["123", "x"]), None),
+        (
+            "example_codes",
+            json!(["123", "1234"]),
+            Some("Item 2: This value does not have the expected format."),
+        ),
+        ("example_days", json!(["2026-01-15"]), None),
+        (
+            "example_days",
+            json!(["2026-01-15", "2026-13-01"]),
+            Some("Item 2: Enter a date in the form YYYY-MM-DD."),
+        ),
+        (
+            "example_excludes",
+            json!(["^a{1,3}$", "("]),
+            Some(
+                r"Item 2: Enter a valid regular expression. Inside a character class, write \[ for the character [.",
+            ),
+        ),
+    ] {
+        let found = problem_of(key, value.clone())?;
+
+        assert_eq!(found.as_deref(), problem, "{key}={value}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_regular_expression_is_refused_only_when_it_does_not_compile() -> R {
+    let valid = [
+        "^example-org/.*$",
+        "(?!example-)repo",
+        "(?<=ab)c",
+        "(?P<name>a)(?P=name)",
+        r"(a)\1",
+        r"foo\Z",
+        "a++",
+        "a{foo}",
+        "a{,3}",
+        r"[^\[]+",
+        r"\w{900}",
+        r"(?=x)((\w{100}){100}){100}",
+    ];
+    let invalid = [
+        "(", ")", "*a", "[a", "[z-a]", "[[]", "[^[]+", r"a\", "(?=a)(b", r"\y",
+    ];
+    let cases = valid
+        .iter()
+        .map(|text| (*text, true))
+        .chain(invalid.iter().map(|text| (*text, false)));
+    for (text, accepted) in cases {
+        for (key, value) in [
+            ("example_exclude", json!(text)),
+            ("example_excludes", json!([text])),
+        ] {
+            let found = problem_of(key, value)?;
+
+            assert_eq!(found.is_none(), accepted, "{key}={text:?}: {found:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_text_in_brackets_is_stored_as_it_is() -> R {
+    let entry = entry()?;
+    for (key, text) in [
+        ("example_filter", r#"["example-org"]"#),
+        ("example_token", "[0]"),
+        ("example_exclude", "[a-z][0-9]"),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), json!(text));
+
+        let data = Fields::validate(&entry, &raw)
+            .map_err(|v| format!("{v:?}"))?
+            .encode();
+
+        assert_eq!(data.entries()[key], text.as_bytes(), "{key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_regular_expressions_of_one_field_stay_inside_their_limit_together() -> R {
+    let folded_class = format!("(?i){}", r"[\p{L}]".repeat(584));
+    let at_the_limit = format!(
+        "{folded_class}{}",
+        "x".repeat(4 * 1024 - folded_class.len())
+    );
+    let over_the_limit = format!("{at_the_limit}x");
+    let halves = |last: &str| {
+        json!([
+            "a".repeat(2 * 1024),
+            format!("{}{last}", "b".repeat(2 * 1024))
+        ])
+    };
+    let problem = Some("Enter 4 KiB of regular expressions or less.");
+    for (case, key, value, expected) in [
+        ("text", "example_exclude", json!(at_the_limit), None),
+        (
+            "longer text",
+            "example_exclude",
+            json!(over_the_limit),
+            problem,
+        ),
+        ("item", "example_excludes", json!([at_the_limit]), None),
+        (
+            "longer item",
+            "example_excludes",
+            json!([over_the_limit]),
+            problem,
+        ),
+        ("list", "example_excludes", halves(""), None),
+        ("longer list", "example_excludes", halves("b"), problem),
+    ] {
+        assert_eq!(problem_of(key, value)?.as_deref(), expected, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_empty_stored_value_is_an_absent_value() -> R {
+    let entry = entry()?;
+    let mut written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode()
+        .entries()
+        .clone();
+    for key in ["example_page_size", "example_filter", "example_project_ids"] {
+        written.insert(key.to_owned(), Vec::new());
+    }
+    let stored = StoredData::new(written);
+
+    let patched = stored.validate_patch(&entry, &form(json!({"example_label": "abc"})));
+
+    let shown = stored.plain_fields(&entry);
+    for key in ["example_page_size", "example_filter", "example_project_ids"] {
+        assert!(!shown.contains_key(key), "{key} is shown");
+    }
+    assert!(patched.is_ok(), "{patched:?}");
     Ok(())
 }
 

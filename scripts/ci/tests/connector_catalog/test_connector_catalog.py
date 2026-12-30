@@ -93,6 +93,7 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         "pattern": None,
         "network": None,
         "credential_route": False,
+        "multiline": None,
         "minimum": None,
         "maximum": None,
         "min_length": None,
@@ -207,6 +208,41 @@ def test_the_form_leaves_out_the_fields_that_reconcile_injects(
             {},
             field("example_ids", type="array", items="integer", min_items=1, max_items=10),
             id="item count bounds",
+        ),
+        pytest.param(
+            {"example_filter": Property(type="string", format="regex")},
+            (),
+            {},
+            field("example_filter", format="regex"),
+            id="regular expression",
+        ),
+        pytest.param(
+            {"example_filters": Property(type="array", items=Items(type="string", format="regex"))},
+            (),
+            {},
+            field("example_filters", type="array", items="string", format="regex"),
+            id="list of regular expressions",
+        ),
+        pytest.param(
+            {"example_names": Property(type="array", items=Items(type="string", pattern="^[a-z]+$"))},
+            (),
+            {},
+            field("example_names", type="array", items="string", pattern="^[a-z]+$"),
+            id="list with a pattern for each item",
+        ),
+        pytest.param(
+            {"example_certificate": Property(type="string", multiline=True)},
+            (),
+            {},
+            field("example_certificate", multiline=True),
+            id="long text",
+        ),
+        pytest.param(
+            {"example_names": Property(type="array", items=Items(type="string"), multiline=True, maxItems=5000)},
+            (),
+            {},
+            field("example_names", type="array", items="string", multiline=True, max_items=5000),
+            id="long list",
         ),
         pytest.param(
             {"example_url": Property(type="string")},
@@ -334,11 +370,71 @@ def test_a_feature_a_flat_form_cannot_show_leaves_the_connector_to_the_operator(
     assert (entry.ui_supported, entry.fields) == (False, ())
 
 
-def test_the_reason_names_the_keyword_a_flat_form_does_not_know(tmp_path: Path) -> None:
-    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string", enum=["a"])}))
+@pytest.mark.parametrize(
+    ("example", "reason"),
+    [
+        (Property(type="string", enum=["a"]), "example_a uses enum"),
+        (
+            Property(type="array", items=Items(type="string", minLength=1)),
+            "example_a sets minLength on its items. Delete it: the API refuses an empty item in every list",
+        ),
+    ],
+)
+def test_the_reason_names_what_the_form_cannot_show(tmp_path: Path, example: Property, reason: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": example}))
     (connector,) = (catalog.load_connector(tmp_path, path) for path in tmp_path.rglob("descriptor.yaml"))
 
-    assert catalog.unsupported_reason(connector) == "example_a uses enum"
+    assert catalog.unsupported_reason(connector) == reason
+
+
+@pytest.mark.parametrize(
+    ("example", "message"),
+    [
+        (
+            Property(type="array", items=Items(type="string"), format="regex"),
+            "example.example_a: move format from the list to its items",
+        ),
+        (
+            Property(type="array", items=Items(type="string"), pattern="^a$"),
+            "example.example_a: move pattern from the list to its items",
+        ),
+        (
+            Property(type="integer", multiline=True),
+            "example.example_a: delete multiline, only a text or a list can have it",
+        ),
+        (
+            Property(type="boolean", multiline=True),
+            "example.example_a: delete multiline, only a text or a list can have it",
+        ),
+        (
+            Property(type="string", airbyte_secret=True, multiline=True),
+            "example.example_a: delete multiline, the form cannot hide a secret in a box with many lines",
+        ),
+        (
+            Property(type="array", items=Items(type="string"), airbyte_secret=True, multiline=True),
+            "example.example_a: delete multiline, the form cannot hide a secret in a box with many lines",
+        ),
+    ],
+)
+def test_a_word_in_the_wrong_place_stops_the_build(tmp_path: Path, example: Property, message: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": example}))
+
+    with pytest.raises(CatalogError, match=re.escape(message)):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize("args", [[], ["--check"]], ids=["write", "check"])
+def test_a_run_names_each_connector_without_a_form_and_the_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    (tmp_path / catalog.CATALOG_PATH).parent.mkdir(parents=True)
+    write_connector(tmp_path, descriptor("example-form"), spec({"example_a": Property(type="string")}))
+    write_connector(tmp_path, descriptor("example-plain"), spec({"example_a": Property(type="string", enum=["a"])}))
+
+    catalog.main([*args, "--repo-root", str(tmp_path)])
+
+    report = [line for line in capsys.readouterr().err.splitlines() if "has no form" in line]
+    assert report == ["connector catalog: example-plain has no form: example_a uses enum"]
 
 
 def test_documentation_keywords_keep_the_form(tmp_path: Path) -> None:
@@ -389,6 +485,28 @@ def test_a_network_field_must_be_listed_in_egress_fields(tmp_path: Path, key: st
 
 
 @pytest.mark.parametrize(
+    "addresses",
+    [
+        pytest.param(Property(type="string", format="uri"), id="one address"),
+        pytest.param(Property(type="array", items=Items(type="string", format="uri")), id="list of addresses"),
+    ],
+)
+def test_a_uri_format_needs_an_egress_rule_and_the_field_gets_its_network_kind(
+    tmp_path: Path, addresses: Property
+) -> None:
+    connection = spec({"example_mirrors": addresses})
+    unlisted = tmp_path / "unlisted"
+    listed = tmp_path / "listed"
+    write_connector(unlisted, descriptor(), connection)
+    write_connector(listed, descriptor(egress_fields={"example_mirrors": "url"}), connection)
+
+    with pytest.raises(CatalogError, match="list the network fields example_mirrors in egress_fields"):
+        catalog.build_catalog(unlisted)
+
+    assert [form_field.network for form_field in only_entry(listed).fields] == ["url"]
+
+
+@pytest.mark.parametrize(
     "key", ["example_subdomain", "example_domain", "example_hosting_plan", "example_curly", "example_keywords"]
 )
 def test_a_key_that_only_contains_a_network_or_credential_word_is_a_plain_field(tmp_path: Path, key: str) -> None:
@@ -417,9 +535,13 @@ def test_a_bare_subdomain_field_is_not_a_network_field(connector: str, key: str)
     ],
 )
 def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pattern: str) -> None:
-    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string", pattern=pattern)}))
+    properties = {
+        "example_a": Property(type="string", pattern=pattern),
+        "example_b": Property(type="array", items=Items(type="string", pattern=pattern)),
+    }
+    write_connector(tmp_path, descriptor(), spec(properties))
 
-    with pytest.raises(CatalogError, match="example.example_a"):
+    with pytest.raises(CatalogError, match="example.example_a, example.example_b"):
         catalog.build_catalog(tmp_path)
 
 
