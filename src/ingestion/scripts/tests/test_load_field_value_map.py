@@ -8,6 +8,7 @@ a real ClickHouse when INGESTION_SCRIPTS_TEST_CH_URL is set.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import urllib.error
@@ -426,18 +427,16 @@ class TestTsvEscaping:
         assert body.count("\n") == 2
 
 
-TSV_OUTPUT_ESCAPES = [
-    ("apostrophe", "Won't Do", "Won\\'t Do"),
-    ("backslash", "Won\\Do", "Won\\\\Do"),
-    ("tab", "Won\tDo", "Won\\tDo"),
-    ("newline", "Won\nDo", "Won\\nDo"),
-    ("carriage-return", "Won\rDo", "Won\\rDo"),
-    ("backspace", "Won\bDo", "Won\\bDo"),
-    ("form-feed", "Won\fDo", "Won\\fDo"),
-    ("nul", "Won\0Do", "Won\\0Do"),
-    ("backslash-then-apostrophe", "Won\\'t Do", "Won\\\\\\'t Do"),
-]
-TSV_UNESCAPED_ROW_BREAKS = [
+STORED_KEYS = [
+    ("apostrophe", "Won't Do"),
+    ("backslash", "Won\\Do"),
+    ("tab", "Won\tDo"),
+    ("newline", "Won\nDo"),
+    ("carriage-return", "Won\rDo"),
+    ("backspace", "Won\bDo"),
+    ("form-feed", "Won\fDo"),
+    ("nul", "Won\0Do"),
+    ("backslash-then-apostrophe", "Won\\'t Do"),
     ("line-separator", "Won\u2028Do"),
     ("paragraph-separator", "Won\u2029Do"),
     ("next-line", "Won\u0085Do"),
@@ -448,8 +447,12 @@ TSV_UNESCAPED_ROW_BREAKS = [
 ]
 
 
-class TestHttpTsvRead:
-    """ClickHouse HTTP answers in TabSeparated, so fetch_rows must decode every output escape."""
+def json_compact_row(values: list[object]) -> str:
+    return json.dumps(values, ensure_ascii=False) + "\n"
+
+
+class TestHttpJsonRead:
+    """fetch_rows reads JSONCompactEachRow, so a stored key arrives as the bundle wrote it."""
 
     @pytest.fixture(autouse=True)
     def _credentials(self, monkeypatch):
@@ -459,7 +462,7 @@ class TestHttpTsvRead:
         monkeypatch.delenv("CLICKHOUSE_CLUSTER_MODE", raising=False)
 
     @staticmethod
-    def _client(stored_tsv: str, written: list[str]):
+    def _client(stored_key: str, written: list[str], seen: list[str] | None = None):
         class Response:
             def __init__(self, body: bytes):
                 self._body = body
@@ -475,68 +478,36 @@ class TestHttpTsvRead:
 
         def urlopen(request, timeout=None):
             sql = request.data.decode("utf-8")
+            if seen is not None:
+                seen.append(sql)
             if sql.startswith("INSERT"):
                 written.append(sql)
                 return Response(b"")
             if "system.tables" in sql:
-                return Response(b"1\n")
-            return Response(stored_tsv.encode("utf-8"))
+                return Response(b"[1]\n")
+            row = json_compact_row([TENANT, "src-1", "jira", "resolution", stored_key])
+            return Response(row.encode("utf-8"))
 
         return _http_client(urlopen=urlopen)
 
-    def test_a_stored_decision_whose_key_holds_an_apostrophe_is_not_written_again(self):
+    def test_fetch_rows_asks_clickhouse_for_json_compact_each_row(self):
+        seen: list[str] = []
+        _, fetch_rows = self._client("Won't Do", [], seen)
+        fetch_rows("SELECT 1")
+        assert seen == ["SELECT 1 FORMAT JSONCompactEachRow"]
+
+    def test_table_exists_reads_the_json_count_as_text(self):
         written: list[str] = []
-        execute, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\tWon\\'t Do\n", written)
+        execute, fetch_rows = self._client("Won't Do", written)
         mapping = Mapping(TENANT, "src-1", "jira", "resolution", "Won't Do", "Won't Do", "wontfix")
         inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
-
-        stored = fetch_rows(
-            "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
-            "FROM config.field_value_map"
-        )
-        assert stored == [[TENANT, "src-1", "jira", "resolution", "Won't Do"]], (
-            f"fetch_rows must decode the TabSeparated apostrophe, got {stored!r}"
-        )
-        assert inserted == 0, f"a stored decision must stay unwritten, inserted {inserted}"
+        assert inserted == 0
         assert written == []
 
-    @pytest.mark.parametrize(
-        ("stored_key", "wire_key"),
-        [(stored, wire) for _, stored, wire in TSV_OUTPUT_ESCAPES],
-        ids=[name for name, _, _ in TSV_OUTPUT_ESCAPES],
-    )
-    def test_fetch_rows_decodes_every_tab_separated_output_escape(self, stored_key, wire_key):
+    @pytest.mark.parametrize("stored_key", [key for _, key in STORED_KEYS], ids=[name for name, _ in STORED_KEYS])
+    def test_a_stored_decision_whose_key_holds_a_special_character_is_not_written_again(self, stored_key):
         written: list[str] = []
-        _, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\t{wire_key}\n", written)
-        stored = fetch_rows(
-            "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
-            "FROM config.field_value_map"
-        )
-        assert stored == [[TENANT, "src-1", "jira", "resolution", stored_key]], (
-            f"should decode {wire_key!r} to {stored_key!r}, got {stored!r}"
-        )
-
-    @pytest.mark.parametrize(
-        ("stored_key", "wire_key"),
-        [(stored, wire) for _, stored, wire in TSV_OUTPUT_ESCAPES],
-        ids=[name for name, _, _ in TSV_OUTPUT_ESCAPES],
-    )
-    def test_a_stored_decision_whose_key_holds_a_tsv_escape_is_not_written_again(self, stored_key, wire_key):
-        written: list[str] = []
-        execute, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\t{wire_key}\n", written)
-        mapping = Mapping(TENANT, "src-1", "jira", "resolution", stored_key, "Display", "wontfix")
-        inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
-        assert inserted == 0, f"should keep stored key {stored_key!r}, inserted {inserted}"
-        assert written == []
-
-    @pytest.mark.parametrize(
-        "stored_key",
-        [stored for _, stored in TSV_UNESCAPED_ROW_BREAKS],
-        ids=[name for name, _ in TSV_UNESCAPED_ROW_BREAKS],
-    )
-    def test_a_stored_decision_whose_key_holds_an_unescaped_row_break_is_not_written_again(self, stored_key):
-        written: list[str] = []
-        execute, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\t{stored_key}\n", written)
+        execute, fetch_rows = self._client(stored_key, written)
         stored = fetch_rows(
             "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
             "FROM config.field_value_map"
@@ -827,3 +798,28 @@ class TestTwoTenantsLive:
             [OTHER_TENANT, "97-1", "done"],
             [OTHER_TENANT, "97-2", "done"],
         ]
+
+    def test_a_reload_of_escaped_and_line_separator_keys_adds_no_row(self, client, monkeypatch, tmp_path):
+        execute, fetch_rows = client
+        execute("DROP TABLE IF EXISTS config.field_value_map SYNC")
+        execute(
+            "CREATE TABLE config.field_value_map (insight_tenant_id String, insight_source_id String, "
+            "data_source String, field String, source_key String, valid_from DateTime64(3), "
+            "recorded_at DateTime64(3), target_value String, display_name String, is_deleted UInt8 DEFAULT 0, "
+            "note String, recorded_by String) ENGINE = MergeTree ORDER BY tuple()"
+        )
+        monkeypatch.setenv("FIELD_VALUE_MAP_DIR", str(tmp_path))
+        keys = ["Won't Do", "Won\\Do", "Won\u2028Do"]
+        bundle = "\n".join(f"{TENANT}\tsrc-1\tjira\tresolution\t{key}\tDisplay\twontfix" for key in keys) + "\n"
+        (tmp_path / "jira.tsv").write_text(bundle)
+
+        assert main() == 0
+        first = fetch_rows("SELECT count() FROM config.field_value_map")
+        assert first == [["3"]], f"the first load must write the three keys, got {first!r}"
+
+        assert main() == 0
+        second = fetch_rows("SELECT count() FROM config.field_value_map")
+        stored = fetch_rows("SELECT source_key FROM config.field_value_map ORDER BY source_key")
+        execute("DROP TABLE IF EXISTS config.field_value_map SYNC")
+        assert second == first, f"the second load must add no row, count went from {first!r} to {second!r}"
+        assert [row[0] for row in stored] == sorted(keys)

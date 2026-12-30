@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import re
 import urllib.error
@@ -107,9 +108,6 @@ TENANT_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 TSV_ESCAPES = str.maketrans(
     {"\\": "\\\\", "\b": "\\b", "\f": "\\f", "\r": "\\r", "\n": "\\n", "\t": "\\t", "\0": "\\0", "'": "\\'"}
 )
-# INVARIANT: ClickHouse HTTP answers in TabSeparated, so a stored `Won't Do`
-# arrives as `Won\'t Do`. The anti-join compares that field with the bundle key.
-TSV_UNESCAPES = {"\\": "\\", "b": "\b", "f": "\f", "r": "\r", "n": "\n", "t": "\t", "0": "\0", "'": "'"}
 
 KEY_COLUMNS = ("insight_tenant_id", "insight_source_id", "data_source", "field", "source_key")
 VALUE_COLUMNS = ("display_name", "target_value", "note")
@@ -499,22 +497,6 @@ def _lit(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def _unescape_tsv(field: str) -> str:
-    out: list[str] = []
-    escaped = False
-    for char in field:
-        if escaped:
-            out.append(TSV_UNESCAPES.get(char, char))
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        else:
-            out.append(char)
-    if escaped:
-        out.append("\\")
-    return "".join(out)
-
-
 def load(
     mappings: Sequence[Mapping],
     *,
@@ -693,9 +675,10 @@ def _http_client(
         _post(sql)
 
     def fetch_rows(sql: str) -> list[list[str]]:
-        # INVARIANT: ClickHouse TabSeparated ends a row on `\n` only. splitlines()
-        # also breaks on U+2028 and other characters that ClickHouse leaves raw.
-        return [[_unescape_tsv(field) for field in line.split("\t")] for line in _post(sql).split("\n") if line]
+        # INVARIANT: JSONCompactEachRow ends a row on `\n`. JSON escapes U+2028
+        # and the other characters that TabSeparated leaves raw.
+        body = _post(f"{sql.rstrip()} FORMAT JSONCompactEachRow")
+        return [[str(value) for value in json.loads(line)] for line in body.split("\n") if line]
 
     return execute, fetch_rows
 
