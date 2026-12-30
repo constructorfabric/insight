@@ -19,7 +19,10 @@ case "$1" in
 esac
 
 runs="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/build-images.yml/runs"
-deadline=$(( $(date +%s) + 60 * 60 ))
+build_wait=$(( 75 * 60 ))
+# The ruleset drops a merge group that has not answered within 120 minutes.
+limit=$(( $(date +%s) + 105 * 60 ))
+deadline=$(( $(date +%s) + build_wait ))
 sha=
 missing=0
 
@@ -47,6 +50,8 @@ can_merge() {
     fi
     sha="$tip"
     missing=0
+    deadline=$(( $(date +%s) + build_wait ))
+    [ "$deadline" -le "$limit" ] || deadline="$limit"
   fi
 
   if ! run="$(build_status "$sha")"; then
