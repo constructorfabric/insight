@@ -184,18 +184,25 @@ jobs:
           set -euo pipefail
           suites='[]'
           if [[ "${ALL}" == true || "${DOMAINS}" == true ]]; then
-            suites="$(jq -c '. + (["ai", "collaboration", "git", "hr", "quality", "wiki"] | map({suite: ., "timeout-minutes": 30, "clickhouse-memory": ""}))' <<< "${suites}")"
+            suites="$(jq -c '. + (["ai", "collaboration", "git", "hr", "wiki"] | map({suite: ., name: ., "timeout-minutes": 30, "clickhouse-memory": "", "pytest-args": ""}))' <<< "${suites}")"
+            suites="$(jq -c '
+              ["test_allure.py", "test_sonarqube_drain.py", "test_sonarqube_recovery.py"] as $first
+              | . + ([
+                  {name: "quality 1/2", "pytest-args": ($first | join(" "))},
+                  {name: "quality 2/2", "pytest-args": ($first | map("--ignore=" + .) | join(" "))}
+                ] | map(. + {suite: "quality", "timeout-minutes": 30, "clickhouse-memory": ""}))
+            ' <<< "${suites}")"
           fi
           if [[ "${ALL}" == true || "${WAREHOUSE}" == true ]]; then
             # The full project build needs more than the default 3g of ClickHouse memory on the large runners.
-            suites="$(jq -c '. + [{suite: "warehouse", "timeout-minutes": 45, "clickhouse-memory": "6g"}]' <<< "${suites}")"
+            suites="$(jq -c '. + [{suite: "warehouse", name: "warehouse", "timeout-minutes": 45, "clickhouse-memory": "6g", "pytest-args": ""}]' <<< "${suites}")"
           fi
           echo "matrix=${suites}" >> "$GITHUB_OUTPUT"
 
   transformations:
     needs: changes
     if: needs.changes.outputs.matrix != '[]'
-    name: transformations (${{ matrix.suite }})
+    name: transformations (${{ matrix.name }})
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: ${{ matrix.timeout-minutes }}
     strategy:
@@ -255,6 +262,8 @@ jobs:
 
       - name: Transformation tests
         working-directory: src/ingestion/dbt/tests/${{ matrix.suite }}/transform
+        env:
+          PYTEST_ADDOPTS: ${{ matrix.pytest-args }}
         run: |
           set -euo pipefail
           "${VENV}/bin/pytest" -q --durations=10 -o log_cli=true --log-cli-level=INFO

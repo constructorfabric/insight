@@ -15,7 +15,7 @@ Compass and Allure stop at staging. No silver, gold or identity model reads `com
 - the watermark of each incremental Allure model, which is per tenant and source;
 - a bronze row with a NULL, empty or non-UUID tenant, which fails the build.
 
-The real destination creates the Bronze tables of all three connectors (`tests/bronze.py`). Put `docker`, mikefarah `yq` v4 and `jq` on `PATH`. CI runs the suite in `.github/workflows/two-tenant-transform.yml`.
+The real destination creates the Bronze tables of all three connectors (`tests/bronze.py`). Put `docker`, mikefarah `yq` v4 and `jq` on `PATH`. CI runs the suite in `.github/workflows/two-tenant-transform.yml` as two parallel jobs. A new test file goes to the second job unless the workflow names it for the first.
 
 ## Run the suite
 
