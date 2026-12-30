@@ -719,3 +719,5 @@ Compose stack doesn't ship Airbyte / Argo. Use the
 - Push to your fork (`origin`), not to `cf` upstream
 
 CI runs the code checks on every PR. The private reference checks run locally.
+
+The weekly release follows [docs/operations/releasing.md](docs/operations/releasing.md).
