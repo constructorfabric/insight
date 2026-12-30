@@ -81,10 +81,14 @@ permissions:
 # Routing: .github/runners/README.md.
 jobs:
   cold-start:
-    name: builds what it can, skips what it cannot
+    name: builds what it can, skips what it cannot (${{ matrix.suite }})
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     # Three dbt parses and two near-empty runs; the pip install dominates.
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cold_start, absent_bronze]
     env:
       CLICKHOUSE_CONTAINER: dbt-cold-start-clickhouse
       CLICKHOUSE_USER: insight
@@ -126,6 +130,7 @@ jobs:
             -r src/ingestion/dbt/tests/cold_start/requirements.txt
 
       - name: ClickHouse sync account tests
+        if: matrix.suite == 'cold_start'
         env:
           SYNC_TEST_CLICKHOUSE_URL: http://127.0.0.1:8123
         run: |
@@ -150,6 +155,7 @@ jobs:
           PY
 
       - name: ClickHouse service user tests
+        if: matrix.suite == 'cold_start'
         # The suite starts and removes its own ClickHouse container.
         run: |
           set -euo pipefail
@@ -166,6 +172,7 @@ jobs:
           PY
 
       - name: Connector removal record tests
+        if: matrix.suite == 'cold_start'
         run: |
           set -euo pipefail
           src/ingestion/scripts/bootstrap-db/.venv/bin/pip install --quiet "PyMySQL==${PYMYSQL_VERSION}"
@@ -183,13 +190,10 @@ jobs:
               sys.exit("All connector removal record tests must run.")
           PY
 
-      - name: Cold-start tests
-        run: src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q src/ingestion/dbt/tests/cold_start
-
-      # Same rig and warehouse: absent and empty bronze are left out with a
-      # reason, and bronze with rows a model cannot read still fails.
-      - name: Absent-bronze tests
-        run: src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q src/ingestion/dbt/tests/absent_bronze
+      # absent_bronze: absent and empty bronze are left out with a reason, and
+      # bronze with rows a model cannot read still fails.
+      - name: dbt tests
+        run: src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q "src/ingestion/dbt/tests/${{ matrix.suite }}"
 
       - name: ClickHouse logs
         if: failure()
