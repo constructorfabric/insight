@@ -8,6 +8,7 @@ import { SidebarProvider, SidebarTrigger } from "@gears-frontx/ui-kit";
 import { handlers } from "@/mocks/handlers";
 import {
   expectHorizontallyContained,
+  expectNothingOverlaps,
   expectReachableByScrolling,
 } from "@/test/storybook/layout";
 
@@ -83,6 +84,18 @@ export const TestALongRowTitleTruncatesInsideThePane: Story = {
       element === pane ? "Context pane" : (element.textContent ?? "")
     );
     await expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+  },
+};
+
+export const TestAFolderMenuButtonStaysClearOfALongName: Story = {
+  tags: ["test"],
+  play: async ({ canvas }) => {
+    const title = await canvas.findByText(LONG_FOLDER);
+    const more = canvas.getByRole("button", {
+      name: `More for ${LONG_FOLDER}`,
+    });
+
+    expectNothingOverlaps(more, [title], () => "The folder name");
   },
 };
 
