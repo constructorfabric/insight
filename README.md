@@ -47,10 +47,12 @@ Add `--version <x.y.z>` to pin a release. Values, credentials and OIDC setup: [c
 
 ## What's in this repo
 
+The parts of Insight and how data goes between them: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 | Path | Contents |
 |---|---|
 | [`src/frontend`](src/frontend/README.md) | Web app: React, TanStack, Vite |
-| [`src/backend/services`](src/backend/services) | Rust services (`analytics`, `authenticator`, `identity-resolution`, `git-cli-proxy`) and the `insight-v3-core` gear that analytics runs, the nginx `gateway`, and the Keycloak chart used for local sign-in |
+| [`src/backend/services`](src/backend/services) | Rust services (`analytics` with the v3 gear, `authenticator`, `connectors`, `identity-resolution`, `git-cli-proxy`), the nginx `gateway`, and the Keycloak chart used for sign-in |
 | [`src/ingestion`](src/ingestion/README.md) | Connectors, dbt models, and the reconcile loop that registers connectors in Airbyte |
 | [`charts/insight`](charts/insight/README.md) | Umbrella Helm chart |
 | [`deploy`](deploy/gitops/README.md) | Compose wizard and configs, sample GitOps layout |

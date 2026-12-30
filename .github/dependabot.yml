@@ -187,3 +187,15 @@ updates:
       # where this ecosystem cannot see it; both move together, by hand.
       - dependency-name: playwright
         versions: [">1.62.1"]
+
+  - package-ecosystem: npm
+    directory: /.github/workflows/scripts/diagrams
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      # puppeteer is pinned to the version that mermaid-cli uses; they move together.
+      diagrams:
+        patterns: ["*"]

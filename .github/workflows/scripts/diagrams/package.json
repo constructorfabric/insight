@@ -1,0 +1,9 @@
+{
+  "name": "insight-docs-diagrams",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "12.2.0",
+    "puppeteer": "25.19.0"
+  }
+}
