@@ -28,6 +28,86 @@ misconfigurations:
       Nothing reads a Docker health status.
       Revisit this waiver if this image becomes a long-running service.
 
+  - id: AVD-DS-0026
+    paths:
+      - "deploy/compose/ui-tests.Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This test image runs pytest once and exits.
+      CI and the stand suite run it with `docker run --rm`.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/connectors/collaboration/outlook-calendar/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs one Airbyte protocol command and exits.
+      Airbyte starts the container for spec, check, discover, or read.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/connectors/collaboration/slack/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs one Airbyte protocol command and exits.
+      Airbyte starts the container for spec, check, discover, or read.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/connectors/crm/hubspot/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs one Airbyte protocol command and exits.
+      Airbyte starts the container for spec, check, discover, or read.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/connectors/hr-directory/active-directory/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs one Airbyte protocol command and exits.
+      Airbyte starts the container for spec, check, discover, or read.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/connectors/hr-directory/bamboohr/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs one Airbyte protocol command and exits.
+      Airbyte starts the container for spec, check, discover, or read.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/connectors/quality/sonarqube/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs one Airbyte protocol command and exits.
+      Airbyte starts the container for spec, check, discover, or read.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/tools/declarative-connector/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs one Airbyte protocol command and exits.
+      The local runner starts it with `docker run --rm`.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
 vulnerabilities:
   - id: CVE-2026-59890
     paths:
