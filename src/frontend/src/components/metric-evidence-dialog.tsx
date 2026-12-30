@@ -376,7 +376,7 @@ export function MetricEvidenceDialog({
               </div>
             ) : query.isPending || (query.isError && !query.data) ? null : (
               <div className="flex flex-wrap items-center gap-3">
-                <div className="min-w-0 flex-1 sm:max-w-xs">
+                <div className="min-w-48 flex-1 sm:max-w-xs">
                   <Input
                     type="search"
                     icon={<Search />}
