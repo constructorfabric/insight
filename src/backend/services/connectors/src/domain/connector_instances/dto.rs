@@ -6,7 +6,7 @@ use utoipa::openapi::{Object, ObjectBuilder, Type};
 
 use super::model::ManagedBy;
 use crate::domain::connector_schedules::{SLUG_MAX_CHARS, SLUG_PATTERN};
-use crate::domain::connector_status::{Action, Status};
+use crate::domain::connector_status::{Action, Condition, Status};
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct SecretFieldState {
@@ -29,6 +29,7 @@ pub(crate) struct ConnectorInstance {
     pub(crate) secret_fields: BTreeMap<String, SecretFieldState>,
     /// The bundled connectors that come with this instance.
     pub(crate) bundled: Vec<String>,
+    pub(crate) condition: Condition,
     pub(crate) status: Status,
     /// The actions that the service accepts now. Empty in the answer to a create or a change, and
     /// when the instance list finds no sync `CronWorkflow` for the instance.

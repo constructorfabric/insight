@@ -43,6 +43,11 @@ impl Error {
         matches!(self, Self::Api(kube::Error::Api(response)) if response.code == 409)
     }
 
+    pub(crate) fn refused_for_good(&self) -> bool {
+        let retry_can_pass = matches!(self, Self::Api(kube::Error::Api(response)) if matches!(response.code, 409 | 429));
+        self.refused() && !retry_can_pass
+    }
+
     pub(crate) fn server_error(&self) -> bool {
         matches!(self, Self::Api(kube::Error::Api(response)) if (500..600).contains(&response.code))
     }
@@ -193,5 +198,29 @@ impl std::fmt::Debug for Cluster {
         f.debug_struct("Cluster")
             .field("namespace", &self.namespace)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn a_refusal_is_for_good_only_when_a_retry_cannot_pass() {
+        let api = |code| {
+            let status = kube::core::Status::failure("example", "Example").with_code(code);
+            Error::Api(kube::Error::Api(status.boxed()))
+        };
+        for (error, for_good) in [
+            (api(403), true),
+            (api(404), true),
+            (api(422), true),
+            (Error::Disabled, true),
+            (api(409), false),
+            (api(429), false),
+            (api(500), false),
+        ] {
+            assert_eq!(error.refused_for_good(), for_good, "{error:?}");
+        }
     }
 }

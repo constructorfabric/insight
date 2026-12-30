@@ -4,7 +4,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, Problem};
 
 use crate::api::ADMIN_ONLY;
 use crate::api::error::ConnectorScheduleError;
-use crate::domain::connector_schedules::{Error, Instance, resources_capacity::Refusal};
+use crate::domain::connector_schedules::{Error, Failure, Instance, resources_capacity::Refusal};
 
 pub(super) fn admin_only() -> CanonicalError {
     ConnectorScheduleError::permission_denied()
@@ -117,8 +117,11 @@ pub(super) fn domain_error(instance: &Instance, error: Error) -> ScheduleError {
         }
         Error::Invalid(problem) => invalid(&problem.field, problem.problem),
         Error::UnschedulableResources(refusal) => unschedulable(&refusal),
+        Error::NotChanged(Failure::Refused(_)) => {
+            return coded(&error.to_string(), "CLUSTER_REFUSED");
+        }
         Error::SuspensionUnconfirmed
-        | Error::NotChanged(_)
+        | Error::NotChanged(Failure::Other(_))
         | Error::ResourcesNotChanged(_)
         | Error::RestoreFailed(_)
         | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
@@ -140,11 +143,15 @@ pub(super) fn domain_error(instance: &Instance, error: Error) -> ScheduleError {
 }
 
 pub(super) fn busy(detail: &str) -> ScheduleError {
+    coded(detail, "INSTANCE_BUSY")
+}
+
+fn coded(detail: &str, reason: &'static str) -> ScheduleError {
     let canonical = CanonicalError::service_unavailable()
         .with_detail(detail)
         .create();
     let mut response = ScheduleError::from(canonical);
-    response.problem.context["reason"] = "INSTANCE_BUSY".into();
+    response.problem.context["reason"] = reason.into();
     response
 }
 
@@ -232,6 +239,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_refused_schedule_save_has_the_refused_code_and_the_sentence_stays() -> R {
+        let instance = Instance::parse("example-tracker", "main")?;
+        let sentence =
+            "The schedule did not change. Try again. If this repeats, ask your operator.";
+        for (failure, code) in [
+            (Failure::Refused(String::new()), "CLUSTER_REFUSED".into()),
+            (Failure::Other(String::new()), serde_json::Value::Null),
+        ] {
+            let case = format!("{failure:?}");
+            let problem = domain_error(&instance, Error::NotChanged(failure)).problem;
+            assert_eq!(problem.context["reason"], code, "{case}");
+            assert_eq!(problem.detail, sentence, "{case}");
+            assert_eq!(problem.into_response().status().as_u16(), 503, "{case}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_editor_knows_the_sentence_of_each_refusal() -> R {
         let instance = Instance::parse("example-tracker", "main")?;
         let sentences: serde_json::Value = serde_json::from_str(include_str!(
@@ -241,7 +266,10 @@ mod tests {
 
         for (name, error) in [
             ("busy", Error::LockBusy),
-            ("not_changed", Error::NotChanged(String::new())),
+            (
+                "not_changed",
+                Error::NotChanged(Failure::Other(String::new())),
+            ),
             ("not_in_use", Error::RestoreFailed(String::new())),
             ("no_default", Error::ResetUnavailable),
         ] {

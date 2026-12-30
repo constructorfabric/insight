@@ -323,6 +323,29 @@ async fn refused_patches_keep_the_cluster_message_and_unverified_reads_are_expli
 }
 
 #[tokio::test]
+async fn only_an_answer_that_a_retry_cannot_change_is_a_refusal() -> R {
+    for (name, scenario, refused) in [
+        ("forbidden", Scenario::Refuse(403), true),
+        ("invalid", Scenario::Refuse(422), true),
+        ("server error", Scenario::Refuse(500), false),
+        ("another writer", Scenario::AlwaysConflict, false),
+        ("no answer", Scenario::Timeout, false),
+        ("not taken", Scenario::Mismatch, false),
+    ] {
+        let stub = Stub::start(scenario, "jira", "jira-main").await?;
+        let instance = Instance::parse("jira", "jira-main")?;
+        let requested = ["0 6 * * *".to_owned()];
+
+        let intent = Intent::Schedule(&requested);
+        let (_, failure) = attempt_change(&stub.cluster, TENANT, &instance, intent, 7).await;
+
+        let failure = failure.ok_or(name)?;
+        assert_eq!(matches!(failure, Failure::Refused(_)), refused, "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_jobs_keep_requests_and_only_resets_require_the_annotation() -> R {
     for scenario in [Scenario::Missing, Scenario::AnnotationAbsent] {
         let stub = Stub::start(scenario, "jira", "jira-main").await?;

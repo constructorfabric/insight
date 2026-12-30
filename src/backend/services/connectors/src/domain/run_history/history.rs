@@ -448,19 +448,9 @@ pub(crate) async fn enrich(
             r.connector == name && r.tenant_id == tenant && r.source_id.as_deref() == Some(&source)
         });
         let idx = idx.unwrap_or_else(|| {
-            output.connectors.push(ConnectorHealth {
-                connector: name,
-                tenant_id: tenant,
-                source_id: Some(source),
-                configured: false,
-                schedule: None,
-                schedule_request: None,
-                last_sync: None,
-                latest_run: None,
-                last_successful_run: None,
-                status: None,
-                actions: None,
-            });
+            output
+                .connectors
+                .push(ConnectorHealth::unrecorded(name, tenant, Some(source)));
             output.connectors.len() - 1
         });
         let row = &mut output.connectors[idx];

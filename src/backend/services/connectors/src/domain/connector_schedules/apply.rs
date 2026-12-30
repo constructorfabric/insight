@@ -3,7 +3,7 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use super::dto::{InheritedSchedule, LiveSchedule, ScheduleResponse};
-use super::{Error, Instance, Resources, Tenant, repository, workflow};
+use super::{Error, Failure, Instance, Resources, Tenant, repository, workflow};
 use crate::infra::cluster::Cluster;
 
 const UNREADABLE: &str = "the CronWorkflow could not be read back";
@@ -181,7 +181,7 @@ pub(super) async fn require_reset_target(
 ) -> Result<(), Error> {
     let object = read(cluster, tenant, instance).await.map_err(|error| {
         tracing::error!(%error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "Sync job read before a schedule reset failed.");
-        Error::NotChanged(error.to_string())
+        Error::NotChanged(Failure::Other(error.to_string()))
     })?;
     if object
         .as_ref()
@@ -215,11 +215,11 @@ pub(super) async fn stored(
         Intent::Schedule(&requested)
     };
     let (observed, failure) = attempt_change(cluster, tenant, instance, intent, revision).await;
-    if let Some(reason) = failure {
+    if let Some(failure) = failure {
         return Err(if resources_only {
-            Error::ResourcesNotChanged(reason)
+            Error::ResourcesNotChanged(failure.into_reason())
         } else {
-            Error::NotChanged(reason)
+            Error::NotChanged(failure)
         });
     }
     log_resource_error(instance, &observed);
@@ -331,6 +331,7 @@ impl Target {
 enum PatchOutcome {
     #[default]
     NotSent,
+    Postponed,
     Refused,
     Unconfirmed(Observation),
     Accepted(Observation),
@@ -344,14 +345,15 @@ async fn attempt(
     requested: &[String],
     revision: u64,
 ) -> (Observation, Option<String>) {
-    attempt_change(
+    let (observed, failure) = attempt_change(
         cluster,
         tenant,
         instance,
         Intent::Schedule(requested),
         revision,
     )
-    .await
+    .await;
+    (observed, failure.map(Failure::into_reason))
 }
 
 async fn attempt_change(
@@ -360,7 +362,7 @@ async fn attempt_change(
     instance: &Instance,
     intent: Intent<'_>,
     revision: u64,
-) -> (Observation, Option<String>) {
+) -> (Observation, Option<Failure>) {
     let mut target = match intent {
         Intent::Schedule(_) => intent.target(&Observation::default()),
         Intent::Resources(_) => None,
@@ -376,9 +378,9 @@ async fn attempt_change(
         &mut outcome,
     )
     .await;
-    if failure.is_none() {
+    let Some(reason) = failure else {
         return (observed, None);
-    }
+    };
     #[cfg(test)]
     super::save_hooks::checkpoint(instance, "confirm").await;
     let object = read(cluster, tenant, instance).await;
@@ -404,7 +406,12 @@ async fn attempt_change(
         return (confirmed, None);
     }
     let (PatchOutcome::Unconfirmed(previous) | PatchOutcome::Accepted(previous)) = &outcome else {
-        return (observed, failure);
+        let failure = if matches!(outcome, PatchOutcome::Refused) {
+            Failure::Refused(reason)
+        } else {
+            Failure::Other(reason)
+        };
+        return (observed, Some(failure));
     };
     if confirmed.live.is_none() || !intent.unchanged(&confirmed, previous) {
         return (confirmed, None);
@@ -415,13 +422,13 @@ async fn attempt_change(
     if fence(cluster, &object).await.is_ok() {
         if matches!(outcome, PatchOutcome::Accepted(_)) && observed.read_error.is_none() {
             tracing::error!(
-                reason = failure,
+                reason,
                 connector = instance.connector.as_str(),
                 source_id = instance.source_id.as_str(),
                 "The sync job did not take the accepted change."
             );
         }
-        return (confirmed, failure);
+        return (confirmed, Some(Failure::Other(reason)));
     }
     let observed = observe(cluster, tenant, instance).await.unwrap_or_default();
     if let PatchOutcome::Unconfirmed(previous) = &outcome
@@ -513,13 +520,17 @@ async fn attempt_once(
         super::save_hooks::checkpoint(instance, "patch").await;
         match cluster.patch(name, &patch).await {
             Err(error) if retry && error.conflict() => {
-                *outcome = PatchOutcome::Refused;
+                *outcome = PatchOutcome::Postponed;
                 continue;
             }
             Err(error) => {
                 tracing::error!(error = %error, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "schedule patch failed");
                 let message = if error.refused() {
-                    *outcome = PatchOutcome::Refused;
+                    *outcome = if error.refused_for_good() {
+                        PatchOutcome::Refused
+                    } else {
+                        PatchOutcome::Postponed
+                    };
                     format!("the cluster refused the change: {error}")
                 } else if error.server_error() {
                     format!("the cluster returned an error: {error}")

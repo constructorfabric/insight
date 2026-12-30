@@ -324,14 +324,11 @@ pub(super) async fn instance_rows(
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
     health: &[ConnectorSummary],
-) -> Result<Vec<InstanceStatus>, StatusUnread> {
-    let read = match caller(state, catalog, store, ctx) {
-        Ok(caller) => connector_instances::statuses(&caller, health)
-            .await
-            .map_err(|error| error.to_string()),
-        Err(error) => Err(format!("{error:?}")),
-    };
-    unread(read)
+) -> Result<Vec<InstanceStatus>, CanonicalError> {
+    let caller = caller(state, catalog, store, ctx)?;
+    connector_instances::statuses(&caller, health)
+        .await
+        .map_err(domain_error)
 }
 
 pub(super) async fn instance_status(
@@ -347,10 +344,6 @@ pub(super) async fn instance_status(
             .map_err(|error| error.to_string()),
         Err(error) => Err(format!("{error:?}")),
     };
-    unread(read)
-}
-
-fn unread<T>(read: Result<T, String>) -> Result<T, StatusUnread> {
     read.map_err(|error| {
         tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
         StatusUnread
@@ -471,7 +464,7 @@ fn admin_only() -> CanonicalError {
         .create()
 }
 
-fn domain_error(error: Error) -> CanonicalError {
+pub(super) fn domain_error(error: Error) -> CanonicalError {
     match error {
         Error::NotFound => ConnectorInstanceError::not_found(error.to_string())
             .with_resource("connector instance")
@@ -521,7 +514,7 @@ fn domain_error(error: Error) -> CanonicalError {
             if let Some(refusal) = super::error::quota_refusal("connector instances", &error) {
                 return refusal;
             }
-            tracing::error!(%error, "Connector health read for the instance list did not complete.");
+            tracing::error!(%error, "Connector health read did not complete.");
             unavailable()
         }
         Error::Pauses(error) => {

@@ -33,6 +33,8 @@ const TENANT_A: Uuid = Uuid::from_u128(0x0a);
 const TENANT_B: Uuid = Uuid::from_u128(0x0b);
 const PERSON: Uuid = Uuid::from_u128(0x5eed);
 const MERGE_PATCH: &str = "application/merge-patch+json";
+const ABSENT_REMOVALS: &str = "Code: 60. DB::Exception: Table ingestion_history.connector_removals does not exist. (UNKNOWN_TABLE)";
+const REFUSED_REMOVALS: &str = "Code: 497. DB::Exception: Not enough privileges. (ACCESS_DENIED)";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
 // WORKAROUND: the host that `clickhouse::test::Mock` hands out. The client then speaks RowBinary
@@ -43,7 +45,16 @@ type Configured = Arc<std::sync::Mutex<Vec<[String; 3]>>>;
 type Recorded = Arc<std::sync::Mutex<LedgerRows>>;
 
 #[derive(Debug, Default)]
+enum Removals {
+    #[default]
+    NoTable,
+    Rows(Vec<[String; 3]>),
+    Refused,
+}
+
+#[derive(Debug, Default)]
 struct LedgerRows {
+    removals: Removals,
     results: Vec<[String; 6]>,
     result_after_the_labels: Option<[String; 6]>,
     finished: Vec<[String; 4]>,
@@ -242,6 +253,16 @@ async fn ledger(
         let shown = recorded.results.iter().chain(late).filter(|row| {
             scope.contains(row[1].as_str()) && sql.contains(&format!("'{}'", row[3]))
         });
+        for column in shown.flatten() {
+            put_string(&mut rows, column);
+        }
+    } else if sql.contains("connector_removals") {
+        let removed = match &recorded.removals {
+            Removals::NoTable => return (StatusCode::NOT_FOUND, ABSENT_REMOVALS).into_response(),
+            Removals::Refused => return (StatusCode::FORBIDDEN, REFUSED_REMOVALS).into_response(),
+            Removals::Rows(removed) => removed,
+        };
+        let shown = removed.iter().filter(|row| scope.contains(row[1].as_str()));
         for column in shown.flatten() {
             put_string(&mut rows, column);
         }

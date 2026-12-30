@@ -144,7 +144,7 @@ reconcile into Rust is Phase 2.
 
 | Concept | Identity | Notes |
 |---|---|---|
-| Connector instance | `(connector, source_id)` within one tenant | configured when the newest sealed sweep tick in `ingestion_history.sync_events` lists it, as the Connectors page reads it |
+| Connector instance | `(connector, source_id)` within one tenant | a schedule needs the newest sealed sweep tick in `ingestion_history.sync_events` to list it; section 7.4 of the [management spec](management/SPEC.md) says when the Connectors page shows it as configured |
 | Instance CronWorkflow | `<connector>-<key>-sync` | `key` is the first 20 hex characters of the SHA-256 of `<tenant>/<connector>/<source_id>`; the shared test vectors are in `src/ingestion/reconcile-connectors/testdata/object-names.json`; verified by its labels (`insight.cyberfabric.com/connector`, `insight.cyberfabric.com/tenant`, `app.kubernetes.io/component: connector-sync`) and its `insight_source_id` parameter; the label `insight.cyberfabric.com/source-id` holds the source id |
 | Schedule request | `(insight_tenant_id, connector, source_id)`, a revision | 1–10 five-field UTC crons; a cleared request is a tombstone (empty list) that keeps the revision counting |
 | Deployment schedule | rendered by the legacy loop | the annotation > descriptor > default fallback, recorded on every CronWorkflow it renders as annotation `insight.cyberfabric.com/deployment-schedule` |
@@ -185,7 +185,7 @@ flowchart LR
 
 | Component | Responsibility |
 |---|---|
-| Health and syncs read | `domain/connector_health/` moved from analytics as is: ClickHouse ledger, attention order, caps |
+| Health and syncs read | `domain/connector_health/` moved from analytics: ClickHouse ledger, order of the rows, caps |
 | Schedule store and applier | validation, revisions and DTOs from the store branch; the save sequence of Section 3.4 |
 | Account hook | a chart hook that creates the scoped schedule account for the legacy loop and its Secret (Section 3.5) |
 
@@ -203,12 +203,12 @@ The service serves `/v1/*`; the gateway strips `/api/connectors`. Every route re
 | GET, PATCH, DELETE | `/v1/connectors/{connector}/{source_id}` | `connectors_api.instances.get` / `.update` / `.delete` |
 
 **Moved routes.** Paths, parameters, bodies, status codes, caps, operation ids and problem
-namespace (`gts.cf.insight.analytics_api.connector_health.v1~`) are exactly analytics' today. Two additions arrive with
-schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains a nullable
+namespace (`gts.cf.insight.analytics_api.connector_health.v1~`) are exactly analytics' today, except that
+a failed read answers 503. Two additions arrive with schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains a nullable
 `schedule_request {revision, crons, last_observation: {status, observed_at}, read_error}` read from the service's
 own database. Each summary request lists the live CronWorkflows once, joins by verified instance
 identity, and computes each status against the saved request. It replaces the row's schedule with
-the live schedule so Next sync follows it immediately. A database or cluster read failure leaves sync history available, sets `schedule_read_error`, and
+the live schedule so Next sync follows it immediately. When only the read of the CronWorkflows fails, the summary keeps the sync history, sets `schedule_read_error`, and
 clears schedule fields instead of guessing a status. An invalid source id, excessive job-name length, identity mismatch or invalid schedule affects only its own row: that row has no schedule or observation and carries `schedule_request.read_error`, shown as Unavailable. Other rows keep their statuses. `last_observation` dates this request's read;
 it is a response field, with no observation cache in MariaDB.
 
@@ -265,7 +265,9 @@ with the current `ETag`; 409 when the counter is exhausted) → write → apply 
 
 A client-refused save or an unknown patch fenced at the confirmed previous schedule restores the
 previous row and returns 503. The detail says that the schedule did not change, and the service
-logs the reason. Pool exhaustion before any
+logs the reason. When Kubernetes refuses the patch of a schedule save, `context.reason` is
+`CLUSTER_REFUSED`. A conflict with another writer (409) and a rate
+limit (429) do not have this code, because a retry can pass. Pool exhaustion before any
 write, a busy instance or exhausted save slots return a response that says to try again. Reset without
 its deployment annotation returns 409. If restoration fails, the 503 detail says that the schedule is
 saved but not in use yet, and the service logs the failure. The detail names no cluster error.
@@ -657,8 +659,11 @@ comes from the session. An instance of another tenant answers 404. The full cont
   rebuild keeps the rows in `class_git_ci_runs`, `class_git_deployments` and
   `class_git_deployment_events` (`full_refresh=false`), so a custom metric on them still counts the
   rows, but gold does not. A SonarQube instance that an operator adds again with the same `source_id`
-  can miss analyses in silver after three copies, until a full refresh. The service neither reads nor
-  writes `connector_removals`. Section 7.2 of the management spec gives the rules.
+  can miss analyses in silver after three copies, until a full refresh. The service reads
+  `connector_removals` and does not write it. The instance list and the health answer
+  leave out a connector that has a removal record and no Secret that the service can read. A read of
+  one instance does not use the record. When the read of the records fails, the service logs a
+  warning and shows these connectors. Section 7.2 of the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
   more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that
@@ -678,7 +683,7 @@ comes from the session. An instance of another tenant answers 404. The full cont
   answers success, with the status `checking`, and the service logs a warning. The reconcile loop
   then applies the change at its next tick.
 - **Status.** The pure function `connector_status::decide` is the entry point. It decides the
-  status and the actions of each instance together. Its inputs are values: the check of the saved
+  condition of each instance, and from it the status and the actions. Its inputs are values: the check of the saved
   `resourceVersion`, the sync job, the pause causes, the latest finished sync of each part, the
   time of the last save and the time of the request. The instance list and the health rows gather
   these values once for the tenant and call the function for each row. The schedule answer, sync
@@ -754,10 +759,20 @@ comes from the session. An instance of another tenant answers 404. The full cont
   of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
   instance, until the read succeeds again. Without the CronWorkflow list, each key counts as a key
   without a CronWorkflow (`Job::Missing`). So each row shows its status with an empty `actions`
-  list, and a sync now answers 409. A failed Secret list, ClickHouse read or
-  pause read still answers 503. The health rows and the schedule answer then have no status, and
-  the service logs a warning. A sync now without a status answers 503. A resume reads only the
-  admin pause.
+  list, and a sync now answers 409.
+
+  The instance list and the health answer fail as a whole when the Secret list, the pause read or a
+  ClickHouse read fails. The read of the removal records is the exception: the service logs its
+  failure, and the answer continues without the records. Both give the same status for the same
+  failure:
+
+  - 503 for a failed read.
+  - 500 when Kubernetes refuses the Secret list or the tenant has more than 1000 connector Secrets.
+    A retry does not help then.
+  - 429 when the ClickHouse quota of the tenant is spent.
+
+  When its status read fails, the schedule answer has no status, and the service logs a warning. A
+  sync now without a status answers 503. A resume reads only the admin pause.
 
 ## 4. Compose Stand and CI
 

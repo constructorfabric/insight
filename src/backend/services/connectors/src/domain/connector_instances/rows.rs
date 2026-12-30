@@ -32,6 +32,9 @@ pub(crate) struct Facts<'a> {
 pub(crate) struct InstanceStatus {
     pub(crate) connector: String,
     pub(crate) source_id: String,
+    pub(crate) display_name: String,
+    pub(crate) read_only: bool,
+    pub(crate) included_with: Option<String>,
     pub(crate) decision: Decision,
 }
 
@@ -98,13 +101,20 @@ pub(crate) fn statuses(
             statuses.push(InstanceStatus {
                 connector: bundled.name.clone(),
                 source_id: row.source_id.clone(),
+                display_name: row.display_name.clone(),
+                read_only: row.read_only,
+                included_with: Some(row.connector.clone()),
                 decision: decide(check, job, &pauses, &[part], facts.now),
             });
         }
         statuses.push(InstanceStatus {
             connector: row.connector,
             source_id: row.source_id,
+            display_name: row.display_name,
+            read_only: row.read_only,
+            included_with: None,
             decision: Decision {
+                condition: row.condition,
                 status: row.status,
                 actions: row.actions,
             },
@@ -489,6 +499,7 @@ fn secret_row(catalog: &ConnectorCatalog, stored: Stored, decision: Decision) ->
             .map(|(key, set)| (key, SecretFieldState { set }))
             .collect(),
         bundled: entry.map(CatalogEntry::bundled_names).unwrap_or_default(),
+        condition: decision.condition,
         status: decision.status,
         actions: decision.actions,
         created_by: stored.created_by,
@@ -521,6 +532,7 @@ fn operator_row(
             .entry(&instance.connector)
             .map(CatalogEntry::bundled_names)
             .unwrap_or_default(),
+        condition: decision.condition,
         status: decision.status,
         actions: decision.actions,
         created_by: None,

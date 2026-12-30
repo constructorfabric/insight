@@ -16,17 +16,12 @@ pub(super) fn response() -> ConnectorHealthResponse {
         ConnectorHealthResponse::from_facts(LedgerFacts::default(), DateTime::UNIX_EPOCH);
     for source in [Some("main"), Some("second"), Some("unrequested"), None] {
         response.connectors.push(ConnectorHealth {
-            connector: "example-tracker".to_owned(),
-            source_id: source.map(str::to_owned),
-            tenant_id: "example-tenant".to_owned(),
             configured: true,
-            schedule: None,
-            schedule_request: None,
-            last_sync: None,
-            latest_run: None,
-            last_successful_run: None,
-            status: None,
-            actions: None,
+            ..ConnectorHealth::unrecorded(
+                "example-tracker".to_owned(),
+                "example-tenant".to_owned(),
+                source.map(str::to_owned),
+            )
         });
     }
     response
