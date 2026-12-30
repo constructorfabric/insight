@@ -83,7 +83,11 @@ def test_an_unrecorded_install_says_so_rather_than_implying_health(
     assert summary.typical_read_interval_ms is None, (
         "an interval measured from no reads is not a measurement"
     )
-    synced = [row.connector for row in summary.connectors if row.last_sync is not None]
+    synced = [
+        row.connector
+        for row in summary.connectors
+        if row.last_sync or row.latest_run or row.last_successful_run
+    ]
     assert synced == [], f"no history recorded, yet syncs are reported: {synced}"
 
 
