@@ -820,7 +820,7 @@ is an order statistic instead, and always answers with one that did.
 
 - Source: task (task_metric_observations)
 - Reads: due_date_on_time, due_date_with_due
-- Formula: 100 * (due_date_on_time / due_date_with_due), missing numerator = 0
+- Formula: 100 * (due_date_on_time / due_date_with_due)
 - Shape: percent, higher_is_better
 - Notes: Share of issues that had a due date and were closed on or before it.
 

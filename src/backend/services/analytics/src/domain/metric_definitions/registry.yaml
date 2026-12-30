@@ -304,6 +304,7 @@ sources:
         evidence_granularity: event
         evidence_presentation:
           show_value: false
+          value_label: Bugs closed
           detail_columns: *issue_typed_columns
       - key: closed_task
         evidence_granularity: event
@@ -2669,7 +2670,6 @@ metrics:
     entity_type: person
     computation: !ratio
       scale: 100.0
-      missing_numerator: zero
     peer_cohort_key: org_unit
     inputs:
       - input_role: numerator
