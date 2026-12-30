@@ -18,8 +18,23 @@ case "$1" in
   *) exit 2 ;;
 esac
 
-runs="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/build-images.yml/runs"
-deadline=$(( $(date +%s) + 60 * 60 ))
+actions="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
+runs="$actions/workflows/build-images.yml/runs"
+build_wait=$(( 75 * 60 ))
+# The ruleset drops a merge group that has not answered 120 minutes after its creation.
+if created="$(curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" \
+    "$actions/runs/$GITHUB_RUN_ID" | jq -er '.created_at | fromdate')"; then
+  limit=$(( created + 110 * 60 ))
+else
+  limit=$(( $(date +%s) + 60 * 60 ))
+fi
+
+set_deadline() {
+  deadline=$(( $(date +%s) + build_wait ))
+  [ "$deadline" -le "$limit" ] || deadline="$limit"
+}
+
+set_deadline
 sha=
 missing=0
 
@@ -47,6 +62,7 @@ can_merge() {
     fi
     sha="$tip"
     missing=0
+    set_deadline
   fi
 
   if ! run="$(build_status "$sha")"; then
@@ -74,11 +90,11 @@ can_merge() {
   [ "$current" = "$sha" ]
 }
 
-while [ "$(( deadline - $(date +%s) ))" -ge 45 ]; do
+while :; do
   if can_merge; then
     exit 0
   fi
-  if [ "$(( deadline - $(date +%s) ))" -lt 30 ]; then
+  if [ "$(( deadline - $(date +%s) ))" -le 30 ]; then
     break
   fi
   sleep 30
