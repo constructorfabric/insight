@@ -37,7 +37,7 @@ export function RemoveConnector({
   const instance = useConnectorInstance(row, onGone);
   const remove = useRemoveConnectorInstance();
   const gone = isNotFound(instance.error);
-  const names = { connector: row.title, name: rowName(row) };
+  const names = { connector: row.title, name: rowName(instance.data ?? row) };
   const removedToo = titleList(
     includedRows(rows, row).map(({ title }) => title)
   );
@@ -60,7 +60,7 @@ export function RemoveConnector({
       confirmLabel={t("connectors.manage.remove")}
       destructive
       isPending={removing}
-      confirmDisabled={!instance.data}
+      confirmDisabled={!instance.data || instance.isFetching}
       finalFocus={finalFocus}
       error={
         refusal && !removing

@@ -11,7 +11,10 @@ export const titleList = (titles: readonly string[]) => ({
   count: titles.length,
 });
 
-export const rowName = ({ display_name, source_id }: ConnectorHealth) =>
+export const rowName = ({
+  display_name,
+  source_id,
+}: Pick<ConnectorHealth, "display_name" | "source_id">) =>
   display_name || source_id || "";
 
 export function rowLabel(row: ConnectorHealth): string {

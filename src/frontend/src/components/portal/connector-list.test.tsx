@@ -1748,6 +1748,76 @@ describe("adding and changing a connector", () => {
     ]);
   });
 
+  describe("when the fetched connector has another name than its row", () => {
+    async function openRenamed(user: UserEvent) {
+      const fetched = await getConnectorInstance(CORP);
+      const production = {
+        ...fetched,
+        display_name: "Production",
+        revision: "2",
+      };
+      server.use(
+        http.get(HEALTH, () =>
+          healthAnswer({ ...CORP_ROW, display_name: "Sandbox" })
+        ),
+        http.get(INSTANCE, () => HttpResponse.json(production))
+      );
+      const client = renderPage();
+      await user.click(
+        within(await menuOf(user, /GitHub\s*Sandbox/)).getByRole("menuitem", {
+          name: "Remove",
+        })
+      );
+      const confirm = await screen.findByRole("dialog", {
+        name: "Remove GitHub · Production?",
+      });
+      return { client, confirm, production };
+    }
+
+    it("names and removes the fetched connector", async () => {
+      const user = userEvent.setup();
+      const { confirm } = await openRenamed(user);
+      const sent: unknown[] = [];
+      server.use(
+        http.delete(INSTANCE, ({ request, params }) => {
+          sent.push([params.sourceId, request.headers.get("If-Match")]);
+          return new HttpResponse(null, { status: 204 });
+        })
+      );
+      await confirmRemoval(user, confirm);
+
+      await waitFor(() =>
+        expect(toastsOf(toast, "success")).toEqual([
+          expect.objectContaining({ title: "Removed GitHub · Production." }),
+        ])
+      );
+      expect(sent).toEqual([[CORP.source_id, '"2"']]);
+    });
+
+    it("takes no confirmation while it reads the connector again", async () => {
+      const user = userEvent.setup();
+      const { client, confirm, production } = await openRenamed(user);
+      const button = within(confirm).getByRole("button", { name: "Remove" });
+      const read = Promise.withResolvers<void>();
+      server.use(
+        http.get(INSTANCE, async () => {
+          await read.promise;
+          return HttpResponse.json({ ...production, display_name: "Live" });
+        })
+      );
+
+      act(() => {
+        void client.refetchQueries({ queryKey: ["connector-instance"] });
+      });
+      await waitFor(() => expect(button).toBeDisabled());
+      expect(confirm).toHaveAccessibleName("Remove GitHub · Production?");
+
+      read.resolve();
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(confirm).toHaveAccessibleName("Remove GitHub · Live?");
+    });
+  });
+
   it.each([404, 412])(
     "closes the confirmation when a %i shows that someone else removed the connector",
     async (status) => {
