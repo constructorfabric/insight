@@ -130,9 +130,10 @@ export function ConnectorRunState({
         <Badge
           variant={muted ? "secondary" : TONE_BADGE[view.tone]}
           data-tone={view.tone}
-          className={
-            inlineReason ? "sm:whitespace-nowrap" : "whitespace-normal"
-          }
+          className={cn(
+            inlineReason && "sm:whitespace-nowrap",
+            !inlineReason && !chipOnly && "whitespace-normal"
+          )}
         >
           {view.kind === "running" && <RunningSyncIndicator />}
           {label}

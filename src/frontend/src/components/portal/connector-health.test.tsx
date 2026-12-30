@@ -2939,6 +2939,20 @@ describe("the state of a connector", () => {
       expect(shown.className.includes("variant")).toBe(badge);
     }
   );
+
+  it("keeps the chip of a failed step on one line", () => {
+    const run = {
+      sync_id: "1",
+      started_at: NOW,
+      status: "failed",
+      stages: [{ stage: "transform-legacy", status: "failed", attempt: 1 }],
+    };
+    const { state } = cellsOf(show(managedRow({ latest_run: run })));
+
+    expect(within(state).getByText("Failed · Gold")).not.toHaveClass(
+      "whitespace-normal"
+    );
+  });
 });
 
 describe("the connection of a connector", () => {
