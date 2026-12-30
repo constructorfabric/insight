@@ -675,8 +675,7 @@ def _http_client(
         _post(sql)
 
     def fetch_rows(sql: str) -> list[list[str]]:
-        # INVARIANT: JSONCompactEachRow ends a row on `\n`. JSON escapes U+2028
-        # and the other characters that TabSeparated leaves raw.
+        # INVARIANT: split on `\n` only. ClickHouse leaves U+0085 raw in JSON, and `splitlines()` splits on it.
         body = _post(f"{sql.rstrip()} FORMAT JSONCompactEachRow")
         return [[str(value) for value in json.loads(line)] for line in body.split("\n") if line]
 

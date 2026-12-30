@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from load_field_value_map import (
     CLUSTER_SESSION_SETTINGS,
     DEFAULT_TIMEOUT,
+    TSV_ESCAPES,
     Default,
     Mapping,
     MappingFileError,
@@ -498,27 +499,41 @@ class TestHttpJsonRead:
 
     def test_table_exists_reads_the_json_count_as_text(self):
         written: list[str] = []
-        execute, fetch_rows = self._client("Won't Do", written)
-        mapping = Mapping(TENANT, "src-1", "jira", "resolution", "Won't Do", "Won't Do", "wontfix")
-        inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
-        assert inserted == 0
-        assert written == []
+        seen: list[str] = []
+        execute, fetch_rows = self._client("Won't Do", written, seen)
+        exists = fetch_rows("SELECT count() FROM system.tables WHERE database = 'config' AND name = 'field_value_map'")
+        stored = Mapping(TENANT, "src-1", "jira", "resolution", "Won't Do", "Won't Do", "wontfix")
+        missing = Mapping(TENANT, "src-1", "jira", "resolution", "Fixed", "Fixed", "fixed")
+        inserted = load([stored, missing], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+        assert exists == [["1"]], f"the existence query must return the count as text, got {exists!r}"
+        assert any("FROM config.field_value_map" in sql for sql in seen), "the stored-key query must run"
+        assert inserted == 1, f"only the unstored key must be written, inserted {inserted}"
+        assert len(written) == 1
+        assert "\tFixed\t" in written[0]
+        assert "Won't Do" not in written[0] and "Won\\'t Do" not in written[0]
 
     @pytest.mark.parametrize("stored_key", [key for _, key in STORED_KEYS], ids=[name for name, _ in STORED_KEYS])
     def test_a_stored_decision_whose_key_holds_a_special_character_is_not_written_again(self, stored_key):
         written: list[str] = []
-        execute, fetch_rows = self._client(stored_key, written)
+        seen: list[str] = []
+        execute, fetch_rows = self._client(stored_key, written, seen)
         stored = fetch_rows(
             "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
             "FROM config.field_value_map"
         )
         mapping = Mapping(TENANT, "src-1", "jira", "resolution", stored_key, "Display", "wontfix")
-        inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+        missing = Mapping(TENANT, "src-1", "jira", "resolution", "Fixed", "Fixed", "fixed")
+        inserted = load([mapping, missing], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
         assert stored == [[TENANT, "src-1", "jira", "resolution", stored_key]], (
             f"should keep {stored_key!r} in one row, got {stored!r}"
         )
-        assert inserted == 0, f"should keep stored key {stored_key!r}, inserted {inserted}"
-        assert written == []
+        assert any("FROM config.field_value_map" in sql for sql in seen), "the stored-key query must run"
+        assert inserted == 1, f"should write only the unstored key beside {stored_key!r}, inserted {inserted}"
+        assert len(written) == 1
+        assert "\tFixed\t" in written[0]
+        assert f"\t{stored_key.translate(TSV_ESCAPES)}\t" not in written[0], (
+            f"the INSERT must not rewrite {stored_key!r}"
+        )
 
 
 class TestHttpTopology:
