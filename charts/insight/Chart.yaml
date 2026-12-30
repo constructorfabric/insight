@@ -14,7 +14,7 @@ type: application
 # version    — packaging version of the chart. Bump on EVERY chart change.
 # appVersion — product version. Matches the image tag of all insight-* images.
 # Release pipeline: git tag v0.1.0 → version=0.1.0, appVersion="0.1.0".
-version: 0.7.311
+version: 0.7.312
 appVersion: "2026.12.29.22.32-fb1d067"
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/constructorfabric/insight
