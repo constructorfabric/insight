@@ -93,7 +93,7 @@ describe("Workbench", () => {
   });
 
   it("opens find and keeps the search and sources", async () => {
-    portalRouter.set({ find: "ann", src: "github", acct: "x", kind: "confirm" });
+    portalRouter.set({ find: "ann", src: "github", kind: "confirm" });
     const view = render(<Workbench />);
 
     await userEvent.click(screen.getByRole("tab", { name: "Find" }));
@@ -112,6 +112,23 @@ describe("Workbench", () => {
     ).toHaveAttribute("placeholder", "Find people, accounts");
     expect(screen.getByRole("button", { name: /sources/i })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Filter by reason" })).not.toBeInTheDocument();
+  });
+
+  it("reads the find text from the URL after the page is open", () => {
+    portalRouter.set({ find: "Alice" });
+    render(<Workbench scope="find" />);
+
+    expect(
+      screen.getByRole("searchbox", { name: "Search people and accounts by name, email or account" }),
+    ).toHaveValue("Alice");
+    expect(screen.getByText("find scope Alice")).toBeInTheDocument();
+
+    act(() => portalRouter.set({ find: "Bob" }));
+
+    expect(
+      screen.getByRole("searchbox", { name: "Search people and accounts by name, email or account" }),
+    ).toHaveValue("Bob");
+    expect(screen.getByText("find scope Bob")).toBeInTheDocument();
   });
 
   describe("the review filter", () => {

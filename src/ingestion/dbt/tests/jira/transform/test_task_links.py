@@ -11,11 +11,11 @@ id on both the links and the journal.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
-from conftest import DBT_DIR, LINKS_SELECTOR, Scenario, case
+from batch import case
+from conftest import LINKS_SELECTOR, Scenario
 from helpers import census_entry, event, field, issue, item, project_visibility
 from phased import Build, phased
 
@@ -115,10 +115,10 @@ def test_a_link_removed_and_added_again_is_two_intervals_on_each_side(scenario: 
     ],
 )
 def test_link_occurrences_build_within_a_memory_budget_on_many_threads(scenario: Scenario) -> None:
-    """The inlined CTEs make the model about sixty joins. Without size statistics
+    """The inlined CTEs make the model about twenty joins. Without size statistics
     from an earlier run, `parallel_hash` takes a hash table per thread for each."""
     scenario.warehouse.dbt("compile", "--select", "jira__link_occurrences")
-    manifest = json.loads((DBT_DIR / "target/manifest.json").read_text())
+    manifest = scenario.warehouse.dbt_project.manifest()
     model = manifest["nodes"]["model.ingestion.jira__link_occurrences"]
     settings = model["config"]["query_settings"]
     assert settings["join_algorithm"] == "hash"
@@ -770,6 +770,7 @@ def test_hidden_issue_events_still_open_and_close_links(scenario: Scenario, kind
 
 
 @pytest.mark.parametrize("kind", ["issuelink", "parent"])
+@phased
 def test_an_issue_without_a_current_read_keeps_no_retained_links(scenario: Scenario, kind: str) -> None:
     catalogue = LINKS_FIELD if kind == "issuelink" else PARENT_FIELD
     fields = (
@@ -789,13 +790,16 @@ def test_an_issue_without_a_current_read_keeps_no_retained_links(scenario: Scena
             project_visibility("GONE", "2", extracted_at=FIRST_CENSUS),
         ],
     )
-    scenario.build(LINKS_SELECTOR)
+    yield Build(LINKS_SELECTOR)
 
     assert _availability(scenario) == "access_lost"
     assert len(scenario.links()) == (2 if kind == "parent" else 1)
 
-    scenario.warehouse.execute("TRUNCATE TABLE bronze_jira.jira_issue")
-    scenario.build(LINKS_SELECTOR, full_refresh=False)
+    scenario.warehouse.execute(
+        "ALTER TABLE bronze_jira.jira_issue DELETE WHERE insight_source_id = {src:String} SETTINGS mutations_sync = 2",
+        {"src": scenario.source},
+    )
+    yield Build(LINKS_SELECTOR, full_refresh=False)
 
     assert (
         scenario.warehouse.rows(
@@ -1055,6 +1059,7 @@ def test_a_linked_issue_outside_the_sync_window_resolves_through_the_census(scen
     assert scenario.round_trip_holds()
 
 
+@phased
 def test_a_key_the_census_names_later_reaches_the_journal_without_a_full_refresh(scenario: Scenario) -> None:
     """The journal derives only the issues bronze moved. When the census later
     names the id of a key a link still holds, the owning issue has not moved,
@@ -1067,10 +1072,10 @@ def test_a_key_the_census_names_later_reaches_the_journal_without_a_full_refresh
             event("TST-1", 102, "2026-01-07T10:00:00", [_removed("ARC-7", "relates to")], jira_id="1001"),
         ],
     )
-    scenario.build(LINKS_SELECTOR)
+    yield Build(LINKS_SELECTOR)
     assert scenario.changelog_states(LINKS, issue="TST-1") == [["ARC-7"], []]
 
-    scenario.warehouse.insert("bronze_jira.jira_issue_census", [census_entry("ARC-7", jira_id="9007")])
-    scenario.build(LINKS_SELECTOR, full_refresh=False)
+    scenario.seed(fields=[], issues=[], census=[census_entry("ARC-7", jira_id="9007")])
+    yield Build(LINKS_SELECTOR, full_refresh=False)
 
     assert scenario.changelog_states(LINKS, issue="TST-1") == [["9007"], []]

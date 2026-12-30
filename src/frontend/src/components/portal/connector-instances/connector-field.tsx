@@ -239,6 +239,7 @@ function DateInput({
             <Calendar
               mode="single"
               required
+              fixedWeeks
               defaultMonth={selected}
               selected={selected}
               onSelect={(date) => {

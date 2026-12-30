@@ -342,6 +342,70 @@ echo "=== Healing the Jira catalogue first-sync record ==="
 source "$SCRIPT_DIR/lib/heal-jira-catalogue-first-seen.sh"
 heal_jira_catalogue_first_seen
 
+# INVARIANT: repairs releases without #4561 (main before the release that ships it). Delete once every CH_FLOOR_RELEASES release runs it.
+heal_sonarqube_coverage() {
+  local db="$1" table="$2"
+  ch_table_exists "$db" "$table" || return 0
+  run_ch <<SQL
+ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS content_hash String DEFAULT concat('analysis:', analysis_id) AFTER file_path;
+ALTER TABLE ${db}.${table} MODIFY COLUMN content_hash String DEFAULT concat('analysis:', analysis_id) AFTER file_path;
+SQL
+  if [[ "$table" == *_files ]]; then
+    run_ch <<SQL
+ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS line_count Nullable(UInt64) AFTER content_hash;
+ALTER TABLE ${db}.${table} MODIFY COLUMN line_count Nullable(UInt64) AFTER content_hash;
+SQL
+  else
+    run_ch <<SQL
+ALTER TABLE ${db}.${table} ADD INDEX IF NOT EXISTS sq_state content_hash TYPE set(0) GRANULARITY 1;
+SQL
+  fi
+}
+
+heal_sonarqube_coverage staging sonarqube__files
+heal_sonarqube_coverage staging sonarqube__line_coverage
+heal_sonarqube_coverage silver class_quality_files
+heal_sonarqube_coverage silver class_quality_line_coverage
+
+# INVARIANT: repairs releases without #4561 (main before the release that ships it). Delete once every CH_FLOOR_RELEASES release runs it.
+if ch_table_exists staging sonarqube__snapshots; then
+  run_ch <<'SQL'
+ALTER TABLE staging.sonarqube__snapshots ADD COLUMN IF NOT EXISTS read_signature UInt64 AFTER _version;
+ALTER TABLE staging.sonarqube__snapshots MODIFY COLUMN read_signature UInt64 AFTER _version;
+SQL
+fi
+
+# INVARIANT: repairs releases without #4561 (main before the release that ships it). Delete once every CH_FLOOR_RELEASES release runs it.
+heal_sonarqube_attempts() {
+  ch_table_exists staging sonarqube__attempts || return 0
+  run_ch <<'SQL'
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS project_key String AFTER _version;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN project_key String AFTER _version;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS branch String AFTER project_key;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN branch String AFTER project_key;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS analysis_id String AFTER branch;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN analysis_id String AFTER branch;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS model_name String AFTER analysis_id;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN model_name String AFTER analysis_id;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS phase String AFTER model_name;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN phase String AFTER model_name;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS solo UInt8 AFTER phase;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN solo UInt8 AFTER phase;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS run_id String AFTER solo;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN run_id String AFTER solo;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS first_at DateTime64(3) AFTER run_id;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN first_at DateTime64(3) AFTER run_id;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS input_version UInt64 AFTER first_at;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN input_version UInt64 AFTER first_at;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS table_rows UInt64 AFTER input_version;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN table_rows UInt64 AFTER input_version;
+ALTER TABLE staging.sonarqube__attempts ADD COLUMN IF NOT EXISTS table_id String AFTER table_rows;
+ALTER TABLE staging.sonarqube__attempts MODIFY COLUMN table_id String AFTER table_rows;
+SQL
+}
+
+heal_sonarqube_attempts
+
 echo "=== Healing Allure staging test results ==="
 # INVARIANT: repairs releases without #3707, #3713 (main before 0.7.108); delete once every CH_FLOOR_RELEASES release runs it.
 heal_allure_test_results_staging() {

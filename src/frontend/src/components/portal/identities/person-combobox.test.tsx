@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { SEARCH_DEBOUNCE_MS } from "@/queries/identity-resolution";
+import { restoreRealTimers } from "@/test/real-timers";
 
 const person = (id: string, display_name: string): PersonSummary => ({
   person_id: `01900000-0000-7000-8000-0000000000${id}`,
@@ -137,7 +138,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

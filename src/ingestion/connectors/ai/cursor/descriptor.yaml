@@ -1,6 +1,6 @@
 name: cursor
 title: "Cursor"
-version: "2.4.1"
+version: "2.4.2"
 schedule: 0 2 * * *
 dbt_select: tag:cursor+
 workflow: sync

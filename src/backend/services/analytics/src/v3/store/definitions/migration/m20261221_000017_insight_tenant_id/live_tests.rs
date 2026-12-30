@@ -1,12 +1,11 @@
-use sea_orm::{ConnectionTrait as _, Database, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait as _;
 use uuid::Uuid;
 
+use super::super::scratch::Scratch;
 use super::super::{Migrator, migrate};
 
 type R = Result<(), Box<dyn std::error::Error>>;
-
-const URL_VAR: &str = "INTEGRATION_TESTS_V3_MARIADB_URL";
 
 const TENANT_A: Uuid = Uuid::from_u128(0xa000_0000_0000_4000_8000_0000_0000_0001);
 
@@ -28,7 +27,7 @@ const CHILDREN: [&str; 6] = [
 #[tokio::test]
 async fn an_upgrade_keeps_every_row_stamps_it_with_the_install_tenant_and_keys_every_table_by_it()
 -> R {
-    let Some(scratch) = Scratch::create("upgrade").await? else {
+    let Some(scratch) = Scratch::create("t17_upgrade").await? else {
         return Ok(());
     };
 
@@ -76,7 +75,7 @@ async fn an_upgrade_keeps_every_row_stamps_it_with_the_install_tenant_and_keys_e
 
 #[tokio::test]
 async fn an_upgrade_without_the_install_tenant_is_refused_and_changes_nothing() -> R {
-    let Some(scratch) = Scratch::create("refused").await? else {
+    let Some(scratch) = Scratch::create("t17_refused").await? else {
         return Ok(());
     };
 
@@ -119,7 +118,7 @@ async fn an_upgrade_without_the_install_tenant_is_refused_and_changes_nothing() 
 
 #[tokio::test]
 async fn two_tenants_hold_the_same_keys_and_a_delete_in_one_leaves_the_other_whole() -> R {
-    let Some(scratch) = Scratch::create("tenants").await? else {
+    let Some(scratch) = Scratch::create("t17_tenants").await? else {
         return Ok(());
     };
 
@@ -398,45 +397,4 @@ async fn run(db: &DatabaseConnection, sql: &str) -> Result<(), sea_orm::DbErr> {
 
 fn hex(tenant: Uuid) -> String {
     format!("X'{}'", tenant.simple())
-}
-
-#[derive(Debug)]
-struct Scratch {
-    admin: DatabaseConnection,
-    db: DatabaseConnection,
-    name: String,
-}
-
-impl Scratch {
-    /// INVARIANT: CI grants the test user only `<database>_*`, so the scratch
-    /// database takes the name of the configured one as its prefix.
-    async fn create(purpose: &str) -> Result<Option<Self>, Box<dyn std::error::Error>> {
-        let url = std::env::var(URL_VAR).unwrap_or_default();
-        if url.is_empty() {
-            eprintln!("skipping: {URL_VAR} not set");
-            return Ok(None);
-        }
-        let (server, database) = url.rsplit_once('/').ok_or("the database URL has no path")?;
-        let name = format!(
-            "{database}_t17_{purpose}_{}",
-            &Uuid::now_v7().simple().to_string()[24..]
-        );
-
-        let admin = Database::connect(&url).await?;
-        admin
-            .execute_unprepared(&format!("CREATE DATABASE {name}"))
-            .await?;
-        let db = Database::connect(&format!("{server}/{name}")).await?;
-
-        Ok(Some(Self { admin, db, name }))
-    }
-
-    async fn drop(self) -> Result<(), sea_orm::DbErr> {
-        self.db.close().await?;
-        self.admin
-            .execute_unprepared(&format!("DROP DATABASE {}", self.name))
-            .await?;
-
-        Ok(())
-    }
 }

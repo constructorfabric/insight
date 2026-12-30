@@ -28,7 +28,7 @@ There is no credstore in version 1. Connector settings and credentials stay in K
 | `source_id` | The id of the instance inside the tenant. The API generates it on create. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
 | Field | One config value of an instance. A **secret field** has `airbyte_secret: true` in the spec; all others are **plain fields** |
 | Connector Secret | The Kubernetes Secret that holds all fields of one instance |
-| Bundled connector | A connector with no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
+| Bundled connector | A connector that needs no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
 | Reconcile | The loop that runs every 15 minutes. It turns connector Secrets into Airbyte sources, connections and sync CronWorkflows |
 | Tenant admin | A person with the admin role in a tenant |
 
@@ -94,14 +94,14 @@ An `array` field is a list of strings or integers, for example the organizations
 
 `ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. Keywords that only document a value, for example `examples` or `description`, do not change it.
 
-A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
+A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector needs no Secret of its own. It has no form and no catalog entry of its own:
 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
-- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2).
+- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2). But a Secret of the bundled connector with the same `source_id` keeps the bundled instance and its data.
 
-For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
+For this rule, the descriptor of `github-directory` sets `secret.from_connector: github`.
 
 All connectors are offered on every install. `mock` is shown only when a dev flag is on.
 
@@ -328,7 +328,7 @@ The run for one instance:
 ### 7.2 Change and delete
 
 - **Change:** the portal shows the plain fields, and dots in the input of each saved secret field. The dots are not a value. The admin edits plain fields, types a new secret to replace the saved one, and can clear an optional secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
+- **Delete:** the portal asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance, unless a Secret of its own with the same `source_id` configures it.
 - **Hidden data.** The data of a removed instance does not count in silver and gold. Its rows stay in bronze and staging. The rule covers each instance that reconcile removes, also a bundled instance and an instance of an operator. There is no restore in the product. An operator can restore the data by hand, because the rows stay.
 - **No double count.** A connector that an admin adds again gets a new `source_id`. So its data never meets the data of the removed instance.
 - **Removal record.** `ingestion_history.connector_removals` holds one row for each (tenant, connector, `source_id`) that reconcile removed. It has no TTL. Reconcile writes the row under the instance lock, before its first delete:
@@ -343,12 +343,13 @@ The run for one instance:
   - Until the rebuild ends, analytics still counts the data. The Grafana alert `insight-connector-removal-not-rebuilt` fires when a removal waits for more than 6 hours.
   - A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does.
 - **History classes.** `class_git_ci_runs`, `class_git_deployments` and `class_git_deployment_events` have `full_refresh=false`, because they hold history that their source no longer has. So the rebuild leaves the rows of a removed instance in them. Gold reads these classes through `without_removed_data_sources`, which leaves the rows out at each build.
-- **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back after the Airbyte source exists and before the first sync. Without this rule, the new data of a running connector stays hidden. When the create of the source fails, the record stays. The next sync brings the old data of the instance back too. SonarQube is slower: each run copies the files and the lines of at most 40 analyses, so a long history needs several syncs.
+- **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back after the Airbyte source exists and before the first sync. Without this rule, the new data of a running connector stays hidden. When the create of the source fails, the record stays. The next sync brings the old data of the instance back too. SonarQube copies all waiting analyses in one run. Each batch copies the lines of up to 40 analyses before their files.
 - **Limits.**
   - A custom metric still counts the rows when it reads a bronze or staging table directly.
   - A v3 custom metric on `class_git_ci_runs`, `class_git_deployments` or `class_git_deployment_events` still counts the rows. The rebuild leaves the rows in these classes, and the metric does not read them through `without_removed_data_sources`.
   - An address in `github__unowned_commit_emails` can have the `source_id` of a removed instance and also be in the commits of another GitHub instance. After the rebuild, such an address is absent from `identity.identity_inputs` until the next sync of a GitHub instance that still runs.
-  - Each SonarQube silver model tries an incremental copy of one analysis version at most three times. The removal rebuild does not reset this count. When an operator adds the same `source_id` again after the third try, the model does not copy that version. The data test `assert_sonarqube_silver_copies` reports the missing copy. To bring the analysis back, run a full refresh of all five models: `class_quality_analyses`, `class_quality_files`, `class_quality_line_coverage`, `mtr_quality_project_coverage` and `mtr_quality_file_coverage`.
+  - SonarQube checks file states again if the Silver line table UUID changes or the row count decreases. It records pending repairs before it saves the new count. An interruption does not remove unfinished repairs from the queue.
+  - Each SonarQube Silver model counts failures separately for each analysis. An interrupted group costs no failures. The model retries each incomplete analysis separately. An interrupted solo insert or a completed insert with missing rows costs one failure. Completion clears the count. At three failures the model skips the analysis. The removal rebuild excludes removed instances and keeps their failure counts. If the operator adds the same `source_id` again, `assert_sonarqube_silver_copies` reports any missing copies. Correct the cause and run `dbt run --select tag:sonarqube+ --full-refresh` to clear the failures.
   - `seed_identity_inputs_from_cursor` writes one constant source id for the members of every Cursor instance. So the filter cannot leave out the identity rows of a removed Cursor instance that this seed wrote.
   - When Insight no longer ships a connector, reconcile removes its sources without a record.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
@@ -404,7 +405,7 @@ An operator instance has no Secret. The same function decides its status, and it
 
 A bundled connector has a status of its own. Its health row, its schedule answer and its sync now use this status. The same function decides it from these inputs:
 
-- the check of the main instance, because the two share one Secret;
+- the check of the main instance, also when the bundled connector has a Secret of its own;
 - the pauses of the bundled connector;
 - the latest finished sync of the bundled connector only.
 
@@ -473,7 +474,7 @@ Do not delete a legacy Secret or its SealedSecret before step 2. The sealed-secr
 
 The same connector, `source_id` and tenant give the same config hash. The source and the connection keep their names and their sync state. Reconcile replaces the CronWorkflow under its new name (section 5.5). Until step 4 the portal shows a legacy instance as read-only.
 
-`github-directory` changes to `secret.from_connector: github` (section 4) in step 1. Before that step, each `github-directory` instance needs a `github` instance with the same tenant, `source_id`, token and organizations. The migration checks this and stops when it does not hold. A changed `source_id` gives a new Airbyte source and new bronze rows.
+The descriptor of `github-directory` sets `secret.from_connector: github` (section 4). A `github-directory` Secret of its own continues to configure its instance until it is deleted. Then the `github` Secret with the same `source_id` configures the instance. A changed `source_id` gives a new Airbyte source and new bronze rows.
 
 ## 10. Security
 

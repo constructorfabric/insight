@@ -9,10 +9,10 @@
   a vendor's literal. `task_value_map` binds a vendor value identifier to the
   canonical value a class dimension carries. `field_value_map` is one generic
   mapping table for every standardized field: `field` names what is being
-  standardized (currently `issue_type`), `source_key` is the vendor's key for
-  the value, `target_value` is the canonical value (domain per field —
-  issue_type: bug, task, unknown), and `display_name` records the vendor name
-  the decision was made against, so a later rename of the vendor value is
+  standardized (`issue_type`, `resolution`, `status_kind`), `source_key` is the
+  vendor's key for the value, `target_value` is the canonical value (domain per
+  field in the `field_value_domain` macro), and `display_name` records the
+  vendor name the decision was made against, so a later rename of the value is
   detectable rather than silent. `field_value_defaults` assigns, per
   (tenant, source, field), the value unmapped keys fall to; no default row means
   the hardcoded `unknown` terminal, never the raw source value.

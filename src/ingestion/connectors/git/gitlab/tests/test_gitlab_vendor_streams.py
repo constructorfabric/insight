@@ -637,8 +637,10 @@ def test_diff_stats_carry_real_integers_and_keep_pending_stats_null(http_mocker:
 def test_pipelines_parse_the_global_id_and_link_the_merge_request(http_mocker: HttpMocker) -> None:
     config = GitlabConfigBuilder().build()
     _mock_roster(http_mocker)
+    body = _graphql_body("pipelines", _PROJECT_VARS)
+    assert "upstream { id source project { fullPath } }" in body["query"]
     http_mocker.post(
-        HttpRequest(GRAPHQL_URL, body=_graphql_body("pipelines", _PROJECT_VARS)),
+        HttpRequest(GRAPHQL_URL, body=body),
         _ok(
             {
                 "data": {
@@ -662,6 +664,11 @@ def test_pipelines_parse_the_global_id_and_link_the_merge_request(http_mocker: H
                                     "retryable": False,
                                     "user": {"id": "gid://gitlab/User/11", "username": "alice", "name": "Alice"},
                                     "mergeRequest": {"iid": "5"},
+                                    "upstream": {
+                                        "id": "gid://gitlab/Ci::Pipeline/8001",
+                                        "source": "schedule",
+                                        "project": {"fullPath": "acme/scheduler"},
+                                    },
                                 },
                                 {
                                     "id": "gid://gitlab/Ci::Pipeline/9002",
@@ -679,6 +686,7 @@ def test_pipelines_parse_the_global_id_and_link_the_merge_request(http_mocker: H
                                     "retryable": True,
                                     "user": None,
                                     "mergeRequest": None,
+                                    "upstream": None,
                                 },
                             ],
                         }
@@ -700,6 +708,14 @@ def test_pipelines_parse_the_global_id_and_link_the_merge_request(http_mocker: H
     second = by_id[9002]
     assert second["user_username"] == "" and second.get("user_id") is None and second.get("mr_iid") is None
     assert second["started_at"] == ""
+    assert (first["upstream_pipeline_id"], first["upstream_project_path"], first["upstream_source"]) == (
+        8001,
+        "acme/scheduler",
+        "schedule",
+    )
+    assert second.get("upstream_pipeline_id") is None
+    assert second["upstream_project_path"] == second["upstream_source"] == ""
+    assert "upstream" not in first and "upstream" not in second
     _no_literal_none(output.records)
     assert_records_conform(output.records, _CONNECTOR, "pipelines", strict=True)
 

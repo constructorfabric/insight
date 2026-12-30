@@ -41,6 +41,27 @@ fn zoom_brings_zoom_joined_which_has_no_entry_of_its_own() -> R {
 }
 
 #[test]
+fn github_brings_github_directory_which_has_no_entry_of_its_own() -> R {
+    let catalog = load(true)?;
+
+    let github = catalog
+        .connectors
+        .iter()
+        .find(|entry| entry.name == "github")
+        .ok_or("github has no entry")?;
+    assert_eq!(
+        github
+            .bundled_connectors
+            .iter()
+            .map(|bundled| (bundled.name.as_str(), bundled.title.as_str()))
+            .collect::<Vec<_>>(),
+        [("github-directory", "GitHub Directory")]
+    );
+    assert!(!names(&catalog).contains(&"github-directory"));
+    Ok(())
+}
+
+#[test]
 fn a_field_serves_the_limits_its_connector_enforces_and_omits_the_absent_ones() -> R {
     let catalog = load(true)?;
     let zoom = catalog

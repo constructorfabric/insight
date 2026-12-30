@@ -17,6 +17,7 @@ connection:
   namespace: "bronze_github_directory"
 
 secret:
+  from_connector: github
   required_fields:
     - github_token
     - github_organizations

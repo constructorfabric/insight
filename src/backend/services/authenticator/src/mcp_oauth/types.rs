@@ -31,7 +31,7 @@ pub const MCP_RESOURCES: [McpResource; 2] = [
     },
 ];
 
-// INVARIANT: analytics and insight-v3-core derive the MCP audience from the Host the same way.
+// INVARIANT: the MCP server of analytics (insight-mcp) derives the MCP audience from the Host the same way.
 pub fn origin_for_host(public_url: &str, request_host: &str) -> Option<String> {
     let mut url = Url::parse(public_url).ok()?;
     let host = crate::issuers::normalize_host(request_host);

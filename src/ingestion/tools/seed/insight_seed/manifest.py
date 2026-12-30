@@ -288,6 +288,8 @@ def _fixtures(personas: list[PersonaEntry]) -> dict[str, PersonaEntry]:
         catalog["other_tenant_lead"] = ref(by_uuid[profiles.OTHER_TENANT_PERSON_UUID])
     if profiles.OTHER_TENANT_READER_UUID in by_uuid:
         catalog["other_tenant_reader"] = ref(by_uuid[profiles.OTHER_TENANT_READER_UUID])
+    if profiles.OTHER_TENANT_OPERATOR_UUID in by_uuid:
+        catalog["other_tenant_operator"] = ref(by_uuid[profiles.OTHER_TENANT_OPERATOR_UUID])
     for name, uuid in (
         ("sales_lead", profiles.SALES_LEAD_UUID),
         ("hr_lead", profiles.HR_LEAD_UUID),

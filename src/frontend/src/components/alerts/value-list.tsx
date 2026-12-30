@@ -38,11 +38,13 @@ export function ValueListInput({
     if (added.values.length !== values.length) onChange(added.values);
   }
 
+  // WORKAROUND: Base UI removes every item of the list on Escape, so its key handler does not run.
   function type(event: KeyboardEvent<HTMLInputElement>) {
-    if (!ADDING_KEYS.has(event.key)) return;
+    if (!ADDING_KEYS.has(event.key) && event.key !== "Escape") return;
 
-    event.preventDefault();
     (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+    if (event.key === "Escape") return;
+    event.preventDefault();
     add([typed], "");
   }
 

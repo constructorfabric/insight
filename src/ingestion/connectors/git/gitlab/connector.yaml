@@ -2012,31 +2012,35 @@ streams:
       schema: &pipeline_schema
         type: object
         $schema: http://json-schema.org/schema#
-        properties: &pipeline_properties
-          unique_key: {type: string}
-          insight_tenant_id: {type: [string, "null"]}
-          insight_source_id: {type: [string, "null"]}
-          data_source: {type: [string, "null"]}
-          collected_at: {type: [string, "null"]}
-          project_id: {type: [integer, "null"]}
-          repo_path: {type: [string, "null"]}
-          id: {type: [integer, "null"]}
-          iid: {type: [integer, "null"]}
-          sha: {type: [string, "null"]}
-          ref: {type: [string, "null"]}
-          status: {type: [string, "null"]}
-          source: {type: [string, "null"]}
-          user_id: {type: [integer, "null"]}
-          user_username: {type: [string, "null"]}
-          user_name: {type: [string, "null"]}
-          mr_iid: {type: [integer, "null"]}
-          created_at: {type: [string, "null"]}
-          updated_at: {type: [string, "null"]}
-          started_at: {type: [string, "null"]}
-          finished_at: {type: [string, "null"]}
-          duration: {type: [integer, "null"]}
-          queued_duration: {type: [number, "null"]}
-          retryable: {type: [boolean, "null"]}
+        properties:
+          <<: &pipeline_properties
+            unique_key: {type: string}
+            insight_tenant_id: {type: [string, "null"]}
+            insight_source_id: {type: [string, "null"]}
+            data_source: {type: [string, "null"]}
+            collected_at: {type: [string, "null"]}
+            project_id: {type: [integer, "null"]}
+            repo_path: {type: [string, "null"]}
+            id: {type: [integer, "null"]}
+            iid: {type: [integer, "null"]}
+            sha: {type: [string, "null"]}
+            ref: {type: [string, "null"]}
+            status: {type: [string, "null"]}
+            source: {type: [string, "null"]}
+            user_id: {type: [integer, "null"]}
+            user_username: {type: [string, "null"]}
+            user_name: {type: [string, "null"]}
+            mr_iid: {type: [integer, "null"]}
+            created_at: {type: [string, "null"]}
+            updated_at: {type: [string, "null"]}
+            started_at: {type: [string, "null"]}
+            finished_at: {type: [string, "null"]}
+            duration: {type: [integer, "null"]}
+            queued_duration: {type: [number, "null"]}
+            retryable: {type: [boolean, "null"]}
+          upstream_pipeline_id: {type: [integer, "null"]}
+          upstream_project_path: {type: [string, "null"]}
+          upstream_source: {type: [string, "null"]}
         required:
           - unique_key
         additionalProperties: true
@@ -2066,6 +2070,7 @@ streams:
                     retryable
                     user { id username name }
                     mergeRequest { iid }
+                    upstream { id source project { fullPath } }
                   }
                 }
               }
@@ -2196,6 +2201,22 @@ streams:
           - [startedAt]
           - [finishedAt]
           - [queuedDuration]
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [upstream_pipeline_id]
+            value: "{{ (((record.get('upstream') or {}).get('id') or '') | string).rsplit('/', 1)[-1] or none }}"
+          - type: AddedFieldDefinition
+            path: [upstream_project_path]
+            value: "{{ ((record.get('upstream') or {}).get('project') or {}).get('fullPath') or '' }}"
+            value_type: string
+          - type: AddedFieldDefinition
+            path: [upstream_source]
+            value: "{{ (record.get('upstream') or {}).get('source') or '' }}"
+            value_type: string
+      - type: RemoveFields
+        field_pointers:
+          - [upstream]
 
   - <<: *pipeline_stream
     name: child_pipelines
@@ -2955,8 +2976,8 @@ streams:
               incremental_sync:
                 # Per project, "authors who committed since": after one
                 # completed pass a sync asks each project only for authors
-                # with newer commits, and the vendor lookups below run for
-                # those alone.
+                # with commits inside the lookback window, and the vendor
+                # lookups below run for those alone.
                 type: DatetimeBasedCursor
                 cursor_field: last_committed_date
                 datetime_format: "%Y-%m-%dT%H:%M:%S%z"

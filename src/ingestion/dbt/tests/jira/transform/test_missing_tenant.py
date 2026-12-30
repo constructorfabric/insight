@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from batch import case
 from conftest import FIELD_HISTORY_SELECTOR, LIFECYCLE_SELECTOR, Scenario, Warehouse, truncate_bronze
 from helpers import comment, event, field, issue, item, worklog
 
@@ -206,12 +207,12 @@ def test_in_warn_mode_a_tenantless_issue_reaches_the_journal_and_its_tenant_test
     )
 
 
-def test_the_producers_and_their_classes_carry_a_string_tenant(built: Warehouse) -> None:
-    built.dbt("run", "--select", *CLASSES, "--full-refresh")
-
+# The shared build makes every producer of SELECTOR and, through this selector, their classes.
+@case(fields=[], issues=[], selector=" ".join(CLASSES))
+def test_the_producers_and_their_classes_carry_a_string_tenant(scenario: Scenario) -> None:
     types = {
         f"{row['database']}.{row['table']}": row["type"]
-        for row in built.rows(
+        for row in scenario.warehouse.rows(
             "SELECT database, table, type FROM system.columns WHERE name = 'insight_tenant_id'"
             " AND ((database = 'staging' AND table IN {producers:Array(String)})"
             " OR (database = 'silver' AND table IN {classes:Array(String)}))",
@@ -262,16 +263,12 @@ def test_warn_mode_builds_over_a_bronze_row_without_a_tenant_and_the_tenant_test
     )
 
 
-def test_a_bronze_tenant_is_read_as_its_lowercase_canonical_uuid(built: Warehouse) -> None:
-    built.insert("bronze_jira.jira_comments", [_comment("ABCDEFAB-1111-2222-3333-444455556666")])
-    try:
-        built.dbt("run", "--select", GUARDED)
-        rows = built.rows(
-            "SELECT insight_tenant_id, toTypeName(insight_tenant_id) AS type FROM staging.jira__comment_state"
-            " WHERE startsWith(unique_key, 'no-tenant-')"
-        )
-    finally:
-        built.execute(DROP_TENANTLESS["bronze_jira.jira_comments"])
-        _rebuild(built, GUARDED)
+@case(fields=[], issues=[], comments=[_comment("ABCDEFAB-1111-2222-3333-444455556666")], selector=GUARDED)
+def test_a_bronze_tenant_is_read_as_its_lowercase_canonical_uuid(scenario: Scenario) -> None:
+    rows = scenario.warehouse.rows(
+        "SELECT insight_tenant_id, toTypeName(insight_tenant_id) AS type FROM staging.jira__comment_state"
+        " WHERE insight_source_id = {src:String}",
+        {"src": scenario.source},
+    )
 
     assert rows == [{"insight_tenant_id": "abcdefab-1111-2222-3333-444455556666", "type": "String"}]

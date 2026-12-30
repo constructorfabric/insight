@@ -4,8 +4,8 @@ requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy'",
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy'",
 ]
 
@@ -13,12 +13,9 @@ resolution-markers = [
 exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P7D"
 
-[manifest]
-overrides = [{ name = "nltk", specifier = ">=3.10.4" }]
-
 [[package]]
 name = "airbyte-cdk"
-version = "7.51.3"
+version = "7.53.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "airbyte-protocol-models-dataclasses" },
@@ -65,9 +62,9 @@ dependencies = [
     { name = "whenever" },
     { name = "xmltodict" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cc/db/56f0476b1ff60428c199cdd45fcbc73619677d190a0eac3605ac14868199/airbyte_cdk-7.51.3.tar.gz", hash = "sha256:6df575773c5c224c5d7e77e422a475c43aff15307bbe121d5e2b1a2127c5e3aa", size = 796715, upload-time = "2026-12-16T17:29:41.133Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6c/37/f9e591059c1589239c79e96d69fe043e4bf05fb6789ad6441d5b4d882c43/airbyte_cdk-7.53.0.tar.gz", hash = "sha256:4a11305947f93cb08b7c8b44f8e459ae292e81f1057d9914a973a2f4e984745a", size = 801251, upload-time = "2026-12-21T19:58:45.471Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/83/35/8ca5d615c77af981e20ddc98f82a7aa4adb6cdd0a943f14cebcec6f6e1e7/airbyte_cdk-7.51.3-py3-none-any.whl", hash = "sha256:d7399092cb3880163ecec36ffb14cda284d84aca552de6bb541705108474d7d5", size = 1050470, upload-time = "2026-12-16T17:29:39.634Z" },
+    { url = "https://files.pythonhosted.org/packages/74/6f/4e8282c336be05233c5a4a2529cdfdd6ea69e6538a28baf64b958c3bd05b/airbyte_cdk-7.53.0-py3-none-any.whl", hash = "sha256:e18e3baec7aeee0c80a85cbd1ea2cec8e57d5538eb3e0fa1e160d3e2bca4d017", size = 1055624, upload-time = "2026-12-21T19:58:43.797Z" },
 ]
 
 [[package]]
@@ -2142,7 +2139,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "airbyte-cdk", specifier = ">=7.51.0" },
+    { name = "airbyte-cdk", specifier = ">=7.51.3" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },

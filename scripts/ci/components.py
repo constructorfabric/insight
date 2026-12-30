@@ -320,6 +320,8 @@ COMPONENTS = [
     # Deploy-time ClickHouse schema tooling (the migration Job's Python half).
     # Owning the whole scripts/ tree means a change anywhere in it re-runs these
     # tests. Shell scripts in the same tree have no measured lines.
+    # The toolbox tree holds the Dockerfile bullmq pin, so a change there
+    # re-runs the same suite.
     {
         "name": "ingestion-scripts",
         "lang": "python",
@@ -330,7 +332,7 @@ COMPONENTS = [
         "live_ch": True,
         # The ClickHouse is a container, and the small runner has no Docker.
         "runner": "large",
-        "paths": ["src/ingestion/scripts"],
+        "paths": ["src/ingestion/scripts", "src/ingestion/tools/toolbox"],
     },
     # Mock-server test rig for NOCODE connectors (feature-connector-mock-tests),
     # split into two CI jobs: the harness's own
@@ -373,6 +375,9 @@ COMPONENTS = [
         # connectors with suites (hubspot, bamboohr, …) are covered by
         # their own components instead.
         "paths": [
+            "src/ingestion/connectors/ai/chatgpt-team",
+            "src/ingestion/connectors/ai/claude-team",
+            "src/ingestion/connectors/ai/cursor",
             "src/ingestion/connectors/task-tracking/jira",
             "src/ingestion/connectors/task-tracking/youtrack",
             "src/ingestion/connectors/git/github",
@@ -380,10 +385,12 @@ COMPONENTS = [
             "src/ingestion/connectors/git/gitlab",
             "src/ingestion/connectors/git/github-directory",
             "src/ingestion/connectors/collaboration/zoom",
+            "src/ingestion/connectors/collaboration/zoom-joined",
             "src/ingestion/connectors/dev-portal/compass",
             "src/ingestion/connectors/quality/allure",
             "src/ingestion/connectors/support/zendesk",
             "src/ingestion/connectors/testing/mock",
+            "src/ingestion/connectors/wiki/confluence",
             "src/ingestion/connectors/wiki/outline",
         ],
     },

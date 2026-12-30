@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from conftest import LINKS_SELECTOR, Scenario, Warehouse, clear_stateful_link_inputs
+from batch import case
+from conftest import LINKS_SELECTOR, Scenario
 from helpers import CREATED_AT, SOURCE_ID, TENANT_ID, event, field, issue, item
 
 SELECTOR = f"{LINKS_SELECTOR} +jira__task_references"
@@ -210,59 +210,53 @@ NOT_REFERENCES = [
 ]
 
 
-@pytest.fixture(scope="module")
-def references(warehouse: Warehouse) -> Iterator[list[Reference]]:
-    scenario = Scenario(warehouse)
-    _clear(warehouse)
-    scenario.seed(fields=FIELDS, issues=ISSUES, events=EVENTS)
-    warehouse.insert("bronze_jira.jira_comments", COMMENTS)
-    warehouse.insert("bronze_jira.jira_projects", PROJECTS)
-    scenario.build(SELECTOR)
-    warehouse.dbt("run", "--select", "class_task_references")
+# Every test declares the same bronze, so each reads the one issue under its own source.
+REFERENCES = case(
+    fields=FIELDS,
+    issues=ISSUES,
+    events=EVENTS,
+    comments=COMMENTS,
+    project_details=PROJECTS,
+    selector="class_task_references",
+)
 
-    rows = warehouse.rows(
+
+def _references(scenario: Scenario) -> list[Reference]:
+    rows = scenario.warehouse.rows(
         "SELECT found_in, found_ref, target_key, target_id, is_current, found_kind"
         " FROM silver.class_task_references FINAL"
         " WHERE insight_source_id = {src:String} AND issue_id = {issue:String}"
         " ORDER BY found_in, found_ref, target_key",
-        {"src": SOURCE_ID, "issue": POINTING_ID},
+        {"src": scenario.source, "issue": POINTING_ID},
     )
-    yield [Reference(**row) for row in rows]
-    _clear(warehouse)
+    return [Reference(**row) for row in rows]
 
 
-def _clear(warehouse: Warehouse) -> None:
-    warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_fields")
-    warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_issue")
-    warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_issue_history")
-    warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_comments")
-    warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_projects")
-    warehouse.execute("TRUNCATE TABLE IF EXISTS silver.class_task_references")
-    clear_stateful_link_inputs(warehouse)
-    warehouse.generation += 1
-
-
-@pytest.mark.parametrize("case", RULES, ids=[r.rule for r in RULES])
-def test_each_way_of_pointing_is_one_reference(references: list[Reference], case: Rule) -> None:
-    assert case.expected in references, f"should hold: {case.rule}"
+@pytest.mark.parametrize("rule", RULES, ids=[r.rule for r in RULES])
+@REFERENCES
+def test_each_way_of_pointing_is_one_reference(scenario: Scenario, rule: Rule) -> None:
+    assert rule.expected in _references(scenario), f"should hold: {rule.rule}"
 
 
 @pytest.mark.parametrize(("rule", "key"), NOT_REFERENCES, ids=[r for r, _ in NOT_REFERENCES])
-def test_text_that_names_no_other_issue_is_no_reference(references: list[Reference], rule: str, key: str) -> None:
-    assert key not in {r.target_key for r in references}, f"should not be a reference: {rule}"
+@REFERENCES
+def test_text_that_names_no_other_issue_is_no_reference(scenario: Scenario, rule: str, key: str) -> None:
+    assert key not in {r.target_key for r in _references(scenario)}, f"should not be a reference: {rule}"
 
 
-def test_the_references_are_exactly_the_rules(references: list[Reference]) -> None:
-    assert sorted(references, key=repr) == sorted((r.expected for r in RULES), key=repr)
+@REFERENCES
+def test_the_references_are_exactly_the_rules(scenario: Scenario) -> None:
+    assert sorted(_references(scenario), key=repr) == sorted((r.expected for r in RULES), key=repr)
 
 
-def test_first_seen_is_the_earliest_value_that_held_the_key(warehouse: Warehouse, references: list[Reference]) -> None:
-    rows = warehouse.rows(
+@REFERENCES
+def test_first_seen_is_the_earliest_value_that_held_the_key(scenario: Scenario) -> None:
+    rows = scenario.warehouse.rows(
         "SELECT target_key, toString(first_seen_at) AS first_seen_at"
         " FROM silver.class_task_references FINAL"
         " WHERE insight_source_id = {src:String} AND issue_id = {issue:String} AND found_ref = 'description'"
         "   AND target_key IN ('DEF-1', 'DEF-7')",
-        {"src": SOURCE_ID, "issue": POINTING_ID},
+        {"src": scenario.source, "issue": POINTING_ID},
     )
     assert {r["target_key"]: r["first_seen_at"] for r in rows} == {
         "DEF-7": CREATED_AT.replace("T", " ") + ".000",
@@ -270,16 +264,15 @@ def test_first_seen_is_the_earliest_value_that_held_the_key(warehouse: Warehouse
     }
 
 
-def test_issues_of_one_project_pointing_at_another_is_one_query(
-    warehouse: Warehouse, references: list[Reference]
-) -> None:
-    rows = warehouse.rows(
+@REFERENCES
+def test_issues_of_one_project_pointing_at_another_is_one_query(scenario: Scenario) -> None:
+    rows = scenario.warehouse.rows(
         "SELECT DISTINCT target_key"
         " FROM silver.class_task_references FINAL"
         " WHERE insight_source_id = {src:String} AND is_current = 1"
         "   AND splitByChar('-', id_readable)[1] = 'APP' AND splitByChar('-', target_key)[1] = 'DEF'"
         " ORDER BY target_key",
-        {"src": SOURCE_ID},
+        {"src": scenario.source},
     )
     assert [r["target_key"] for r in rows] == [
         "DEF-1",

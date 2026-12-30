@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from conftest import Warehouse
+from batch import case
+from conftest import Scenario, Warehouse
 from helpers import OBSERVED_AT, SOURCE_ID, TENANT_ID
 
 SELECTOR = "jira__task_projects"
@@ -56,10 +57,10 @@ def _without_lead(record: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in record.items() if key != "lead_account_id"}
 
 
-def _leads(warehouse: Warehouse) -> dict[str, str | None]:
+def _leads(warehouse: Warehouse, source: str = SOURCE_ID) -> dict[str, str | None]:
     rows = warehouse.rows(
         "SELECT project_id, lead_id FROM staging.jira__task_projects WHERE insight_source_id = {src:String}",
-        {"src": SOURCE_ID},
+        {"src": source},
     )
     return {row["project_id"]: row["lead_id"] for row in rows}
 
@@ -71,14 +72,11 @@ def projects(warehouse: Warehouse) -> Iterator[Warehouse]:
     warehouse.execute("TRUNCATE TABLE IF EXISTS bronze_jira.jira_projects")
 
 
-def test_a_project_carries_its_leads_account_id(projects: Warehouse) -> None:
-    projects.insert("bronze_jira.jira_projects", [_project(c.project_id, c.lead_account_id) for c in CASES])
-
-    projects.build(SELECTOR)
-
-    leads = _leads(projects)
-    for case in CASES:
-        assert leads.get(str(case.project_id)) == case.lead_id, f"{case.rule}: project {case.project_id}"
+@case(fields=[], issues=[], project_details=[_project(c.project_id, c.lead_account_id) for c in CASES])
+def test_a_project_carries_its_leads_account_id(scenario: Scenario) -> None:
+    leads = _leads(scenario.warehouse, scenario.source)
+    for lead in CASES:
+        assert leads.get(str(lead.project_id)) == lead.lead_id, f"{lead.rule}: project {lead.project_id}"
 
 
 def test_bronze_synced_before_the_lead_column_still_builds(projects: Warehouse) -> None:

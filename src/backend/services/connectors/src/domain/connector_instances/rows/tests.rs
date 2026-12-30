@@ -461,6 +461,52 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
 }
 
 #[test]
+fn a_bundled_connector_without_its_main_instance_is_an_operator_instance_of_its_own() -> R {
+    let catalog = load(false)?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+    let given = Given {
+        health: vec![
+            summary(owner, "github-directory", "saved", true),
+            summary(owner, "github", "operated", true),
+            summary(owner, "github-directory", "operated", true),
+            summary(owner, "github-directory", "removing", true),
+            summary(owner, "github", "alone", false),
+            summary(other, "github", "alone", true),
+            summary(owner, "github-directory", "alone", true),
+        ],
+        runs: vec![Instance::parse("github", "removing")?],
+        ..Given::default()
+    };
+    let stored = || Ok::<_, Box<dyn std::error::Error>>(vec![github(&catalog, "saved", TOKEN)?]);
+
+    let rows = listed(&catalog, owner, stored()?, &given)?;
+    let statuses = statuses(&catalog, owner, stored()?, &facts(&given)?);
+
+    let names: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.connector.as_str(), row.source_id.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("github", "operated"),
+            ("github", "saved"),
+            ("github-directory", "alone"),
+        ]
+    );
+    let alone = find(&rows, "github-directory", "alone").ok_or("alone")?;
+    assert_eq!(alone.managed_by, ManagedBy::Operator);
+    assert!(alone.read_only);
+    let with_status: Vec<&str> = statuses
+        .iter()
+        .filter(|status| status.connector == "github-directory")
+        .map(|status| status.source_id.as_str())
+        .collect();
+    assert_eq!(with_status, ["operated", "saved", "alone"]);
+    Ok(())
+}
+
+#[test]
 fn an_instance_the_api_deleted_is_not_listed_while_reconcile_removes_it() -> R {
     let catalog = load(false)?;
     let (owner, other) = (tenant(1)?, tenant(2)?);
@@ -494,6 +540,42 @@ fn an_instance_the_api_deleted_is_not_listed_while_reconcile_removes_it() -> R {
         names,
         [("github", "labelled-elsewhere"), ("jira", "jira-main")]
     );
+    Ok(())
+}
+
+#[test]
+fn a_bundled_connector_outlives_its_deleted_main_only_with_a_sync_job_that_the_api_did_not_make()
+-> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let api = [(MANAGED_BY_LABEL, "connectors-api")];
+    for (case, job, expected) in [
+        ("the job of its own Secret", Some(&[][..]), 1),
+        ("the job of the Secret of its main", Some(&api[..]), 0),
+        ("no job", None, 0),
+    ] {
+        let job = job
+            .map(|labels| cron_workflow(owner, "github-directory", "deleted", labels, false))
+            .transpose()?;
+        let given = Given {
+            health: vec![
+                summary(owner, "github", "deleted", true),
+                summary(owner, "github-directory", "deleted", true),
+            ],
+            runs: vec![Instance::parse("github", "deleted")?],
+            cron_workflows: job.into_iter().collect(),
+            ..Given::default()
+        };
+
+        let rows = listed(&catalog, owner, Vec::new(), &given)?;
+
+        assert_eq!(rows.len(), expected, "{case}: {rows:?}");
+        assert!(
+            rows.iter()
+                .all(|row| row.connector == "github-directory" && row.read_only),
+            "{case}: {rows:?}"
+        );
+    }
     Ok(())
 }
 
@@ -577,6 +659,7 @@ fn the_finished_syncs_are_read_for_each_bundled_connector_too() -> R {
         keys,
         [
             ("github", "github-example"),
+            ("github-directory", "github-example"),
             ("zoom", "zoom-main"),
             ("zoom-joined", "zoom-main"),
         ]
@@ -605,6 +688,7 @@ fn the_finished_syncs_are_read_only_for_the_instances_that_the_answer_lists() ->
         keys,
         [
             ("github", "github-example"),
+            ("github-directory", "github-example"),
             ("zoom", "zoom-main"),
             ("zoom-joined", "zoom-main"),
         ]

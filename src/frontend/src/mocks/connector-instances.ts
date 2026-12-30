@@ -217,6 +217,7 @@ function seed(): Stored[] {
         connector: "github",
         source_id: "github-example-corp",
         display_name: "Example Corp",
+        bundled: ["github-directory"],
         fields: {
           github_organizations: ["example-org"],
           github_start_date: "2026-01-01",

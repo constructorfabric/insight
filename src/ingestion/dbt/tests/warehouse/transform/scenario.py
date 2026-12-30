@@ -9,11 +9,13 @@ person id per tenant, as the identity-resolution service does.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -74,6 +76,10 @@ PERSONS_BOUND_AT = "2026-01-01 00:00:00"
 LEAD_EMAIL = "lead@example.com"
 SEED_DAYS = "21"
 
+# INVARIANT: every build measures gold to this one instant, so builds minutes apart agree.
+# It is later than the seed's last day (yesterday UTC), so no seeded span starts after it.
+REFERENCE_TIME = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
 # INVARIANT: columns stamped with the build clock (now(), now64(), today()). Two builds of
 # the same bronze differ in them, so a comparison across builds leaves them out.
 BUILD_CLOCK_COLUMNS = frozenset({"_version", "_synced_at", "_tracked_at", "collected_at", "recorded_at"})
@@ -81,7 +87,6 @@ BUILD_CLOCK_COLUMNS_OF = {
     "silver.class_focus_metrics": frozenset({"source_version"}),
     "silver.class_person_attribute_claims": frozenset({"observed_at", "unique_key"}),
     "insight.account_attribute_values": frozenset({"valid_from"}),
-    "insight.task_status_spans": frozenset({"interval_end", "duration_seconds"}),
 }
 
 
@@ -278,7 +283,8 @@ def _cloned(name: str, kind: str) -> str:
 
 
 def _build(case: Warehouse, selector: str, *extra: str, full_refresh: bool = False) -> None:
-    built, log = case.build_status(selector, *extra, full_refresh=full_refresh)
+    pinned = json.dumps({"reference_time": REFERENCE_TIME})
+    built, log = case.build_status(selector, *extra, "--vars", pinned, full_refresh=full_refresh)
     assert built, log
 
 

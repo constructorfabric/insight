@@ -434,6 +434,7 @@ export function AiCostView({ item }: { item: string | null }) {
               byKey={heatByKey}
               previousByKey={grid.previousByKey}
               caption={`${teamName} — AI usage & cost by person`}
+              persistSort
               cohortLabel={cohortLabel}
             />
           </CardContent>

@@ -6,6 +6,7 @@ import type {
   ConnectorHealth,
   ScheduleRead,
 } from "@/api/connector-health-client";
+import { restoreRealTimers } from "@/test/real-timers";
 
 const mocks = vi.hoisted(() => ({
   query: {
@@ -119,7 +120,7 @@ beforeEach(() => {
   mocks.toast.mockReset();
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(restoreRealTimers);
 
 export function pane(instance = row) {
   return (

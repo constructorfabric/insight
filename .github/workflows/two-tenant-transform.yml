@@ -24,10 +24,12 @@ on:
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/disposable.py
       - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/git/transform/**
       - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/*.sql
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/warehouse/transform/**
@@ -38,6 +40,8 @@ on:
       - src/ingestion/scripts/dbt_profiles.py
       - src/ingestion/silver/**
       - src/ingestion/tools/seed/insight_seed/**
+      - tests/lib/insight_datapath/bronze.py
+      - tests/lib/insight_datapath/bronze_cache.py
   push:
     branches: [main]
     paths:
@@ -61,10 +65,12 @@ on:
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/disposable.py
       - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/git/transform/**
       - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/*.sql
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/warehouse/transform/**
@@ -75,6 +81,8 @@ on:
       - src/ingestion/scripts/dbt_profiles.py
       - src/ingestion/silver/**
       - src/ingestion/tools/seed/insight_seed/**
+      - tests/lib/insight_datapath/bronze.py
+      - tests/lib/insight_datapath/bronze_cache.py
   workflow_dispatch:
 
 concurrency:
@@ -115,10 +123,12 @@ jobs:
               - 'src/ingestion/dbt/macros/**'
               - 'src/ingestion/dbt/tests/ai/transform/**'
               - 'src/ingestion/dbt/tests/bronze.py'
+              - 'src/ingestion/dbt/tests/disposable.py'
               - 'src/ingestion/dbt/tests/removals.py'
               - 'src/ingestion/dbt/tests/collaboration/transform/**'
               - 'src/ingestion/dbt/tests/git/transform/**'
               - 'src/ingestion/dbt/tests/hr/transform/**'
+              - 'src/ingestion/dbt/tests/quality/*.sql'
               - 'src/ingestion/dbt/tests/quality/transform/**'
               - 'src/ingestion/dbt/tests/two_tenants.py'
               - 'src/ingestion/dbt/tests/wiki/transform/**'
@@ -133,6 +143,8 @@ jobs:
               - 'src/ingestion/silver/quality/**'
               - 'src/ingestion/silver/task-tracking/**'
               - 'src/ingestion/silver/wiki/**'
+              - 'tests/lib/insight_datapath/bronze.py'
+              - 'tests/lib/insight_datapath/bronze_cache.py'
               - '.github/workflows/two-tenant-transform.yml'
             warehouse:
               - '.github/workflows/scripts/start-clickhouse.sh'
@@ -158,6 +170,8 @@ jobs:
               - 'src/ingestion/scripts/dbt_profiles.py'
               - 'src/ingestion/silver/**'
               - 'src/ingestion/tools/seed/insight_seed/**'
+              - 'tests/lib/insight_datapath/bronze.py'
+              - 'tests/lib/insight_datapath/bronze_cache.py'
               - '.github/workflows/two-tenant-transform.yml'
 
       - name: Select the suites for the changed paths
@@ -226,11 +240,24 @@ jobs:
             "dbt-clickhouse==${DBT_CLICKHOUSE_VERSION}" \
             -r "src/ingestion/dbt/tests/${{ matrix.suite }}/transform/requirements.txt"
 
+      - name: Key the bronze DDL cache
+        id: bronze-ddl
+        run: |
+          set -euo pipefail
+          key="$(python tests/lib/insight_datapath/bronze_cache.py)"
+          echo "key=bronze-ddl-${key}" >> "$GITHUB_OUTPUT"
+          echo "INSIGHT_BRONZE_DDL_CACHE=${RUNNER_TEMP}/bronze-ddl" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/ci-cache
+        with:
+          downloads: ${{ runner.temp }}/bronze-ddl
+          downloads-key: ${{ steps.bronze-ddl.outputs.key }}
+
       - name: Transformation tests
         working-directory: src/ingestion/dbt/tests/${{ matrix.suite }}/transform
         run: |
           set -euo pipefail
-          "${VENV}/bin/pytest" -q --durations=10
+          "${VENV}/bin/pytest" -q --durations=10 -o log_cli=true --log-cli-level=INFO
 
       - name: ClickHouse logs
         if: failure()

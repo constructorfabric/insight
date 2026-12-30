@@ -11,6 +11,15 @@ BRANCH="${GITHUB_REF_NAME}"
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 
 deadline=$(( $(date +%s) + 10#$MAX_MINUTES * 60 ))
+priority_at=
+validation_only=false
+if [ "$BRANCH" = main ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+  if [ "${RELEASE_REQUESTED:-}" = false ]; then
+    validation_only=true
+  else
+    priority_at="$(bash .github/workflows/scripts/release-priority.sh deadline)"
+  fi
+fi
 
 answer() {
   echo "clear=$1" >> "$OUTPUT"
@@ -63,6 +72,29 @@ while :; do
       | numbers | select(. >= 0 and floor == .)' <<< "$resp" 2>/dev/null)"; then
     retry 'GitHub API did not return a valid queue count'
     continue
+  fi
+  priority=false
+  if [ -n "$priority_at" ] && [ "$(date +%s)" -ge "$priority_at" ]; then
+    priority=true
+  fi
+  if [ "$priority" = true ] || [ "$validation_only" = true ]; then
+    if ! tip="$(timeout 15 git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)"; then
+      retry 'The lookup of main failed'
+      continue
+    fi
+    if [ "$tip" != "$GITHUB_SHA" ]; then
+      if [ "$validation_only" = true ]; then
+        echo "A newer push replaced this validation. source=$GITHUB_SHA tip=$tip"
+        answer false 0
+      fi
+      echo "::error::The release source changed. Check the build for the new commit. source=$GITHUB_SHA tip=$tip"
+      answer false 1
+    fi
+  fi
+  if [ "$priority" = true ]; then
+    echo "The last release is at least two hours old. The current build takes priority. queue_size=$count"
+    echo 'priority=true' >> "$OUTPUT"
+    answer true 0
   fi
   if [ "$count" = 0 ]; then
     echo "merge queue on ${BRANCH} is empty; proceeding"

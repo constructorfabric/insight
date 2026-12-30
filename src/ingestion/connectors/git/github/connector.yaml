@@ -72,7 +72,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       - type: HttpResponseFilter
         action: RETRY
         http_codes: [500, 502, 503, 504]
@@ -101,7 +101,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       # Any other GraphQL error still arrives as HTTP 200, and a query-level
       # one omits `data` entirely; without this the extractor finds nothing and
       # the paginator throws an unreadable interpolation error. Fail with what
@@ -132,7 +132,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       - type: HttpResponseFilter
         action: IGNORE
         predicate: "{{ (response.get('errors') or []) | selectattr('type', 'in', ['NOT_FOUND', 'FORBIDDEN']) | list | length > 0 }}"
@@ -173,7 +173,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       - type: HttpResponseFilter
         action: RETRY
         http_codes: [500, 502, 503, 504]
@@ -563,7 +563,6 @@ definitions:
       cursor_datetime_formats:
         - "%Y-%m-%dT%H:%M:%SZ"
       is_client_side_incremental: true
-      lookback_window: P1D
       start_datetime:
         type: MinMaxDatetime
         datetime: "{{ config['github_start_date'] }}"
@@ -1156,8 +1155,9 @@ streams:
                 # window each sync recovers them; bronze dedups the re-read rows.
                 lookback_window: "P1M"
                 # An author already resolved keeps their claim, so a later sync
-                # only needs the ones who have committed since — which is what
-                # keeps this O(active authors) rather than O(authors).
+                # only needs the ones with commits inside the lookback window —
+                # which is what keeps this O(active authors) rather than
+                # O(authors).
                 start_datetime:
                   type: MinMaxDatetime
                   datetime: "{{ config['github_start_date'] }}"
@@ -4595,8 +4595,8 @@ spec:
         type: string
         title: Access token
         description: >-
-          Needs the permissions repo, read:org and read:project, or their fine-grained
-          equivalents.
+          Needs the permissions repo, read:org, read:project and user:email, or their
+          fine-grained equivalents.
         airbyte_secret: true
         order: 2
       github_organizations:

@@ -19,67 +19,62 @@
 
 {% set all_fields = fields + fields_raw_data %}
 
-WITH versioned AS (
+{#-
+  One read of the snapshot, shaped as spillable GROUP BY aggregation like
+  fields_history_raw: each entity's versions diff in arrays, then explode.
+-#}
+WITH timelines AS (
+    {#- INVARIANT: unique_key names one entity of one tenant and source, so any() is exact. #}
     SELECT
-        unique_key,
-        {{ entity_id_col }} AS entity_id,
-        insight_tenant_id,
-        insight_source_id,
-        {#- INVARIANT: NULL reads as '', as an absent key does in fields_history_raw;
-            a NULL compares as neither equal nor unequal, which drops the change. #}
-        {% for f in fields %}
-        ifNull(toString({{ f }}), '') AS {{ f }},
-        {% endfor %}
-        {% for f in fields_raw_data %}
-        JSONExtractString(ifNull(toString(raw_data), '{}'), '{{ f }}') AS {{ f }},
-        {% endfor %}
-        _tracked_at AS updated_at,
-        ROW_NUMBER() OVER (
-            PARTITION BY unique_key ORDER BY _tracked_at
-        ) AS version_num
+        any({{ entity_id_col }}) AS entity_id,
+        any(insight_tenant_id) AS insight_tenant_id,
+        any(insight_source_id) AS insight_source_id,
+        arraySort(v -> v.1, groupArray((
+            _tracked_at,
+            {#- INVARIANT: NULL reads as '', as an absent key does in fields_history_raw;
+                a NULL compares as neither equal nor unequal, which drops the change. #}
+            [
+                {% for f in fields %}
+                ifNull(toString({{ f }}), ''){{ ',' if not loop.last or fields_raw_data }}
+                {% endfor %}
+                {% for f in fields_raw_data %}
+                JSONExtractString(ifNull(toString(raw_data), '{}'), '{{ f }}'){{ ',' if not loop.last }}
+                {% endfor %}
+            ]
+        ))) AS versions
     FROM {{ snapshot_ref }}
+    GROUP BY unique_key
 ),
 
-consecutive AS (
+-- INVARIANT: the first version diffs against '' in every field, so a field
+-- present from the start records its arrival and an empty one records nothing.
+transitions AS (
     SELECT
-        curr.entity_id,
-        curr.insight_tenant_id,
-        curr.insight_source_id,
-        curr.updated_at,
-        {% for f in all_fields %}
-        curr.{{ f }} AS curr_{{ f }},
-        prev.{{ f }} AS prev_{{ f }}{{ ',' if not loop.last }}
-        {% endfor %}
-    FROM versioned curr
-    INNER JOIN versioned prev
-        ON curr.unique_key = prev.unique_key
-        AND curr.version_num = prev.version_num + 1
+        entity_id,
+        insight_tenant_id,
+        insight_source_id,
+        version.1 AS updated_at,
+        previous AS old_values,
+        version.2 AS new_values
+    FROM timelines
+    ARRAY JOIN
+        versions AS version,
+        arrayPopBack(arrayPushFront(
+            arrayMap(v -> v.2, versions), arrayWithConstant({{ all_fields | length }}, '')
+        )) AS previous
 )
 
-{% for f in all_fields %}
 SELECT
-    entity_id, insight_tenant_id, insight_source_id,
-    '{{ f }}' AS field_name,
-    prev_{{ f }} AS old_value,
-    curr_{{ f }} AS new_value,
+    entity_id,
+    insight_tenant_id,
+    insight_source_id,
+    change.1 AS field_name,
+    change.2 AS old_value,
+    change.3 AS new_value,
     updated_at
-FROM consecutive
-WHERE curr_{{ f }} != prev_{{ f }}
-UNION ALL
-{% endfor %}
-
-{% for f in all_fields %}
-SELECT
-    entity_id, insight_tenant_id, insight_source_id,
-    '{{ f }}' AS field_name,
-    '' AS old_value,
-    {{ f }} AS new_value,
-    updated_at
-FROM versioned
-WHERE version_num = 1
-  AND {{ f }} != ''
-{{ 'UNION ALL' if not loop.last }}
-{% endfor %}
+FROM transitions
+ARRAY JOIN arrayFilter(c -> c.2 != c.3,
+    arrayZip([{% for f in all_fields %}'{{ f }}'{{ ', ' if not loop.last }}{% endfor %}], old_values, new_values)) AS change
 
 {% endmacro %}
 

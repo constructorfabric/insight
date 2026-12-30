@@ -103,6 +103,11 @@ const MOCK_DIMENSION_VALUES: Record<
     { value: "github", label: "GitHub" },
     { value: "gitlab", label: "GitLab" },
   ],
+  repository: [
+    { value: "acme/web.api", label: "acme/web.api" },
+    { value: "acme/docs", label: "acme/docs" },
+    { value: "acme/mobile", label: "acme/mobile" },
+  ],
 };
 
 function mockDimensionValues(key: string): { value: string; label: string }[] {
@@ -227,11 +232,12 @@ export function buildMetricResultsResponse(
             ),
           };
         }
-        case "rollup":
+        case "rollup": {
+          const axis = view.dimensions[0] ?? "tool";
           return {
             view: "rollup",
             dimensions: view.dimensions,
-            values: MOCK_TOOLS.map((dimension) => ({
+            values: mockDimensionValues(axis).map((dimension) => ({
               dimensions: view.dimensions.map((key) => ({
                 key,
                 value: dimension.value,
@@ -241,6 +247,7 @@ export function buildMetricResultsResponse(
               contributing_entity_count: ids.length,
             })),
           };
+        }
         case "histogram":
           return {
             view: "histogram",

@@ -1,0 +1,17 @@
+{
+  "results": [
+    {
+      "id": "1001",
+      "name": "Handbook",
+      "type": "global",
+      "status": "current",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "_links": {
+        "webui": "/spaces/HB"
+      }
+    }
+  ],
+  "_links": {
+    "base": "https://wiki.example.com/wiki"
+  }
+}

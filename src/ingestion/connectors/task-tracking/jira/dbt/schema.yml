@@ -408,6 +408,107 @@ models:
           - not_null
       - name: occurrence_key
         description: "'type:<type id>:<direction>', 'phrase:<phrase>' for a phrase resolved to no type, or 'parent'."
+  - name: jira__link_held_occurrences
+    description: "Each link and parent an issue holds now, as an occurrence: keyed by its type's immutable id and direction, with the linked issue resolved to its immutable id. Rebuilt on every sync from jira__issue_link_snapshot; read by jira__link_occurrences."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, kind, the link's own id and the linked issue; the key of jira__issue_link_snapshot."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue holding the link."
+      - name: kind
+        description: "issuelink | parent."
+      - name: relation
+        description: "The phrase the link's type states in its direction."
+      - name: occurrence_key
+        description: "'type:<type id>:<direction>', or 'parent'."
+      - name: target_ident
+        description: "Immutable id of the linked issue; its key when the key resolves to no id."
+      - name: issue_key
+        description: "Readable key of the issue holding the link."
+      - name: resolved_id
+        description: "Immutable id of the linked issue; empty when its key resolves to no id."
+      - name: target_key
+        description: "Readable key of the linked issue."
+      - name: extracted_at
+        description: "Extraction time of the read that showed the link."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
+  - name: jira__link_phrase_occurrences
+    description: "The changelog operations each phrase logged against one linked issue, in order: issue links by the phrase of the day, parents and Epic Links as 'parent'. Rebuilt on every sync from jira__changelog_items; read by jira__link_occurrences."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, kind, the linked issue and the phrase."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue whose changelog logged the operations."
+      - name: kind
+        description: "issuelink | parent."
+      - name: relation
+        description: "The phrase the changelog logged; 'parent' for a parent."
+      - name: target_ident
+        description: "Immutable id of the linked issue; its key when the key resolves to no id."
+      - name: issue_key
+        description: "Readable key of the issue at its latest operation."
+      - name: target_id
+        description: "Immutable id of the linked issue; empty when its key resolves to no id."
+      - name: target_key
+        description: "Readable key of the linked issue at its latest operation."
+      - name: phrase_ops
+        description: "The operations in order: (event time, changelog id as a number, add | remove, author account id, changelog id, extraction time)."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
+  - name: jira__link_stated_phrases
+    description: "Each changelog phrase that a link held between the same two issues states as its own, with the held link it names. Rebuilt on every sync from jira__link_phrase_occurrences and jira__link_held_occurrences; read by jira__link_occurrences."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, the linked issue and the phrase."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue holding the link."
+      - name: relation
+        description: "The phrase the changelog logged and the held link states."
+      - name: target_ident
+        description: "Immutable id of the linked issue; its key when the key resolves to no id."
+      - name: occurrence_key
+        description: "'type:<type id>:<direction>' of the held link the phrase states; the lowest when more than one does."
+      - name: held_before_phrase
+        description: "True when the first operation of the phrase removed the link."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
   - name: jira__issue_read_current
     description: >
       Latest key, creation/update times and read timestamp per issue, materialized once for link

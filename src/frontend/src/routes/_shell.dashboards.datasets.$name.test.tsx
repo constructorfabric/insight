@@ -135,6 +135,25 @@ describe("/dashboards/datasets/$name", () => {
     });
   });
 
+  it.each([
+    ["-author", "author", true],
+    ["received_at", "received_at", false],
+    ["-not_declared", "received_at", true],
+  ])("reads the records for the link sort %s by %s", async (sort, orderBy, descending) => {
+    portalRouter.set({ sort });
+    vi.mocked(customClient.fetchDataset).mockResolvedValue(COMMITS);
+
+    render(<Component />, { wrapper });
+
+    await waitFor(() => {
+      expect(customClient.fetchDatasetRecords).toHaveBeenCalledWith("commits", {
+        offset: 0,
+        orderBy,
+        descending,
+      });
+    });
+  });
+
   it("says which records of the whole this page is", async () => {
     vi.mocked(customClient.fetchDataset).mockResolvedValue(COMMITS);
     vi.mocked(customClient.fetchDatasetRecords).mockResolvedValue({

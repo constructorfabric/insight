@@ -292,6 +292,7 @@ export function MetricEvidenceDialog({
                   <Link
                     to="/people/$person"
                     params={{ person: drilled.personId }}
+                    search
                     onClick={closeDialog}
                     className="flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                   >

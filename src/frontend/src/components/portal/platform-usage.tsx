@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import {
@@ -49,6 +49,9 @@ import {
 } from "@/queries/usage";
 import { formatDate, formatMetricNumber, formatUtcClock } from "@/lib/format";
 import { screenLabel } from "@/lib/portal/screen-label";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
+import { useSearchText } from "@/lib/portal/use-search-text";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import { TEXT_FIGURE, TEXT_LABEL, TEXT_NAME } from "@/lib/type-scale";
 import type { CustomRange, PeriodValue } from "@/types/insight";
 import { chartColor } from "@/lib/chart-palette";
@@ -88,18 +91,23 @@ function fillRange(days: UsageDay[], range: UsageRange): UsageDay[] {
 }
 
 export function PlatformUsage() {
-  const [period, setPeriod] = useState<PeriodValue>("month");
-  const [customRange, setCustomRange] = useState<CustomRange | null>(null);
+  const search = usePortalSearch();
+  const setPageChoice = useSetPageChoice();
+  const period = search.period ?? "month";
+  const customRange = useMemo(
+    () => (search.from && search.to ? { from: search.from, to: search.to } : null),
+    [search.from, search.to],
+  );
   const range = useMemo(() => {
     const resolved = resolveDateRange(period, customRange);
     if (customRange) return { since: resolved.from, until: resolved.to };
     return slideToUtcToday(resolved, utcToday());
   }, [period, customRange]);
   const plottedRange = useMemo(() => ({ from: range.since, to: range.until }), [range]);
-  const choosePeriod = (next: PeriodValue) => {
-    setPeriod(next);
-    setCustomRange(null);
-  };
+  const choosePeriod = (next: PeriodValue) =>
+    setPageChoice({ period: next, from: undefined, to: undefined }, { replace: false });
+  const chooseRange = (next: CustomRange | null) =>
+    setPageChoice({ from: next?.from, to: next?.to }, { replace: false });
 
   return (
     <div data-testid="page-manage-platform-usage" className="flex w-full flex-col gap-6 p-6">
@@ -108,7 +116,7 @@ export function PlatformUsage() {
         customRange={customRange}
         activeRange={plottedRange}
         onPeriodChange={choosePeriod}
-        onRangeChange={setCustomRange}
+        onRangeChange={chooseRange}
       />
 
       <UsageSummary range={range} />
@@ -259,8 +267,8 @@ function VisitorSearch({
 }
 
 function PeopleTable({ range }: { range: UsageRange }) {
-  const order = useUsageOrder<UsagePeopleSort>("visits");
-  const [typed, setTyped] = useState("");
+  const order = useUsageOrder<UsagePeopleSort>(["visits", "page_views", "last_seen"], "sort");
+  const [typed, setTyped] = useSearchText("q");
   const search = useSearchNeedle(typed);
   const people = useUsagePeople(range, order.chosen, search);
 
@@ -301,7 +309,7 @@ function PeopleTable({ range }: { range: UsageRange }) {
 }
 
 function EventsTable({ range }: { range: UsageRange }) {
-  const order = useUsageOrder<UsageActionsSort>("opens");
+  const order = useUsageOrder<UsageActionsSort>(["opens", "people"], "actions");
   const actions = useUsageActions(range, order.chosen);
 
   return (
@@ -338,7 +346,7 @@ function EventsTable({ range }: { range: UsageRange }) {
 }
 
 function PagesTable({ range }: { range: UsageRange }) {
-  const order = useUsageOrder<UsagePagesSort>("views");
+  const order = useUsageOrder<UsagePagesSort>(["views", "visitors"], "pages");
   const pages = useUsagePages(range, order.chosen);
 
   return (

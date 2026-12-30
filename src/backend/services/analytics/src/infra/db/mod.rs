@@ -1,7 +1,7 @@
 pub mod check_probe;
 pub mod entities;
 #[cfg(test)]
-mod live_tests;
+pub(crate) mod live_tests;
 
 use std::time::Duration;
 

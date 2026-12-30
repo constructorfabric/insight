@@ -122,7 +122,6 @@ def _secret_ref(container: dict, name: str) -> dict | None:
 @pytest.mark.usefixtures("chart_dependencies")
 def test_the_job_reaches_the_redis_of_every_v3_queue(tmp_path: Path) -> None:
     v3 = "analytics.v3"
-    # The chart refuses v3 in an install with two tenants (#4379).
     values = _values(tmp_path, _tenants(suspended=TENANT_A, only=TENANT_A), TENANT_A)
 
     container = _container(

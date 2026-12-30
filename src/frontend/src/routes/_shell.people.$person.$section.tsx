@@ -7,7 +7,12 @@ import { sectionOf } from "@/lib/portal/portal-routes";
 export const Route = createFileRoute("/_shell/people/$person/$section")({
   beforeLoad: ({ params }) => {
     if (!GROUPS.some((group) => group.id === sectionOf(params.section))) {
-      throw redirect({ to: "/people/$person", params: { person: params.person }, replace: true });
+      throw redirect({
+        to: "/people/$person",
+        params: { person: params.person },
+        search: true,
+        replace: true,
+      });
     }
   },
   staticData: { zone: "person" },

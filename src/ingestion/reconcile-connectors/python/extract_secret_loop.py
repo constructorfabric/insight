@@ -25,7 +25,9 @@ Stdout: TSV `connector\tsource_id\tsecret\tcfg_hash\ttenant` per
         WARN that names the ignored Secret.
         Each CONNECTOR=OWNER pair (a descriptor's `secret.from_connector`)
         repeats every OWNER row under CONNECTOR: the connector runs one
-        instance per OWNER Secret, on the same credentials.
+        instance per OWNER Secret, on the same credentials. A Secret of
+        CONNECTOR wins over an OWNER Secret for the same (tenant, connector,
+        source_id), and stderr gets a WARN that names both.
 Exit:   1 when a listing is not JSON or not a Secret list; 0 otherwise.
 
 A secret that names its connector but no source id is that connector's `main`
@@ -43,7 +45,7 @@ import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import tenant_id
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
@@ -156,6 +158,24 @@ def _without_replaced(legacy: list[Claim], preferred: list[Claim]) -> list[Claim
     return kept
 
 
+def _with_borrowed(claims: list[Claim], borrowers: dict[str, list[str]]) -> list[Claim]:
+    own = {claim.instance: claim.secret for claim in claims if claim.tenant}
+    rows = []
+    for claim in claims:
+        rows.append(claim)
+        for connector in borrowers.get(claim.connector, []):
+            borrowed = replace(claim, connector=connector)
+            winner = own.get(borrowed.instance)
+            if winner is None:
+                rows.append(borrowed)
+                continue
+            sys.stderr.write(
+                f"WARN: secret {claim.secret} does not configure instance {connector}/{claim.source_id} "
+                f"of tenant {claim.tenant}. Secret {winner} configures it.\n"
+            )
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--legacy-tenant", default="")
@@ -173,10 +193,8 @@ def main() -> int:
             path = ".".join(map(str, problem["loc"]))
             sys.stderr.write(f"extract_secret_loop: a Secret listing is not valid. loc={path} type={problem['type']}\n")
         return 1
-    borrowers = _borrowers(args.borrowers)
-    for claim in claims:
-        for each in [claim.connector, *borrowers.get(claim.connector, [])]:
-            print(f"{each}\t{claim.source_id}\t{claim.secret}\t{claim.cfg_hash}\t{claim.tenant}")
+    for claim in _with_borrowed(claims, _borrowers(args.borrowers)):
+        print(f"{claim.connector}\t{claim.source_id}\t{claim.secret}\t{claim.cfg_hash}\t{claim.tenant}")
     return 0
 
 

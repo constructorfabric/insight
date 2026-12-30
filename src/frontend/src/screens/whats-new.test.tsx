@@ -25,9 +25,9 @@ describe("WhatsNewBody", () => {
   it("renders the release header and stamp", () => {
     renderScreen();
     expect(
-      screen.getByRole("heading", { name: "What's new · 10 November 2026" })
+      screen.getByRole("heading", { name: "What's new · 29 December 2026" })
     ).toBeInTheDocument();
-    expect(screen.getByText("26.11.10")).toBeInTheDocument();
+    expect(screen.getByText("26.12.5")).toBeInTheDocument();
     expect(screen.queryByText("Highlights")).not.toBeInTheDocument();
     expect(screen.queryByText("Focus")).not.toBeInTheDocument();
   });
@@ -35,22 +35,24 @@ describe("WhatsNewBody", () => {
   it("groups the release into sections, as the written notes do", () => {
     renderScreen();
     const release = within(sectionFor("Improvements you'll notice"));
-    for (const title of ["People", "Development", "Delivery", "Connectors"]) {
+    for (const title of ["Connectors", "Collaboration"]) {
       expect(release.getByRole("heading", { name: title })).toBeInTheDocument();
     }
     for (const title of [
-      "Metrics view",
-      "Merged PRs over commits",
-      "Unattributed work",
-      "HubSpot",
+      "Set up connectors (administrators)",
+      "Calendar Meeting Hours",
     ]) {
       expect(release.getByRole("heading", { name: title })).toBeInTheDocument();
     }
     expect(screen.queryByText("Git output")).not.toBeInTheDocument();
   });
 
-  it("says why merged PRs lead over commits", () => {
+  it("says why merged PRs lead over commits", async () => {
+    const user = userEvent.setup();
     renderScreen();
+    await user.click(
+      screen.getByRole("button", { name: /What's new — 10 November 2026/ })
+    );
     const entry = screen
       .getByRole("heading", { name: "Merged PRs over commits" })
       .closest("article");
@@ -76,21 +78,24 @@ describe("WhatsNewBody", () => {
     expect(
       release.getAllByRole("listitem").map((bullet) => bullet.textContent)
     ).toEqual([
-      "Changed drill-downs for line, active-day, task and ratio metrics to list the commit, pull request or issue behind each value.",
-      "Let employees with no reports build reports on themselves.",
-      "Renamed “Needs attention” to “Worth a look”.",
-      "Folded the Contribution breakdown and Data coverage pages into other pages. Git output shows each person's share of merged PRs, and each section names the sources that feed it.",
+      "Added Verification return rate: how often a check sends an issue back to work. It appears once your verification statuses are set up.",
+      "Changed the descriptions of Git, CI, task, collaboration, wiki and AI metrics to say exactly what they count.",
+      "Changed what happens to a removed connector: built-in pages drop its data, but some custom metrics can still count it.",
+      "Fixed Reopen rate: a task counts as reopened only when finished work comes back within 14 days. Quick corrections and bulk moves do not count.",
     ]);
   });
 
-  it("orders the release People, Development, Delivery, Connectors", () => {
+  it("shows only the Connectors and Collaboration sections, in this order", () => {
     renderScreen();
-    const groups = ["People", "Development", "Delivery", "Connectors"];
     const order = within(sectionFor("Improvements you'll notice"))
       .getAllByRole("heading", { level: 4 })
-      .map((heading) => heading.textContent)
-      .filter((title) => groups.includes(title ?? ""));
-    expect(order).toEqual(groups);
+      .map((heading) => heading.textContent);
+    expect(order).toEqual([
+      "Connectors",
+      "Set up connectors (administrators)",
+      "Collaboration",
+      "Calendar Meeting Hours",
+    ]);
   });
 
   it("leaves out alerts, which not every installation ships", () => {
@@ -162,6 +167,69 @@ describe("WhatsNewBody", () => {
         archived.getByRole("heading", { name: title })
       ).toBeInTheDocument();
     }
+  });
+
+  it.each([
+    ["22 December 2026", "26.12.4", "Old custom metrics API"],
+    ["15 December 2026", "26.12.3", "Metrics view for everyone"],
+    ["8 December 2026", "26.12.2", "Redrawn dashboards"],
+    ["1 December 2026", "26.12.1", "Team over time"],
+    ["24 November 2026", "26.11.12", "Chat active days"],
+    ["17 November 2026", "26.11.11", "Old links and bookmarks"],
+  ])("carries the %s release", async (date, release, highlight) => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    const entry = screen.getByRole("button", {
+      name: (name) => name.startsWith(`What's new — ${date}`),
+    });
+    expect(entry).toHaveTextContent(release);
+    await user.click(entry);
+
+    const archived = within(entry.parentElement as HTMLElement);
+    expect(
+      archived.getByRole("heading", { name: highlight })
+    ).toBeInTheDocument();
+    expect(archived.getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(entry.parentElement).not.toHaveTextContent("whats_new.");
+  });
+
+  it("carries the November 10 release's sections, entries and other changes", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    const entry = screen.getByRole("button", {
+      name: /What's new — 10 November 2026/,
+    });
+    expect(entry).toHaveTextContent("26.11.10");
+    await user.click(entry);
+
+    const archived = within(entry.parentElement as HTMLElement);
+    const sections = ["People", "Development", "Delivery", "Connectors"];
+    expect(
+      archived
+        .getAllByRole("heading")
+        .map((heading) => heading.textContent)
+        .filter((title) => sections.includes(title ?? ""))
+    ).toEqual(sections);
+    for (const title of [
+      "Metrics view",
+      "Merged PRs over commits",
+      "Unattributed work",
+      "HubSpot",
+    ]) {
+      expect(
+        archived.getByRole("heading", { name: title })
+      ).toBeInTheDocument();
+    }
+    expect(
+      archived.getAllByRole("listitem").map((bullet) => bullet.textContent)
+    ).toEqual([
+      "Changed drill-downs for line, active-day, task and ratio metrics to list the commit, pull request or issue behind each value.",
+      "Let employees with no reports build reports on themselves.",
+      "Renamed “Needs attention” to “Worth a look”.",
+      "Folded the Contribution breakdown and Data coverage pages into other pages. Git output shows each person's share of merged PRs, and each section names the sources that feed it.",
+    ]);
   });
 
   it("carries the November 8 release's sections, entries and other changes", async () => {

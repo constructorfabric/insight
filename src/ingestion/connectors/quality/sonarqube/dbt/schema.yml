@@ -66,9 +66,11 @@ models:
       - name: _airbyte_extracted_at
         description: Latest extraction time for the snapshot.
       - name: batch_watermark
-        description: Last safe extraction time before the next batch for the source.
+        description: Latest extraction time for this snapshot. Each analysis advances independently.
       - name: _version
         description: Snapshot extraction time in milliseconds since the epoch.
+      - name: read_signature
+        description: Fingerprint of the row count, extraction times and completion marker time for the latest read.
 
   - name: sonarqube__analyses
     description: One row per project analysis, including those without a usable snapshot.
@@ -108,7 +110,11 @@ models:
         description: Time of the analysis insert in microseconds since the epoch. A late marker can keep both extraction times unchanged.
 
   - name: sonarqube__attempts
-    description: The staging and Silver hooks record each attempt before the insert, even if the insert writes no rows.
+    description: One current batch status and failure count per analysis and model. Read with FINAL.
+    data_tests:
+      - sonarqube_grain:
+          arguments:
+            columns: [unique_key]
     columns:
       - name: insight_tenant_id
         data_tests: [not_null, not_empty]
@@ -117,17 +123,43 @@ models:
         data_tests: [not_null, not_empty]
         description: Connector instance within the tenant.
       - name: unique_key
-        description: Snapshot key with the file or line suffix, or the first input key with the Silver model suffix.
+        description: Tenant and source prefix with the project, branch, analysis and model.
         data_tests: [not_null, not_empty]
       - name: snapshot_extracted_at
-        description: Snapshot extraction time for staging or input version time in milliseconds for Silver.
+        description: End of the input window.
       - name: attempts
-        description: Number of incremental attempts for this snapshot and model, up to three.
+        description: Failures for this analysis in this model. Ignore rows without a model name.
       - name: _version
-        description: Start of the attempt in microseconds since the epoch.
+        description: Time of the status change in microseconds since the epoch.
+      - name: project_key
+        description: Project identifier on the source server.
+      - name: branch
+        description: Branch of the analysis.
+      - name: analysis_id
+        description: Native analysis ID.
+      - name: model_name
+        description: Model that writes the batch. An empty name identifies an attempt before the upgrade.
+      - name: phase
+        description: A line repair can wait in waiting. A batch starts in started and finishes in ended. The check sets failed or clear.
+      - name: solo
+        description: One for a solo start or an isolated retry.
+      - name: run_id
+        description: dbt invocation that wrote this status.
+      - name: first_at
+        description: Start of the input window.
+      - name: input_version
+        description: Snapshot read signature or input version for the copy.
+      - name: table_rows
+        description: Physical line count at the last check. A decrease requires a new check.
+      - name: table_id
+        description: UUID of the line table at the last check.
 
   - name: sonarqube__files
     description: One row per file in a complete snapshot, including files without measured lines.
+    data_tests:
+      - sonarqube_grain:
+          arguments:
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key]
     columns:
       - name: insight_tenant_id
         data_tests: [not_null, not_empty]
@@ -152,6 +184,12 @@ models:
         description: File identifier within the project.
       - name: file_path
         description: Project-relative path at analysis time.
+      - name: content_hash
+        description: >-
+          Join sonarqube__files and sonarqube__line_coverage on insight_tenant_id, insight_source_id,
+          project_key, branch, file_key and content_hash. Read both tables with FINAL.
+      - name: line_count
+        description: Number of lines in this state. Rows from before the upgrade have a null count.
       - name: reported_lines_to_cover
         description: Source measure lines_to_cover for this snapshot.
       - name: reported_uncovered_lines
@@ -164,7 +202,11 @@ models:
         description: Time of the file insert in microseconds since the epoch. Each attempt has a separate version.
 
   - name: sonarqube__line_coverage
-    description: One row per source line in a complete file snapshot.
+    description: One row per line of a file state on a branch.
+    data_tests:
+      - sonarqube_grain:
+          arguments:
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, file_key, content_hash, line_number]
     columns:
       - name: insight_tenant_id
         data_tests: [not_null, not_empty]
@@ -177,18 +219,22 @@ models:
       - name: branch
         description: Branch name, empty for an unqualified default branch.
       - name: analysis_id
-        description: Native analysis ID within the project and branch.
+        description: First writer of this state. Select the analysis ID from sonarqube__files.
       - name: unique_key
-        description: Source row key including tenant, instance, project, branch, analysis and entity.
+        description: Tenant, source, project, branch, file, content hash and line number for new states.
         data_tests: [not_null, not_empty]
       - name: analysis_date
-        description: UTC time of the analysis from the complete marker.
+        description: UTC time of the first writer. Use the date on the file row.
       - name: revision
-        description: Revision analysed, when supplied.
+        description: Revision of the first writer. Use the revision on the file row.
       - name: file_key
         description: File identifier within the project.
       - name: file_path
         description: Project-relative path at analysis time.
+      - name: content_hash
+        description: >-
+          Join sonarqube__files and sonarqube__line_coverage on insight_tenant_id, insight_source_id,
+          project_key, branch, file_key and content_hash. Read both tables with FINAL.
       - name: line_number
         description: One-based line number in the analysed file.
       - name: line_hits

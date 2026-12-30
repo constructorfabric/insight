@@ -2,6 +2,7 @@
     tags=['data_quality'],
     severity='warn',
     store_failures=true,
+    query_settings={'join_algorithm': 'hash'},
     meta={
         'title': 'every staging row reaches its silver class',
         'domain': 'silver',
@@ -18,6 +19,9 @@
     dbt cannot see at parse time fails compilation. Keys are compared as
     hashes so the anti-join holds 8 bytes per row. The union leaves out the rows
     of a removed connector instance, so they are not missing here either. -#}
+{#- WORKAROUND: one anti-join per (class, producer), over a hundred in all;
+    `parallel_hash` preallocates a table per thread for each, GiBs on a cold
+    server, so `hash` it is. -#}
 {%- do source('ingestion_history', 'connector_removals') -%}
 {%- set branches = [] -%}
 {%- if execute -%}
