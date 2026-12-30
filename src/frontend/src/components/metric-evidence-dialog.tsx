@@ -48,6 +48,7 @@ import {
   ToggleGroupItem,
 } from "@gears-frontx/ui-kit";
 import { formatMetricNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useSearchNeedle } from "@/hooks/use-search-needle";
 import { nextSort } from "@/lib/metrics/evidence-rows";
 import { keepRowsOnReorder } from "@/lib/metrics/evidence-placeholder";
@@ -376,7 +377,12 @@ export function MetricEvidenceDialog({
               </div>
             ) : query.isPending || (query.isError && !query.data) ? null : (
               <div className="flex flex-wrap items-center gap-3">
-                <div className="min-w-48 flex-1 sm:max-w-xs">
+                <div
+                  className={cn(
+                    "flex-1 sm:max-w-xs",
+                    choice ? "min-w-48" : "min-w-0"
+                  )}
+                >
                   <Input
                     type="search"
                     icon={<Search />}
