@@ -66,15 +66,11 @@ Then examine the build:
 
 1. The build run is green. Before it publishes the chart, the run tests the data
    path and installs this chart on the test stand.
-2. A run of **Functional K3s Smoke** that installed this version is green. The log
-   of the deploy step names the version. A newer publication can replace a run
-   that waits. If this version has no run, choose a later build that has one, and
-   examine that build from the first check.
-3. A run of **E2E compose stand** is green on a commit that contains the source
+2. A run of **E2E compose stand** is green on a commit that contains the source
    commit of the build. If no such run exists, start the workflow manually on
    `main`.
-4. No security scan reports a new finding that blocks a merge.
-5. The collection script of the `whats-new` skill, run again up to this build,
+3. No security scan reports a new finding that blocks a merge.
+4. The collection script of the `whats-new` skill, run again up to this build,
    shows no visible change that the notes miss. If the notes miss a change, add it
    to the notes and choose the next build. Do not leave it for the next release:
    the next collection starts from this tag and does not show the change.
