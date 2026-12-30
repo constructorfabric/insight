@@ -356,14 +356,16 @@ export function ConnectorHealthPane() {
                             onEdit={edit}
                           />
                         )}
-                        <ConnectorRowMenu
-                          row={row}
-                          onEdit={edit}
-                          onRemove={() => {
-                            if (isEditable(row))
-                              setDialog({ kind: "remove", row });
-                          }}
-                        />
+                        <div className="w-8 shrink-0">
+                          <ConnectorRowMenu
+                            row={row}
+                            onEdit={edit}
+                            onRemove={() => {
+                              if (isEditable(row))
+                                setDialog({ kind: "remove", row });
+                            }}
+                          />
+                        </div>
                       </div>
                     </TableCell>
                   </TableRow>,
