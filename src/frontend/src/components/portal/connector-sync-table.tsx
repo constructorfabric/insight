@@ -36,7 +36,7 @@ interface HistoryRow {
   id: string;
   status: {
     label: string;
-    badge?: string | null;
+    badge: string | null;
     tone: ConnectorTone;
     connectionWait?: ConnectionWait;
   };
@@ -186,7 +186,7 @@ export function ConnectorSyncTable({
                         className="max-w-full whitespace-normal"
                       >
                         {row.running && <RunningSyncIndicator />}
-                        {row.status.badge ?? row.status.label}
+                        {row.status.badge}
                       </Badge>
                     )}
                   </TableCell>

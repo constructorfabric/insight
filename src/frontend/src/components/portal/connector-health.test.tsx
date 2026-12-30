@@ -2913,6 +2913,9 @@ describe("the state of a connector", () => {
     latest_run: null,
     last_sync: { job_id: "1", status, started_at: NOW },
   });
+  const lastRun = (status: string) => ({
+    latest_run: { sync_id: "1", started_at: NOW, status, stages: [] },
+  });
 
   it.each([
     ["Ready", lastSync("succeeded"), true],
@@ -2922,6 +2925,13 @@ describe("the state of a connector", () => {
     ["Queued", lastSync("pending"), true],
     ["Syncing", lastSync("running"), true],
     ["State unknown", lastSync("unknown"), false],
+    ["Ready", lastRun("succeeded"), true],
+    ["Queued", lastRun("wait_warning"), true],
+    ["Skipped", lastRun("coalesced"), true],
+    ["Cancelling", lastRun("cancelling"), true],
+    ["Running", lastRun("running"), true],
+    ["Unknown", lastRun("unknown"), false],
+    ["Unknown", lastRun("future_status"), false],
     ["Never synced", {}, false],
     [
       "Never synced",

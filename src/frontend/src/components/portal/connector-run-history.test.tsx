@@ -97,15 +97,22 @@ it("selects running work before waits and finished runs and preserves a manual c
 });
 
 it.each([
-  ["failed", "Failed", "Sync failed", true],
-  ["unknown", "State unknown", "State unknown", false],
+  ["load", "failed", "Failed", "Sync failed", true],
+  ["load", "unknown", "State unknown", "State unknown", false],
+  ["run", "failed", "Failed", "Failed", true],
+  ["run", "unknown", "Unknown", "Unknown", false],
 ])(
-  "shows a badge for a selected load only when it has a result: %s",
-  (status, text, name, badge) => {
-    const load = { job_id: "1", status, started_at: running.started_at };
+  "shows a badge for a selected %s only when it has a result: %s",
+  (kind, status, text, name, badge) => {
+    const record = { status, started_at: running.started_at };
     render(
       <AppTooltips>
-        <ConnectorRunHistory runs={[]} syncs={[load]} asOf={asOf} limit={50} />
+        <ConnectorRunHistory
+          runs={kind === "run" ? [{ ...record, sync_id: "1", stages: [] }] : []}
+          syncs={kind === "load" ? [{ ...record, job_id: "1" }] : []}
+          asOf={asOf}
+          limit={50}
+        />
       </AppTooltips>
     );
 

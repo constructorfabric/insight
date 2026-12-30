@@ -41,6 +41,7 @@ export function describeRunState(
   return {
     ...view,
     label,
+    badge: view.kind === "unknown" ? null : label,
     tone: queue?.tone ?? view.tone,
     failure,
     connectionWait: view.kind === "queued" ? connectionWait(run) : undefined,

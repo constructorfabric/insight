@@ -127,18 +127,24 @@ export function ConnectorRunState({
       )}
     >
       <RunTooltip lines={inlineReason && view.connectionWait ? [] : lines}>
-        <Badge
-          variant={muted ? "secondary" : TONE_BADGE[view.tone]}
-          data-tone={view.tone}
-          className={cn(
-            inlineReason && "sm:whitespace-nowrap",
-            !inlineReason && !chipOnly && "whitespace-normal"
-          )}
-        >
-          {view.kind === "running" && <RunningSyncIndicator />}
-          {label}
-          {chipReason && <Info aria-hidden="true" className="size-3.5" />}
-        </Badge>
+        {view.badge === null ? (
+          <span data-tone={view.tone} className="text-xs text-muted-foreground">
+            {view.label}
+          </span>
+        ) : (
+          <Badge
+            variant={muted ? "secondary" : TONE_BADGE[view.tone]}
+            data-tone={view.tone}
+            className={cn(
+              inlineReason && "sm:whitespace-nowrap",
+              !inlineReason && !chipOnly && "whitespace-normal"
+            )}
+          >
+            {view.kind === "running" && <RunningSyncIndicator />}
+            {label}
+            {chipReason && <Info aria-hidden="true" className="size-3.5" />}
+          </Badge>
+        )}
       </RunTooltip>
       {inlineReason && view.connectionWait && (
         <ConnectionHint
