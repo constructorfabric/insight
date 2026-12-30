@@ -1,6 +1,6 @@
 ---
 status: drafting
-date: 2026-12-17
+date: 2026-12-29
 ---
 
 # SonarQube connector for Insight
@@ -239,15 +239,6 @@ A repeated read of a task must not count it twice when it moves from the queue t
 - **Missing access.** Distinguish an unavailable operation from an empty result. Never report unread history as complete.
   After HTTP 403 or 404 on coverage, blame or duplication data, read the inventory. Save the analysis ID and wait for a new analysis.
 
-### Coverage recovery
-
-Each incremental run processes up to 40 analyses per model for snapshots, files and coverage.
-Keep all records of each analysis together. Use the extraction window of each pending analysis.
-For each complete snapshot, count the distinct files and coverage records separately.
-Compare each count with the largest count from one insert attempt for that snapshot.
-Record each attempt before the insert. Stop after three incremental attempts per model and snapshot.
-If the count stays low, report the project, branch, analysis and counts in the post-sync test.
-
 ### Snapshot index
 
 dbt adds a minmax index on `_airbyte_extracted_at` to the Airbyte-owned `bronze_sonarqube.file_snapshots` table.
@@ -262,7 +253,161 @@ In a synthetic project, 2,000 files each have 100 lines, one component, three me
 With three project measures, no directories and one complete marker, each analysis adds 212,004 rows.
 One new analysis per hourly sync adds 5,088,096 rows per day.
 
-## 4. Operational questions
+## 4. How staging and Silver store line coverage
+
+Bronze keeps every analysis in full. Staging and Silver store each state of a file once per branch.
+An analyst can still read every line of every complete analysis.
+dbt can rebuild staging and Silver from the analyses that Bronze holds in full.
+
+| Term | Meaning |
+|---|---|
+| Batch | Up to 40 whole analyses that one statement loads |
+| Content hash | A 128-bit hash of the lines of one file in one analysis |
+| File state | The lines of one file that share one content hash |
+| Solo run | A statement that loads one analysis |
+
+### Store each file state once
+
+dbt computes the content hash of each file in a new analysis. The hash covers these fields of every line, in line order:
+
+- the line number;
+- `lineHits`, `conditions` and `coveredConditions`;
+- `scmRevision`.
+
+An absent value and zero give different hashes.
+
+dbt looks for the same file state in the same tenant, source, project and branch.
+
+- **The state is not stored.** dbt writes all lines of the file.
+- **The state is stored.** dbt writes no lines. The file row carries the content hash.
+- **The file returns to an older state.** That state is already stored, so dbt writes no lines.
+- **Two analyses in one batch have the same new state.** dbt writes the lines once.
+- **SonarQube returns different lines for an analysis that is already loaded.** dbt stores the new state and updates the file row of that analysis. Other analyses keep their state.
+
+Merge requests and other branches do not take part in the comparison. The load order does not change the lines that the query below returns.
+
+Synthetic example for three analyses of one branch.
+
+| File | Analysis A | Analysis B | Analysis C |
+|---|---|---|---|
+| `Login.cs` | State 1, lines stored | State 1, no new lines | State 1, no new lines |
+| `Order.cs` | State 1, lines stored | State 2, lines stored | State 2, no new lines |
+| `Report.cs` | State 1, lines stored | State 2, lines stored | State 1, no new lines |
+
+### Read the lines of one analysis
+
+`sonarqube__files` and `class_quality_files` keep one row for each file of each complete analysis.
+They gain two columns: `content_hash` and `line_count`.
+`sonarqube__line_coverage` and `class_quality_line_coverage` gain `content_hash`. Their unique key contains the file state and the line number.
+
+```sql
+SELECT f.file_path, l.line_number, l.line_hits
+FROM silver.class_quality_files AS f FINAL
+INNER JOIN silver.class_quality_line_coverage AS l FINAL
+    USING (insight_tenant_id, insight_source_id, project_key, branch, file_key, content_hash)
+WHERE f.insight_tenant_id = '<tenant>' AND f.insight_source_id = '<source>'
+    AND f.project_key = '<project>' AND f.branch = '<branch>' AND f.analysis_id = '<analysis>'
+```
+
+Take the analysis ID, revision and date from `class_quality_files`.
+On a line row, these fields identify the analysis that first stored the state. They can differ after a rebuild. A filter on them omits lines.
+
+### Upgrade existing tables
+
+The upgrade adds the columns and does not rewrite rows.
+On existing rows, `content_hash` has the default `analysis:<analysis ID>`. The query above therefore reads old and new analyses.
+
+New analyses do not reuse old rows. The first new analysis of each branch stores all its lines once.
+`line_count` is `NULL` on existing rows. The checks compare the total line count of such an analysis, as before.
+Attempts recorded before the upgrade do not count as failures.
+
+### Load everything that waits
+
+One sync loads every analysis that waits at its start. Each model runs its batches one after another until no batch remains.
+An analysis waits until the model stores it, even if the model stores newer analyses first.
+A batch never divides an analysis. Analyses without a failed batch go first, then those with the fewest failures. Within each group, the oldest go first.
+
+Silver stores the lines of an analysis before its file rows. Until all lines are present, Silver keeps the previous file rows of that analysis.
+
+The first build and a full refresh use the same batches. After an interruption, the next sync continues with the analyses that still wait.
+During a full refresh, Silver holds only the analyses loaded so far.
+
+One statement reads the lines of one batch only. Memory for lines does not depend on the length of the queue.
+
+This rule applies to the snapshot, file and line models in staging, and to the file, line and file coverage models in Silver.
+The Silver models with one row per analysis take up to 8192 analyses in a batch.
+
+A sync without waiting analyses writes no rows.
+
+### Isolate a failure
+
+dbt records the start of each batch and, after the insert, its end. A batch without an end record failed or stopped.
+Before the next attempt, dbt checks which analyses of that batch are complete.
+Complete analyses leave the queue without a failure. The rules below apply to the others.
+
+- **A batch of several analyses fails.** The sync stops with an error. No analysis receives a failure. The next sync loads the other analyses first, then each remaining analysis of that batch in a solo run. An analysis stays in solo runs until it is complete or reaches the limit.
+- **A solo run fails or stops.** The sync stops with an error. The analysis receives one failure. The next sync tries it after the analyses with fewer failures.
+- **A batch has an end record but rows are absent.** Each incomplete analysis receives one failure and waits for the next sync. The sync continues with the other analyses.
+- **An analysis has three failures in one model.** That model skips it.
+- **An analysis becomes complete.** dbt clears its failures in that model.
+
+One sync gives an analysis at most one failure in each model.
+A failed file state affects each analysis that contains it. Each of them can store it, because no analysis owns a state.
+dbt keeps one failure record per analysis and model, so repeated syncs do not add records.
+
+A sync that stops in staging does not update Silver. The next successful sync copies all complete analyses.
+The error in the log names the model and the analyses of the failed batch.
+After a successful sync, the post-sync tests name each analysis at the limit, with its project, branch and model.
+
+To recover an analysis at the limit, correct the cause. Then run `dbt run --select tag:sonarqube+ --full-refresh`.
+The full refresh loads all analyses again from Bronze and clears all failures.
+
+### Check completeness
+
+- **Files.** An analysis has all its files when the number of file rows from its latest complete read equals the number of files in Bronze. This number includes files without lines.
+- **Lines.** A file has all its lines when its state holds exactly `line_count` rows.
+
+The post-sync tests report each analysis that fails a check. They compare staging with Bronze, and Silver with staging.
+Silver does not load a removed instance, and the tests do not report it.
+
+### Cost
+
+In the synthetic project above, 10 of 2,000 files change between two analyses.
+Bronze receives 212,004 rows for the new analysis. Staging and Silver each receive 2,000 file rows and 1,000 line rows.
+Without the comparison, each receives 200,000 line rows.
+dbt reads the lines of each new analysis from Bronze to compute the hashes. The number of requests to SonarQube does not change.
+Each sync also scans the keys of all Bronze snapshot rows once to find new analyses, so the time of a sync without new analyses grows with Bronze.
+
+### Acceptance tests
+
+1. Load 100 analyses in one sync. All 100 are complete in staging and Silver.
+2. Load a second analysis with one changed file of three. Only that file adds line rows.
+3. Read the second analysis with the query above. The result equals its lines in Bronze for all three files.
+4. Change only `lineHits` of one line. The file stores a new state.
+5. Return a file to its first state. The file adds no line rows.
+6. Load the first analysis again with one different line. The query returns the new line for it and the old line for the second analysis.
+7. Use the same project, branch, file and analysis IDs in two sources. Neither source reads the lines of the other.
+8. Make one of 11 analyses fail every time. The other 10 reach Silver without a full refresh, including the files they share with it.
+9. Let that analysis reach three failures. The next sync succeeds, and the post-sync test names the analysis.
+10. Stop dbt before, during and after an insert, then run it again. Repeat this for the second read of an analysis with two changed files. No line is absent or duplicate, and a complete analysis receives no failure.
+11. Upgrade tables that hold analyses from before this change. The query reads old and new analyses.
+12. Run a full refresh of 100 analyses and stop it after the first batch. The next sync completes it, and the query returns the same lines as before.
+13. Load an analysis again with new lines and make its Silver line insert fail. The query returns its previous lines until the insert succeeds.
+
+### Risks
+
+- **A direct filter on the line rows returns part of an analysis.** The column descriptions and `SILVER.md` state the join.
+- **A lost line row affects each analysis with that file state.** The post-sync tests find it. A full refresh restores it from Bronze.
+- **A repeated read of one analysis that stops midway mixes old and new rows in Bronze.** This risk exists today. The connector reads the current analysis again until the snapshot is complete. An analysis that is no longer current keeps the mixed rows.
+- **A repeated read of one analysis can return fewer files.** The rows of the absent files stay in staging and Silver. This risk exists today. SonarQube does not change the files of a finished analysis.
+- **An interrupted full refresh leaves part of the analyses in Silver until the next sync.** Accepted because an operator starts a full refresh and one statement over all data does not have a memory limit.
+- **One analysis that always fails delays Silver by up to four syncs for one model.** One batch fails, then three solo runs fail. Accepted because the other analyses still load.
+  A separate model that retries after Silver limits the delay to one sync, but it adds a model.
+- **Bronze continues to grow by a full snapshot for each analysis.** Accepted because Bronze is the only full copy of an earlier analysis.
+- **Rejected: comparison in the connector.** It saves more space, but a loss in Bronze damages each analysis that uses the lost lines. Reopen it if Bronze storage reaches its limit.
+- **Out of scope:** comparison of file measures, blame and duplication; comparison across branches; deletion of old rows.
+
+## 5. Operational questions
 
 - What polling interval fits the server's load and the maximum acceptable delay for new analyses?
 - Which server editions and permissions should operators support?

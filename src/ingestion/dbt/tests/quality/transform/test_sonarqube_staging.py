@@ -195,6 +195,18 @@ def test_each_instance_advances_history_and_snapshots_independently(client: Clie
         client.insert("bronze_sonarqube.file_snapshots", rows, column_names=[*COLUMNS, "revision"])
 
     def staged(model: str, columns: str, *, final: bool = True) -> list[tuple[object, ...]]:
+        if model == "line_coverage" and final:
+            return client.query(
+                f"""
+                SELECT f.insight_source_id, f.analysis_id, {columns}
+                FROM staging.sonarqube__files AS f FINAL
+                INNER JOIN staging.sonarqube__line_coverage AS l FINAL
+                    USING (insight_tenant_id, insight_source_id, project_key, branch, file_key, content_hash)
+                WHERE f.insight_tenant_id = {{tenant:String}}
+                ORDER BY f.insight_source_id, f.analysis_id
+                """,
+                parameters={"tenant": tenant},
+            ).result_rows
         result = client.query(
             f"""
             SELECT insight_source_id, analysis_id, {columns}
@@ -310,6 +322,25 @@ def test_idle_run_prunes_old_granules_and_keeps_spill_limits(
         parameters={"start": start},
     ).result_rows
     assert {row[0] for row in results} == {"snapshots", "analyses", "files", "line_coverage"}
+    queue_reads = client.query(
+        """
+        SELECT read_rows, tables, columns, query FROM system.query_log
+        WHERE type='QueryFinish' AND query_kind='Select'
+          AND event_time_microseconds >= fromUnixTimestamp64Micro({start:Int64})
+          AND query LIKE '%model.ingestion.sonarqube__%'
+        """,
+        parameters={"start": start},
+    ).result_rows
+    assert queue_reads
+    discoveries = 0
+    for read_rows, tables, columns, query in queue_reads:
+        assert "staging.sonarqube__line_coverage" not in tables or read_rows == 0, query
+        if "bronze_sonarqube.file_snapshots" in tables and read_rows >= lines:
+            discoveries += 1
+            assert "bronze_sonarqube.file_snapshots.metadata" not in columns, query
+        else:
+            assert read_rows < lines, query
+    assert discoveries == 1
     for model, read_rows, sql in results:
         assert read_rows < lines, model
         for kind in ("group_by", "sort"):
@@ -372,7 +403,7 @@ def test_partial_line_insert_recovers_older_and_newest_analyses(client: Client, 
         scope = [start + timedelta(seconds=i), tenant, "demo", "p", "main", str(i)]
         rows = [[*scope, prefix + "f", "component", "f", None, '{"qualifier":"FIL","path":"f"}']]
         for line in (1, 2, 3):
-            rows.append([*scope, prefix + str(line), "coverage", "f", line, '{"lineHits":1}'])
+            rows.append([*scope, prefix + str(line), "coverage", "f", line, json.dumps({"lineHits": i})])
         rows.append(
             [
                 start + timedelta(seconds=i, milliseconds=500),
@@ -415,12 +446,12 @@ def test_partial_line_insert_recovers_older_and_newest_analyses(client: Client, 
         assert (
             client.command(
                 """
-            SELECT count() FROM staging.sonarqube__line_coverage
+            SELECT count() FROM staging.sonarqube__line_coverage FINAL
             WHERE insight_tenant_id={tenant:String}
         """,
                 parameters=params,
             )
-            == 11
+            == 9
         )
 
 
@@ -435,7 +466,7 @@ def insert_snapshots(client: Client, tenant: str, size: int) -> None:
         for file in ("f", "g"):
             key = prefix + file
             rows.append([start, *scope, key, "component", file, None, '{"qualifier":"FIL","path":"f"}'])
-            rows.append([start, *scope, key + "1", "coverage", file, 1, '{"lineHits":1}'])
+            rows.append([start, *scope, key + "1", "coverage", file, 1, json.dumps({"lineHits": i})])
         rows.append([start + timedelta(seconds=1), *scope, prefix + "done", "complete", "", None, '{"records":4}'])
     client.insert("bronze_sonarqube.file_snapshots", rows, column_names=COLUMNS)
     client.insert("bronze_sonarqube.project_data", history, column_names=COLUMNS)
@@ -452,7 +483,7 @@ def test_each_staging_grain_has_one_row_after_replay(client: Client, profile: Pa
         "snapshots": analysis,
         "analyses": analysis,
         "files": f"{analysis}, file_key",
-        "line_coverage": f"{analysis}, file_key, line_number",
+        "line_coverage": "insight_tenant_id, insight_source_id, project_key, branch, file_key, content_hash, line_number",
     }
     largest_groups = {}
     for model, grain in grains.items():
@@ -488,10 +519,10 @@ def test_batches_keep_interleaved_analyses_whole_and_drain_tied_timestamps(clien
         check=True,
         timeout=300,
     )
-    assert count("snapshots") == 40
+    assert count("snapshots") == 41
     build(profile)
     assert count("snapshots") == count("analyses") == 41
-    assert count("files") == count("line_coverage") == 80
+    assert count("files") == count("line_coverage") == 82
     build(profile)
     assert count("files") == count("line_coverage") == 82
 
@@ -524,11 +555,11 @@ def test_lost_files_recover_or_stop_and_report_the_analysis(client: Client, prof
     assert client.query(
         """
         SELECT insight_source_id, attempts, count() FROM staging.sonarqube__attempts FINAL
-        WHERE insight_tenant_id = {tenant:String}
+        WHERE insight_tenant_id = {tenant:String} AND model_name IN ('sonarqube__files', 'sonarqube__line_coverage')
         GROUP BY insight_source_id, attempts ORDER BY attempts
         """,
         parameters=params,
-    ).result_rows == [("demo", 1, 2), ("demo", 3, 4)]
+    ).result_rows == [("demo", 0, 2), ("demo", 3, 4)]
     audit = "assert_sonarqube_complete_snapshot_counts"
     database = client.command("SELECT database FROM system.tables WHERE name={name:String}", parameters={"name": audit})
     assert client.query(

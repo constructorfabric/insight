@@ -4,9 +4,6 @@
     schema='staging',
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
-    settings={'deduplicate_merge_projection_mode': 'rebuild'},
-    pre_hook="{{ sonarqube_add_ranges() }}",
-    projections=[{'name': 'sq_ranges', 'query': sonarqube_ranges()}],
     query_settings=instance_query_settings({
         'max_bytes_before_external_group_by': 500000000,
         'max_bytes_before_external_sort': 500000000,
@@ -25,12 +22,12 @@ WITH analyses AS (
         parseDateTime64BestEffortOrNull(JSONExtractString(b.metadata, 'date'), 3, 'UTC') AS analysis_date,
         nullIf(b.revision, '') AS revision,
         b._airbyte_extracted_at AS extracted_at
-    FROM {{ source('bronze_sonarqube', 'project_data') }} AS b {% if not is_incremental() %}FINAL{% endif %}
-    {% if is_incremental() %}
-    PREWHERE b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
-    {% endif %}
+    FROM {{ source('bronze_sonarqube', 'project_data') }} AS b FINAL
     WHERE b.record_type = 'analysis' AND b.analysis_id != ''
     {% if is_incremental() %}
+        AND (b.unique_key, b._airbyte_extracted_at) NOT IN (
+            SELECT unique_key, _airbyte_extracted_at FROM {{ this }} FINAL
+        )
 
     UNION ALL
 
@@ -55,6 +52,9 @@ WITH analyses AS (
         AND h.analysis_id = s.analysis_id
     WHERE h.snapshot_extracted_at < s._airbyte_extracted_at
         OR (h.snapshot_status != 'complete' AND s.snapshot_status = 'complete')
+        OR ifNull(h.reported_lines_to_cover != s.reported_lines_to_cover, isNull(h.reported_lines_to_cover) != isNull(s.reported_lines_to_cover))
+        OR ifNull(h.reported_uncovered_lines != s.reported_uncovered_lines, isNull(h.reported_uncovered_lines) != isNull(s.reported_uncovered_lines))
+        OR ifNull(h.reported_line_coverage_pct != s.reported_line_coverage_pct, isNull(h.reported_line_coverage_pct) != isNull(s.reported_line_coverage_pct))
     {% endif %}
 )
 

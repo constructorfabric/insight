@@ -4,9 +4,7 @@
     schema='silver',
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
-    settings={'deduplicate_merge_projection_mode': 'rebuild'},
-    pre_hook="{{ sonarqube_record_copy(ref('sonarqube__analyses')) }}",
-    projections=sonarqube_silver_projections(),
+    post_hook="{{ sonarqube_drain(ref('sonarqube__analyses')) }}",
     query_settings=instance_query_settings({
         'max_threads': 2,
         'max_block_size': 8192,
@@ -19,6 +17,12 @@
 ) }}
 
 {% set feeder = sonarqube_feeder(ref('sonarqube__analyses')) %}
+
+-- depends_on: {{ ref('sonarqube__line_coverage') }}
+
+WITH scope AS (
+    {{ sonarqube_scope() }}
+)
 
 SELECT
     insight_tenant_id,
@@ -36,4 +40,6 @@ SELECT
     _version,
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
 FROM {{ without_removed_instances(feeder ~ ' FINAL', ['sonarqube']) }}
-{{ sonarqube_silver_batch(feeder) }}
+WHERE (insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _version) IN (
+    SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, input_version FROM scope
+)
