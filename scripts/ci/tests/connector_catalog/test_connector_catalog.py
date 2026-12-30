@@ -477,6 +477,28 @@ def test_a_network_field_must_be_listed_in_egress_fields(tmp_path: Path, key: st
 
 
 @pytest.mark.parametrize(
+    "addresses",
+    [
+        pytest.param(Property(type="string", format="uri"), id="one address"),
+        pytest.param(Property(type="array", items=Items(type="string", format="uri")), id="list of addresses"),
+    ],
+)
+def test_a_uri_format_needs_an_egress_rule_and_the_field_gets_its_network_kind(
+    tmp_path: Path, addresses: Property
+) -> None:
+    connection = spec({"example_mirrors": addresses})
+    unlisted = tmp_path / "unlisted"
+    listed = tmp_path / "listed"
+    write_connector(unlisted, descriptor(), connection)
+    write_connector(listed, descriptor(egress_fields={"example_mirrors": "url"}), connection)
+
+    with pytest.raises(CatalogError, match="list the network fields example_mirrors in egress_fields"):
+        catalog.build_catalog(unlisted)
+
+    assert [form_field.network for form_field in only_entry(listed).fields] == ["url"]
+
+
+@pytest.mark.parametrize(
     "key", ["example_subdomain", "example_domain", "example_hosting_plan", "example_curly", "example_keywords"]
 )
 def test_a_key_that_only_contains_a_network_or_credential_word_is_a_plain_field(tmp_path: Path, key: str) -> None:

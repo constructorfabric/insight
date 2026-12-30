@@ -279,7 +279,8 @@ def _key_words(key: str) -> frozenset[str]:
 
 
 def _names_a_network_address(key: str, field: Property) -> bool:
-    return not NETWORK_WORDS.isdisjoint(_key_words(key)) or field.format == "uri"
+    formats = (field.format, field.items.format if field.items else None)
+    return not NETWORK_WORDS.isdisjoint(_key_words(key)) or "uri" in formats
 
 
 def _names_a_credential(key: str) -> bool:
