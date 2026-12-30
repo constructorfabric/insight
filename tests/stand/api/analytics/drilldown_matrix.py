@@ -38,6 +38,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from ..schemas.analytics import MetricDrilldownRecords
+
 
 class EntityKind(StrEnum):
     """Whose records the drilldown and the metric read are scoped by."""
@@ -134,6 +136,9 @@ class Expectation:
     transform: Transform | None = None
     #: Detail columns a `DERIVED_MEDIAN` metric's value is the sum of.
     derived_from: tuple[str, ...] = ()
+    #: `all` for a metric that opens on its counted records: only all of them
+    #: add up to the ratio. `None` for a metric that offers no choice.
+    records: MetricDrilldownRecords | None = None
 
 
 _TENANT = EntityKind.TENANT
@@ -261,7 +266,13 @@ MATRIX: Sequence[Expectation] = (
     Expectation("tasks.logged_hours", "task", Tier.EXACT_SUM),
     Expectation("tasks.on_time_delivery", "task", Tier.EXACT_RATIO, scale=100.0),
     Expectation("tasks.pickup_time", "task", Tier.EXACT_MEDIAN),
-    Expectation("tasks.reopen_rate", "task", Tier.EXACT_RATIO, scale=100.0),
+    Expectation(
+        "tasks.reopen_rate",
+        "task",
+        Tier.EXACT_RATIO,
+        scale=100.0,
+        records=MetricDrilldownRecords.all,
+    ),
     Expectation("tasks.resolution_time", "task", Tier.EXACT_MEDIAN),
     Expectation("tasks.stale_in_progress", "task", Tier.EXACT_COUNT),
     Expectation("tasks.verification_return_rate", "task", Tier.EXACT_RATIO, scale=100.0),
