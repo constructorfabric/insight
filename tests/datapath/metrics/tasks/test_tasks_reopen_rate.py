@@ -93,7 +93,7 @@ def test_tasks_reopen_rate_empty_window(spec: SpecRun) -> None:
 
 
 @pytest.mark.parametrize(
-    ("email", "asked", "served", "issues"),
+    ("email", "asked", "served", "reopens_and_closes"),
     [
         (CAROL, {}, "counted", {"ROC2": (1, 2), "ROC3": (1, 2)}),
         (CAROL, {"records": "counted"}, "counted", {"ROC2": (1, 2), "ROC3": (1, 2)}),
@@ -114,13 +114,11 @@ def test_the_evidence_opens_on_the_reopened_issues(
     email: str,
     asked: dict[str, Any],
     served: str,
-    issues: dict[str, tuple[int, int]],
+    reopens_and_closes: dict[str, tuple[int, int]],
 ) -> None:
-    """Each issue has its reopens and its closes. One row per page, so the cursor
-    walks the same issues that the page lists."""
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
-    for _ in range(len(issues) + 1):
+    for _ in range(len(reopens_and_closes) + 1):
         r = spec.call(
             {
                 "url": "/v1/metric-drilldown",
@@ -143,5 +141,7 @@ def test_the_evidence_opens_on_the_reopened_issues(
             break
 
     assert cursor is None, f"more pages than issues: {rows}"
-    assert len(rows) == len(issues), rows
-    assert {row["ref"]: (row["numerator"], row["denominator"]) for row in rows} == issues
+    assert len(rows) == len(reopens_and_closes), rows
+    assert {
+        row["ref"]: (row["numerator"], row["denominator"]) for row in rows
+    } == reopens_and_closes

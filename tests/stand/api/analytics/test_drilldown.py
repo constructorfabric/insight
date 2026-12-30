@@ -936,10 +936,7 @@ def test_drilldown_reconciles_with_the_metric_value(
 def test_reopen_rate_opens_on_its_reopened_issues_and_switches_to_every_close(
     api: ApiClient, stand_manifest: Manifest
 ) -> None:
-    """The seed reopens no issue, so here the first view has no rows and only a
-    filter can empty it. `test_tasks_reopen_rate.py` in the datapath suite holds
-    the issues that stay in it.
-    """
+    """The seed reopens no issue. The datapath `test_tasks_reopen_rate.py` has reopened ones."""
     opened = _walk(api, stand_manifest, REOPEN_RATE, limit=_PAGE_LIMIT)
     every = _walk(
         api, stand_manifest, REOPEN_RATE, limit=_PAGE_LIMIT, records=MetricDrilldownRecords.all

@@ -136,8 +136,7 @@ class Expectation:
     transform: Transform | None = None
     #: Detail columns a `DERIVED_MEDIAN` metric's value is the sum of.
     derived_from: tuple[str, ...] = ()
-    #: `all` for a metric that opens on its counted records: only all of them
-    #: add up to the ratio. `None` for a metric that offers no choice.
+    #: The records to ask for, where a metric offers a choice: only all of them add up.
     records: MetricDrilldownRecords | None = None
 
 
