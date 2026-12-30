@@ -65,14 +65,14 @@ def test_unified_task_due_date_metrics(spec: SpecRun) -> None:
 
     r.row("tasks.due_date_compliance", "period", entity_id=ERIN).equals(value=75)
     r.row("tasks.due_date_compliance", "peer", entity_id=ERIN).equals(
-        target_value=75, p25=None, median=None, p75=None, min=None, max=None, n=4
+        target_value=75, p25=25, median=50, p75=75, min=0, max=75, n=5
     )
     compliance = one(r.series("tasks.due_date_compliance"), entity_id=ERIN)["points"]
     assert float(one(compliance, bucket_start=CLOSE_DAY)["value"]) == approx(75.0)
 
     r.row("tasks.on_time_delivery", "period", entity_id=ERIN).equals(value=75)
     r.row("tasks.on_time_delivery", "peer", entity_id=ERIN).equals(
-        target_value=75, p25=None, median=None, p75=None, min=None, max=None, n=4
+        target_value=75, p25=25, median=50, p75=75, min=0, max=75, n=5
     )
     on_time = one(r.series("tasks.on_time_delivery"), entity_id=ERIN)["points"]
     assert float(one(on_time, bucket_start=CLOSE_DAY)["value"]) == approx(75.0)

@@ -1,0 +1,100 @@
+spec_version: 1
+description: >
+  Metric: tasks.on_time_delivery, tasks.due_date_compliance and tasks.bugs_ratio
+  — 0% when closed issues meet none of the metric conditions, #4815.
+
+  How it's computed (bronze → silver → gold):
+    • bronze: three Jira Task issues assigned to Alice, each with a due date,
+      each closed after that due date
+    • silver: the Status → Closed event dates the close; the due date and the
+      Task type reach the unified task row
+    • gold:   on-time delivery is on-time closes over all closes; due-date
+      compliance is on-time closes over closes that had a due date; bug share
+      is bug closes over all closes. Gold emits a numerator row only when the
+      condition holds, so a window of late non-bug closes has a denominator
+      and no numerator.
+
+  Cases: the June window serves 0 for all three ratios and 3 for tasks.closed.
+  A January window with no closes serves null.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+
+  bronze_jira.jira_user:
+    - $ref: ../templates/jira_task.yaml#/templates/alice_user
+
+  bronze_jira.jira_statuses:
+    - $ref: ../templates/jira_task.yaml#/templates/status_open
+    - $ref: ../templates/jira_task.yaml#/templates/status_in_progress
+    - $ref: ../templates/jira_task.yaml#/templates/status_closed
+
+  bronze_jira.jira_issuetypes:
+    - $ref: ../templates/jira_task.yaml#/templates/issuetype_task
+    - $ref: ../templates/jira_task.yaml#/templates/issuetype_bug
+
+  config.field_value_map:
+    - $ref: ../templates/jira_task.yaml#/templates/value_type_task
+    - $ref: ../templates/jira_task.yaml#/templates/value_type_bug
+
+  config.field_value_defaults:
+    - $ref: ../templates/jira_task.yaml#/templates/jira_issue_type_default_unknown
+    - $ref: ../templates/jira_task.yaml#/templates/jira_resolution_default_unknown
+
+  bronze_jira.jira_fields:
+    - $ref: ../templates/jira_task.yaml#/templates/field_status
+    - $ref: ../templates/jira_task.yaml#/templates/field_assignee
+    - $ref: ../templates/jira_task.yaml#/templates/field_issuetype
+    - $ref: ../templates/jira_task.yaml#/templates/field_duedate
+
+  bronze_jira.jira_issue:
+    - $ref: ../templates/jira_task.yaml#/templates/jira_issue
+      id: "18101"
+      jira_id: "18101"
+      unique_key: jira-test-ZSA-1
+      id_readable: ZSA1
+      created: "2026-01-05T09:00:00"
+      due_date: "2026-06-20"
+      custom_fields_json: '{"duedate":"2026-06-20","status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"alice-jira-acct","displayName":"Alice Alpha"}}'
+    - $ref: ../templates/jira_task.yaml#/templates/jira_issue
+      id: "18102"
+      jira_id: "18102"
+      unique_key: jira-test-ZSA-2
+      id_readable: ZSA2
+      created: "2026-01-05T09:00:00"
+      due_date: "2026-06-20"
+      custom_fields_json: '{"duedate":"2026-06-20","status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"alice-jira-acct","displayName":"Alice Alpha"}}'
+    - $ref: ../templates/jira_task.yaml#/templates/jira_issue
+      id: "18103"
+      jira_id: "18103"
+      unique_key: jira-test-ZSA-3
+      id_readable: ZSA3
+      created: "2026-01-05T09:00:00"
+      due_date: "2026-06-20"
+      custom_fields_json: '{"duedate":"2026-06-20","status":{"id":"6","name":"Closed"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"alice-jira-acct","displayName":"Alice Alpha"}}'
+
+  bronze_jira.jira_issue_history:
+    - $ref: ../templates/jira_task.yaml#/templates/jira_history
+      id_readable: ZSA1
+      jira_id: "18101"
+      changelog_id: "58101"
+      unique_key: jira-test-ZSA1-58101
+      created_at: "2026-06-25T14:00:00.000+0000"
+      author_account_id: alice-jira-acct
+      items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]'
+    - $ref: ../templates/jira_task.yaml#/templates/jira_history
+      id_readable: ZSA2
+      jira_id: "18102"
+      changelog_id: "58102"
+      unique_key: jira-test-ZSA2-58102
+      created_at: "2026-06-25T14:00:00.000+0000"
+      author_account_id: alice-jira-acct
+      items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]'
+    - $ref: ../templates/jira_task.yaml#/templates/jira_history
+      id_readable: ZSA3
+      jira_id: "18103"
+      changelog_id: "58103"
+      unique_key: jira-test-ZSA3-58103
+      created_at: "2026-06-25T14:00:00.000+0000"
+      author_account_id: alice-jira-acct
+      items: '[{"field":"Status","fieldId":"status","fromString":"In Progress","from":"3","toString":"Closed","to":"6"}]'

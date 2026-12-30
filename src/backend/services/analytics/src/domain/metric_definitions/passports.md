@@ -820,7 +820,7 @@ is an order statistic instead, and always answers with one that did.
 
 - Source: task (task_metric_observations)
 - Reads: due_date_on_time, due_date_with_due
-- Formula: 100 * (due_date_on_time / due_date_with_due)
+- Formula: 100 * (due_date_on_time / due_date_with_due), missing numerator = 0
 - Shape: percent, higher_is_better
 - Notes: Share of issues that had a due date and were closed on or before it.
 
@@ -828,7 +828,7 @@ is an order statistic instead, and always answers with one that did.
 
 - Source: task (task_metric_observations)
 - Reads: due_date_on_time, tasks_closed
-- Formula: 100 * (due_date_on_time / tasks_closed)
+- Formula: 100 * (due_date_on_time / tasks_closed), missing numerator = 0
 - Shape: percent, higher_is_better
 - Notes: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower. A reopened issue does not count until it is closed again, and then it counts once.
 
@@ -868,7 +868,7 @@ is an order statistic instead, and always answers with one that did.
 
 - Source: task (task_metric_observations)
 - Reads: bugs_fixed, tasks_closed
-- Formula: 100 * (bugs_fixed / tasks_closed)
+- Formula: 100 * (bugs_fixed / tasks_closed), missing numerator = 0
 - Shape: percent, lower_is_better
 - Notes: Bug-type issues as a share of all closed issues, issues of an undetermined type included in the denominator. A share, so it cannot exceed 100%.
 
