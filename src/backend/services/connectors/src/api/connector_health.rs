@@ -10,7 +10,7 @@ use serde::Deserialize;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
-use super::connector_instances::{Store, instance_rows};
+use super::connector_instances::{Store, domain_error, instance_rows};
 use super::error::ConnectorHealthError;
 use super::{ADMIN_ONLY, AppState, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
@@ -37,7 +37,9 @@ pub async fn get_connector_health(
     let tenant = caller_tenant(&ctx)?;
     let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
-    let mut facts = read_health(scoped).await.map_err(read_error)?;
+    let mut facts = read_health(scoped)
+        .await
+        .map_err(|error| domain_error(error.into()))?;
     let listed = instance_rows(&state, &catalog, store.as_deref(), &ctx, &facts.summaries).await?;
     let checked_at = facts.sealed_at;
     let removed = std::mem::take(&mut facts.removed);
