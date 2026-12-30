@@ -26,9 +26,10 @@ Run the [`whats-new`](../../.claude/skills/whats-new/SKILL.md) skill. It collect
 the changes since the last release tag and drafts the entry. A maintainer
 approves the text.
 
-Keep the steps that an operator does before the upgrade in a separate list. The
-notes do not contain them. Examples are a new permission in a source system, a
-new secret, or data to export.
+The skill also writes the list of steps that an operator does before the upgrade.
+What's new does not contain them. The GitHub release publishes them in
+[step 4](#4-draft-the-github-release). Examples are a new permission in a source
+system, a new secret, or data to export.
 [HELM_DEPLOY.md](../../deploy/HELM_DEPLOY.md) at the released version has the
 steps for the chart.
 
@@ -65,15 +66,18 @@ Then examine the build:
 
 1. The build run is green. Before it publishes the chart, the run tests the data
    path and installs this chart on the test stand.
-2. A run of **Functional K3s Smoke** after the publication is green. It installs
-   the latest published chart, so read the version in its log. The version is
-   this one or a later one.
-3. The last nightly run of **E2E compose stand** is green.
+2. A run of **Functional K3s Smoke** that installed this version is green. The log
+   of the deploy step names the version. A newer publication can replace a run
+   that waits. If this version has no run, choose a later build that has one, and
+   examine that build from the first check.
+3. A run of **E2E compose stand** is green on a commit that contains the source
+   commit of the build. If no such run exists, start the workflow manually on
+   `main`.
 4. No security scan reports a new finding that blocks a merge.
 5. The collection script of the `whats-new` skill, run again up to this build,
-   shows no visible change that the notes miss. For a missed change, add it and
-   take the next build. To keep it for the next release, record it in the issue
-   of that release: the next collection starts from this tag and does not show it.
+   shows no visible change that the notes miss. If the notes miss a change, add it
+   to the notes and choose the next build. Do not leave it for the next release:
+   the next collection starts from this tag and does not show the change.
 
 If a check fails, find the cause. Merge the fix to `main`, and release the first
 build that contains it.
@@ -81,7 +85,9 @@ build that contains it.
 ## 4. Draft the GitHub release
 
 Create a draft with the release name. Its target is the `chore(release)` commit
-of the build. Its text is the text of the What's new entry.
+of the build. Its text is the text of the What's new entry. If the release has
+steps for the operator, add them at the end in a section with the title
+"Before the upgrade".
 
 ```sh
 gh release create <release name> --draft \
@@ -101,5 +107,10 @@ Publication creates the tag. The next release collects its changes from that
 tag, so examine the target commit first.
 
 If the environment shows a defect that stops the release, do not publish the
-draft. Merge the fix to `main`, choose the build again, and change the target of
-the draft.
+draft. Then do these steps:
+
+1. Merge the fix to `main`. If readers can see the fix, add it to the notes.
+2. Choose the build again.
+3. Change the target of the draft to the new build.
+4. Update the text of the draft from the approved entry and the list of steps for
+   the operator.
