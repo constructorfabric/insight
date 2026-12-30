@@ -766,17 +766,15 @@ comes from the session. An instance of another tenant answers 404. The full cont
   The instance list and the health answer fail as a whole when the Secret list, the pause read or a
   ClickHouse read fails. The read of the removal records is the exception: the service logs its
   failure, and the answer continues without the records. Both give the same status for the same
-  failure of the instance list:
+  failure:
 
   - 503 for a failed read.
   - 500 when Kubernetes refuses the Secret list or the tenant has more than 1000 connector Secrets.
     A retry does not help then.
   - 429 when the ClickHouse quota of the tenant is spent.
 
-  The health answer reads the ledger before the instance list. A failure of that first read answers
-  500, or 429 for a spent quota. When its status read fails, the schedule answer has no status, and
-  the service logs a warning. A sync now without a status answers 503. A resume reads only the
-  admin pause.
+  When its status read fails, the schedule answer has no status, and the service logs a warning. A
+  sync now without a status answers 503. A resume reads only the admin pause.
 
 ## 4. Compose Stand and CI
 

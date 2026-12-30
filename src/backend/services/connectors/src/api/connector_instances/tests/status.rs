@@ -1056,7 +1056,7 @@ async fn a_ledger_that_cannot_be_read_fails_the_whole_health_answer() -> R {
         .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
         .await?;
 
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{health}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{health}");
     assert!(health.get("connectors").is_none(), "{health}");
     Ok(())
 }

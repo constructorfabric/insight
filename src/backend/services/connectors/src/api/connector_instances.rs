@@ -464,7 +464,7 @@ fn admin_only() -> CanonicalError {
         .create()
 }
 
-fn domain_error(error: Error) -> CanonicalError {
+pub(super) fn domain_error(error: Error) -> CanonicalError {
     match error {
         Error::NotFound => ConnectorInstanceError::not_found(error.to_string())
             .with_resource("connector instance")
