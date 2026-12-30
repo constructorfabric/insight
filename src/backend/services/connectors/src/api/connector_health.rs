@@ -37,9 +37,7 @@ pub async fn get_connector_health(
     let tenant = caller_tenant(&ctx)?;
     let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
-    let mut facts = read_health(scoped)
-        .await
-        .map_err(|error| domain_error(error.into()))?;
+    let mut facts = read_health(scoped).await.map_err(read_error)?;
     let listed = instance_rows(&state, &catalog, store.as_deref(), &ctx, &facts.summaries).await?;
     let checked_at = facts.sealed_at;
     let removed = std::mem::take(&mut facts.removed);
@@ -232,13 +230,8 @@ fn unnamed_source() -> CanonicalError {
         .create()
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
 fn read_error(error: insight_clickhouse::Error) -> CanonicalError {
-    if let Some(refusal) = super::error::quota_refusal("connector health read", &error) {
-        return refusal;
-    }
-    tracing::error!(error = %error, "connector health read failed");
-    CanonicalError::internal("failed to read connector health").create()
+    domain_error(error.into())
 }
 
 #[cfg(test)]

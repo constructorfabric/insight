@@ -1061,6 +1061,18 @@ async fn a_ledger_that_cannot_be_read_fails_the_whole_health_answer() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_failed_history_read_without_stored_runs_answers_503() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.ledger.abort();
+    let path = "/v1/connector-health/github/syncs";
+
+    let (status, _, history) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{history}");
+    Ok(())
+}
+
 async fn both_answers(
     harness: &Harness,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {

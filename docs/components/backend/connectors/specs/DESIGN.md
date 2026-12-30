@@ -203,8 +203,8 @@ The service serves `/v1/*`; the gateway strips `/api/connectors`. Every route re
 | GET, PATCH, DELETE | `/v1/connectors/{connector}/{source_id}` | `connectors_api.instances.get` / `.update` / `.delete` |
 
 **Moved routes.** Paths, parameters, bodies, status codes, caps, operation ids and problem
-namespace (`gts.cf.insight.analytics_api.connector_health.v1~`) are exactly analytics' today. Two additions arrive with
-schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains a nullable
+namespace (`gts.cf.insight.analytics_api.connector_health.v1~`) are exactly analytics' today, except that
+a failed read answers 503. Two additions arrive with schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains a nullable
 `schedule_request {revision, crons, last_observation: {status, observed_at}, read_error}` read from the service's
 own database. Each summary request lists the live CronWorkflows once, joins by verified instance
 identity, and computes each status against the saved request. It replaces the row's schedule with

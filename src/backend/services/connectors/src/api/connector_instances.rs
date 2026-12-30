@@ -514,7 +514,7 @@ pub(super) fn domain_error(error: Error) -> CanonicalError {
             if let Some(refusal) = super::error::quota_refusal("connector instances", &error) {
                 return refusal;
             }
-            tracing::error!(%error, "Connector health read for the instance list did not complete.");
+            tracing::error!(%error, "Connector health read did not complete.");
             unavailable()
         }
         Error::Pauses(error) => {
