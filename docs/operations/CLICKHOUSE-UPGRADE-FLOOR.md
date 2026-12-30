@@ -11,10 +11,8 @@ in [`lib/warehouse-floor.sh`](../../src/ingestion/scripts/lib/warehouse-floor.sh
 umbrella 0.7.232. The hook refuses a warehouse below it before any migration or
 heal runs, and names the release to deploy first.
 
-The floor is also the last release with the tenant cutover. A warehouse that
-still has a `tenant_id` or `source_id` column in `bronze_*`, `config`,
-`staging`, `silver` or `insight` is below the floor. The probe skips tables
-whose names end in `__tenant_copy`, `__tenant_backup` or `__tenant_backup_<number>`.
+A warehouse that has a `tenant_id` or `source_id` column in `bronze_*`, `config`,
+`staging`, `silver` or `insight` is below the floor.
 
 ## Retired in #4062
 

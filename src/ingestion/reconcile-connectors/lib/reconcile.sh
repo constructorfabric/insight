@@ -2007,7 +2007,7 @@ _reconcile_provision_instance() {
       trigger_out="$(argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
         "${source_id_label}" "${dbt_select}" "${def_bump_kind}" 2>&1)" || trigger_rc=$?
       if [[ "${trigger_rc}" -eq 3 ]]; then
-        log_line INFO "${name}: The connector pause blocks the one-shot sync."
+        log_line INFO "${name}: An upgrade pause or a tenant suspension blocks the one-shot sync."
       elif [[ "${trigger_rc}" -eq 4 ]]; then
         log_line INFO "${name}: Workflow $(tail -1 <<<"${trigger_out}") waits to sync instance ${source_id_label}. This pass submits no other one-shot sync."
       elif [[ "${trigger_rc}" -ne 0 ]]; then

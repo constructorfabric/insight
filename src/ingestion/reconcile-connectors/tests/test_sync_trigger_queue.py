@@ -214,6 +214,13 @@ def test_no_plain_run_is_submitted_behind_a_full_refresh_that_waits(tmp_path: Pa
     assert levels_that_name("example-new-0", log) == ["info"], log
 
 
+def test_a_blocked_sync_names_the_upgrade_pause_or_tenant_suspension(tmp_path: Path) -> None:
+    log = passes(tmp_path, [], overrides="argo_submit_sync_trigger() { return 3; }")
+
+    assert submitted(tmp_path) == [], log
+    assert "An upgrade pause or a tenant suspension blocks the one-shot sync." in log
+
+
 def test_an_unreadable_queue_submits_no_sync_and_reports_the_failure(tmp_path: Path) -> None:
     unreadable = """
     kubectl() {

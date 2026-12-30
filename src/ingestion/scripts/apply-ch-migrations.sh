@@ -1129,7 +1129,6 @@ heal_tenant_not_nullable() {
     INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table
     WHERE c.database IN ('staging', 'silver') AND c.name = 'insight_tenant_id'
       AND c.type = 'Nullable(String)' AND t.engine LIKE '%MergeTree'
-      AND NOT match(c.table, '${CH_AUXILIARY_TABLE_SUFFIX}')
     ORDER BY c.database, c.table FORMAT TSV")"
   while IFS=$'\t' read -r db table in_key; do
     [[ -n "${db}" ]] || continue

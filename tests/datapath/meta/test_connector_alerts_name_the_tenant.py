@@ -178,21 +178,10 @@ def test_the_stale_alert_fires_for_the_stale_tenant_alone(instance_cfg: Instance
 
 
 @pytest.mark.usefixtures("two_tenants")
-@pytest.mark.parametrize(
-    ("suffix", "live"),
-    [
-        ("__tenant_copy", False),
-        ("__tenant_backup", False),
-        ("__tenant_backup_1", False),
-        ("__tenant_backup_events", True),
-        ("__tenant_copy_log", True),
-        ("__daily_backup", True),
-    ],
-)
-def test_only_fresh_rows_in_live_streams_clear_the_stale_alert(
-    instance_cfg: InstanceConfig, now: datetime, suffix: str, live: bool
+def test_fresh_rows_in_a_stream_with_a_tenant_suffix_clear_the_stale_alert(
+    instance_cfg: InstanceConfig, now: datetime
 ) -> None:
-    table = f"{BRONZE_DATABASE}.events{suffix}"
+    table = f"{BRONZE_DATABASE}.events__tenant_backup"
     ch.execute(instance_cfg, f"CREATE TABLE {table} AS {BRONZE_DATABASE}.events")
     _insert(
         instance_cfg,
@@ -210,8 +199,7 @@ def test_only_fresh_rows_in_live_streams_clear_the_stale_alert(
     rows = _rows(instance_cfg, "insight-connector-stale")
     firing = [row for row in rows if row["stale_hours"] > STALE_HOURS_LIMIT]
     assert {row["insight_tenant_id"] for row in rows} == {CURRENT_TENANT, STALE_TENANT}, rows
-    expected = [] if live else [(STALE_TENANT, SOURCE)]
-    assert [(r["insight_tenant_id"], r["source_id"]) for r in firing] == expected, rows
+    assert not firing, rows
 
 
 @pytest.mark.usefixtures("two_tenants")

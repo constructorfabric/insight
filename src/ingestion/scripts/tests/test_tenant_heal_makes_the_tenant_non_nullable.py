@@ -89,7 +89,7 @@ def test_every_listed_nullable_tenant_becomes_string(tmp_path: Path) -> None:
     assert alters(statements) == [modify("silver.class_git_ci_runs"), modify("staging.zoom__users_snapshot")]
 
 
-def test_the_listing_asks_only_for_live_nullable_staging_and_silver_tables(tmp_path: Path) -> None:
+def test_the_listing_asks_only_for_nullable_staging_and_silver_tables(tmp_path: Path) -> None:
     _, statements = run("", "0", tmp_path)
 
     listing = next(s for s in statements if "FROM system.columns" in s)
@@ -98,7 +98,6 @@ def test_the_listing_asks_only_for_live_nullable_staging_and_silver_tables(tmp_p
         "c.name = 'insight_tenant_id'",
         "c.type = 'Nullable(String)'",
         "t.engine LIKE '%MergeTree'",
-        "NOT match(c.table, '__tenant_(copy|backup(_[0-9]+)?)$')",
     ):
         assert clause in listing, f"the listing lost: {clause}"
 

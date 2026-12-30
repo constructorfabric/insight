@@ -22,7 +22,6 @@
 __WAREHOUSE_FLOOR_SH=1
 
 CH_FLOOR_RELEASES="umbrella 0.7.232"
-CH_AUXILIARY_TABLE_SUFFIX='__tenant_(copy|backup(_[0-9]+)?)$'
 
 CH_FLOOR_FACTS=()
 
@@ -127,7 +126,6 @@ SELECT violation FROM
     FROM system.columns
     WHERE name IN ('tenant_id', 'source_id')
       AND (database LIKE 'bronze\\\\_%' OR database IN ('config', 'staging', 'silver', 'insight'))
-      AND NOT match(table, '${CH_AUXILIARY_TABLE_SUFFIX}')
       AND NOT startsWith(table, '.inner')
 )
 ORDER BY violation

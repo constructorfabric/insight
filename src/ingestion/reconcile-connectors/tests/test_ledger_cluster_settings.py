@@ -225,11 +225,3 @@ class TestTheTopologyComesFromTheReconcileEnv:
                     "RECONCILE_DEST_CLICKHOUSE_CLUSTER_NAME": name,
                 }
             )
-
-
-@pytest.mark.parametrize("ledger", [_standalone, _clustered], ids=["standalone", "clustered"])
-def test_only_live_streams_supply_the_instance(requests: list[_Request], ledger: Callable) -> None:
-    ledger().recorded_instance("bronze_example_tracker")
-
-    (request,) = requests
-    assert "NOT match(name, '__tenant_(copy|backup(_[0-9]+)?)$')" in request.sql

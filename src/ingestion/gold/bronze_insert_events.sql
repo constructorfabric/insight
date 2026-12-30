@@ -83,7 +83,6 @@ SELECT
     toString(_table)                                   AS stream,
     _airbyte_extracted_at                              AS extracted_at
 FROM merge(REGEXP('^bronze_'), '.*')
-WHERE NOT match(_table, '__tenant_(copy|backup(_[0-9]+)?)$')
 {% else %}
 -- Nothing has been ingested yet. Same columns and types, no rows, so every
 -- consumer reads "no extraction activity" instead of erroring.

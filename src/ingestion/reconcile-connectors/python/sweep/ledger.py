@@ -65,7 +65,6 @@ _MUTATION_WAIT_CLUSTER = "2"
 #: A replica that cannot answer the catalogue read is left out of it: the rows
 #: are on every replica, and any one that answers says whether they exist.
 _SKIP_UNAVAILABLE_REPLICAS = "SETTINGS skip_unavailable_shards = 1"
-_LIVE_STREAM = "NOT match(name, '__tenant_(copy|backup(_[0-9]+)?)$')"
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
@@ -281,7 +280,7 @@ class Ledger:
         if self._cluster is None:
             tables = self._select(
                 "SELECT name FROM system.tables "
-                f"WHERE database = {_quote(namespace)} AND total_rows > 0 AND {_LIVE_STREAM} "
+                f"WHERE database = {_quote(namespace)} AND total_rows > 0 "
                 "ORDER BY total_rows DESC LIMIT 1"
             )
         else:
@@ -290,7 +289,7 @@ class Ledger:
             # has the rows say so.
             tables = self._select(
                 f"SELECT name FROM clusterAllReplicas({_quote(self._cluster)}, system.tables) "
-                f"WHERE database = {_quote(namespace)} AND total_rows > 0 AND {_LIVE_STREAM} "
+                f"WHERE database = {_quote(namespace)} AND total_rows > 0 "
                 f"GROUP BY name ORDER BY max(total_rows) DESC LIMIT 1 {_SKIP_UNAVAILABLE_REPLICAS}"
             )
         if not tables:
