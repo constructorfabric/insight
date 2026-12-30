@@ -30,6 +30,7 @@ from load_field_value_map import (
     deduplicate,
     defaults_insert_statement,
     insert_statement,
+    load,
     load_roles,
     main,
     parse_bundle,
@@ -423,6 +424,57 @@ class TestTsvEscaping:
         ]
         body = insert_statement(mappings, recorded_by="gitops").partition("FORMAT TSV\n")[2]
         assert body.count("\n") == 2
+
+
+class TestHttpTsvRead:
+    """ClickHouse HTTP answers in TabSeparated. A stored `Won't Do` comes back as `Won\\'t Do`."""
+
+    @pytest.fixture(autouse=True)
+    def _credentials(self, monkeypatch):
+        monkeypatch.setenv("CLICKHOUSE_URL", "http://ch:8123")
+        monkeypatch.setenv("CLICKHOUSE_USER", "insight")
+        monkeypatch.setenv("CLICKHOUSE_PASSWORD", "secret")
+        monkeypatch.delenv("CLICKHOUSE_CLUSTER_MODE", raising=False)
+
+    def test_a_stored_decision_whose_key_holds_an_apostrophe_is_not_written_again(self):
+        stored_tsv = f"{TENANT}\tsrc-1\tjira\tresolution\tWon\\'t Do\n"
+        written: list[str] = []
+
+        class Response:
+            def __init__(self, body: bytes):
+                self._body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return self._body
+
+        def urlopen(request, timeout=None):
+            sql = request.data.decode("utf-8")
+            if sql.startswith("INSERT"):
+                written.append(sql)
+                return Response(b"")
+            if "system.tables" in sql:
+                return Response(b"1\n")
+            return Response(stored_tsv.encode("utf-8"))
+
+        execute, fetch_rows = _http_client(urlopen=urlopen)
+        mapping = Mapping(TENANT, "src-1", "jira", "resolution", "Won't Do", "Won't Do", "wontfix")
+        inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+
+        stored = fetch_rows(
+            "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
+            "FROM config.field_value_map"
+        )
+        assert stored == [[TENANT, "src-1", "jira", "resolution", "Won't Do"]], (
+            f"fetch_rows must decode the TabSeparated apostrophe, got {stored!r}"
+        )
+        assert inserted == 0, f"a stored decision must stay unwritten, inserted {inserted}"
+        assert written == []
 
 
 class TestHttpTopology:
