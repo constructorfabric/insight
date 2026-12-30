@@ -538,8 +538,10 @@ design.
 `GET /v1/connector-health/{connector}/syncs` — one connector's recent syncs, newest first,
 bounded. The window holds only the syncs of the caller's tenant. The service takes the tenant
 from the caller's session. `source_id` is an optional query parameter. It narrows the window to
-one installation in that tenant. The answer echoes the tenant and the source id, so a caller can
-tell a window about one installation from a window about all of them:
+one installation in that tenant. When the ledger read fails, the answer holds the stored runs.
+Without stored runs, it answers 503, or 429 for a spent ClickHouse quota. The answer echoes the
+tenant and the source id, so a caller can tell a window about one installation from a window about
+all of them:
 
 ```json
 {

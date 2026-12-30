@@ -122,7 +122,7 @@ fn a_read_failure_does_not_repeat_the_warehouse_to_the_caller()
         "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist".to_owned(),
     ));
     let p = problem(read_error(leaky))?;
-    assert_eq!(p["status"], 500);
+    assert_eq!(p["status"], 503);
     let body = serde_json::to_string(&p)?;
     assert!(
         !body.contains("ingestion_history"),
