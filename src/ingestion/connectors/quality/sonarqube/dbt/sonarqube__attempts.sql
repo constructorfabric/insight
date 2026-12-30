@@ -7,6 +7,8 @@
     tags=['sonarqube']
 ) }}
 
+-- depends_on: {{ source('bronze_sonarqube', 'file_snapshots') }}
+
 SELECT
     '' AS insight_tenant_id,
     '' AS insight_source_id,
