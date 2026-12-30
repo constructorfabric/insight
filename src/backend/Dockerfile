@@ -111,6 +111,7 @@ RUN echo "security epoch ${SECURITY_EPOCH}" \
 
 COPY --from=watchexec /usr/local/bin/watchexec /usr/local/bin/watchexec
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
 
 WORKDIR /app
 RUN useradd -U -u 10001 -m appuser && chown -R 10001:10001 /app
@@ -130,6 +131,7 @@ RUN apt-get update && \
 
 COPY --from=watchexec /usr/local/bin/watchexec /usr/local/bin/watchexec
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
 
 WORKDIR /app
 RUN useradd -U -u 10001 -m appuser && chown -R 10001:10001 /app
@@ -141,28 +143,38 @@ FROM runtime AS analytics
 COPY --from=build-analytics --chown=10001:10001 /build/out/analytics /app/analytics
 COPY --from=build-analytics --chown=10001:10001 /build/services/analytics/config/ /app/config/
 EXPOSE 8081
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8081", "/health"]
 CMD ["/app/analytics", "--", "/app/analytics", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime AS authenticator
 COPY --from=build-authenticator --chown=10001:10001 /build/out/authenticator /app/authenticator
 COPY --from=build-authenticator --chown=10001:10001 /build/services/authenticator/config/ /app/config/
 EXPOSE 8083
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8083", "/health"]
 CMD ["/app/authenticator", "--", "/app/authenticator", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime AS identity-resolution
 COPY --from=build-identity-resolution --chown=10001:10001 /build/out/identity-resolution /app/identity-resolution
 COPY --from=build-identity-resolution --chown=10001:10001 /build/services/identity-resolution/config/ /app/config/
 EXPOSE 8082
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8082", "/health"]
 CMD ["/app/identity-resolution", "--", "/app/identity-resolution", "-c", "/app/config/insight.yaml"]
 
 FROM runtime-git AS git-cli-proxy
 COPY --from=build-git-cli-proxy --chown=10001:10001 /build/out/git-cli-proxy /app/git-cli-proxy
 COPY --from=build-git-cli-proxy --chown=10001:10001 /build/services/git-cli-proxy/config/ /app/config/
 EXPOSE 8084
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8084", "/healthz"]
 CMD ["/app/git-cli-proxy", "--", "/app/git-cli-proxy", "-c", "/app/config/insight.yaml"]
 
 FROM runtime AS connectors
 COPY --from=build-connectors --chown=10001:10001 /build/out/connectors /app/connectors
 COPY --from=build-connectors --chown=10001:10001 /build/services/connectors/config/ /app/config/
 EXPOSE 8088
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8088", "/health"]
 CMD ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "run"]

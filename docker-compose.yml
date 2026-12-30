@@ -225,6 +225,10 @@ services:
       - "-c"
       - "/app/config/insight.yaml"
       - "migrate"
+    healthcheck:
+      # INVARIANT: this one-shot uses the analytics image, whose HEALTHCHECK
+      # probes HTTP. The migrate process never listens.
+      disable: true
 
   analytics:
     !!merge <<: *backend-common
@@ -381,6 +385,10 @@ services:
       - "-c"
       - "/app/config/insight.yaml"
       - "migrate"
+    healthcheck:
+      # INVARIANT: this one-shot uses the identity-resolution image, whose
+      # HEALTHCHECK probes HTTP. The migrate process never listens.
+      disable: true
 
   identity-resolution:
     !!merge <<: *backend-common
@@ -456,6 +464,10 @@ services:
     volumes:
       - ./deploy/compose/connectors-fullauth.yaml:/app/config/insight.yaml:ro
     command: ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "migrate"]
+    healthcheck:
+      # INVARIANT: this one-shot uses the connectors image, whose HEALTHCHECK
+      # probes HTTP. The migrate process never listens.
+      disable: true
 
   connectors:
     !!merge <<: *backend-common
@@ -512,6 +524,10 @@ services:
       - "-c"
       - "/app/config/insight.yaml"
       - "migrate"
+    healthcheck:
+      # INVARIANT: this one-shot uses the authenticator image, whose HEALTHCHECK
+      # probes HTTP. The migrate process never listens.
+      disable: true
 
   # The BFF / token-handler service. Runs the OIDC code+PKCE login against
   # Keycloak, keeps opaque sessions in Redis, and mints the linked ES256 gateway
