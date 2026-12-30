@@ -1922,15 +1922,14 @@ _reconcile_provision_instance() {
   # columns the new definition renamed. "Changed" is read from the
   # connection's catalog tag, not from this pass's republish alone, so a
   # refresh that fails is retried every pass until it succeeds. Until then
-  # the schedule is left as it is (a schedule the cutover suspended stays
-  # suspended, one not yet created is not created) and no sync is triggered.
+  # the schedule stays unchanged and no sync starts.
   # A connection created this pass was created from a fresh discover.
   # INVARIANT: without its tag, each pass refreshes the catalog again. Such a pass
   # starts a sync only when it published the definition, which occurs once per version.
   local catalog_tag catalog_have cutover_generation catalog="current"
   catalog_have="$(printf '%s' "${conn_result}" | tail -1 | awk -F'\t' '{print $3}')"
   if ! cutover_generation="$(argo_cutover_generation)"; then
-    log_line ERROR "${name}: could not read tenant cutover state; schedule and sync left unchanged"
+    log_line ERROR "${name}: The catalog generation query failed. The schedule and sync stay unchanged."
     return 1
   fi
   catalog_tag="$(reconcile_catalog_tag "${type}" "${version}" "${cdk_image}" "${cutover_generation}")"
@@ -2008,7 +2007,7 @@ _reconcile_provision_instance() {
       trigger_out="$(argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
         "${source_id_label}" "${dbt_select}" "${def_bump_kind}" 2>&1)" || trigger_rc=$?
       if [[ "${trigger_rc}" -eq 3 ]]; then
-        log_line INFO "${name}: one-shot sync blocked by tenant cutover"
+        log_line INFO "${name}: The connector pause blocks the one-shot sync."
       elif [[ "${trigger_rc}" -eq 4 ]]; then
         log_line INFO "${name}: Workflow $(tail -1 <<<"${trigger_out}") waits to sync instance ${source_id_label}. This pass submits no other one-shot sync."
       elif [[ "${trigger_rc}" -ne 0 ]]; then

@@ -1120,8 +1120,7 @@ echo "=== Making insight_tenant_id non-Nullable in staging and silver ==="
 # Nullable(String) through `SELECT *`) keeps Nullable(String) for good. Which
 # relations hold it differs per installation, so system.columns lists them.
 # A NULL tenant has no valid value to take, and a sort-key column cannot be
-# retyped in place: both stop the deploy, naming the relation. The one-shot
-# tenant cutover (#116) left neither behind.
+# retyped in place: both stop the deploy, naming the relation.
 # INVARIANT: repairs releases without #267 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
 heal_tenant_not_nullable() {
   local relations db table in_key pending
@@ -1130,7 +1129,7 @@ heal_tenant_not_nullable() {
     INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table
     WHERE c.database IN ('staging', 'silver') AND c.name = 'insight_tenant_id'
       AND c.type = 'Nullable(String)' AND t.engine LIKE '%MergeTree'
-      AND c.table NOT LIKE '%\\_\\_tenant\\_backup%'
+      AND NOT match(c.table, '${CH_AUXILIARY_TABLE_SUFFIX}')
     ORDER BY c.database, c.table FORMAT TSV")"
   while IFS=$'\t' read -r db table in_key; do
     [[ -n "${db}" ]] || continue

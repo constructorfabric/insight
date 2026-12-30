@@ -144,8 +144,6 @@ def test_a_failed_refresh_after_a_republish_blocks_the_schedule_and_sync_until_a
 
 
 def test_an_untagged_connection_is_refreshed_before_its_schedule_runs(tmp_path: Path) -> None:
-    # The first pass after this lands, or after the tenant cutover: no
-    # connection carries a catalog tag yet, whether or not its definition moved.
     seed(tmp_path, "catalog:000000000000")
     rc, calls = tick(tmp_path)
     assert rc == 0

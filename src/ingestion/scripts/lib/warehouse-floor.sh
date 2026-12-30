@@ -21,9 +21,8 @@
 [[ -n "${__WAREHOUSE_FLOOR_SH:-}" ]] && return 0
 __WAREHOUSE_FLOOR_SH=1
 
-# The release whose deploy hook carries every retired heal and the tenant
-# cutover, and converges an older warehouse in one run.
 CH_FLOOR_RELEASES="umbrella 0.7.232"
+CH_AUXILIARY_TABLE_SUFFIX='__tenant_(copy|backup(_[0-9]+)?)$'
 
 CH_FLOOR_FACTS=()
 
@@ -124,11 +123,11 @@ SELECT violation FROM
         f.expectation = 'nullable', ifNull(c.name, '') != '' AND NOT startsWith(c.type, 'Nullable('),
         1)
     UNION ALL
-    SELECT concat(database, '.', table, '.', name, ': the name before the tenant cutover')
+    SELECT concat(database, '.', table, '.', name, ': expected insight_', name)
     FROM system.columns
     WHERE name IN ('tenant_id', 'source_id')
       AND (database LIKE 'bronze\\\\_%' OR database IN ('config', 'staging', 'silver', 'insight'))
-      AND table NOT LIKE '%\\\\_\\\\_tenant\\\\_%'
+      AND NOT match(table, '${CH_AUXILIARY_TABLE_SUFFIX}')
       AND NOT startsWith(table, '.inner')
 )
 ORDER BY violation

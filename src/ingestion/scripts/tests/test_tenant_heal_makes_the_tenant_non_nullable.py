@@ -43,6 +43,7 @@ def run(relations: str, null_rows: str, tmp_path: Path) -> tuple[subprocess.Comp
 set -euo pipefail
 export CLICKHOUSE_URL=http://127.0.0.1:1 CLICKHOUSE_USER=u CLICKHOUSE_PASSWORD=p
 source "{EXEC_LIB}"
+source "{SCRIPTS}/lib/warehouse-floor.sh"
 _ch_http_query() {{
   local sql
   sql="$(cat)"
@@ -88,9 +89,7 @@ def test_every_listed_nullable_tenant_becomes_string(tmp_path: Path) -> None:
     assert alters(statements) == [modify("silver.class_git_ci_runs"), modify("staging.zoom__users_snapshot")]
 
 
-def test_the_listing_asks_only_for_nullable_staging_and_silver_tables_outside_the_cutover_backups(
-    tmp_path: Path,
-) -> None:
+def test_the_listing_asks_only_for_live_nullable_staging_and_silver_tables(tmp_path: Path) -> None:
     _, statements = run("", "0", tmp_path)
 
     listing = next(s for s in statements if "FROM system.columns" in s)
@@ -99,7 +98,7 @@ def test_the_listing_asks_only_for_nullable_staging_and_silver_tables_outside_th
         "c.name = 'insight_tenant_id'",
         "c.type = 'Nullable(String)'",
         "t.engine LIKE '%MergeTree'",
-        r"c.table NOT LIKE '%\_\_tenant\_backup%'",
+        "NOT match(c.table, '__tenant_(copy|backup(_[0-9]+)?)$')",
     ):
         assert clause in listing, f"the listing lost: {clause}"
 

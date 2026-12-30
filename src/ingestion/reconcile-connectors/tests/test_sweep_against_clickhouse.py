@@ -98,7 +98,7 @@ MIGRATIONS = Path(__file__).resolve().parents[2] / "scripts" / "migrations"
 #: The databases the recovery cases plant a connector's bronze in. Dropped once
 #: the cases are done: what the warehouse holds afterwards must be only what
 #: its creators made.
-SCRATCH_DATABASES = ("bronze_departed_tracker", "bronze_two_faced")
+SCRATCH_DATABASES = ("bronze_departed_tracker", "bronze_sweep_fixture", "bronze_two_faced")
 
 #: The relation as a released install holds it: no identity columns. Written out
 #: rather than derived from the migration, so a future edit to the migration
@@ -871,34 +871,31 @@ class TestSweptRowsLandAndResolve:
             "the identity must come from what the connector recorded, not from the shape of its name"
         )
 
-    def test_the_tenant_cutover_copies_are_never_the_relation_read(self) -> None:
-        """The cutover leaves `<t>__tenant_backup` / `__tenant_copy` beside a
-        table, under the old column names and possibly with the most rows."""
-        _query(f"CREATE DATABASE IF NOT EXISTS bronze_departed_tracker{ON_CLUSTER}")
-        _query(f"DROP TABLE IF EXISTS bronze_departed_tracker.rows{ON_CLUSTER}")
+    def test_the_live_stream_supplies_the_instance_even_when_a_copy_has_more_rows(self) -> None:
+        _query(f"CREATE DATABASE IF NOT EXISTS bronze_sweep_fixture{ON_CLUSTER}")
+        stream = "bronze_sweep_fixture.rows__tenant_backup_events"
+        _query(f"DROP TABLE IF EXISTS {stream}{ON_CLUSTER}")
         _query(
-            f"CREATE TABLE bronze_departed_tracker.rows{ON_CLUSTER} "
+            f"CREATE TABLE {stream}{ON_CLUSTER} "
             "(insight_tenant_id String, insight_source_id String, payload String) "
             f"ENGINE = {REPLICATED_PREFIX}MergeTree ORDER BY tuple()"
         )
-        _query(f"INSERT INTO bronze_departed_tracker.rows VALUES ('{TENANT}', 'departed-tracker-reports', 'x')")
-        for suffix in ("__tenant_backup", "__tenant_copy"):
-            _query(f"DROP TABLE IF EXISTS bronze_departed_tracker.rows{suffix}{ON_CLUSTER}")
+        _query(f"INSERT INTO {stream} VALUES ('{TENANT}', 'departed-tracker-reports', 'x')")
+        for suffix in ("__tenant_backup", "__tenant_backup_1", "__tenant_copy"):
+            _query(f"DROP TABLE IF EXISTS {stream}{suffix}{ON_CLUSTER}")
             _query(
-                f"CREATE TABLE bronze_departed_tracker.rows{suffix}{ON_CLUSTER} "
+                f"CREATE TABLE {stream}{suffix}{ON_CLUSTER} "
                 "(tenant_id String, source_id String, payload String) "
                 f"ENGINE = {REPLICATED_PREFIX}MergeTree ORDER BY tuple()"
             )
             _query(
-                f"INSERT INTO bronze_departed_tracker.rows{suffix} "
+                f"INSERT INTO {stream}{suffix} "
                 "SELECT 'default', 'departed-tracker-reports', toString(number) FROM numbers(10)"
             )
         self._legacy_sync_row("legacy-5", connector="departed-tracker")
 
         with _StubMover():
-            code = self._tick(
-                "tick-u", descriptors=[{"name": "departed-tracker", "namespace": "bronze_departed_tracker"}]
-            )
+            code = self._tick("tick-u", descriptors=[{"name": "departed-tracker", "namespace": "bronze_sweep_fixture"}])
         assert code == 0
 
         identity = self._identity("legacy-5")

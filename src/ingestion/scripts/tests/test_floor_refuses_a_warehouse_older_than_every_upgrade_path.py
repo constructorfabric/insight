@@ -97,10 +97,11 @@ def test_the_probe_states_each_kind_of_fact(fact: str, tmp_path: Path) -> None:
     assert fact in sent, f"the floor probe should carry {fact}"
 
 
-def test_the_probe_refuses_the_column_names_before_the_tenant_cutover(tmp_path: Path) -> None:
+def test_the_probe_refuses_legacy_column_names_on_live_tables(tmp_path: Path) -> None:
     _, sent = run("", tmp_path)
 
-    assert "name IN ('tenant_id', 'source_id')" in sent, "the floor probe should refuse a pre-cutover warehouse"
+    assert "name IN ('tenant_id', 'source_id')" in sent
+    assert "NOT match(table, '__tenant_(copy|backup(_[0-9]+)?)$')" in sent
 
 
 def test_the_guard_runs_before_any_migration_or_heal() -> None:

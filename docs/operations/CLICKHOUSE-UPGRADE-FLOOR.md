@@ -13,8 +13,8 @@ heal runs, and names the release to deploy first.
 
 The floor is also the last release with the tenant cutover. A warehouse that
 still has a `tenant_id` or `source_id` column in `bronze_*`, `config`,
-`staging`, `silver` or `insight` is below the floor. The cutover tables
-(`*__tenant_backup*`, `*__tenant_copy`) are not examined.
+`staging`, `silver` or `insight` is below the floor. The probe skips tables
+whose names end in `__tenant_copy`, `__tenant_backup` or `__tenant_backup_<number>`.
 
 ## Retired in #4062
 
