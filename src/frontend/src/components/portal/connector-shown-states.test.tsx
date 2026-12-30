@@ -14,13 +14,13 @@ interface Case {
 }
 
 const CHIP = {
-  never_synced: { tone: ["idle"], text: /^never synced$/ },
+  never_synced: { tone: ["idle"], text: /^Never synced$/ },
   failed: { tone: ["failing"], text: /failed|incomplete/i },
   synced: {
     tone: ["ok", "active", "unknown", "idle"],
     text: /^(?!never synced|no longer configured)(?!.*(failed|incomplete))/i,
   },
-  not_configured: { tone: ["idle"], text: /^no longer configured$/ },
+  not_configured: { tone: ["idle"], text: /^No longer configured$/ },
 };
 const CASES = JSON.parse(
   readFileSync(

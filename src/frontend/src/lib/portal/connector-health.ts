@@ -134,32 +134,32 @@ export interface ConnectorStateView {
 }
 
 const STATE: Record<SyncStatus, ConnectorStateView> = {
-  pending: { state: "queued", label: "queued", tone: "active" },
-  running: { state: "syncing", label: "syncing", tone: "active" },
-  failed: { state: "sync_failed", label: "sync failed", tone: "failing" },
+  pending: { state: "queued", label: "Queued", tone: "active" },
+  running: { state: "syncing", label: "Syncing", tone: "active" },
+  failed: { state: "sync_failed", label: "Sync failed", tone: "failing" },
   incomplete: {
     state: "sync_incomplete",
-    label: "sync incomplete",
+    label: "Sync incomplete",
     tone: "failing",
   },
   cancelled: {
     state: "sync_cancelled",
-    label: "sync cancelled",
+    label: "Sync cancelled",
     tone: "idle",
   },
   succeeded: { state: "sync_ok", label: "Ready", tone: "ok" },
-  unknown: { state: "state_unknown", label: "state unknown", tone: "unknown" },
+  unknown: { state: "state_unknown", label: "State unknown", tone: "unknown" },
 };
 
 const NO_LONGER_CONFIGURED: ConnectorStateView = {
   state: "no_longer_configured",
-  label: "no longer configured",
+  label: "No longer configured",
   tone: "idle",
 };
 
 const NEVER_SYNCED: ConnectorStateView = {
   state: "never_synced",
-  label: "never synced",
+  label: "Never synced",
   tone: "idle",
 };
 

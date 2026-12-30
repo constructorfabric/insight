@@ -71,14 +71,14 @@ it("labels every status cell and summarizes only finished outcomes", () => {
   });
   const cells = within(strip).getAllByRole("listitem");
   const labels = [
-    "syncing",
-    "queued",
+    "Syncing",
+    "Queued",
     "Ready",
-    "sync failed",
-    "sync incomplete",
-    "sync cancelled",
-    "state unknown",
-    "state unknown",
+    "Sync failed",
+    "Sync incomplete",
+    "Sync cancelled",
+    "State unknown",
+    "State unknown",
   ];
   expect(cells).toHaveLength(statuses.length);
   for (const [index, cell] of cells.entries()) {
@@ -121,7 +121,7 @@ it("summarizes all fifty runs while the table defaults to five aligned rows", ()
   expect(table.parentElement).toBe(
     screen.getByRole("region", { name: "Recent syncs" })
   );
-  expect(within(table).queryByText("sync failed")).not.toBeInTheDocument();
+  expect(within(table).queryByText("Sync failed")).not.toBeInTheDocument();
 });
 
 it("pages through history from the keyboard without expanding the table", async () => {
@@ -276,7 +276,7 @@ it("places the newest run on the right with status and UTC start in each label a
   const labels = [
     "Run 3: Ready, started 15 Jan 2026 · 11:58:00",
     "Run 2: Ready, started 15 Jan 2026 · 11:59:00",
-    "Run 1: sync failed, started 15 Jan 2026 · 12:00:00",
+    "Run 1: Sync failed, started 15 Jan 2026 · 12:00:00",
   ];
   for (const [index, bar] of bars.entries()) {
     expect(bar).toHaveAccessibleName(labels[index]);
@@ -288,7 +288,7 @@ it("places the newest run on the right with status and UTC start in each label a
     );
   }
   const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
-  expect(within(rows[0]).getByText("sync failed")).toBeInTheDocument();
+  expect(within(rows[0]).getByText("Sync failed")).toBeInTheDocument();
 });
 
 it("wraps headers and uses proportional columns within the full-width table", () => {

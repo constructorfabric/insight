@@ -187,13 +187,13 @@ describe("what a row says", () => {
 
   it("gives every recorded status its own word", () => {
     const words: Record<SyncStatus, string> = {
-      pending: "queued",
-      running: "syncing",
-      incomplete: "sync incomplete",
+      pending: "Queued",
+      running: "Syncing",
+      incomplete: "Sync incomplete",
       succeeded: "Ready",
-      failed: "sync failed",
-      cancelled: "sync cancelled",
-      unknown: "state unknown",
+      failed: "Sync failed",
+      cancelled: "Sync cancelled",
+      unknown: "State unknown",
     };
     for (const [status, label] of Object.entries(words)) {
       expect(
@@ -224,7 +224,7 @@ describe("what a row says", () => {
     const labels = statuses.map(
       (status) => describeConnector(row({ last_sync: sync({ status }) })).label
     );
-    for (const label of [...labels, "no longer configured", "never synced"]) {
+    for (const label of [...labels, "No longer configured", "Never synced"]) {
       expect(label).not.toMatch(/deliver|healthy|fresh|up to date/i);
     }
   });

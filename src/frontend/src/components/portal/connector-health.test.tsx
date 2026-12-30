@@ -2597,7 +2597,7 @@ describe("connector workflow runs", () => {
       status: "failed",
       finished_at: NOW,
       checked_at: NOW,
-      label: "no longer configured",
+      label: "No longer configured",
     },
   ])(
     "shows $label for a managed row missing from inventory",

@@ -585,7 +585,7 @@ describe("adding and changing a connector", () => {
         within(await rowOf(row)).getByText("Connection failed")
       ).toBeVisible()
     );
-    expect(await stateOf(row)).toBe("never synced");
+    expect(await stateOf(row)).toBe("Never synced");
     expect(within(await rowOf(row)).queryByText(reason)).toBeNull();
 
     await user.click(await rowOf(row));
