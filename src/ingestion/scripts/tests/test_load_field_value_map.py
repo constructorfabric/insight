@@ -426,8 +426,21 @@ class TestTsvEscaping:
         assert body.count("\n") == 2
 
 
+TSV_OUTPUT_ESCAPES = [
+    ("apostrophe", "Won't Do", "Won\\'t Do"),
+    ("backslash", "Won\\Do", "Won\\\\Do"),
+    ("tab", "Won\tDo", "Won\\tDo"),
+    ("newline", "Won\nDo", "Won\\nDo"),
+    ("carriage-return", "Won\rDo", "Won\\rDo"),
+    ("backspace", "Won\bDo", "Won\\bDo"),
+    ("form-feed", "Won\fDo", "Won\\fDo"),
+    ("nul", "Won\0Do", "Won\\0Do"),
+    ("backslash-then-apostrophe", "Won\\'t Do", "Won\\\\\\'t Do"),
+]
+
+
 class TestHttpTsvRead:
-    """ClickHouse HTTP answers in TabSeparated. A stored `Won't Do` comes back as `Won\\'t Do`."""
+    """ClickHouse HTTP answers in TabSeparated, so fetch_rows must decode every output escape."""
 
     @pytest.fixture(autouse=True)
     def _credentials(self, monkeypatch):
@@ -436,10 +449,8 @@ class TestHttpTsvRead:
         monkeypatch.setenv("CLICKHOUSE_PASSWORD", "secret")
         monkeypatch.delenv("CLICKHOUSE_CLUSTER_MODE", raising=False)
 
-    def test_a_stored_decision_whose_key_holds_an_apostrophe_is_not_written_again(self):
-        stored_tsv = f"{TENANT}\tsrc-1\tjira\tresolution\tWon\\'t Do\n"
-        written: list[str] = []
-
+    @staticmethod
+    def _client(stored_tsv: str, written: list[str]):
         class Response:
             def __init__(self, body: bytes):
                 self._body = body
@@ -462,7 +473,11 @@ class TestHttpTsvRead:
                 return Response(b"1\n")
             return Response(stored_tsv.encode("utf-8"))
 
-        execute, fetch_rows = _http_client(urlopen=urlopen)
+        return _http_client(urlopen=urlopen)
+
+    def test_a_stored_decision_whose_key_holds_an_apostrophe_is_not_written_again(self):
+        written: list[str] = []
+        execute, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\tWon\\'t Do\n", written)
         mapping = Mapping(TENANT, "src-1", "jira", "resolution", "Won't Do", "Won't Do", "wontfix")
         inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
 
@@ -474,6 +489,35 @@ class TestHttpTsvRead:
             f"fetch_rows must decode the TabSeparated apostrophe, got {stored!r}"
         )
         assert inserted == 0, f"a stored decision must stay unwritten, inserted {inserted}"
+        assert written == []
+
+    @pytest.mark.parametrize(
+        ("stored_key", "wire_key"),
+        [(stored, wire) for _, stored, wire in TSV_OUTPUT_ESCAPES],
+        ids=[name for name, _, _ in TSV_OUTPUT_ESCAPES],
+    )
+    def test_fetch_rows_decodes_every_tab_separated_output_escape(self, stored_key, wire_key):
+        written: list[str] = []
+        _, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\t{wire_key}\n", written)
+        stored = fetch_rows(
+            "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
+            "FROM config.field_value_map"
+        )
+        assert stored == [[TENANT, "src-1", "jira", "resolution", stored_key]], (
+            f"should decode {wire_key!r} to {stored_key!r}, got {stored!r}"
+        )
+
+    @pytest.mark.parametrize(
+        ("stored_key", "wire_key"),
+        [(stored, wire) for _, stored, wire in TSV_OUTPUT_ESCAPES],
+        ids=[name for name, _, _ in TSV_OUTPUT_ESCAPES],
+    )
+    def test_a_stored_decision_whose_key_holds_a_tsv_escape_is_not_written_again(self, stored_key, wire_key):
+        written: list[str] = []
+        execute, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\t{wire_key}\n", written)
+        mapping = Mapping(TENANT, "src-1", "jira", "resolution", stored_key, "Display", "wontfix")
+        inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+        assert inserted == 0, f"should keep stored key {stored_key!r}, inserted {inserted}"
         assert written == []
 
 
