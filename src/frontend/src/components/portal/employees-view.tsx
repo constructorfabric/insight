@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PeopleListItem } from "@/api/identity-client";
@@ -16,7 +16,13 @@ import {
   TableHeader,
   TableRow,
 } from "@gears-frontx/ui-kit";
+import { ScopeChip } from "@/components/portal/metrics-view/scope-chip";
+import { useViewer } from "@/auth";
 import { personName } from "@/lib/identities/person-display";
+import { normalizePersonId } from "@/lib/metrics/entity";
+import { linkTo } from "@/lib/portal/portal-routes";
+import { useSearchText } from "@/lib/portal/use-search-text";
+import { type ResolvedScope, useOrgScope } from "@/lib/portal/use-org-scope";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
 
@@ -37,7 +43,7 @@ function rosterEmployees(
   return roster
     .map((person) => ({
       personId: person.person_id,
-      displayName: personName(person) ?? unnamed,
+      displayName: personName(person) || unnamed,
       jobTitle: person.attributes.job_title ?? "",
       department: person.attributes.department ?? "",
       division: person.attributes.division ?? "",
@@ -47,16 +53,31 @@ function rosterEmployees(
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
+function useShownRoster(orgScope: ResolvedScope): PeopleListItem[] {
+  const { personId } = useViewer();
+  const { roster } = useVisibleRoster(true);
+  const { pivot, members } = orgScope;
+  const ownTeam =
+    pivot !== null && normalizePersonId(pivot.person_id) === normalizePersonId(personId ?? "");
+
+  return useMemo(() => {
+    if (ownTeam) return roster;
+    const shown = new Set(members.map((member) => normalizePersonId(member.person_id)));
+    return roster.filter((person) => shown.has(normalizePersonId(person.person_id)));
+  }, [ownTeam, members, roster]);
+}
+
 export function EmployeesView() {
   const { t } = useTranslation();
   const { isFlat } = useVisibilityPolicy();
-  const visibleRoster = useVisibleRoster(true);
-  const [query, setQuery] = useState("");
+  const orgScope = useOrgScope();
+  const shownRoster = useShownRoster(orgScope);
+  const [query, setQuery] = useSearchText("q");
 
   const unnamed = t("identities.person.unnamed");
   const employees = useMemo(
-    () => rosterEmployees(visibleRoster.roster, unnamed),
-    [visibleRoster.roster, unnamed],
+    () => rosterEmployees(shownRoster, unnamed),
+    [shownRoster, unnamed],
   );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,8 +90,8 @@ export function EmployeesView() {
     );
   }, [employees, query]);
 
-  const loading = visibleRoster.isPending;
-  const failed = visibleRoster.isError;
+  const loading = orgScope.isLoading;
+  const failed = orgScope.isError;
   if (loading) return <CenteredSpinner data-testid="page-people-employees" className="min-h-[60vh]" />;
   if (failed)
     return (
@@ -78,7 +99,7 @@ export function EmployeesView() {
         <ComingSoon
           variant="card"
           state="error"
-          onRetry={visibleRoster.retry}
+          onRetry={orgScope.refetch}
         />
       </div>
     );
@@ -90,6 +111,7 @@ export function EmployeesView() {
           <h1 className="text-lg font-semibold tracking-tight">
             {isFlat ? t("people.roster") : t("people.employees")}
           </h1>
+          <ScopeChip label={orgScope.label} />
           <p className="text-sm text-muted-foreground">
             {filtered.length === employees.length
               ? t("people.people_live", { count: filtered.length })
@@ -130,8 +152,8 @@ export function EmployeesView() {
               <TableRow key={e.personId}>
                 <TableCell>
                   <Link
-                    to="/people/$person"
-                    params={{ person: e.personId }}
+                    {...linkTo({ zone: "person", person: e.personId })}
+                    search
                     className="font-medium hover:underline"
                   >
                     {e.displayName}

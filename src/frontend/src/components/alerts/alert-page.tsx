@@ -38,6 +38,7 @@ function BackToAlerts() {
   return (
     <Link
       to="/dashboards/alerts"
+      search
       className={cn(
         TEXT_BODY,
         "self-start underline decoration-dotted underline-offset-4"
@@ -114,6 +115,7 @@ function Header({ alert }: { alert: Alert }) {
               <Link
                 to="/dashboards/alerts/$id/edit"
                 params={{ id: alert.id }}
+                search
               />
             }
           >
@@ -130,7 +132,7 @@ function Header({ alert }: { alert: Alert }) {
             error={remove.error}
             onRemove={() =>
               remove.mutate(alert.id, {
-                onSuccess: () => void navigate({ to: "/dashboards/alerts" }),
+                onSuccess: () => void navigate({ to: "/dashboards/alerts", search: true }),
               })
             }
             onKeep={() => remove.reset()}
@@ -177,6 +179,7 @@ function Rule({ alert }: { alert: Alert }) {
             <Link
               to="/dashboards/metrics/$name"
               params={{ name: alert.metric }}
+              search
               className="underline-offset-4 hover:underline"
             >
               <MetricName id={alert.metric} />

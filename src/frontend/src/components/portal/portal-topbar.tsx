@@ -47,7 +47,9 @@ function ViewFilters() {
   const { isFlat } = useVisibilityPolicy();
   const showPlanned = usePortalShowPlanned();
   const cohortShown = showPlanned && !isFlat;
-  const { team, change, weeks } = usePortalSearch();
+  const { item } = useNavLocation();
+  const { change, weeks } = usePortalSearch();
+  const team = item === "over-time";
 
   return (
     // WORKAROUND: `justify-end` in a horizontal scroller pushes the overflow past the start edge, out of scroll reach.

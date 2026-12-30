@@ -42,9 +42,9 @@ export function EditorPage({ kind, id }: { kind: EditableKind; id?: string }) {
   });
   const fresh = readAfterMount(stored);
 
-  const done = () => void navigate({ to: CATALOGUE[kind] });
+  const done = () => void navigate({ to: CATALOGUE[kind], search: true });
   const created = (made: string) =>
-    void navigate({ to: PAGE[kind], params: { name: made } });
+    void navigate({ to: PAGE[kind], params: { name: made }, search: true });
 
   return (
     <div
@@ -56,13 +56,13 @@ export function EditorPage({ kind, id }: { kind: EditableKind; id?: string }) {
           {id === undefined ? `New ${noun}` : (stored.data?.name ?? id)}
         </h1>
         {id === undefined ? (
-          <Link to={CATALOGUE[kind]} className={BACK_LINK}>
+          <Link to={CATALOGUE[kind]} search className={BACK_LINK}>
             {kind === "dashboards"
               ? "Back to dashboards"
               : "Back to the catalogue"}
           </Link>
         ) : (
-          <Link to={PAGE[kind]} params={{ name: id }} className={BACK_LINK}>
+          <Link to={PAGE[kind]} params={{ name: id }} search className={BACK_LINK}>
             Back to the {noun}
           </Link>
         )}

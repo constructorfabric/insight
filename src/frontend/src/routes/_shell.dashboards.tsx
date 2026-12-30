@@ -10,6 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ChatCreated } from "@/api/custom-client";
 import { CustomChat } from "@/components/custom/custom-chat";
 import { CustomPageShell } from "@/components/custom/custom-page-shell";
+import { NoAccessPage } from "@/components/portal/no-access-page";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { catalogueWithheldAt } from "@/lib/custom/catalogues";
@@ -28,7 +29,12 @@ export const Route = createFileRoute("/_shell/dashboards")({
   component: CustomZone,
 });
 
-const MEMBER_ROUTES = new Set(["/_shell/dashboards/", "/_shell/dashboards/$name"]);
+const MEMBER_ROUTES = new Set([
+  "/_shell/dashboards/",
+  "/_shell/dashboards/$name",
+  "/_shell/dashboards/folders/",
+  "/_shell/dashboards/folders/$folder",
+]);
 
 function CustomZone() {
   const { isAdmin, isPending, isError, retry } = useIsAdmin();
@@ -49,12 +55,13 @@ function CustomZone() {
       void navigate({
         to: "/dashboards/$name",
         params: { name: created.dashboard.id },
+        search: true,
       });
     }
   }
 
   if (catalogueWithheldAt(pathname, showPlanned)) {
-    return <Navigate to="/dashboards" replace />;
+    return <Navigate to="/dashboards" search replace />;
   }
 
   if (isPending) return <CenteredSpinner className="min-h-40" />;
@@ -71,21 +78,11 @@ function CustomZone() {
     );
   }
   if (!isAdmin) {
-    const open = routeId != null && MEMBER_ROUTES.has(routeId);
+    if (routeId == null || !MEMBER_ROUTES.has(routeId)) return <NoAccessPage />;
 
     return (
       <CustomPageShell>
-        {open ? (
-          <Outlet />
-        ) : (
-          <div className="mx-auto w-full max-w-md p-8">
-            <ComingSoon
-              variant="card"
-              state="empty"
-              label="This page is open to administrators only."
-            />
-          </div>
-        )}
+        <Outlet />
       </CustomPageShell>
     );
   }

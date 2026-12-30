@@ -6,6 +6,7 @@ export interface ViewerReach {
   isManager: boolean;
   isPending: boolean;
   isError: boolean;
+  retry: () => void;
 }
 
 export function useViewerReach(): ViewerReach {
@@ -13,6 +14,7 @@ export function useViewerReach(): ViewerReach {
     isManager,
     isPending: treePending,
     isError: treeError,
+    retry: retryTree,
   } = useViewerIsManager();
   const policy = useVisibilityPolicy();
 
@@ -20,6 +22,10 @@ export function useViewerReach(): ViewerReach {
     canSeeOthers: policy.isFlat || isManager,
     isManager,
     isPending: treePending || policy.isPending,
-    isError: treeError,
+    isError: treeError || policy.isError,
+    retry: () => {
+      if (treeError) retryTree();
+      if (policy.isError) policy.retry();
+    },
   };
 }

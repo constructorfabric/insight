@@ -101,6 +101,17 @@ class Warehouse:
             if outcome.node.resource_type == "test" and outcome.status in {"fail", "error"}
         }
 
+    def stored_failures(self, name: str) -> list[dict[str, object]]:
+        """The violating rows that a `store_failures` check of any severity leaves in its audit table."""
+        result = dbtRunner().invoke(
+            ["test", "--project-dir", str(DBT), "--profiles-dir", str(self.profile), "--quiet", "--select", name]
+        )
+        assert result.result is not None, f"dbt test did not run: {result.exception}"
+        outcomes = [outcome for outcome in result.result.results if outcome.node.name == name]
+        assert len(outcomes) == 1, f"no such dbt test: {name}"
+        assert outcomes[0].status in {"pass", "warn", "fail"}, outcomes[0].message
+        return self.rows(f"SELECT * FROM {outcomes[0].node.relation_name}")
+
     def insert(self, table: str, tenant: str | None, key: str, row: Mapping[str, object], extracted: str) -> None:
         """One HubSpot bronze record, keyed the way the connector keys it."""
         qualified = "bronze_hubspot." + table

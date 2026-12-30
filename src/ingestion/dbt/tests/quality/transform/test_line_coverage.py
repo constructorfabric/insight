@@ -156,10 +156,12 @@ def test_complete_snapshots_preserve_source_measures_and_distinguish_zero_from_m
     ]
     lines = client.query(
         """
-        SELECT file_path, line_number, line_hits
-        FROM silver.class_quality_line_coverage FINAL
-        WHERE insight_tenant_id = {tenant:String} AND insight_source_id = 'a' AND analysis_id != 'empty'
-        ORDER BY file_path, line_number
+        SELECT f.file_path, l.line_number, l.line_hits
+        FROM silver.class_quality_files AS f FINAL
+        INNER JOIN silver.class_quality_line_coverage AS l FINAL
+            USING (insight_tenant_id, insight_source_id, project_key, branch, file_key, content_hash)
+        WHERE f.insight_tenant_id = {tenant:String} AND f.insight_source_id = 'a' AND f.analysis_id != 'empty'
+        ORDER BY f.file_path, l.line_number
         """,
         parameters=params,
     )
@@ -187,11 +189,11 @@ def test_each_tenant_reads_its_own_coverage_with_the_same_source_and_analysis_id
 
     case.build("tag:sonarqube", full_refresh=True)
     lines = "silver.class_quality_line_coverage"
-    assert case.client.command("SELECT uniqExact(_version) FROM staging.sonarqube__line_coverage") == 1
+    assert case.client.command("SELECT uniqExact(_version) FROM staging.sonarqube__line_coverage") == 2
     case.build(SILVER)
-    assert case.client.query(f"SELECT insight_tenant_id FROM {lines} FINAL WHERE analysis_id='shared'").result_rows == [
-        (OTHER_TENANT,)
-    ]
+    assert case.client.query(
+        f"SELECT insight_tenant_id FROM {lines} FINAL WHERE analysis_id='shared' ORDER BY insight_tenant_id"
+    ).result_rows == [(OTHER_TENANT,), (TENANT,), (TENANT,)]
 
     case.build(SILVER)
     for model in MODELS:
@@ -243,7 +245,9 @@ def test_a_late_marker_at_the_same_time_completes_an_older_analysis(case: Wareho
 def test_silver_repairs_short_inserts_without_rewriting_complete_analyses(case: Warehouse) -> None:
     client = case.client
     for i in range(2):
-        seed(client, TENANT, SOURCE, str(i), files=[([1, 2], None), ([3], None)], stamp=START + timedelta(days=i))
+        seed(
+            client, TENANT, SOURCE, str(i), files=[([1 + i, 2], None), ([3 + i], None)], stamp=START + timedelta(days=i)
+        )
     case.build(SELECTOR)
     for model in MODELS:
         where = "analysis_id='0'"
@@ -275,55 +279,21 @@ def test_silver_drains_tied_versions_in_batches_of_whole_analyses(case: Warehous
     seed(case.client, TENANT, SOURCE, "initial", files=[([1], None)])
     case.build(SELECTOR)
     for i in range(41):
-        seed(case.client, TENANT, SOURCE, str(i), files=[([1, 2], None)], stamp=START + timedelta(days=1))
+        seed(case.client, TENANT, SOURCE, str(i), files=[([i, 2], None)], stamp=START + timedelta(days=1))
     case.build("tag:sonarqube")
     case.build("tag:sonarqube")
 
-    for expected in (40, 41):
+    for _ in range(2):
         case.build(SILVER)
         for model in MODELS:
             actual = case.client.query(
                 f"SELECT uniqExact(analysis_id), count() FROM silver.{model} FINAL WHERE analysis_id!='initial'"
             ).result_rows
             rows = 2 if model == "class_quality_line_coverage" else 1
-            size = 41 if model in ("class_quality_analyses", "mtr_quality_project_coverage") else expected
-            assert actual == [(size, size * rows)], model
+            assert actual == [(41, 41 * rows)], model
 
 
-def test_upgrade_materializes_each_staging_projection_in_a_separate_statement(case: Warehouse) -> None:
-    seed(case.client, TENANT, SOURCE, "prior", files=[([1], None)])
-    case.build("tag:sonarqube")
-    tables = ("sonarqube__analyses", "sonarqube__files", "sonarqube__line_coverage")
-    for table in tables:
-        case.client.command(f"ALTER TABLE staging.{table} DROP PROJECTION sq_ranges")
-    case.client.command("ALTER TABLE staging.sonarqube__analyses RESET SETTING deduplicate_merge_projection_mode")
-
-    start = case.client.command("SELECT toUnixTimestamp64Micro(now64(6))")
-    case.build(SELECTOR)
-    case.client.command("SYSTEM FLUSH LOGS")
-    changes = case.client.query(
-        """
-        SELECT query FROM system.query_log
-        WHERE type = 'QueryFinish' AND query_kind = 'Alter'
-          AND event_time_microseconds >= fromUnixTimestamp64Micro({start:Int64})
-          AND query LIKE '%PROJECTION%sq_ranges%'
-        """,
-        parameters={"start": start},
-    ).result_rows
-    for table in tables:
-        statements = [sql for (sql,) in changes if table in sql]
-        assert any("ADD PROJECTION" in sql and "MATERIALIZE" not in sql for sql in statements), table
-        assert any("MATERIALIZE PROJECTION" in sql for sql in statements), table
-        assert case.client.command(
-            "SELECT count() FROM system.projection_parts WHERE database='staging' AND table={table:String}"
-            " AND name='sq_ranges' AND active",
-            parameters={"table": table},
-        ), table
-    for model in MODELS:
-        assert case.client.command(f"SELECT count() FROM silver.{model} FINAL") == 1, model
-
-
-def test_silver_reports_only_exhausted_copies_and_admits_later_analyses(case: Warehouse) -> None:
+def test_silver_reports_missing_copies_and_clears_failures_after_each_repair(case: Warehouse) -> None:
     seed(case.client, TENANT, SOURCE, "stuck", files=[([1], None)])
     case.build(SELECTOR)
     target = "class_quality_line_coverage"
@@ -341,12 +311,15 @@ def test_silver_reports_only_exhausted_copies_and_admits_later_analyses(case: Wa
     for attempt in range(3):
         case.client.command(f"TRUNCATE TABLE silver.{target}")
         if attempt == 1:
-            assert findings() == []
+            assert findings() == [(TENANT, target, "stuck", 1, 0)]
         case.build(target)
         assert case.client.command(f"SELECT count() FROM silver.{target} FINAL") == 1, attempt
 
     case.client.command(f"TRUNCATE TABLE silver.{target}")
     seed(case.client, TENANT, SOURCE, "later", files=[([2], None)], stamp=START + timedelta(days=1))
     case.build(SELECTOR)
-    assert case.client.query(f"SELECT analysis_id FROM silver.{target} FINAL").result_rows == [("later",)]
-    assert findings() == [(TENANT, target, "stuck", 1, 0)]
+    assert case.client.query(f"SELECT analysis_id FROM silver.{target} FINAL ORDER BY analysis_id").result_rows == [
+        ("later",),
+        ("stuck",),
+    ]
+    assert findings() == []

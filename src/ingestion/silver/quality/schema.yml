@@ -66,6 +66,12 @@ models:
         description: File identifier within the project.
       - name: file_path
         description: Project-relative path at analysis time.
+      - name: content_hash
+        description: >-
+          Join class_quality_files and class_quality_line_coverage on insight_tenant_id, insight_source_id,
+          project_key, branch, file_key and content_hash. Read both tables with FINAL.
+      - name: line_count
+        description: Number of lines in this state. Rows from before the upgrade have a null count.
       - name: reported_lines_to_cover
         description: Source measure lines_to_cover for this snapshot.
       - name: reported_uncovered_lines
@@ -78,11 +84,11 @@ models:
         description: Time of this Silver insert in microseconds since the epoch.
 
   - name: class_quality_line_coverage
-    description: One row per source line in a complete file snapshot.
+    description: One row per line of a file state on a branch.
     data_tests:
       - sonarqube_grain:
           arguments:
-            columns: [insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key, line_number]
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, file_key, content_hash, line_number]
     columns:
       - name: insight_tenant_id
         description: Canonical tenant UUID.
@@ -93,18 +99,22 @@ models:
       - name: branch
         description: Branch name, empty for an unqualified default branch.
       - name: analysis_id
-        description: Native analysis ID within the project and branch.
+        description: First writer of this state. Select the analysis ID from class_quality_files.
       - name: unique_key
-        description: Source row key including tenant, instance, project, branch, analysis and entity.
+        description: Tenant, source, project, branch, file, content hash and line number for new states.
         data_tests: [not_null]
       - name: analysis_date
-        description: UTC time of the analysis.
+        description: UTC time of the first writer. Use the date on the file row.
       - name: revision
-        description: Revision analysed, when supplied.
+        description: Revision of the first writer. Use the revision on the file row.
       - name: file_key
         description: File identifier within the project.
       - name: file_path
         description: Project-relative path at analysis time.
+      - name: content_hash
+        description: >-
+          Join class_quality_files and class_quality_line_coverage on insight_tenant_id, insight_source_id,
+          project_key, branch, file_key and content_hash. Read both tables with FINAL.
       - name: line_number
         description: One-based line number in the analysed file.
       - name: line_hits

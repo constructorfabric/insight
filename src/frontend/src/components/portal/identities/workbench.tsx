@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { FindScope } from "@/components/portal/identities/find-scope";
@@ -23,12 +23,13 @@ import {
   reviewRows,
 } from "@/lib/identities/review-rows";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
+import { useSearchText } from "@/lib/portal/use-search-text";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { useReviewQueue } from "@/lib/identities/use-review-queue";
 import { DEFAULT_SCOPE, parseScope, SCOPES } from "@/lib/portal/identity-scopes";
 import {
   type IdentitiesSearch,
   usePortalSearch,
-  useSetPortalSearch,
 } from "@/lib/portal/portal-search";
 import { MAX_SEARCH_CHARS, useAccountSources } from "@/queries/identity-resolution";
 
@@ -36,15 +37,10 @@ export function Workbench({ scope }: { scope?: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const active = parseScope(scope) ?? DEFAULT_SCOPE;
-  const { src, find, kind: kindParam } = usePortalSearch();
-  const setSearch = useSetPortalSearch();
+  const { src, kind: kindParam } = usePortalSearch();
+  const setPageChoice = useSetPageChoice();
   const searchField = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState(find ?? "");
-  const [queryScope, setQueryScope] = useState(active);
-  if (queryScope !== active) {
-    setQueryScope(active);
-    setQuery(find ?? "");
-  }
+  const [query, setQuery] = useSearchText("find");
   const sources = useMemo(() => parseSources(src), [src]);
   const kind = kindParam ?? "all";
   const queue = useReviewQueue(sources);
@@ -64,7 +60,6 @@ export function Workbench({ scope }: { scope?: string }) {
 
   const clearSearch = () => {
     setQuery("");
-    setSearch({ find: undefined }, { replace: true });
     searchField.current?.focus();
   };
   const clearFilter: ClearFilter =
@@ -73,7 +68,7 @@ export function Workbench({ scope }: { scope?: string }) {
           label: t("identities.review.clear_sources"),
           description: t("identities.review.no_matches_sources"),
           run: () => {
-            setSearch({ src: undefined });
+            setPageChoice({ src: undefined }, { replace: false });
             searchField.current?.focus();
           },
         }
@@ -87,7 +82,7 @@ export function Workbench({ scope }: { scope?: string }) {
             label: t("identities.review.all_reasons"),
             description: t("identities.review.no_matches_reason"),
             run: () => {
-              setSearch({ kind: undefined }, { replace: true });
+              setPageChoice({ kind: undefined });
               searchField.current?.focus();
             },
           };
@@ -127,9 +122,7 @@ export function Workbench({ scope }: { scope?: string }) {
           <KindChips
             counts={queue.data ? reviewKindCounts(searched) : null}
             active={kind}
-            onChange={(next) =>
-              setSearch({ kind: next === "all" ? undefined : next }, { replace: true })
-            }
+            onChange={(next) => setPageChoice({ kind: next === "all" ? undefined : next })}
           />
         ) : null}
         <div className="flex w-full items-center gap-2 @3xl:ms-auto @3xl:w-auto">
@@ -141,10 +134,7 @@ export function Workbench({ scope }: { scope?: string }) {
               ref={searchField}
               type="search"
               value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setSearch({ find: event.target.value || undefined }, { replace: true });
-              }}
+              onChange={(event) => setQuery(event.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchLabel}
               maxLength={MAX_SEARCH_CHARS}
@@ -154,7 +144,7 @@ export function Workbench({ scope }: { scope?: string }) {
             sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
             picked={sources}
             failed={observedSources.isError}
-            onChange={(next) => setSearch({ src: formatSources(next) })}
+            onChange={(next) => setPageChoice({ src: formatSources(next) }, { replace: false })}
           />
         </div>
       </div>
