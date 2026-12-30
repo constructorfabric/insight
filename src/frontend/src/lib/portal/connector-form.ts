@@ -13,7 +13,7 @@ export type SecretAction =
   { kind: "keep" } | { kind: "replace"; value: string } | { kind: "clear" };
 
 export type FieldDraft =
-  | { kind: "text" | "date" | "number"; value: string }
+  | { kind: "text" | "lines" | "date" | "number"; value: string }
   | { kind: "checkbox"; value: boolean }
   | { kind: "list"; value: string[]; typed: string }
   | { kind: "secret"; set: boolean; action: SecretAction };
@@ -53,12 +53,12 @@ function draftOf(
       action: { kind: "replace", value: "" },
     };
   switch (field.type) {
-    case "array":
-      return {
-        kind: "list",
-        value: Array.isArray(stored) ? stored.map(String) : [],
-        typed: "",
-      };
+    case "array": {
+      const items = Array.isArray(stored) ? stored.map(String) : [];
+      return field.multiline
+        ? { kind: "lines", value: items.join("\n") }
+        : { kind: "list", value: items, typed: "" };
+    }
     case "boolean":
       return { kind: "checkbox", value: stored === true };
     case "integer":
@@ -95,6 +95,9 @@ export function initialDrafts(
 
 type ListDraft = Extract<FieldDraft, { kind: "list" }>;
 
+const fitsItems = (items: CatalogField["items"], item: string) =>
+  items !== "integer" || /^\d+$/.test(item);
+
 export const splitsAtComma = ({ format }: Pick<CatalogField, "format">) =>
   format !== "regex";
 
@@ -102,8 +105,7 @@ export function addTyped(
   field: Pick<CatalogField, "items" | "format">,
   { value, typed }: ListDraft
 ): ListDraft {
-  const fits = (item: string) =>
-    field.items !== "integer" || /^\d+$/.test(item);
+  const fits = (item: string) => fitsItems(field.items, item);
   const parts = typed
     .split(splitsAtComma(field) ? /[,\r\n]+/ : /[\r\n]+/)
     .map((part) => part.trim())
@@ -114,6 +116,11 @@ export function addTyped(
     value: [...new Set([...value, ...parts.filter(fits)])],
     typed: parts.filter((part) => !fits(part)).join(", "),
   };
+}
+
+function itemsOfLines(text: string): string[] {
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  return lines.slice(0, lines.findLastIndex((line) => line !== "") + 1);
 }
 
 export function typedDay(text: string): Date | undefined {
@@ -135,11 +142,10 @@ function wireValue(
       return draft.value.trim() === "" ? undefined : Number(draft.value);
     case "checkbox":
       return draft.value;
-    case "list": {
-      const { value } = addTyped(field, draft);
-      if (value.length === 0) return undefined;
-      return field.items === "integer" ? value.map(Number) : value;
-    }
+    case "list":
+      return listValue(field, addTyped(field, draft).value);
+    case "lines":
+      return listValue(field, itemsOfLines(draft.value));
     case "secret":
       switch (draft.action.kind) {
         case "keep":
@@ -150,6 +156,14 @@ function wireValue(
           return draft.action.value === "" ? undefined : draft.action.value;
       }
   }
+}
+
+function listValue(
+  { items }: CatalogField,
+  value: string[]
+): JsonValue | undefined {
+  if (value.length === 0) return undefined;
+  return items === "integer" ? value.map(Number) : value;
 }
 
 const sameValue = (left: JsonValue | undefined, right: JsonValue | undefined) =>
@@ -326,6 +340,12 @@ function limitProblem(
       const { value, typed } = addTyped(field, draft);
       if (typed !== "") return t("connectors.manage.limits.not_whole");
       return value.length === 0 ? null : countProblem(t, field, value.length);
+    }
+    case "lines": {
+      const lines = itemsOfLines(draft.value);
+      if (!lines.every((line) => fitsItems(field.items, line)))
+        return t("connectors.manage.limits.not_whole");
+      return lines.length === 0 ? null : countProblem(t, field, lines.length);
     }
     case "checkbox":
       return null;

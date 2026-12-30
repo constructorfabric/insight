@@ -21,6 +21,7 @@ export interface CatalogField {
   order?: number | null;
   format?: string | null;
   pattern?: string | null;
+  multiline?: boolean | null;
   network?: "url" | "host" | null;
   minimum?: number | null;
   maximum?: number | null;

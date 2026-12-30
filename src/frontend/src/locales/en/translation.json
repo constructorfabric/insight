@@ -1621,6 +1621,7 @@
       "clear": "Clear",
       "remove_item": "Remove {{item}}",
       "list_hint": "Press Enter to add another.",
+      "lines_hint": "Enter one value per line.",
       "date_placeholder": "YYYY-MM-DD",
       "open_calendar": "Choose {{field}} on a calendar",
       "limits": {

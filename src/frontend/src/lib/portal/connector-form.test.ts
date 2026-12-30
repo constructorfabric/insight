@@ -382,6 +382,71 @@ describe("patchFields", () => {
   });
 });
 
+describe("values of many lines", () => {
+  const entry: CatalogEntry = {
+    ...ENTRY,
+    fields: [
+      field("query", { multiline: true }),
+      field("rules", {
+        type: "array",
+        items: "string",
+        format: "regex",
+        multiline: true,
+        max_items: 3,
+      }),
+      field("ids", { type: "array", items: "integer", multiline: true }),
+      field("key", { secret: true, multiline: true }),
+    ],
+  };
+  const stored = {
+    query: "first\nsecond, third\n",
+    rules: ["^a{1,3}$", "^b"],
+    ids: [4, 12],
+  };
+  const initial = initialDrafts(entry, { ...INSTANCE, fields: stored });
+
+  it("opens a list as one item per line, a text as it is, and a secret as a secret", () => {
+    expect(initial).toEqual({
+      query: { kind: "text", value: "first\nsecond, third\n" },
+      rules: { kind: "lines", value: "^a{1,3}$\n^b" },
+      ids: { kind: "lines", value: "4\n12" },
+      key: {
+        kind: "secret",
+        set: false,
+        action: { kind: "replace", value: "" },
+      },
+    });
+  });
+
+  it("sends nothing for untouched fields", () => {
+    expect(patchFields(entry, initial, initial)).toEqual({});
+  });
+
+  it.each([
+    ["query", "text", "first\n\n third, x\n", "first\n\n third, x\n"],
+    ["rules", "lines", "^a{1,3}$\n  ^c,d ", ["^a{1,3}$", "^c,d"]],
+    ["rules", "lines", "^a\r\n^b", ["^a", "^b"]],
+    ["rules", "lines", "^a\n \n^b", ["^a", "", "^b"]],
+    ["rules", "lines", "^a\n^b\n\n  \n", ["^a", "^b"]],
+    ["rules", "lines", "\n \n", null],
+    ["ids", "lines", "4\n15\n", [4, 15]],
+  ] as const)("sends %s, a %s of %j, as %j", (key, kind, value, sent) => {
+    const drafts: Drafts = { ...initial, [key]: { kind, value } };
+    expect(patchFields(entry, initial, drafts)).toEqual({ [key]: sent });
+  });
+
+  it.each([
+    ["rules", "a\nb\nc\nd", "Enter 3 items or fewer."],
+    ["rules", "a\nb\nc\n\n", undefined],
+    ["ids", "4\nabc", "Enter whole numbers only."],
+    ["ids", "4\n\n5", "Enter whole numbers only."],
+    ["ids", "", undefined],
+  ])("checks the limits of %s = %j", (key, value, problem) => {
+    const drafts: Drafts = { ...initial, [key]: { kind: "lines", value } };
+    expect(limitProblems(i18n.t, entry, drafts)[key]).toBe(problem);
+  });
+});
+
 describe("addTyped", () => {
   it.each([
     ["a plain list", undefined, "one, two\nthree", ["one", "two", "three"]],
