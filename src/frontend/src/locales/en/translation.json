@@ -1700,7 +1700,6 @@
       "remove_title": "Remove {{connector}} · {{name}}?",
       "remove_description": "Its syncs stop, and its data no longer shows in analytics.",
       "removed": "Removed {{connector}} · {{name}}.",
-      "operator_managed": "Managed by your operator",
       "saved": "Saved",
       "saved_checking": "Saved. Checking the connection.",
       "empty": "No connectors yet.",

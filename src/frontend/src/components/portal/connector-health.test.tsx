@@ -2577,7 +2577,9 @@ describe("connector workflow runs", () => {
     await expectChipReason(badge, "A calculation refers to an unknown field");
     await userEvent.hover(selectedSync().getByText("Failed · Gold"));
     await waitFor(() =>
-      expect(screen.getByRole("tooltip")).toHaveTextContent("ClickHouse reported")
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "ClickHouse reported"
+      )
     );
     const tooltip = screen.getByRole("tooltip");
     expect(tooltip).toHaveTextContent(
@@ -3047,10 +3049,10 @@ describe("who manages a connector", () => {
     expect(instance).toHaveTextContent(/^Example Lab$/);
   });
 
-  it("marks an operator's connector and offers no menu", () => {
+  it("gives a read-only connector no note and no menu", () => {
     const row = show(managedRow({ read_only: true }));
 
-    expect(row.getByText("Managed by your operator")).toBeVisible();
+    expect(cellsOf(row).instance).toHaveTextContent(/^Example Lab$/);
     expect(row.queryByRole("button", { name: /More actions/ })).toBeNull();
   });
 

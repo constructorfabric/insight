@@ -433,9 +433,7 @@ function InstanceName({
     ? t("connectors.manage.included_with", {
         name: mainTitle ?? row.included_with,
       })
-    : row.read_only
-      ? t("connectors.manage.operator_managed")
-      : null;
+    : null;
 
   return (
     <div className="flex flex-col items-start">
