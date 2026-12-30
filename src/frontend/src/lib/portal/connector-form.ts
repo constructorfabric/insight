@@ -95,13 +95,17 @@ export function initialDrafts(
 
 type ListDraft = Extract<FieldDraft, { kind: "list" }>;
 
+export const splitsAtComma = ({ format }: Pick<CatalogField, "format">) =>
+  format !== "regex";
+
 export function addTyped(
-  { items }: Pick<CatalogField, "items">,
+  field: Pick<CatalogField, "items" | "format">,
   { value, typed }: ListDraft
 ): ListDraft {
-  const fits = (item: string) => items !== "integer" || /^\d+$/.test(item);
+  const fits = (item: string) =>
+    field.items !== "integer" || /^\d+$/.test(item);
   const parts = typed
-    .split(/[,\r\n]+/)
+    .split(splitsAtComma(field) ? /[,\r\n]+/ : /[\r\n]+/)
     .map((part) => part.trim())
     .filter((part) => part !== "");
 

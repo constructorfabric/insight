@@ -342,6 +342,28 @@ describe("ConnectorField", () => {
     });
   });
 
+  it.each([
+    [undefined, ["a{1", "3}"]],
+    ["regex", ["a{1,3}"]],
+  ])(
+    "takes a typed comma in a list of format %s as %j",
+    async (format, value) => {
+      const user = userEvent.setup();
+      const seen: FieldDraft[] = [];
+      render(
+        <Harness
+          of={field({ type: "array", items: "string", format })}
+          initial={{ kind: "list", value: [], typed: "" }}
+          seen={seen}
+        />
+      );
+
+      await user.type(screen.getByRole("combobox"), "a{{1,3}{Enter}");
+
+      expect(last(seen)).toEqual({ kind: "list", value, typed: "" });
+    }
+  );
+
   it("tells how to add more than one value on a list field only", () => {
     render(
       <>

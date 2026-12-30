@@ -9,6 +9,7 @@ import { ConnectorsApiError } from "@/api/connectors-client";
 import i18n from "@/i18n";
 
 import {
+  addTyped,
   asksSecretsAgain,
   createFields,
   fieldSections,
@@ -378,6 +379,17 @@ describe("patchFields", () => {
     };
 
     expect(patchFields(ENTRY, initial, drafts)).toEqual({});
+  });
+});
+
+describe("addTyped", () => {
+  it.each([
+    ["a plain list", undefined, "one, two\nthree", ["one", "two", "three"]],
+    ["a regex list", "regex", "a{1,3}\nb,c", ["a{1,3}", "b,c"]],
+  ])("splits what is typed in %s", (_case, format, typed, value) => {
+    expect(
+      addTyped({ items: "string", format }, { kind: "list", value: [], typed })
+    ).toEqual({ kind: "list", value, typed: "" });
   });
 });
 

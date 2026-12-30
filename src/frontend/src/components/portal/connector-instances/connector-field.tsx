@@ -31,6 +31,7 @@ import type { CatalogField } from "@/api/connector-instances-client";
 import { pickedDay } from "@/lib/picker-day";
 import {
   addTyped,
+  splitsAtComma,
   typedDay,
   type FieldDraft,
   type SecretAction,
@@ -363,7 +364,7 @@ function ListInput({
       onValueChange={(value) => onChange({ ...draft, value })}
       onInputValueChange={(typed, { reason }) => {
         if (reason !== "input-change") return;
-        if (typed.includes(",")) add(typed);
+        if (splitsAtComma(field) && typed.includes(",")) add(typed);
         else onChange({ ...draft, typed });
       }}
     >
