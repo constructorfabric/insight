@@ -440,6 +440,12 @@ describe("values of many lines", () => {
     ["rules", "a\nb\nc\n\n", undefined],
     ["ids", "4\nabc", "Enter whole numbers only."],
     ["ids", "4\n\n5", "Enter whole numbers only."],
+    ["ids", "-5\n4", undefined],
+    ["ids", "-", "Enter whole numbers only."],
+    ["ids", "+5", "Enter whole numbers only."],
+    ["ids", "1.5", "Enter whole numbers only."],
+    ["ids", "1e3", "Enter whole numbers only."],
+    ["ids", "- 5", "Enter whole numbers only."],
     ["ids", "", undefined],
   ])("checks the limits of %s = %j", (key, value, problem) => {
     const drafts: Drafts = { ...initial, [key]: { kind: "lines", value } };
@@ -447,7 +453,44 @@ describe("values of many lines", () => {
   });
 });
 
+describe("a saved negative number", () => {
+  it.each([
+    ["a list of many lines", { type: "array", multiline: true }, [-5, 4]],
+    ["a list of chips", { type: "array" }, [-5, 4]],
+    ["a number", { type: "integer" }, -5],
+  ] satisfies [string, Partial<CatalogField>, number | number[]][])(
+    "does not block a save in %s",
+    (_case, of, stored) => {
+      const entry: CatalogEntry = {
+        ...ENTRY,
+        fields: [field("ids", { ...of, items: "integer" })],
+      };
+      const drafts = initialDrafts(entry, {
+        ...INSTANCE,
+        fields: { ids: stored },
+      });
+
+      expect(limitProblems(i18n.t, entry, drafts)).toEqual({});
+      expect(patchFields(entry, drafts, drafts)).toEqual({});
+      expect(createFields(entry, drafts)).toEqual({ ids: stored });
+    }
+  );
+});
+
 describe("addTyped", () => {
+  it.each([
+    ["-5", ["-5"], ""],
+    ["-", [], "-"],
+    ["+5", [], "+5"],
+    ["1.5", [], "1.5"],
+    ["1e3", [], "1e3"],
+    ["- 5", [], "- 5"],
+  ])("takes only whole numbers of %j into a list", (typed, value, left) => {
+    expect(
+      addTyped({ items: "integer" }, { kind: "list", value: [], typed })
+    ).toEqual({ kind: "list", value, typed: left });
+  });
+
   it.each([
     ["a plain list", undefined, "one, two\nthree", ["one", "two", "three"]],
     ["a regex list", "regex", "a{1,3}\nb,c", ["a{1,3}", "b,c"]],

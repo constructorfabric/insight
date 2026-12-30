@@ -96,7 +96,7 @@ export function initialDrafts(
 type ListDraft = Extract<FieldDraft, { kind: "list" }>;
 
 const fitsItems = (items: CatalogField["items"], item: string) =>
-  items !== "integer" || /^\d+$/.test(item);
+  items !== "integer" || /^-?\d+$/.test(item);
 
 export const splitsAtComma = ({ format }: Pick<CatalogField, "format">) =>
   format !== "regex";
