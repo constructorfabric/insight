@@ -400,6 +400,25 @@ describe("MetricActivity", () => {
     expect(readout().style.transform).toBe("translateX(-100%)");
   });
 
+  it.each([
+    ["counted", "No record counts as “Tasks reopened”"],
+    ["all", "Nothing recorded in this period."],
+    [undefined, "Nothing recorded in this period."],
+  ])("tells an empty list of %s records by what the server left out", (records, text) => {
+    detail.state.data = {
+      selection: { records },
+      columns: [
+        { key: "numerator", label: "Tasks reopened", type: "number" },
+        { key: "denominator", label: "Tasks closed", type: "number" },
+      ],
+      rows: [],
+      next_cursor: null,
+    };
+    draw(metric("tasks.reopen_rate", ["event"], 0));
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   it("says nothing was recorded rather than drawing an empty chart", () => {
     series.state.data = [];
     draw(metric("collab.messages_sent", ["source_summary"], 0));

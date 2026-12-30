@@ -14,6 +14,7 @@ import {
   downloadMetricDrilldown,
   queryMetricDrilldown,
   servesOrderedRows,
+  type MetricEvidenceRecords,
   type MetricEvidenceSort,
 } from "@/api/metric-drilldown-client";
 import { AnalyticsApiError } from "@/api/analytics-client";
@@ -43,11 +44,14 @@ import {
   SelectTrigger,
   SelectValue,
   Spinner,
+  ToggleGroup,
+  ToggleGroupItem,
 } from "@gears-frontx/ui-kit";
 import { formatMetricNumber } from "@/lib/format";
 import { useSearchNeedle } from "@/hooks/use-search-needle";
 import { nextSort } from "@/lib/metrics/evidence-rows";
 import { keepRowsOnReorder } from "@/lib/metrics/evidence-placeholder";
+import { nothingCounted, recordsChoice } from "@/lib/metrics/evidence-records";
 import { retryServerFailureOnce } from "@/queries/retry-server-failure-once";
 
 interface DrillStep {
@@ -94,20 +98,24 @@ export function MetricEvidenceDialog({
   const selection = useTypedEvidenceSelection(activeTarget?.selection ?? null);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<MetricEvidenceSort | null>(null);
+  const [pickedRecords, setPickedRecords] =
+    useState<MetricEvidenceRecords | null>(null);
   const activeMetricKey = activeTarget?.selection.metric_key ?? null;
   const [scopedTo, setScopedTo] = useState(activeMetricKey);
   if (scopedTo !== activeMetricKey) {
     setScopedTo(activeMetricKey);
     setSearch("");
     setSort(null);
+    setPickedRecords(null);
   }
   const needle = useSearchNeedle(search);
   const view = useMemo(
     () => ({
       ...(sort ? { sort } : {}),
       ...(needle === "" ? {} : { search: needle }),
+      ...(pickedRecords ? { records: pickedRecords } : {}),
     }),
-    [sort, needle]
+    [sort, needle, pickedRecords]
   );
 
   const queryKey = ["metric-drilldown", sessionScope, selection, view];
@@ -163,6 +171,9 @@ export function MetricEvidenceDialog({
   const narrowsRows =
     query.data == null || servesOrderedRows(query.data.pages[0]);
   const shownSort = query.data?.pages[0]?.selection?.sort ?? null;
+  const choice = recordsChoice(pages?.[0]);
+  const shownRecords = pickedRecords ?? choice?.served;
+  const switchingRecords = choice != null && choice.served !== shownRecords;
 
   const visiblePeople = useMemo(() => {
     const needle = peopleSearch.trim().toLowerCase();
@@ -381,6 +392,27 @@ export function MetricEvidenceDialog({
                     }
                   />
                 </div>
+                {choice && shownRecords ? (
+                  <ToggleGroup
+                    spacing={0}
+                    variant="outline"
+                    size="sm"
+                    aria-label="Records to show"
+                    value={[shownRecords]}
+                    onValueChange={(values) => {
+                      const next = Array.isArray(values) ? values[0] : values;
+                      if (next === "counted" || next === "all")
+                        setPickedRecords(next);
+                    }}
+                  >
+                    <ToggleGroupItem value="counted">
+                      {choice.labels.counted}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="all">
+                      {choice.labels.all}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                ) : null}
                 <p
                   aria-live="polite"
                   className="text-sm text-muted-foreground tabular-nums"
@@ -414,7 +446,7 @@ export function MetricEvidenceDialog({
                 }
               />
             )
-          ) : query.isPending ? (
+          ) : query.isPending || (switchingRecords && rows.length === 0) ? (
             <div className="flex flex-1 items-center justify-center">
               <Spinner size="lg" />
             </div>
@@ -432,6 +464,18 @@ export function MetricEvidenceDialog({
               <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
                 No data yet — these records appear once the connector behind
                 them has synced.
+              </div>
+            ) : needle === "" && choice?.served === "counted" ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3">
+                <p className="text-sm text-muted-foreground">
+                  {nothingCounted(choice)}
+                </p>
+                <Button
+                  variant="outline"
+                  onClick={() => setPickedRecords("all")}
+                >
+                  Show all records
+                </Button>
               </div>
             ) : needle === "" ? (
               <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">

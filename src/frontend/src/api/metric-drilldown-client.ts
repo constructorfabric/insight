@@ -32,9 +32,12 @@ export interface MetricEvidenceSort {
   direction: MetricEvidenceSortDirection;
 }
 
+export type MetricEvidenceRecords = "counted" | "all";
+
 export interface MetricEvidenceView {
   sort?: MetricEvidenceSort;
   search?: string;
+  records?: MetricEvidenceRecords;
 }
 
 export interface MetricEvidenceColumn {
@@ -53,6 +56,7 @@ export interface MetricDrilldownResponse {
   selection: MetricEvidenceSelection & {
     sort?: MetricEvidenceSort;
     search?: string | null;
+    records?: MetricEvidenceRecords;
   };
   columns: MetricEvidenceColumn[];
   rows: MetricEvidenceRow[];

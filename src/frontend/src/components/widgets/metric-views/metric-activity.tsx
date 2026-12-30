@@ -27,6 +27,7 @@ import {
   type DayReading,
 } from "@/lib/insight/metric-grain";
 import { formatDate, formatMetricValue } from "@/lib/format";
+import { nothingCounted, recordsChoice } from "@/lib/metrics/evidence-records";
 import {
   forEntity,
   type NormalizedMetricResult,
@@ -155,7 +156,16 @@ function Body({
   if (grain === "event") {
     if (detail.data?.not_ready) return <NoDataYet />;
     const rows = detail.data?.rows ?? [];
-    if (rows.length === 0) return <NothingRecorded />;
+    if (rows.length === 0) {
+      const choice = recordsChoice(detail.data);
+      return choice?.served === "counted" ? (
+        <p className="text-xs text-muted-foreground">
+          {nothingCounted(choice)}
+        </p>
+      ) : (
+        <NothingRecorded />
+      );
+    }
     return <EventList metric={metric} selection={selection} rows={rows} />;
   }
   if (series.data?.notReady) return <NoDataYet />;

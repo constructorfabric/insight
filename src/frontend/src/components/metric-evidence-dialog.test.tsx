@@ -1173,4 +1173,164 @@ describe("MetricEvidenceDialog", () => {
       expect(await requested()).not.toHaveProperty("search");
     });
   });
+
+  describe("the choice between counted and all records", () => {
+    const COUNTED = "Tasks reopened";
+    const ALL = "Tasks closed";
+    const reopenSelection = { ...selection, metric_key: "tasks.reopen_rate" };
+    const reopenState: RecordsState = {
+      kind: "records",
+      targets: [
+        { selection: reopenSelection, label: "Reopen rate" },
+        { selection, label: "Commits" },
+      ],
+      activeMetricKey: "tasks.reopen_rate",
+    };
+
+    function served(
+      records: "counted" | "all" | undefined,
+      rows: Array<{ values: Record<string, unknown> }> = [
+        { values: { ref: "TASK-1", numerator: 1, denominator: 1 } },
+      ]
+    ) {
+      return readyQuery({
+        data: {
+          pages: [
+            {
+              selection: { ...ordered, ...(records ? { records } : {}) },
+              columns: [
+                { key: "ref", label: "Ref", type: "string", sortable: true },
+                { key: "numerator", label: COUNTED, type: "number", sortable: true },
+                { key: "denominator", label: ALL, type: "number", sortable: true },
+              ],
+              rows,
+              next_cursor: null,
+            },
+          ],
+        },
+      });
+    }
+
+    function dialog(shown: RecordsState = reopenState) {
+      return (
+        <MetricEvidenceDialog
+          state={shown}
+          onMetricChange={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
+    }
+
+    async function requested(): Promise<Record<string, unknown>> {
+      const options = mocks.queryOptions as {
+        queryFn: (context: { signal: AbortSignal }) => Promise<unknown>;
+      };
+      mocks.queryMetricDrilldown.mockResolvedValue({ rows: [] });
+      await options.queryFn({ signal: new AbortController().signal });
+      return mocks.queryMetricDrilldown.mock.calls.at(-1)?.[0] as Record<
+        string,
+        unknown
+      >;
+    }
+
+    function option(name: string) {
+      return screen.getByRole("button", { name });
+    }
+
+    it("leaves the first choice to the server and shows which one it made", async () => {
+      mocks.query = served("counted");
+      render(dialog());
+
+      expect(await requested()).not.toHaveProperty("records");
+      expect(option(COUNTED)).toHaveAttribute("aria-pressed", "true");
+      expect(option(ALL)).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("asks for the records picked, and keeps the pick when it is pressed again", async () => {
+      const user = userEvent.setup();
+      mocks.query = served("counted");
+      const view = render(dialog());
+
+      await user.click(option(ALL));
+      expect(await requested()).toMatchObject({ records: "all" });
+      expect(option(ALL)).toHaveAttribute("aria-pressed", "true");
+
+      mocks.query = served("all");
+      view.rerender(dialog());
+      await user.click(option(ALL));
+      expect(await requested()).toMatchObject({ records: "all" });
+
+      await user.click(option(COUNTED));
+      expect(await requested()).toMatchObject({ records: "counted" });
+    });
+
+    it("exports the records on screen", async () => {
+      const user = userEvent.setup();
+      mocks.query = served("counted");
+      render(dialog());
+
+      await user.click(option(ALL));
+      await user.click(screen.getByRole("button", { name: /CSV/ }));
+
+      await waitFor(() =>
+        expect(mocks.downloadMetricDrilldown).toHaveBeenCalledWith(
+          reopenSelection,
+          "csv",
+          { records: "all" },
+          expect.any(AbortSignal)
+        )
+      );
+    });
+
+    it("opens the next metric on the records its server chooses", async () => {
+      const user = userEvent.setup();
+      mocks.query = served("counted");
+      const view = render(dialog());
+      await user.click(option(ALL));
+
+      view.rerender(dialog({ ...reopenState, activeMetricKey: "git.commits" }));
+
+      expect(await requested()).not.toHaveProperty("records");
+    });
+
+    it("says that no record counts, and leads to all of them", async () => {
+      const user = userEvent.setup();
+      mocks.query = served("counted", []);
+      render(dialog());
+
+      expect(
+        screen.getByText(`No record counts as “${COUNTED}”`)
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("No supporting data for this selection")
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Show all records" }));
+
+      expect(await requested()).toMatchObject({ records: "all" });
+      expect(
+        screen.queryByText(`No record counts as “${COUNTED}”`)
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+    });
+
+    it("says there is no data when all records are none", () => {
+      mocks.query = served("all", []);
+      render(dialog());
+
+      expect(
+        screen.getByText("No supporting data for this selection")
+      ).toBeInTheDocument();
+    });
+
+    it("offers no choice when the server states none", () => {
+      mocks.query = served(undefined);
+      render(dialog());
+
+      expect(
+        screen.queryByRole("group", { name: "Records to show" })
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: ALL })).not.toBeInTheDocument();
+    });
+  });
 });

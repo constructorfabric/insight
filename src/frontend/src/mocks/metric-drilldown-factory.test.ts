@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { MetricDrilldownRequest } from "@/api/metric-drilldown-client";
+import { recordsChoice } from "@/lib/metrics/evidence-records";
 
-import { drilldownColumns } from "./metric-drilldown-factory";
+import {
+  buildMetricDrilldownResponse,
+  drilldownColumns,
+} from "./metric-drilldown-factory";
 
 function request(metricKey: string): MetricDrilldownRequest {
   return {
@@ -23,5 +27,27 @@ describe("mock drilldown columns", () => {
     const keys = drilldownColumns(request(metricKey)).map((column) => column.key);
 
     expect(keys.includes("value"), `value column for ${metricKey}`).toBe(hasValue);
+  });
+});
+
+describe("mock drilldown records", () => {
+  const reopenRate = request("tasks.reopen_rate");
+
+  it("serves the counted records until all of them are asked for", () => {
+    const opened = buildMetricDrilldownResponse(reopenRate);
+    const all = buildMetricDrilldownResponse({ ...reopenRate, records: "all" });
+    const counted = all.rows.filter((row) => row.values.numerator !== 0);
+
+    expect(recordsChoice(opened)?.served).toBe("counted");
+    expect(recordsChoice(all)?.served).toBe("all");
+    expect(opened.rows).toEqual(counted);
+    expect(counted.length).toBeGreaterThan(0);
+    expect(counted.length).toBeLessThan(all.rows.length);
+  });
+
+  it("states no choice for a metric that offers none", () => {
+    const response = buildMetricDrilldownResponse(request("git.commits"));
+
+    expect(response.selection).not.toHaveProperty("records");
   });
 });
