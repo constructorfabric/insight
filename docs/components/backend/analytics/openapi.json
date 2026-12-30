@@ -834,6 +834,16 @@
           "period": {
             "$ref": "#/components/schemas/MetricDrilldownPeriod"
           },
+          "records": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MetricDrilldownRecords"
+              }
+            ]
+          },
           "search": {
             "type": [
               "string",
@@ -892,6 +902,14 @@
         ],
         "type": "object"
       },
+      "MetricDrilldownRecords": {
+        "description": "`counted` lists only the records in the numerator of a ratio. `all` lists\nevery record behind it. A metric that offers no choice refuses the field.",
+        "enum": [
+          "counted",
+          "all"
+        ],
+        "type": "string"
+      },
       "MetricDrilldownRequest": {
         "properties": {
           "cursor": {
@@ -927,6 +945,16 @@
           },
           "period": {
             "$ref": "#/components/schemas/MetricDrilldownPeriod"
+          },
+          "records": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MetricDrilldownRecords"
+              }
+            ]
           },
           "search": {
             "type": [
@@ -1041,6 +1069,17 @@
           },
           "period": {
             "$ref": "#/components/schemas/MetricDrilldownPeriod"
+          },
+          "records": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MetricDrilldownRecords",
+                "description": "The effective choice, also when the request states none. Absent when the\nmetric offers no choice."
+              }
+            ]
           },
           "search": {
             "type": [

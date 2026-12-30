@@ -21,11 +21,11 @@ use super::dto::{
     MAX_EXPORT_ROWS, MAX_FILTER_VALUE_BYTES, MAX_FILTER_VALUES, MAX_FILTERS, MAX_PAGE_LIMIT,
     MAX_PERIOD_DAYS, MAX_SEARCH_BYTES, MetricDrilldownColumn, MetricDrilldownColumnType,
     MetricDrilldownEntity, MetricDrilldownExportRequest, MetricDrilldownFilter,
-    MetricDrilldownPeriod, MetricDrilldownRequest, MetricDrilldownSelection, NotReadyDrilldown,
-    ValidatedDrilldown, ValidatedMetricDrilldown,
+    MetricDrilldownPeriod, MetricDrilldownRecords, MetricDrilldownRequest,
+    MetricDrilldownSelection, NotReadyDrilldown, ValidatedDrilldown, ValidatedMetricDrilldown,
 };
 use super::presentation::presentation_columns;
-use super::row_shape::RowShape;
+use super::row_shape::{RowShape, opens_on_counted_records};
 use super::sort::{MetricDrilldownSort, column_sql};
 
 struct CommonRequest {
@@ -36,6 +36,7 @@ struct CommonRequest {
     display_dimensions: Vec<String>,
     sort: Option<MetricDrilldownSort>,
     search: Option<String>,
+    records: Option<MetricDrilldownRecords>,
     limit: usize,
     max_limit: usize,
     cursor: Option<String>,
@@ -73,6 +74,7 @@ pub async fn validate_request(
             display_dimensions: req.display_dimensions,
             sort: req.sort,
             search: req.search,
+            records: req.records,
             limit: req.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
             max_limit: MAX_PAGE_LIMIT,
             cursor: req.cursor,
@@ -101,6 +103,7 @@ pub async fn validate_export_request(
             display_dimensions: req.display_dimensions.clone(),
             sort: req.sort.clone(),
             search: req.search.clone(),
+            records: req.records,
             limit,
             max_limit: MAX_EXPORT_ROWS + 1,
             cursor: None,
@@ -187,6 +190,7 @@ async fn validate_common(
         display_dimensions,
         sort,
         search,
+        records,
         limit,
         max_limit,
         cursor,
@@ -224,6 +228,7 @@ async fn validate_common(
     let shape = RowShape::of(&plan);
     let sort = normalize_sort(&columns, sort)?;
     let search = normalize_search(search)?;
+    let records = normalize_records(&plan, records)?;
     let selection = MetricDrilldownSelection {
         metric_key,
         entity,
@@ -235,6 +240,7 @@ async fn validate_common(
         display_dimensions,
         sort,
         search,
+        records,
     };
     let snapshot_id = match evidence_snapshot_id(ch, ctx, &plan.relation).await? {
         EvidenceSnapshot::Pinned(snapshot_id) => snapshot_id,
@@ -340,6 +346,22 @@ fn normalize_search(search: Option<String>) -> Result<Option<String>, CanonicalE
         );
     }
     Ok(Some(search.to_owned()))
+}
+
+fn normalize_records(
+    plan: &EvidencePlan,
+    records: Option<MetricDrilldownRecords>,
+) -> Result<Option<MetricDrilldownRecords>, CanonicalError> {
+    if opens_on_counted_records(plan) {
+        return Ok(Some(records.unwrap_or(MetricDrilldownRecords::Counted)));
+    }
+    if records.is_some() {
+        return invalid(
+            "records",
+            "the metric does not offer a choice between counted and all records",
+        );
+    }
+    Ok(None)
 }
 
 async fn load_evidence_plan(
@@ -474,9 +496,12 @@ fn normalize_display_dimensions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::metric_definitions::ComputationSpec;
+    use crate::domain::metric_definitions::{ComputationSpec, RatioDenominatorAggregation};
+    use crate::domain::metric_drilldown::cursor::encode_cursor;
     use crate::domain::metric_drilldown::sort::MetricDrilldownSortDirection;
-    use crate::domain::metric_drilldown::test_support::{commit_input, definition, input, plan};
+    use crate::domain::metric_drilldown::test_support::{
+        TEST_TENANT, commit_input, definition, input, plan, ratio_over, row, validated,
+    };
 
     fn commit_plan() -> EvidencePlan {
         plan(
@@ -541,6 +566,88 @@ mod tests {
         .unwrap_or_else(|error| panic!("a declared column must sort: {error}"));
 
         assert_eq!(sort.key, "repository");
+    }
+
+    fn counted_ratio_plan() -> EvidencePlan {
+        let mut plan = ratio_over(commit_input, RatioDenominatorAggregation::Sum);
+        for input in &mut plan.inputs {
+            input.presentation.counted_by_default = input.role == MetricInputRole::Numerator;
+        }
+        plan
+    }
+
+    fn records_served(
+        plan: &EvidencePlan,
+        asked: Option<MetricDrilldownRecords>,
+    ) -> Option<MetricDrilldownRecords> {
+        normalize_records(plan, asked)
+            .unwrap_or_else(|error| panic!("should serve {asked:?}: {error}"))
+    }
+
+    #[test]
+    fn a_metric_that_offers_the_choice_opens_on_the_records_it_counts() {
+        let plan = counted_ratio_plan();
+        for (asked, served) in [
+            (None, MetricDrilldownRecords::Counted),
+            (
+                Some(MetricDrilldownRecords::Counted),
+                MetricDrilldownRecords::Counted,
+            ),
+            (
+                Some(MetricDrilldownRecords::All),
+                MetricDrilldownRecords::All,
+            ),
+        ] {
+            assert_eq!(records_served(&plan, asked), Some(served), "{asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_metric_that_offers_no_choice_states_none_and_refuses_one() {
+        let ratio = ratio_over(commit_input, RatioDenominatorAggregation::Sum);
+        for plan in [commit_plan(), ratio] {
+            assert_eq!(records_served(&plan, None), None);
+            for asked in [MetricDrilldownRecords::Counted, MetricDrilldownRecords::All] {
+                assert!(
+                    normalize_records(&plan, Some(asked)).is_err(),
+                    "should refuse: {asked:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cursor_continues_only_the_choice_of_records_that_issued_it() {
+        let plan = counted_ratio_plan();
+        let mut request = validated(counted_ratio_plan());
+        let columns = presentation_columns(&plan, &[], &[], &request.selection.entity);
+        let mut fingerprint = |asked| {
+            request.selection.records = records_served(&plan, asked);
+            selection_fingerprint(TEST_TENANT, &request.selection, &columns)
+                .unwrap_or_else(|error| panic!("fingerprint must build: {error}"))
+        };
+        let opened = fingerprint(None);
+        let counted = fingerprint(Some(MetricDrilldownRecords::Counted));
+        let all = fingerprint(Some(MetricDrilldownRecords::All));
+        let cursor = encode_cursor(&opened, "snapshot", &row())
+            .unwrap_or_else(|error| panic!("cursor must encode: {error}"));
+        let resume = |fingerprint: &str| {
+            resume_from(
+                Some(cursor.clone()),
+                "snapshot",
+                fingerprint,
+                &columns,
+                &MetricDrilldownSort::newest_first(),
+                RowShape::of(&plan),
+            )
+        };
+
+        assert!(resume(&opened).is_ok());
+        assert!(
+            resume(&counted).is_ok(),
+            "the default and the same explicit choice are one selection"
+        );
+        assert!(resume(&all).is_err(), "the other choice pages other rows");
     }
 
     #[test]

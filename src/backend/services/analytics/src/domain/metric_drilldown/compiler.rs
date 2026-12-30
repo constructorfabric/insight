@@ -10,7 +10,7 @@ use crate::domain::metric_results::compiler::{sql_string_literal, tenant_predica
 use super::cursor::CursorKey;
 use super::dto::{
     EvidenceInput, EvidenceQueryRow, MetricDrilldownColumn, MetricDrilldownEntity,
-    MetricDrilldownFilter, ValidatedMetricDrilldown,
+    MetricDrilldownFilter, MetricDrilldownRecords, ValidatedMetricDrilldown,
 };
 use super::error::config_error;
 use super::presentation::presentation_columns;
@@ -306,7 +306,7 @@ fn compile_ratio_query(
 ) -> Result<(String, Vec<String>), CanonicalError> {
     let (database, table) = req.plan.relation.table_ref();
     let (numerator, denominator, aggregation) = ratio_halves(req)?;
-    let rows = RatioRowSql::of(shape, aggregation)?;
+    let rows = RatioRowSql::of(shape, aggregation, req.selection.records)?;
     let columns = presentation_columns(
         &req.plan,
         &req.selection.filters,
@@ -401,6 +401,7 @@ impl RatioRowSql {
     fn of(
         shape: RowShape,
         aggregation: RatioDenominatorAggregation,
+        records: Option<MetricDrilldownRecords>,
     ) -> Result<Self, CanonicalError> {
         match shape {
             RowShape::RecordRatio | RowShape::RecordsPerSubject => {
@@ -417,7 +418,14 @@ impl RatioRowSql {
                                 collapsed.record_key AS record_id, any(collapsed.record_kind) AS record_kind",
                     denominator,
                     outer_details: "any(collapsed.dimensions) AS dimensions, any(collapsed.details) AS details",
-                    outer_group: "collapsed.record_key HAVING numerator != 0 OR denominator != 0",
+                    outer_group: match records {
+                        Some(MetricDrilldownRecords::Counted) => {
+                            "collapsed.record_key HAVING numerator != 0"
+                        }
+                        Some(MetricDrilldownRecords::All) | None => {
+                            "collapsed.record_key HAVING numerator != 0 OR denominator != 0"
+                        }
+                    },
                     inner_columns: format!(
                         ", {record_key} AS record_key, any(evidence.record_kind) AS record_kind, \
                          any(evidence.dimensions) AS dimensions, any(evidence.details) AS details{subject_records}",
@@ -1285,6 +1293,42 @@ mod tests {
             &params[..3],
             ["focus_hours", "work_hours", &TEST_TENANT.to_string()]
         );
+    }
+
+    #[test]
+    fn the_choice_of_records_decides_which_rows_the_search_and_the_cursor_read() {
+        let both = "HAVING numerator != 0 OR denominator != 0) AS evidence WHERE";
+        let counted = "HAVING numerator != 0) AS evidence WHERE";
+        for (records, expected) in [
+            (Some(MetricDrilldownRecords::Counted), counted),
+            (Some(MetricDrilldownRecords::All), both),
+            (None, both),
+        ] {
+            let mut request = record_ratio_plan(RatioDenominatorAggregation::Sum);
+            request.selection.records = records;
+            request.selection.search = Some("fix".to_owned());
+            request.cursor = Some(CursorKey {
+                sort_flag: true,
+                sort_value: "2026-07-01".to_owned(),
+                entity_id: String::new(),
+                role: "value".to_owned(),
+                metric_date: "2026-07-01".to_owned(),
+                observed_at: String::new(),
+                source_key: "git".to_owned(),
+                measure_key: String::new(),
+                record_id: "abc".to_owned(),
+                record_kind: "commit".to_owned(),
+                subject_key: String::new(),
+            });
+            let (sql, params) = compile_query(&request)
+                .unwrap_or_else(|error| panic!("query must compile: {error}"));
+
+            assert!(
+                sql.contains(expected),
+                "should read `{expected}` for {records:?}: {sql}"
+            );
+            assert_eq!(sql.matches('?').count(), params.len(), "{records:?}");
+        }
     }
 
     #[test]

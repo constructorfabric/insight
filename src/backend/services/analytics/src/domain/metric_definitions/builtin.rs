@@ -664,6 +664,59 @@ mod tests {
     }
 
     #[test]
+    fn a_measure_that_opens_on_its_counted_records_is_the_numerator_of_a_record_ratio() {
+        let presentations: HashMap<(&str, &str), &EvidencePresentation> = builtin_sources()
+            .iter()
+            .flat_map(|builtin_source| {
+                builtin_source.measures.iter().filter_map(|measure| {
+                    let presentation = measure.evidence_presentation.as_ref()?;
+                    Some((
+                        (builtin_source.source.key.as_str(), measure.key.as_str()),
+                        presentation,
+                    ))
+                })
+            })
+            .collect();
+        let declared: BTreeSet<(&str, &str)> = presentations
+            .iter()
+            .filter(|(_, presentation)| presentation.counted_by_default)
+            .map(|(measure, _)| *measure)
+            .collect();
+        let numerators_of_record_ratios: BTreeSet<(&str, &str)> = builtin_metrics()
+            .iter()
+            .filter(|metric| {
+                matches!(metric.computation, SeedComputation::Ratio { .. })
+                    && metric.computation.denominator_aggregation()
+                        == RatioDenominatorAggregation::Sum
+                    && metric.inputs.iter().all(|input| {
+                        presentations
+                            .get(&(metric.source_key.as_str(), input.measure_key.as_str()))
+                            .is_some_and(|presentation| presentation.names_a_record())
+                    })
+            })
+            .flat_map(|metric| {
+                metric
+                    .inputs
+                    .iter()
+                    .filter(|input| input.input_role == MetricInputRole::Numerator)
+                    .map(|input| (metric.source_key.as_str(), input.measure_key.as_str()))
+            })
+            .collect();
+
+        assert!(
+            declared.contains(&("task", "reopened_within_14d")),
+            "the reopen rate opens on the reopened issues: {declared:?}"
+        );
+        assert!(
+            declared.is_subset(&numerators_of_record_ratios),
+            "a declaration no drilldown can read: {:?}",
+            declared
+                .difference(&numerators_of_record_ratios)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn a_distribution_drilldown_shows_the_number_each_record_contributes() {
         let shows_value: HashMap<(&str, &str), bool> = builtin_sources()
             .iter()

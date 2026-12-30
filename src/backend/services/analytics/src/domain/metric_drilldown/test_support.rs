@@ -53,6 +53,7 @@ pub(crate) fn commit_presentation() -> EvidencePresentation {
         show_value: false,
         record_parts: None,
         value_label: None,
+        counted_by_default: false,
     }
 }
 
@@ -182,6 +183,7 @@ pub(crate) fn validated(plan: EvidencePlan) -> ValidatedMetricDrilldown {
         display_dimensions: vec!["category".to_owned()],
         sort: MetricDrilldownSort::newest_first(),
         search: None,
+        records: None,
     };
     ValidatedMetricDrilldown {
         tenant_id: TEST_TENANT,
