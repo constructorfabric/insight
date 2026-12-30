@@ -101,6 +101,24 @@ it("labels every status cell and summarizes only finished outcomes", () => {
   expect(screen.getByText("25% succeeded")).toBeInTheDocument();
 });
 
+it.each([
+  ["succeeded", "Ready", true],
+  ["failed", "Failed", true],
+  ["incomplete", "Incomplete", true],
+  ["cancelled", "Cancelled", true],
+  ["pending", "Queued", true],
+  ["running", "Syncing", true],
+  ["unknown", "State unknown", false],
+])(
+  "shows a badge in the table only for a sync result: %s",
+  (status, text, badge) => {
+    history([{ ...runs(1)[0], status }]);
+
+    const state = within(screen.getByRole("table")).getByText(text);
+    expect(state.className.includes("variant")).toBe(badge);
+  }
+);
+
 it("summarizes all fifty runs while the table defaults to five aligned rows", () => {
   const syncs = runs(50);
   syncs[49].status = "failed";
@@ -121,7 +139,7 @@ it("summarizes all fifty runs while the table defaults to five aligned rows", ()
   expect(table.parentElement).toBe(
     screen.getByRole("region", { name: "Recent syncs" })
   );
-  expect(within(table).queryByText("Sync failed")).not.toBeInTheDocument();
+  expect(within(table).queryByText("Failed")).not.toBeInTheDocument();
 });
 
 it("pages through history from the keyboard without expanding the table", async () => {
@@ -288,7 +306,7 @@ it("places the newest run on the right with status and UTC start in each label a
     );
   }
   const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
-  expect(within(rows[0]).getByText("Sync failed")).toBeInTheDocument();
+  expect(within(rows[0]).getByText("Failed")).toBeInTheDocument();
 });
 
 it("wraps headers and uses proportional columns within the full-width table", () => {

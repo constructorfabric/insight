@@ -36,6 +36,7 @@ interface HistoryRow {
   id: string;
   status: {
     label: string;
+    badge?: string | null;
     tone: ConnectorTone;
     connectionWait?: ConnectionWait;
   };
@@ -175,13 +176,19 @@ export function ConnectorSyncTable({
                   }
                 >
                   <TableCell className="px-1 py-2 align-top">
-                    <Badge
-                      variant={TONE_BADGE[row.status.tone]}
-                      className="max-w-full whitespace-normal"
-                    >
-                      {row.running && <RunningSyncIndicator />}
-                      {row.status.label}
-                    </Badge>
+                    {row.status.badge === null ? (
+                      <span className="text-xs whitespace-normal text-muted-foreground">
+                        {row.status.label}
+                      </span>
+                    ) : (
+                      <Badge
+                        variant={TONE_BADGE[row.status.tone]}
+                        className="max-w-full whitespace-normal"
+                      >
+                        {row.running && <RunningSyncIndicator />}
+                        {row.status.badge ?? row.status.label}
+                      </Badge>
+                    )}
                   </TableCell>
                   <TableCell className="px-1 py-2 align-top whitespace-normal text-muted-foreground tabular-nums">
                     {selection ? (

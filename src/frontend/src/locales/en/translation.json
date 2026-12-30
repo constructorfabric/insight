@@ -1415,6 +1415,7 @@
       "connection_lock": "Connection lock",
       "succeeded": "Ready",
       "failed": "Failed",
+      "incomplete": "Incomplete",
       "cancelled": "Cancelled",
       "unknown": "Unknown",
       "latest_success": "Last successful sync",

@@ -237,9 +237,8 @@ export function ConnectorHealthPane() {
                     isActiveRun(run) ||
                     data.checked_at == null ||
                     Date.parse(run.started_at) > Date.parse(data.checked_at));
-                const state = showRun
-                  ? describeRun(run.status)
-                  : describeConnector(row);
+                const sync = describeConnector(row);
+                const state = showRun ? describeRun(run.status) : sync;
                 const latest = run ?? row.last_sync;
                 const key = instanceKey(row);
                 const open = expanded === key;
@@ -317,16 +316,21 @@ export function ConnectorHealthPane() {
                           chipOnly
                           muted={muted}
                         />
-                      ) : (
+                      ) : sync.badge ? (
                         <Badge
-                          variant={muted ? "secondary" : TONE_BADGE[state.tone]}
-                          data-tone={state.tone}
+                          variant={muted ? "secondary" : TONE_BADGE[sync.tone]}
+                          data-tone={sync.tone}
                         >
-                          {state.state === "syncing" && (
-                            <RunningSyncIndicator />
-                          )}
-                          {state.label}
+                          {sync.state === "syncing" && <RunningSyncIndicator />}
+                          {sync.badge}
                         </Badge>
+                      ) : (
+                        <span
+                          data-tone={sync.tone}
+                          className="text-xs text-muted-foreground"
+                        >
+                          {sync.label}
+                        </span>
                       )}
                     </TableCell>
                     <TableCell className="tabular-nums">

@@ -2908,6 +2908,39 @@ const cellsOf = (row: ReturnType<typeof show>) => {
   return { connector, instance, nextSync, state, rest };
 };
 
+describe("the state of a connector", () => {
+  const lastSync = (status: string) => ({
+    latest_run: null,
+    last_sync: { job_id: "1", status, started_at: NOW },
+  });
+
+  it.each([
+    ["Ready", lastSync("succeeded"), true],
+    ["Failed", lastSync("failed"), true],
+    ["Incomplete", lastSync("incomplete"), true],
+    ["Cancelled", lastSync("cancelled"), true],
+    ["Queued", lastSync("pending"), true],
+    ["Syncing", lastSync("running"), true],
+    ["State unknown", lastSync("unknown"), false],
+    ["Never synced", {}, false],
+    [
+      "Never synced",
+      { condition: { connection: { state: "checking" } } },
+      false,
+    ],
+    ["No longer configured", { configured: false }, false],
+  ] as const)(
+    "shows a badge only for a sync result: %s",
+    (text, over, badge) => {
+      const { state } = cellsOf(show(managedRow(over)));
+
+      const shown = within(state).getByText(text);
+      expect(shown).toHaveAttribute("data-tone");
+      expect(shown.className.includes("variant")).toBe(badge);
+    }
+  );
+});
+
 describe("the connection of a connector", () => {
   it.each([
     ["checking", { state: "checking" }, "Checking connection…"],

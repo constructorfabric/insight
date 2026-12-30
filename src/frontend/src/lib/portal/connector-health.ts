@@ -127,66 +127,66 @@ export type ConnectorStateName =
   | "state_unknown"
   | "sync_ok";
 
-export interface ConnectorStateView {
+interface StateFacts {
   state: ConnectorStateName;
-  label: string;
   tone: ConnectorTone;
 }
 
-const STATE: Record<SyncStatus, ConnectorStateView> = {
-  pending: { state: "queued", label: "Queued", tone: "active" },
-  running: { state: "syncing", label: "Syncing", tone: "active" },
-  failed: { state: "sync_failed", label: "Sync failed", tone: "failing" },
-  incomplete: {
-    state: "sync_incomplete",
-    label: "Sync incomplete",
-    tone: "failing",
-  },
-  cancelled: {
-    state: "sync_cancelled",
-    label: "Sync cancelled",
-    tone: "idle",
-  },
-  succeeded: { state: "sync_ok", label: "Ready", tone: "ok" },
-  unknown: { state: "state_unknown", label: "State unknown", tone: "unknown" },
+export interface ConnectorStateView extends StateFacts {
+  label: string;
+  badge: string | null;
+}
+
+const BADGE = {
+  queued: "connectors.queued",
+  syncing: "connectors.syncing",
+  sync_ok: "connectors.sync_ok",
+  sync_failed: "connectors.runs.failed",
+  sync_incomplete: "connectors.runs.incomplete",
+  sync_cancelled: "connectors.runs.cancelled",
+  state_unknown: null,
+  no_longer_configured: null,
+  never_synced: null,
+} as const satisfies Record<ConnectorStateName, string | null>;
+
+const STATE: Record<SyncStatus, StateFacts> = {
+  pending: { state: "queued", tone: "active" },
+  running: { state: "syncing", tone: "active" },
+  failed: { state: "sync_failed", tone: "failing" },
+  incomplete: { state: "sync_incomplete", tone: "failing" },
+  cancelled: { state: "sync_cancelled", tone: "idle" },
+  succeeded: { state: "sync_ok", tone: "ok" },
+  unknown: { state: "state_unknown", tone: "unknown" },
 };
 
-const NO_LONGER_CONFIGURED: ConnectorStateView = {
+const NO_LONGER_CONFIGURED: StateFacts = {
   state: "no_longer_configured",
-  label: "No longer configured",
   tone: "idle",
 };
 
-const NEVER_SYNCED: ConnectorStateView = {
-  state: "never_synced",
-  label: "Never synced",
-  tone: "idle",
-};
+const NEVER_SYNCED: StateFacts = { state: "never_synced", tone: "idle" };
 
 function parseSyncStatus(word: string): SyncStatus {
   return Object.hasOwn(STATE, word) ? (word as SyncStatus) : "unknown";
 }
 
-function stateOf(status: string): ConnectorStateView {
-  const view = STATE[parseSyncStatus(status)];
-  return { ...view, label: i18n.t(`connectors.${view.state}`) };
+function stateView(facts: StateFacts): ConnectorStateView {
+  const badge = BADGE[facts.state];
+  return {
+    ...facts,
+    label: i18n.t(`connectors.${facts.state}`),
+    badge: badge && i18n.t(badge),
+  };
 }
 
 export function describeConnector(row: ConnectorHealth): ConnectorStateView {
-  if (!row.configured) {
-    return {
-      ...NO_LONGER_CONFIGURED,
-      label: i18n.t("connectors.no_longer_configured"),
-    };
-  }
-  if (row.last_sync == null) {
-    return { ...NEVER_SYNCED, label: i18n.t("connectors.never_synced") };
-  }
-  return stateOf(row.last_sync.status);
+  if (!row.configured) return stateView(NO_LONGER_CONFIGURED);
+  if (row.last_sync == null) return stateView(NEVER_SYNCED);
+  return describeSync(row.last_sync);
 }
 
 export function describeSync(sync: SyncFact): ConnectorStateView {
-  return stateOf(sync.status);
+  return stateView(STATE[parseSyncStatus(sync.status)]);
 }
 
 export const STALE_AFTER_INTERVALS = 3;
@@ -346,7 +346,7 @@ export function describeDuration(
   asOf: string
 ): DurationView {
   if (sync == null) return { text: UNMEASURED, inFlight: false };
-  if (!IN_FLIGHT.has(stateOf(sync.status).state)) {
+  if (!IN_FLIGHT.has(STATE[parseSyncStatus(sync.status)].state)) {
     return { text: formatDuration(sync.duration_ms), inFlight: false };
   }
 

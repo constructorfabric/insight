@@ -96,6 +96,28 @@ it("selects running work before waits and finished runs and preserves a manual c
   expect(segments()[1]).toHaveAttribute("aria-pressed", "true");
 });
 
+it.each([
+  ["failed", "Failed", "Sync failed", true],
+  ["unknown", "State unknown", "State unknown", false],
+])(
+  "shows a badge for a selected load only when it has a result: %s",
+  (status, text, name, badge) => {
+    const load = { job_id: "1", status, started_at: running.started_at };
+    render(
+      <AppTooltips>
+        <ConnectorRunHistory runs={[]} syncs={[load]} asOf={asOf} limit={50} />
+      </AppTooltips>
+    );
+
+    const selected = screen.getByRole("region", { name: "Selected run" });
+    for (const place of [selected, rows()[0]])
+      expect(within(place).getByText(text).className.includes("variant")).toBe(
+        badge
+      );
+    expect(segments()[0]).toHaveAccessibleName(new RegExp(`${name}$`));
+  }
+);
+
 it("marks only running rows and segments with the motion-safe indicator", () => {
   render(history());
   const selector = '[data-slot="running-sync-indicator"]';

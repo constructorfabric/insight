@@ -320,9 +320,15 @@ function HistoricalLoad({ sync, asOf }: { sync: SyncFact; asOf: string }) {
       </h5>
       <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
         <ConnectorTimestamp value={sync.started_at} />
-        <Badge variant={TONE_BADGE[status.tone]} data-tone={status.tone}>
-          {status.label}
-        </Badge>
+        {status.badge ? (
+          <Badge variant={TONE_BADGE[status.tone]} data-tone={status.tone}>
+            {status.badge}
+          </Badge>
+        ) : (
+          <span data-tone={status.tone} className="text-muted-foreground">
+            {status.label}
+          </span>
+        )}
       </div>
       <dl className="flex flex-wrap gap-4 text-xs">
         <div>
