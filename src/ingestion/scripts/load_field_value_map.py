@@ -693,7 +693,9 @@ def _http_client(
         _post(sql)
 
     def fetch_rows(sql: str) -> list[list[str]]:
-        return [[_unescape_tsv(field) for field in line.split("\t")] for line in _post(sql).splitlines() if line]
+        # INVARIANT: ClickHouse TabSeparated ends a row on `\n` only. splitlines()
+        # also breaks on U+2028 and other characters that ClickHouse leaves raw.
+        return [[_unescape_tsv(field) for field in line.split("\t")] for line in _post(sql).split("\n") if line]
 
     return execute, fetch_rows
 

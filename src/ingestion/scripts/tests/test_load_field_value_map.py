@@ -437,6 +437,15 @@ TSV_OUTPUT_ESCAPES = [
     ("nul", "Won\0Do", "Won\\0Do"),
     ("backslash-then-apostrophe", "Won\\'t Do", "Won\\\\\\'t Do"),
 ]
+TSV_UNESCAPED_ROW_BREAKS = [
+    ("line-separator", "Won\u2028Do"),
+    ("paragraph-separator", "Won\u2029Do"),
+    ("next-line", "Won\u0085Do"),
+    ("vertical-tab", "Won\vDo"),
+    ("file-separator", "Won\x1cDo"),
+    ("group-separator", "Won\x1dDo"),
+    ("record-separator", "Won\x1eDo"),
+]
 
 
 class TestHttpTsvRead:
@@ -517,6 +526,26 @@ class TestHttpTsvRead:
         execute, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\t{wire_key}\n", written)
         mapping = Mapping(TENANT, "src-1", "jira", "resolution", stored_key, "Display", "wontfix")
         inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+        assert inserted == 0, f"should keep stored key {stored_key!r}, inserted {inserted}"
+        assert written == []
+
+    @pytest.mark.parametrize(
+        "stored_key",
+        [stored for _, stored in TSV_UNESCAPED_ROW_BREAKS],
+        ids=[name for name, _ in TSV_UNESCAPED_ROW_BREAKS],
+    )
+    def test_a_stored_decision_whose_key_holds_an_unescaped_row_break_is_not_written_again(self, stored_key):
+        written: list[str] = []
+        execute, fetch_rows = self._client(f"{TENANT}\tsrc-1\tjira\tresolution\t{stored_key}\n", written)
+        stored = fetch_rows(
+            "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
+            "FROM config.field_value_map"
+        )
+        mapping = Mapping(TENANT, "src-1", "jira", "resolution", stored_key, "Display", "wontfix")
+        inserted = load([mapping], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+        assert stored == [[TENANT, "src-1", "jira", "resolution", stored_key]], (
+            f"should keep {stored_key!r} in one row, got {stored!r}"
+        )
         assert inserted == 0, f"should keep stored key {stored_key!r}, inserted {inserted}"
         assert written == []
 
