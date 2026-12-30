@@ -342,6 +342,76 @@ describe("ConnectorField", () => {
     });
   });
 
+  it.each([
+    [undefined, ["a{1", "3}"]],
+    ["regex", ["a{1,3}"]],
+  ])(
+    "takes a typed comma in a list of format %s as %j",
+    async (format, value) => {
+      const user = userEvent.setup();
+      const seen: FieldDraft[] = [];
+      render(
+        <Harness
+          of={field({ type: "array", items: "string", format })}
+          initial={{ kind: "list", value: [], typed: "" }}
+          seen={seen}
+        />
+      );
+
+      await user.type(screen.getByRole("combobox"), "a{{1,3}{Enter}");
+
+      expect(last(seen)).toEqual({ kind: "list", value, typed: "" });
+    }
+  );
+
+  it.each([
+    ["text", { type: "string" }, ""],
+    ["lines", { type: "array" }, "Enter one value per line."],
+  ] as const)(
+    "takes line breaks in a multiline field of kind %s",
+    async (kind, of, hint) => {
+      const user = userEvent.setup();
+      const seen: FieldDraft[] = [];
+      render(
+        <Harness
+          of={field({ ...of, multiline: true })}
+          initial={{ kind, value: "" }}
+          problem="Item 2: Enter a value."
+          seen={seen}
+        />
+      );
+
+      const box = screen.getByRole("textbox", { name: "Example" });
+      await user.type(box, "a,b{Enter}c");
+
+      expect(last(seen)).toEqual({ kind, value: "a,b\nc" });
+      expect(box).toBeInvalid();
+      expect(box).toHaveAccessibleDescription(
+        `${hint} Item 2: Enter a value.`.trim()
+      );
+    }
+  );
+
+  it("masks a secret even when its field is multiline", () => {
+    render(
+      <Harness
+        of={field({ secret: true, multiline: true })}
+        initial={{
+          kind: "secret",
+          set: false,
+          action: { kind: "replace", value: "" },
+        }}
+        seen={[]}
+      />
+    );
+
+    expect(screen.getByLabelText("Example")).toHaveAttribute(
+      "type",
+      "password"
+    );
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("tells how to add more than one value on a list field only", () => {
     render(
       <>

@@ -26,11 +26,13 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Textarea,
 } from "@gears-frontx/ui-kit";
 import type { CatalogField } from "@/api/connector-instances-client";
 import { pickedDay } from "@/lib/picker-day";
 import {
   addTyped,
+  splitsAtComma,
   typedDay,
   type FieldDraft,
   type SecretAction,
@@ -70,7 +72,8 @@ export function ConnectorField({
   const help = [
     note,
     field.description,
-    draft.kind === "list" ? t("connectors.manage.list_hint") : undefined,
+    draft.kind === "list" && t("connectors.manage.list_hint"),
+    draft.kind === "lines" && t("connectors.manage.lines_hint"),
   ]
     .filter(Boolean)
     .join(" ");
@@ -129,6 +132,17 @@ export function ConnectorField({
           clearable={!field.required}
           draft={draft}
           onChange={onChange}
+        />
+      ) : draft.kind === "lines" ||
+        (draft.kind === "text" && field.multiline) ? (
+        <Textarea
+          {...control}
+          rows={5}
+          className="max-h-[40vh] overflow-y-auto"
+          value={draft.value}
+          onChange={(event) =>
+            onChange({ ...draft, value: event.target.value })
+          }
         />
       ) : (
         <Input
@@ -363,7 +377,7 @@ function ListInput({
       onValueChange={(value) => onChange({ ...draft, value })}
       onInputValueChange={(typed, { reason }) => {
         if (reason !== "input-change") return;
-        if (typed.includes(",")) add(typed);
+        if (splitsAtComma(field) && typed.includes(",")) add(typed);
         else onChange({ ...draft, typed });
       }}
     >

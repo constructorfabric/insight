@@ -118,7 +118,9 @@ export function ConnectorForm({
     if (refusal?.kind !== "fields") return;
     const invalid = form.current?.querySelector('[data-invalid="true"]');
     invalid
-      ?.querySelector<HTMLElement>(':is(input, button, [tabindex="0"])')
+      ?.querySelector<HTMLElement>(
+        ':is(input, textarea, button, [tabindex="0"])'
+      )
       ?.focus();
     invalid?.scrollIntoView?.({ block: "nearest" });
   }, [refusal]);
