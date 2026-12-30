@@ -9,12 +9,12 @@ description: >
     on_time_count      = countIf(due present AND close<=due).
   The ...0011 query_ref: if(Σwith_due>0, round(100*Σon_time/Σwith_due, 1)).
 
-  Department: 5 Engineering members alice..erin of rank r in 1..5. Each closes
-  EXACTLY 4 issues on the same close date (2026-06-25), ALL carrying a due date:
-  (r-1) on time (due = close+5d) + (5-r) late (due = close-5d) -> per-person
-  compliance = 100*(r-1)/4 = {0,25,50,75,100}. alice(r=1)=0% (0 on-time / 4 with
-  due, denominator>0 so NOT dropped); erin(r=5)=100%. value = the requested
-  member's OWN compliance; median/p25/p75/range = the department distribution.
+  Department: 5 Engineering members alice..erin. Each closes EXACTLY 4 issues
+  on the same close date (2026-06-25), ALL carrying a due date. Alice closes 0
+  on time, Bob 1, Carol 2, Dave 3 and Erin 3, so compliance is
+  {0,25,50,75,75}. alice=0% (0 on-time / 4 with due; each late close emits a
+  due_date_on_time row with 0); erin=75%. value = the requested member's OWN
+  compliance; median/p25/p75/range = the department distribution of 5.
 
   The due date is carried the way the connector emits it: inside
   `custom_fields_json`, which is Jira's whole `fields` object, with the bronze

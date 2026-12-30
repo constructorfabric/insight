@@ -141,6 +141,11 @@ issue_item_evidence AS (
         if(issue_kind = 'bug', [tuple('bugs_fixed', toFloat64(1))], []),
         if(issue_kind = 'task', [tuple('closed_task', toFloat64(1))], []),
         if(issue_kind = 'unknown', [tuple('closed_unknown_type', toFloat64(1))], []),
+        multiIf(
+            issue_kind = 'bug', [tuple('bugs_ratio_numerator', toFloat64(1))],
+            issue_kind = 'task', [tuple('bugs_ratio_numerator', toFloat64(0))],
+            []
+        ),
         -- Closed-by-resolution-class subsets of tasks_closed. The unknown
         -- class deliberately has no measure: the unclassified-closures alert
         -- owns it.
@@ -148,8 +153,11 @@ issue_item_evidence AS (
         if(resolution_kind = 'duplicate', [tuple('closed_duplicate', toFloat64(1))], []),
         if(resolution_kind = 'wontfix', [tuple('closed_wontfix', toFloat64(1))], []),
         if(
-            due_date IS NOT NULL AND toDate(final_close_at) <= due_date,
-            [tuple('due_date_on_time', toFloat64(1))],
+            due_date IS NOT NULL,
+            [tuple(
+                'due_date_on_time',
+                toFloat64(if(toDate(final_close_at) <= due_date, 1, 0))
+            )],
             []
         ),
         if(due_date IS NOT NULL, [tuple('due_date_with_due', toFloat64(1))], []),
