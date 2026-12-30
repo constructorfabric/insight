@@ -1,7 +1,7 @@
 name: sonarqube
 title: "SonarQube Server"
 type: cdk
-version: "0.13.0"
+version: "0.14.0"
 schedule: "0 * * * *"
 workflow: sync
 images:
@@ -9,7 +9,7 @@ images:
     name: source-sonarqube-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-sonarqube-insight:2026.12.30.07.53-808b1fe"
+    image: "ghcr.io/constructorfabric/source-sonarqube-insight:2026.12.30.09.45-57f9f06"
 dbt_select: "tag:sonarqube+"
 connection:
   namespace: bronze_sonarqube
