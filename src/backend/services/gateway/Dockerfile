@@ -52,7 +52,7 @@ USER 10002
 
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+  CMD wget -q -O /dev/null "http://127.0.0.1:${GATEWAY_LISTEN:-8080}/healthz"
 
 STOPSIGNAL SIGQUIT
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
