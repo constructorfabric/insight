@@ -406,6 +406,14 @@ def test_the_reason_names_what_the_form_cannot_show(tmp_path: Path, example: Pro
             Property(type="boolean", multiline=True),
             "example.example_a: delete multiline, only a text or a list can have it",
         ),
+        (
+            Property(type="string", airbyte_secret=True, multiline=True),
+            "example.example_a: delete multiline, the form cannot hide a secret in a box with many lines",
+        ),
+        (
+            Property(type="array", items=Items(type="string"), airbyte_secret=True, multiline=True),
+            "example.example_a: delete multiline, the form cannot hide a secret in a box with many lines",
+        ),
     ],
 )
 def test_a_word_in_the_wrong_place_stops_the_build(tmp_path: Path, example: Property, message: str) -> None:

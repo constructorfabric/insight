@@ -92,7 +92,7 @@ The generator leaves out the fields that reconcile adds by itself: `insight_tena
 
 An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input. The `format` and the `pattern` of an `array` field come from the `items` of the spec, and each item must obey them.
 
-The generator fails when `format` or `pattern` is beside `items`, and when a number or a boolean has `multiline`.
+The generator fails when `format` or `pattern` is beside `items`, and when a number, a boolean or a secret has `multiline`. The form cannot hide a secret in a box with many lines.
 
 Two words of the spec change how the portal shows a field:
 

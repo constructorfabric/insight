@@ -290,6 +290,8 @@ def _names_a_credential(key: str) -> bool:
 def _check_words(name: str, field: Property) -> None:
     if field.multiline and field.type in ("integer", "number", "boolean"):
         raise CatalogError(f"{name}: delete multiline, only a text or a list can have it")
+    if field.multiline and field.airbyte_secret:
+        raise CatalogError(f"{name}: delete multiline, the form cannot hide a secret in a box with many lines")
     if field.type == "array":
         for word, value in (("format", field.format), ("pattern", field.pattern)):
             if value is not None:
