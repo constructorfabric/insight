@@ -51,6 +51,7 @@ import {
 const LIST_PATH = /^\/dashboards(?:\/folders\/[^/]+)?\/?$/;
 
 const FOLDER_ACTION = "end-10";
+const ROOM_FOR_FOLDER_ACTION = "pe-16";
 
 export function FoldersGroup() {
   const { data } = useQuery(foldersQuery());
@@ -90,6 +91,11 @@ export function FoldersGroup() {
             ) : (
               <SidebarMenuItem key={folder.id}>
                 <SidebarMenuButton
+                  className={
+                    hasMenu(folderAllows(folder.access, isAdmin))
+                      ? ROOM_FOR_FOLDER_ACTION
+                      : undefined
+                  }
                   isActive={isShown(folder.id)}
                   render={
                     <Link
@@ -202,6 +208,10 @@ function OrphanedFolderRows() {
   );
 }
 
+function hasMenu(allows: FolderAllows): boolean {
+  return allows.edit || allows.share || allows.remove;
+}
+
 function FolderMenu({
   name,
   allows,
@@ -215,7 +225,7 @@ function FolderMenu({
   onShare: () => void;
   onDelete: () => void;
 }) {
-  if (!allows.edit && !allows.share && !allows.remove) return null;
+  if (!hasMenu(allows)) return null;
 
   return (
     <DropdownMenu>
