@@ -343,6 +343,7 @@ describe("AlertPage", () => {
     await waitFor(() =>
       expect(portalRouter.navigations).toContainEqual({
         to: "/dashboards/alerts",
+        search: true,
       })
     );
     expect(alertsClient.deleteAlert).toHaveBeenCalledWith("a1");

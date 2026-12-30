@@ -22,7 +22,7 @@ from insight_datapath.tracked_models import TrackedModels
 pytestmark = pytest.mark.fixture
 
 SPEC = "sonarqube_analyses_rerun"
-MODELS = ("sonarqube__snapshots", "sonarqube__analyses")
+MODELS = ("sonarqube__attempts", "sonarqube__snapshots", "sonarqube__analyses")
 MARKER_EXTRACT = "2030-01-02T00:00:00"
 
 

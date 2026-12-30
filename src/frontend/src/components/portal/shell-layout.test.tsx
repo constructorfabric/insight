@@ -8,8 +8,10 @@ import "@/i18n";
 
 import { portalRouter } from "@/test/portal-router";
 
-import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -101,6 +103,11 @@ function Shell() {
       <SidebarTrigger />
     </SidebarProvider>
   );
+}
+
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
 const VIEWPORT_WIDTH_PX = { phone: 375, narrow: 900, wide: 1280 } as const;

@@ -11,29 +11,48 @@
     }
 ) }}
 
+WITH findings AS (
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        project_key,
+        branch,
+        analysis_id,
+        'snapshot' AS record_kind,
+        'sonarqube__snapshots' AS model_name,
+        actual_records,
+        expected_records
+    FROM {{ ref('sonarqube__snapshots') }} FINAL
+    WHERE actual_records != expected_records
+
+    {% for kind, target in [('snapshot', 'sonarqube__snapshots'), ('file', 'sonarqube__files'), ('line', 'sonarqube__line_coverage')] %}
+    UNION ALL
+
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        project_key,
+        branch,
+        analysis_id,
+        '{{ kind }}' AS record_kind,
+        '{{ target }}' AS model_name,
+        actual AS actual_records,
+        expected AS expected_records
+    FROM ({{ sonarqube_gaps(ref(target), audit=true) }})
+    {% endfor %}
+)
+
 SELECT
     insight_tenant_id,
     insight_source_id,
     project_key,
     branch,
     analysis_id,
-    'snapshot' AS record_kind,
+    record_kind,
+    model_name,
     actual_records,
-    expected_records
-FROM {{ ref('sonarqube__snapshots') }} FINAL
-WHERE actual_records != expected_records
-
-{% for kind, target in [('file', 'sonarqube__files'), ('line', 'sonarqube__line_coverage')] %}
-UNION ALL
-
-SELECT
-    insight_tenant_id,
-    insight_source_id,
-    project_key,
-    branch,
-    analysis_id,
-    '{{ kind }}' AS record_kind,
-    actual_count AS actual_records,
-    expected AS expected_records
-FROM ({{ sonarqube_pending(ref(target), kind, exhausted=true) }})
-{% endfor %}
+    expected_records,
+    ifNull(attempts, 0) AS failures
+FROM {{ without_removed_instances('findings', ['sonarqube']) }} AS findings
+LEFT JOIN {{ ref('sonarqube__attempts') }} FINAL
+    USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id, model_name)

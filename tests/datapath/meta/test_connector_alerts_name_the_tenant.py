@@ -178,6 +178,33 @@ def test_the_stale_alert_fires_for_the_stale_tenant_alone(instance_cfg: Instance
 
 
 @pytest.mark.usefixtures("two_tenants")
+@pytest.mark.parametrize("suffix", ["__tenant_copy", "__tenant_backup", "__tenant_backup_1"])
+def test_fresh_rows_in_tenant_cutover_tables_do_not_hide_a_stale_connector(
+    instance_cfg: InstanceConfig, now: datetime, suffix: str
+) -> None:
+    table = f"{BRONZE_DATABASE}.events{suffix}"
+    ch.execute(instance_cfg, f"CREATE TABLE {table} AS {BRONZE_DATABASE}.events")
+    _insert(
+        instance_cfg,
+        table,
+        [
+            {
+                "unique_key": f"{STALE_TENANT}-{SOURCE}-1",
+                "insight_tenant_id": STALE_TENANT,
+                "insight_source_id": SOURCE,
+                "_airbyte_extracted_at": now - timedelta(hours=1),
+            }
+        ],
+    )
+
+    rows = _rows(instance_cfg, "insight-connector-stale")
+    firing = [row for row in rows if row["stale_hours"] > STALE_HOURS_LIMIT]
+    assert [(r["insight_tenant_id"], r["source_id"]) for r in firing] == [(STALE_TENANT, SOURCE)], (
+        rows
+    )
+
+
+@pytest.mark.usefixtures("two_tenants")
 def test_the_sync_failed_alert_fires_for_the_failed_tenant_alone(
     instance_cfg: InstanceConfig,
 ) -> None:

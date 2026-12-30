@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useViewer } from "@/auth";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { X } from "lucide-react";
@@ -29,13 +32,21 @@ import {
   metricsViewFilename,
   metricsViewMatrix,
 } from "@/lib/portal/metrics-view-export";
-import { usePortalNavActions } from "@/lib/portal/portal-nav";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import { usePickTeam } from "@/lib/portal/portal-nav";
+import { searchForOtherTeam, searchKeptOnPath } from "@/lib/portal/portal-page-search";
+import { filledPath, linkTo } from "@/lib/portal/portal-routes";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { formatSortParam, parseSortParam } from "@/lib/portal/sort-param";
+import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import type { IdentityPerson } from "@/types/insight";
 
 import { EmptyNote } from "./empty-note";
-import { LEAVE_TEAM_TIME } from "./leave-team-time";
+
+function sortFromParam(raw: string | undefined): MetricsSort | null {
+  const sort = parseSortParam(raw);
+  return sort && { key: sort.key, direction: sort.descending ? "descending" : "ascending" };
+}
 
 function nextSort(current: MetricsSort | null, key: string): MetricsSort | null {
   if (current?.key !== key) return { key, direction: "descending" };
@@ -69,13 +80,24 @@ export function PeopleBody({
   onCompareTeam: (teamId: string) => void;
 }) {
   const { t } = useTranslation();
-  const { setScope } = usePortalNavActions();
-  const { compare: compareParam } = usePortalSearch();
-  const setSearch = useSetPortalSearch();
-  const comparing = compareParam ? compareParam.split(",") : null;
-  const setComparing = (ids: string[] | null) =>
-    setSearch({ ...LEAVE_TEAM_TIME, compare: ids?.length ? ids.join(",") : undefined });
-  const [sort, setSort] = useState<MetricsSort | null>(null);
+  const navigate = useNavigate();
+  const { isFlat } = useVisibilityPolicy();
+  const search = usePortalSearch();
+  const { compare: compareParam, sort: sortParam } = search;
+  const setPageChoice = useSetPageChoice();
+  const { personId } = useViewer();
+  const pickTeam = usePickTeam();
+  const setComparing = (ids: string[] | null) => {
+    setPageChoice({ compare: ids?.length ? ids.join(",") : undefined }, { replace: false });
+  };
+  const sort = sortFromParam(sortParam);
+  const setSort = (next: MetricsSort | null) => {
+    setPageChoice({
+      sort: next
+        ? formatSortParam({ key: next.key, descending: next.direction === "descending" })
+        : undefined,
+    });
+  };
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(pivot ? [normalizePersonId(pivot.person_id)] : []),
   );
@@ -86,10 +108,11 @@ export function PeopleBody({
   const allExpanded = allManagers.every((id) => expanded.has(id));
 
   const byId = new Map(members.map((member) => [member.entityId, member]));
-  const compared = (comparing ?? []).flatMap((id) => {
+  const compared = (compareParam?.split(",") ?? []).flatMap((id) => {
     const member = byId.get(id);
     return member ? [member] : [];
   });
+  const comparing = compared.length > 0;
   const inView = comparing ? compared : members;
   const inViewIds = inView.map((member) => member.entityId);
   const withData = new Set(keysWithData(metricKeys, byKey, inViewIds));
@@ -143,7 +166,7 @@ export function PeopleBody({
           <MetricsComparePicker
             people={members}
             teams={teams}
-            picked={comparing ?? []}
+            picked={compared.map((member) => member.entityId)}
             onCompare={setComparing}
             onCompareTeam={onCompareTeam}
           />
@@ -187,9 +210,24 @@ export function PeopleBody({
           range={range}
           roles={roles}
           sort={shownSort}
-          onSort={(key) => setSort((current) => nextSort(current, key))}
+          onSort={(key) => setSort(nextSort(sort, key))}
           onToggle={toggle}
-          onScope={(entityId) => setScope({ root: entityId })}
+          onScope={(entityId) => {
+            pickTeam(entityId);
+            const target = {
+              zone: "people" as const,
+              person: isFlat ? undefined : entityId,
+              item: "metrics",
+            };
+            void navigate({
+              ...linkTo(target),
+              search: searchKeptOnPath(
+                filledPath(target),
+                searchForOtherTeam(search),
+                personId,
+              ),
+            });
+          }}
         />
       )}
     </section>

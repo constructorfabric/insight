@@ -1,16 +1,22 @@
+import { useRouterState } from "@tanstack/react-router";
+
 import { useViewer } from "@/auth";
+import { normalizePersonId } from "@/lib/metrics/entity";
 import { zoneHidden } from "@/lib/portal/nav-policy";
 import {
   ZONES,
   ZONES_FOR_EVERYONE,
+  teamViewItem,
   zoneIsPlanned,
   type Zone,
 } from "@/lib/portal/nav-model";
 import { useGo } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
+import { peopleTeamOf } from "@/lib/portal/portal-choices";
 import { useViewerReach } from "@/lib/portal/use-viewer-reach";
-import { useIsAdmin } from "@/queries/identity-me";
+import { useIsAdmin, useVisibilityPolicy } from "@/queries/identity-me";
+import { useVisibleRoster } from "@/queries/visible-roster";
 
 export interface ZoneNav {
   zones: Zone[];
@@ -22,40 +28,59 @@ export interface ZoneNav {
 export function useZoneNav(): ZoneNav {
   const go = useGo();
   const { zone: activeZone, person: activePerson } = useNavLocation();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const { personId: viewerPersonId } = useViewer();
   const me = viewerPersonId ?? activePerson;
-  const { canSeeOthers, isPending: reachPending } = useViewerReach();
+  const { canSeeOthers, isManager, isPending: reachPending } = useViewerReach();
   const showPlanned = usePortalShowPlanned();
   const orgZonesVisible = canSeeOthers || reachPending;
   const { isAdmin } = useIsAdmin();
+  const { isFlat } = useVisibilityPolicy();
+  const visibleRoster = useVisibleRoster(true);
+  const visible =
+    visibleRoster.isPending || visibleRoster.isError
+      ? undefined
+      : new Set(visibleRoster.roster.map((person) => normalizePersonId(person.person_id)));
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;
-    // INVARIANT: every signed-in viewer keeps the people zone so Metrics view stays reachable.
-    if (ZONES_FOR_EVERYONE.has(z.id) || z.id === "people") return true;
+    if (ZONES_FOR_EVERYONE.has(z.id)) return true;
 
     return orgZonesVisible || (z.id === "manage" && isAdmin);
   });
 
+  function openTeam(item: string) {
+    const person = peopleTeamOf(pathname, viewerPersonId, visible, me);
+    if (person) go({ zone: "people", person, item }, { stored: true });
+  }
+
   function selectZone(zone: Zone, item?: string) {
     switch (zone.id) {
       case "person":
-        if (me) go({ zone: "person", person: me, section: item });
+        if (me) go({ zone: "person", person: me, section: item }, { stored: true });
         return;
-      case "people":
-        if (me) go({ zone: "people", person: me, item });
+      case "people": {
+        const view = teamViewItem(item ?? null, showPlanned);
+        if (view === "scoring") {
+          if (isManager || reachPending) go({ zone: "people", item: "scoring" }, { stored: true });
+          else if (me) go({ zone: "people", person: me, item: "scoring" }, { stored: true });
+          return;
+        }
+        if (isFlat) go({ zone: "people", item: view }, { stored: true });
+        else openTeam(view);
         return;
+      }
       case "directions":
-        go({ zone: "directions" });
+        go({ zone: "directions" }, { stored: true });
         return;
       case "custom":
-        go({ zone: "custom" });
+        go({ zone: "custom" }, { stored: true });
         return;
       case "overview":
       case "aicost":
       case "reports":
       case "manage":
-        go({ zone: zone.id, item });
+        go({ zone: zone.id, item }, { stored: true });
     }
   }
 

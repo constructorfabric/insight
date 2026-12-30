@@ -7,8 +7,9 @@ import {
   validateDateRange,
   type DateRange,
 } from "@/api/period-to-date-range";
+import { useViewer } from "@/auth";
+import { rememberChoice } from "@/lib/portal/portal-choices";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
-import { usePeriodPreference, writePeriodPreference } from "@/hooks/use-period";
 import type { CustomRange, PeriodValue } from "@/types/insight";
 
 export function usePortalPeriod(): {
@@ -22,9 +23,9 @@ export function usePortalPeriod(): {
 } {
   const search = usePortalSearch();
   const setSearch = useSetPortalSearch();
-  const preference = usePeriodPreference();
+  const { personId } = useViewer();
 
-  const period = search.period ?? preference;
+  const period = search.period ?? "month";
   const customRange = useMemo(
     () => (search.from && search.to ? { from: search.from, to: search.to } : null),
     [search.from, search.to],
@@ -42,18 +43,22 @@ export function usePortalPeriod(): {
   const setPeriod = useCallback(
     (next: PeriodValue) => {
       recordUsageEvent("period", next);
-      writePeriodPreference(next);
+      rememberChoice(personId, "period", next);
+      rememberChoice(personId, "from", undefined);
+      rememberChoice(personId, "to", undefined);
       setSearch({ period: next, from: undefined, to: undefined });
     },
-    [setSearch],
+    [personId, setSearch],
   );
   const setCustomRange = useCallback(
     (range: CustomRange | null) => {
       if (range && !validateDateRange(range).valid) return;
       recordUsageEvent("period", range ? "custom" : "preset");
+      rememberChoice(personId, "from", range?.from);
+      rememberChoice(personId, "to", range?.to);
       setSearch({ from: range?.from, to: range?.to });
     },
-    [setSearch],
+    [personId, setSearch],
   );
 
   return useMemo(

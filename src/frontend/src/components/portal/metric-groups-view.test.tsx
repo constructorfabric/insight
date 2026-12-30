@@ -67,6 +67,9 @@ vi.mock("@/queries/metric-results", () => ({
 vi.mock("@/lib/portal/use-person-cohort", () => ({
   usePersonCohort: () => mocks.cohort,
 }));
+vi.mock("@/lib/portal/use-person-access", () => ({
+  usePersonAccess: () => "allow",
+}));
 vi.mock("@/lib/portal/use-nav-location", () => ({
   useNavLocation: () => ({ zone: "person", item: null, person: "", dir: "", lens: "" }),
 }));

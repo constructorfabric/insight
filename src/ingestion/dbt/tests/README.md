@@ -83,10 +83,10 @@ Conventions:
   reserved for singular tests — never apply it to models, seeds or snapshots
   (the selector ignores them via `indirect_selection: empty`, so tagging one
   does nothing except mislead).
-- **Read silver/gold only — never bronze.** Silver/gold exist regardless of the
-  connector set, so a check adapts to any tenant: a missing connector class is
-  just an empty table and a clean pass. Bronze is per-connector and may be
-  absent, which would make the check error. Checks that need bronze (e.g.
+- **Read silver/gold only — never bronze.** Bronze is per-connector and may be
+  absent, which would make the check error. A silver class is absent too until a
+  connector that feeds it has synced: look it up with `load_relation(ref(...))`
+  and leave it out when it is not there. Checks that need bronze (e.g.
   silver-to-bronze traceability) belong to the per-connector catalog:
   `['connector_quality', '<connector-slug>']`.
 - **No `LIMIT`.** The row count is the violation count; `store_failures` keeps

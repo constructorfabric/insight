@@ -97,34 +97,44 @@ Each GET has a 5-second connection timeout and a 30-second read timeout. The cli
 dbt adds a minmax index on `_airbyte_extracted_at` to the Airbyte-owned `bronze_sonarqube.file_snapshots` table.
 After an Airbyte reset, the next dbt run restores the index. Reads remain correct without the index.
 
-With one active source, the index limits each read to recent data.
-If another source has an older watermark, ClickHouse can read more history as the table grows.
-This can also occur if a source never completes a snapshot. The batch limit still applies.
+Each sync scans the Bronze snapshot keys, record types and extraction times once to find work. This scan omits `metadata`.
+dbt compares each analysis with its snapshot. A missing snapshot returns to the queue.
+A new source can supply analyses with older extraction times.
+Each batch uses the extraction time that dbt recorded at its start.
+A later read starts after the last complete read. An incomplete read does not move this start time.
+A fingerprint of the row count, extraction times and marker time detects late rows in an incomplete read.
+An unchanged incomplete read waits for new data.
 
-The snapshot model checks for new source keys before it uses the earliest stored watermark.
-Each incremental run stages up to 40 analyses per model for snapshots, files and coverage.
-The snapshot model leaves the watermark before the first analysis outside the batch. Analyses can share extraction times.
-The file and coverage models compare each expected count with the largest count from one insert.
-Each model reads only the extraction windows of up to 40 incomplete inserts from complete snapshots.
-Each model records up to three incremental attempts per snapshot, including attempts that write no rows.
-After the third short insert, the post-sync test reports the project, branch, analysis and counts.
-Check the Bronze records before a full refresh.
+dbt loads all waiting analyses in batches of up to 40. Long names can reduce the batch size.
+The first build and a full refresh use the same limit.
+The file model hashes the lines in line number order. The hash includes the hit count, both condition counts and the SCM revision.
+An absent value differs from zero. An empty SCM revision equals an absent revision.
+Each branch stores the lines of a file state once. Each batch selects one analysis to write each new state.
+dbt skips complete states. It writes all lines of a short state again.
+Use `FINAL` to read one row per key before ReplacingMergeTree merges the parts.
+Use the [file and line join](SILVER.md#read-the-lines-of-an-analysis) to read a complete analysis.
 
-Two limits follow from the fixed batch ([#4561](https://github.com/constructorfabric/insight/issues/4561)):
+Each model records the start and end of each batch. After an interruption, dbt checks which analyses still need rows.
+It retries each incomplete analysis from an interrupted group separately. The group interruption costs no failures.
+An interrupted solo insert or a short insert with an end record costs one failure per incomplete analysis.
+Completion clears the count. At three failures, the model skips the analysis.
+The post-sync tests report incomplete analyses and their failure counts.
+Correct the cause and run `dbt run --select tag:sonarqube+ --full-refresh`.
 
-- One run stages at most 40 analyses across all sources. While more than 40 branch analyses arrive between two runs, the backlog grows.
-- The first staging of an analysis counts as one of its three attempts. Three transient failures, such as a memory limit or a killed run, therefore end its retries. Stage it again with `dbt run --select tag:sonarqube --full-refresh`.
-
-For each key, the model keeps the newest row in the batch.
-The models append versions to ReplacingMergeTree tables. Use `FINAL` to read one row per key before a merge.
+The line models check the states of new or unfinished analyses in batches.
+If the table UUID changes or the row count decreases, dbt checks the analyses again.
+Before dbt saves the new count, it records each incomplete analysis that needs repair.
+These analyses stay in the queue after an interruption, even if another batch restores the previous row count.
+The post-sync tests also check for missing lines when the total row count stays the same.
+Use a full refresh to restore missing states from Bronze.
 
 | Model | Contents |
 |---|---|
 | `sonarqube__snapshots` | One row per project, branch and analysis with snapshot data. A later incomplete attempt preserves a complete snapshot and its project measures. |
 | `sonarqube__analyses` | One row per analysis record. New records and new snapshots update this table independently. The status stays `missing` until snapshot rows arrive. |
-| `sonarqube__attempts` | Number of file or coverage insert attempts for each snapshot. |
+| `sonarqube__attempts` | Latest batch status and failure count for each analysis and model. |
 | `sonarqube__files` | Files and file measures from complete snapshots. The marker supplies the date and revision before the analysis record arrives. |
-| `sonarqube__line_coverage` | Source lines and coverage measurements for these files. A null hit count means no measurement. |
+| `sonarqube__line_coverage` | Coverage measurements for each line of a file state. A null hit count means no measurement. |
 
 ## Local checks
 

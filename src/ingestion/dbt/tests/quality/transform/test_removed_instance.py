@@ -10,7 +10,7 @@ from two_tenants import OTHER_TENANT, TENANT, Warehouse
 
 REMOVED = (TENANT, "removed")
 KEPT = [(OTHER_TENANT, "removed"), (TENANT, "kept")]
-ATTEMPTS = "SELECT count() FROM staging.sonarqube__attempts WHERE insight_source_id = 'removed'"
+ATTEMPTS = "SELECT count() FROM staging.sonarqube__attempts FINAL WHERE insight_source_id = 'removed'"
 
 
 def _instances(case: Warehouse, analysis: str) -> dict[str, list[tuple[str, str]]]:
@@ -32,7 +32,7 @@ def _seed_each_instance(case: Warehouse, analysis: str, day: int) -> None:
             source,
             analysis,
             (1, 0, "100"),
-            [([1], (1, 0, "100"))],
+            [([day + 1], (1, 0, "100"))],
             stamp=START + timedelta(days=day),
         )
 

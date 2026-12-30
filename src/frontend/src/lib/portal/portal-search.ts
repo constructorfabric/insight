@@ -50,12 +50,24 @@ export interface DashboardSearch {
   range?: string;
 }
 
+export interface PageChoiceSearch {
+  q?: string;
+  sort?: string;
+  actions?: string;
+  pages?: string;
+  feedback?: string;
+  members?: string;
+  subject?: "people" | "tenant";
+  grain?: "day" | "week" | "month" | "quarter" | "year";
+}
+
 export type PortalSearch = GlobalSearch &
   ExploreSearch &
   IdentitiesSearch &
   MetricsViewSearch &
   DashboardListSearch &
-  DashboardSearch;
+  DashboardSearch &
+  PageChoiceSearch;
 
 const PERIODS = new Set<string>(["week", "month", "quarter", "year"]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -105,15 +117,6 @@ export function validateGlobalSearch(raw: Record<string, unknown>): GlobalSearch
     to: custom ? to : undefined,
   };
 }
-
-export const GLOBAL_SEARCH_KEYS = [
-  "scope",
-  "direct",
-  "slice",
-  "period",
-  "from",
-  "to",
-] satisfies Array<keyof GlobalSearch>;
 
 export function validateExploreSearch(raw: Record<string, unknown>): ExploreSearch {
   return { repo: str(raw.repo) };
@@ -168,6 +171,49 @@ export function validateDashboardSearch(raw: Record<string, unknown>): Dashboard
   };
 }
 
+const SORT_KEY = /^-?[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
+const GRAINS = new Set(["day", "week", "month", "quarter", "year"]);
+
+export function sortParam(raw: unknown): string | undefined {
+  const sort = str(raw);
+  return sort && SORT_KEY.test(sort) ? sort : undefined;
+}
+
+function membersParam(raw: unknown): string | undefined {
+  const value = str(raw)?.toLowerCase();
+  if (!value || value === "none") return value;
+  const without = value.startsWith("-") ? "-" : "";
+  const ids = list(value.slice(without.length), PERSON_ID);
+  return ids && `${without}${ids}`;
+}
+
+export function validatePageChoiceSearch(raw: Record<string, unknown>): PageChoiceSearch {
+  const subject = str(raw.subject);
+  const grain = str(raw.grain);
+  return {
+    q: str(raw.q),
+    sort: sortParam(raw.sort),
+    actions: sortParam(raw.actions),
+    pages: sortParam(raw.pages),
+    feedback: sortParam(raw.feedback),
+    members: membersParam(raw.members),
+    subject: subject === "people" || subject === "tenant" ? subject : undefined,
+    grain: grain && GRAINS.has(grain) ? (grain as PageChoiceSearch["grain"]) : undefined,
+  };
+}
+
+export function validatePortalSearch(raw: Record<string, unknown>): PortalSearch {
+  return {
+    ...validateGlobalSearch(raw),
+    ...validateExploreSearch(raw),
+    ...validateIdentitiesSearch(raw),
+    ...validateMetricsViewSearch(raw),
+    ...validateDashboardListSearch(raw),
+    ...validateDashboardSearch(raw),
+    ...validatePageChoiceSearch(raw),
+  };
+}
+
 export function usePortalSearch(): PortalSearch {
   return useSearch({ strict: false }) as PortalSearch;
 }
@@ -176,15 +222,14 @@ export type PortalSearchPatch =
   | Partial<PortalSearch>
   | ((prev: PortalSearch) => Partial<PortalSearch>);
 
-// WORKAROUND: `retainSearchParams` restores any listed key absent from the result, so a cleared
-// key is set to `undefined`, never deleted.
 export function applySearchPatch(
   prev: Record<string, unknown>,
   patch: Partial<PortalSearch>,
 ): Record<string, unknown> {
   const next = { ...prev };
   for (const [key, value] of Object.entries(patch)) {
-    next[key] = value === "" || value === false ? undefined : value;
+    if (value === "" || value === false || value === undefined) delete next[key];
+    else next[key] = value;
   }
   return next;
 }
@@ -192,11 +237,11 @@ export function applySearchPatch(
 export function useSetPortalSearch(): (
   patch: PortalSearchPatch,
   opts?: { replace?: boolean },
-) => void {
+) => Promise<void> {
   const navigate = useNavigate();
   return useCallback(
-    (patch, opts) => {
-      void navigate({
+    async (patch, opts) => {
+      await navigate({
         to: ".",
         search: (prev: Record<string, unknown>) => {
           const resolved = typeof patch === "function" ? patch(prev as PortalSearch) : patch;
@@ -204,6 +249,7 @@ export function useSetPortalSearch(): (
         },
         replace: opts?.replace ?? false,
         resetScroll: false,
+        state: true,
       });
     },
     [navigate],

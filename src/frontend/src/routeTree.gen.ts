@@ -20,14 +20,18 @@ import { Route as ShellHomeIndexRouteImport } from './routes/_shell.home.index'
 import { Route as ShellHomeViewRouteImport } from './routes/_shell.home.$view'
 import { Route as ShellManageIndexRouteImport } from './routes/_shell.manage.index'
 import { Route as ShellManageSurfaceRouteImport } from './routes/_shell.manage.$surface'
+import { Route as ShellManageIdentitiesRouteImport } from './routes/_shell.manage.identities'
 import { Route as ShellPeopleIndexRouteImport } from './routes/_shell.people.index'
 import { Route as ShellPeoplePersonRouteImport } from './routes/_shell.people.$person'
+import { Route as ShellPeopleWorkProfilesRouteImport } from './routes/_shell.people.work-profiles'
 import { Route as ShellReportsIndexRouteImport } from './routes/_shell.reports.index'
 import { Route as ShellReportsViewRouteImport } from './routes/_shell.reports.$view'
 import { Route as ShellDashboardsAlertsIndexRouteImport } from './routes/_shell.dashboards.alerts.index'
 import { Route as ShellDashboardsAlertsNewRouteImport } from './routes/_shell.dashboards.alerts.new'
 import { Route as ShellDashboardsDatasetsIndexRouteImport } from './routes/_shell.dashboards.datasets.index'
 import { Route as ShellDashboardsDatasetsNameRouteImport } from './routes/_shell.dashboards.datasets.$name'
+import { Route as ShellDashboardsFoldersIndexRouteImport } from './routes/_shell.dashboards.folders.index'
+import { Route as ShellDashboardsFoldersFolderRouteImport } from './routes/_shell.dashboards.folders.$folder'
 import { Route as ShellDashboardsMetricsIndexRouteImport } from './routes/_shell.dashboards.metrics.index'
 import { Route as ShellDashboardsMetricsNameRouteImport } from './routes/_shell.dashboards.metrics.$name'
 import { Route as ShellDashboardsNewKindRouteImport } from './routes/_shell.dashboards.new.$kind'
@@ -41,9 +45,20 @@ import { Route as ShellManageIdentitiesIndexRouteImport } from './routes/_shell.
 import { Route as ShellManageIdentitiesModeRouteImport } from './routes/_shell.manage.identities.$mode'
 import { Route as ShellPeoplePersonIndexRouteImport } from './routes/_shell.people.$person.index'
 import { Route as ShellPeoplePersonSectionRouteImport } from './routes/_shell.people.$person.$section'
+import { Route as ShellPeoplePersonWorkProfileRouteImport } from './routes/_shell.people.$person.work-profile'
+import { Route as ShellPeopleTeamIndexRouteImport } from './routes/_shell.people.team.index'
+import { Route as ShellPeopleTeamViewRouteImport } from './routes/_shell.people.team.$view'
 import { Route as ShellDashboardsAlertsIdIndexRouteImport } from './routes/_shell.dashboards.alerts.$id.index'
 import { Route as ShellDashboardsAlertsIdEditRouteImport } from './routes/_shell.dashboards.alerts.$id.edit'
 import { Route as ShellDashboardsEditKindNameRouteImport } from './routes/_shell.dashboards.edit.$kind.$name'
+import { Route as ShellExploreDirLensIndexRouteImport } from './routes/_shell.explore.$dir.$lens.index'
+import { Route as ShellExploreDirLensSplatRouteImport } from './routes/_shell.explore.$dir.$lens.$'
+import { Route as ShellManageIdentitiesAccountsIndexRouteImport } from './routes/_shell.manage.identities.accounts.index'
+import { Route as ShellManageIdentitiesAccountsSplatRouteImport } from './routes/_shell.manage.identities.accounts.$'
+import { Route as ShellManageIdentitiesPeopleIndexRouteImport } from './routes/_shell.manage.identities.people.index'
+import { Route as ShellManageIdentitiesPeoplePersonRouteImport } from './routes/_shell.manage.identities.people.$person'
+import { Route as ShellManageIdentitiesReviewIndexRouteImport } from './routes/_shell.manage.identities.review.index'
+import { Route as ShellManageIdentitiesReviewSplatRouteImport } from './routes/_shell.manage.identities.review.$'
 import { Route as ShellPeoplePersonTeamIndexRouteImport } from './routes/_shell.people.$person.team.index'
 import { Route as ShellPeoplePersonTeamViewRouteImport } from './routes/_shell.people.$person.team.$view'
 
@@ -101,6 +116,11 @@ const ShellManageSurfaceRoute = ShellManageSurfaceRouteImport.update({
   path: '/manage/$surface',
   getParentRoute: () => ShellRoute,
 } as any)
+const ShellManageIdentitiesRoute = ShellManageIdentitiesRouteImport.update({
+  id: '/manage/identities',
+  path: '/manage/identities',
+  getParentRoute: () => ShellRoute,
+} as any)
 const ShellPeopleIndexRoute = ShellPeopleIndexRouteImport.update({
   id: '/people/',
   path: '/people/',
@@ -109,6 +129,11 @@ const ShellPeopleIndexRoute = ShellPeopleIndexRouteImport.update({
 const ShellPeoplePersonRoute = ShellPeoplePersonRouteImport.update({
   id: '/people/$person',
   path: '/people/$person',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellPeopleWorkProfilesRoute = ShellPeopleWorkProfilesRouteImport.update({
+  id: '/people/work-profiles',
+  path: '/people/work-profiles',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellReportsIndexRoute = ShellReportsIndexRouteImport.update({
@@ -143,6 +168,18 @@ const ShellDashboardsDatasetsNameRoute =
   ShellDashboardsDatasetsNameRouteImport.update({
     id: '/datasets/$name',
     path: '/datasets/$name',
+    getParentRoute: () => ShellDashboardsRoute,
+  } as any)
+const ShellDashboardsFoldersIndexRoute =
+  ShellDashboardsFoldersIndexRouteImport.update({
+    id: '/folders/',
+    path: '/folders/',
+    getParentRoute: () => ShellDashboardsRoute,
+  } as any)
+const ShellDashboardsFoldersFolderRoute =
+  ShellDashboardsFoldersFolderRouteImport.update({
+    id: '/folders/$folder',
+    path: '/folders/$folder',
     getParentRoute: () => ShellDashboardsRoute,
   } as any)
 const ShellDashboardsMetricsIndexRoute =
@@ -196,15 +233,15 @@ const ShellExploreAiViewRoute = ShellExploreAiViewRouteImport.update({
 } as any)
 const ShellManageIdentitiesIndexRoute =
   ShellManageIdentitiesIndexRouteImport.update({
-    id: '/manage/identities/',
-    path: '/manage/identities/',
-    getParentRoute: () => ShellRoute,
+    id: '/',
+    path: '/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellManageIdentitiesModeRoute =
   ShellManageIdentitiesModeRouteImport.update({
-    id: '/manage/identities/$mode',
-    path: '/manage/identities/$mode',
-    getParentRoute: () => ShellRoute,
+    id: '/$mode',
+    path: '/$mode',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellPeoplePersonIndexRoute = ShellPeoplePersonIndexRouteImport.update({
   id: '/',
@@ -217,6 +254,22 @@ const ShellPeoplePersonSectionRoute =
     path: '/$section',
     getParentRoute: () => ShellPeoplePersonRoute,
   } as any)
+const ShellPeoplePersonWorkProfileRoute =
+  ShellPeoplePersonWorkProfileRouteImport.update({
+    id: '/work-profile',
+    path: '/work-profile',
+    getParentRoute: () => ShellPeoplePersonRoute,
+  } as any)
+const ShellPeopleTeamIndexRoute = ShellPeopleTeamIndexRouteImport.update({
+  id: '/people/team/',
+  path: '/people/team/',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellPeopleTeamViewRoute = ShellPeopleTeamViewRouteImport.update({
+  id: '/people/team/$view',
+  path: '/people/team/$view',
+  getParentRoute: () => ShellRoute,
+} as any)
 const ShellDashboardsAlertsIdIndexRoute =
   ShellDashboardsAlertsIdIndexRouteImport.update({
     id: '/alerts/$id/',
@@ -234,6 +287,54 @@ const ShellDashboardsEditKindNameRoute =
     id: '/edit/$kind/$name',
     path: '/edit/$kind/$name',
     getParentRoute: () => ShellDashboardsRoute,
+  } as any)
+const ShellExploreDirLensIndexRoute =
+  ShellExploreDirLensIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => ShellExploreDirLensRoute,
+  } as any)
+const ShellExploreDirLensSplatRoute =
+  ShellExploreDirLensSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () => ShellExploreDirLensRoute,
+  } as any)
+const ShellManageIdentitiesAccountsIndexRoute =
+  ShellManageIdentitiesAccountsIndexRouteImport.update({
+    id: '/accounts/',
+    path: '/accounts/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
+  } as any)
+const ShellManageIdentitiesAccountsSplatRoute =
+  ShellManageIdentitiesAccountsSplatRouteImport.update({
+    id: '/accounts/$',
+    path: '/accounts/$',
+    getParentRoute: () => ShellManageIdentitiesRoute,
+  } as any)
+const ShellManageIdentitiesPeopleIndexRoute =
+  ShellManageIdentitiesPeopleIndexRouteImport.update({
+    id: '/people/',
+    path: '/people/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
+  } as any)
+const ShellManageIdentitiesPeoplePersonRoute =
+  ShellManageIdentitiesPeoplePersonRouteImport.update({
+    id: '/people/$person',
+    path: '/people/$person',
+    getParentRoute: () => ShellManageIdentitiesRoute,
+  } as any)
+const ShellManageIdentitiesReviewIndexRoute =
+  ShellManageIdentitiesReviewIndexRouteImport.update({
+    id: '/review/',
+    path: '/review/',
+    getParentRoute: () => ShellManageIdentitiesRoute,
+  } as any)
+const ShellManageIdentitiesReviewSplatRoute =
+  ShellManageIdentitiesReviewSplatRouteImport.update({
+    id: '/review/$',
+    path: '/review/$',
+    getParentRoute: () => ShellManageIdentitiesRoute,
   } as any)
 const ShellPeoplePersonTeamIndexRoute =
   ShellPeoplePersonTeamIndexRouteImport.update({
@@ -255,7 +356,9 @@ export interface FileRoutesByFullPath {
   '/dashboards/$name': typeof ShellDashboardsNameRoute
   '/home/$view': typeof ShellHomeViewRoute
   '/manage/$surface': typeof ShellManageSurfaceRoute
+  '/manage/identities': typeof ShellManageIdentitiesRouteWithChildren
   '/people/$person': typeof ShellPeoplePersonRouteWithChildren
+  '/people/work-profiles': typeof ShellPeopleWorkProfilesRoute
   '/reports/$view': typeof ShellReportsViewRoute
   '/dashboards/': typeof ShellDashboardsIndexRoute
   '/explore/': typeof ShellExploreIndexRoute
@@ -265,25 +368,38 @@ export interface FileRoutesByFullPath {
   '/reports/': typeof ShellReportsIndexRoute
   '/dashboards/alerts/new': typeof ShellDashboardsAlertsNewRoute
   '/dashboards/datasets/$name': typeof ShellDashboardsDatasetsNameRoute
+  '/dashboards/folders/$folder': typeof ShellDashboardsFoldersFolderRoute
   '/dashboards/metrics/$name': typeof ShellDashboardsMetricsNameRoute
   '/dashboards/new/$kind': typeof ShellDashboardsNewKindRoute
   '/dashboards/widgets/$name': typeof ShellDashboardsWidgetsNameRoute
-  '/explore/$dir/$lens': typeof ShellExploreDirLensRoute
+  '/explore/$dir/$lens': typeof ShellExploreDirLensRouteWithChildren
   '/explore/ai/$view': typeof ShellExploreAiViewRoute
   '/manage/identities/$mode': typeof ShellManageIdentitiesModeRoute
   '/people/$person/$section': typeof ShellPeoplePersonSectionRoute
+  '/people/$person/work-profile': typeof ShellPeoplePersonWorkProfileRoute
+  '/people/team/$view': typeof ShellPeopleTeamViewRoute
   '/dashboards/alerts/': typeof ShellDashboardsAlertsIndexRoute
   '/dashboards/datasets/': typeof ShellDashboardsDatasetsIndexRoute
+  '/dashboards/folders/': typeof ShellDashboardsFoldersIndexRoute
   '/dashboards/metrics/': typeof ShellDashboardsMetricsIndexRoute
   '/dashboards/widgets/': typeof ShellDashboardsWidgetsIndexRoute
   '/explore/$dir/': typeof ShellExploreDirIndexRoute
   '/explore/ai/': typeof ShellExploreAiIndexRoute
   '/manage/identities/': typeof ShellManageIdentitiesIndexRoute
   '/people/$person/': typeof ShellPeoplePersonIndexRoute
+  '/people/team/': typeof ShellPeopleTeamIndexRoute
   '/dashboards/alerts/$id/edit': typeof ShellDashboardsAlertsIdEditRoute
   '/dashboards/edit/$kind/$name': typeof ShellDashboardsEditKindNameRoute
+  '/explore/$dir/$lens/$': typeof ShellExploreDirLensSplatRoute
+  '/manage/identities/accounts/$': typeof ShellManageIdentitiesAccountsSplatRoute
+  '/manage/identities/people/$person': typeof ShellManageIdentitiesPeoplePersonRoute
+  '/manage/identities/review/$': typeof ShellManageIdentitiesReviewSplatRoute
   '/people/$person/team/$view': typeof ShellPeoplePersonTeamViewRoute
   '/dashboards/alerts/$id/': typeof ShellDashboardsAlertsIdIndexRoute
+  '/explore/$dir/$lens/': typeof ShellExploreDirLensIndexRoute
+  '/manage/identities/accounts/': typeof ShellManageIdentitiesAccountsIndexRoute
+  '/manage/identities/people/': typeof ShellManageIdentitiesPeopleIndexRoute
+  '/manage/identities/review/': typeof ShellManageIdentitiesReviewIndexRoute
   '/people/$person/team/': typeof ShellPeoplePersonTeamIndexRoute
 }
 export interface FileRoutesByTo {
@@ -292,6 +408,7 @@ export interface FileRoutesByTo {
   '/dashboards/$name': typeof ShellDashboardsNameRoute
   '/home/$view': typeof ShellHomeViewRoute
   '/manage/$surface': typeof ShellManageSurfaceRoute
+  '/people/work-profiles': typeof ShellPeopleWorkProfilesRoute
   '/reports/$view': typeof ShellReportsViewRoute
   '/dashboards': typeof ShellDashboardsIndexRoute
   '/explore': typeof ShellExploreIndexRoute
@@ -301,25 +418,37 @@ export interface FileRoutesByTo {
   '/reports': typeof ShellReportsIndexRoute
   '/dashboards/alerts/new': typeof ShellDashboardsAlertsNewRoute
   '/dashboards/datasets/$name': typeof ShellDashboardsDatasetsNameRoute
+  '/dashboards/folders/$folder': typeof ShellDashboardsFoldersFolderRoute
   '/dashboards/metrics/$name': typeof ShellDashboardsMetricsNameRoute
   '/dashboards/new/$kind': typeof ShellDashboardsNewKindRoute
   '/dashboards/widgets/$name': typeof ShellDashboardsWidgetsNameRoute
-  '/explore/$dir/$lens': typeof ShellExploreDirLensRoute
   '/explore/ai/$view': typeof ShellExploreAiViewRoute
   '/manage/identities/$mode': typeof ShellManageIdentitiesModeRoute
   '/people/$person/$section': typeof ShellPeoplePersonSectionRoute
+  '/people/$person/work-profile': typeof ShellPeoplePersonWorkProfileRoute
+  '/people/team/$view': typeof ShellPeopleTeamViewRoute
   '/dashboards/alerts': typeof ShellDashboardsAlertsIndexRoute
   '/dashboards/datasets': typeof ShellDashboardsDatasetsIndexRoute
+  '/dashboards/folders': typeof ShellDashboardsFoldersIndexRoute
   '/dashboards/metrics': typeof ShellDashboardsMetricsIndexRoute
   '/dashboards/widgets': typeof ShellDashboardsWidgetsIndexRoute
   '/explore/$dir': typeof ShellExploreDirIndexRoute
   '/explore/ai': typeof ShellExploreAiIndexRoute
   '/manage/identities': typeof ShellManageIdentitiesIndexRoute
   '/people/$person': typeof ShellPeoplePersonIndexRoute
+  '/people/team': typeof ShellPeopleTeamIndexRoute
   '/dashboards/alerts/$id/edit': typeof ShellDashboardsAlertsIdEditRoute
   '/dashboards/edit/$kind/$name': typeof ShellDashboardsEditKindNameRoute
+  '/explore/$dir/$lens/$': typeof ShellExploreDirLensSplatRoute
+  '/manage/identities/accounts/$': typeof ShellManageIdentitiesAccountsSplatRoute
+  '/manage/identities/people/$person': typeof ShellManageIdentitiesPeoplePersonRoute
+  '/manage/identities/review/$': typeof ShellManageIdentitiesReviewSplatRoute
   '/people/$person/team/$view': typeof ShellPeoplePersonTeamViewRoute
   '/dashboards/alerts/$id': typeof ShellDashboardsAlertsIdIndexRoute
+  '/explore/$dir/$lens': typeof ShellExploreDirLensIndexRoute
+  '/manage/identities/accounts': typeof ShellManageIdentitiesAccountsIndexRoute
+  '/manage/identities/people': typeof ShellManageIdentitiesPeopleIndexRoute
+  '/manage/identities/review': typeof ShellManageIdentitiesReviewIndexRoute
   '/people/$person/team': typeof ShellPeoplePersonTeamIndexRoute
 }
 export interface FileRoutesById {
@@ -331,7 +460,9 @@ export interface FileRoutesById {
   '/_shell/dashboards/$name': typeof ShellDashboardsNameRoute
   '/_shell/home/$view': typeof ShellHomeViewRoute
   '/_shell/manage/$surface': typeof ShellManageSurfaceRoute
+  '/_shell/manage/identities': typeof ShellManageIdentitiesRouteWithChildren
   '/_shell/people/$person': typeof ShellPeoplePersonRouteWithChildren
+  '/_shell/people/work-profiles': typeof ShellPeopleWorkProfilesRoute
   '/_shell/reports/$view': typeof ShellReportsViewRoute
   '/_shell/dashboards/': typeof ShellDashboardsIndexRoute
   '/_shell/explore/': typeof ShellExploreIndexRoute
@@ -341,25 +472,38 @@ export interface FileRoutesById {
   '/_shell/reports/': typeof ShellReportsIndexRoute
   '/_shell/dashboards/alerts/new': typeof ShellDashboardsAlertsNewRoute
   '/_shell/dashboards/datasets/$name': typeof ShellDashboardsDatasetsNameRoute
+  '/_shell/dashboards/folders/$folder': typeof ShellDashboardsFoldersFolderRoute
   '/_shell/dashboards/metrics/$name': typeof ShellDashboardsMetricsNameRoute
   '/_shell/dashboards/new/$kind': typeof ShellDashboardsNewKindRoute
   '/_shell/dashboards/widgets/$name': typeof ShellDashboardsWidgetsNameRoute
-  '/_shell/explore/$dir/$lens': typeof ShellExploreDirLensRoute
+  '/_shell/explore/$dir/$lens': typeof ShellExploreDirLensRouteWithChildren
   '/_shell/explore/ai/$view': typeof ShellExploreAiViewRoute
   '/_shell/manage/identities/$mode': typeof ShellManageIdentitiesModeRoute
   '/_shell/people/$person/$section': typeof ShellPeoplePersonSectionRoute
+  '/_shell/people/$person/work-profile': typeof ShellPeoplePersonWorkProfileRoute
+  '/_shell/people/team/$view': typeof ShellPeopleTeamViewRoute
   '/_shell/dashboards/alerts/': typeof ShellDashboardsAlertsIndexRoute
   '/_shell/dashboards/datasets/': typeof ShellDashboardsDatasetsIndexRoute
+  '/_shell/dashboards/folders/': typeof ShellDashboardsFoldersIndexRoute
   '/_shell/dashboards/metrics/': typeof ShellDashboardsMetricsIndexRoute
   '/_shell/dashboards/widgets/': typeof ShellDashboardsWidgetsIndexRoute
   '/_shell/explore/$dir/': typeof ShellExploreDirIndexRoute
   '/_shell/explore/ai/': typeof ShellExploreAiIndexRoute
   '/_shell/manage/identities/': typeof ShellManageIdentitiesIndexRoute
   '/_shell/people/$person/': typeof ShellPeoplePersonIndexRoute
+  '/_shell/people/team/': typeof ShellPeopleTeamIndexRoute
   '/_shell/dashboards/alerts/$id/edit': typeof ShellDashboardsAlertsIdEditRoute
   '/_shell/dashboards/edit/$kind/$name': typeof ShellDashboardsEditKindNameRoute
+  '/_shell/explore/$dir/$lens/$': typeof ShellExploreDirLensSplatRoute
+  '/_shell/manage/identities/accounts/$': typeof ShellManageIdentitiesAccountsSplatRoute
+  '/_shell/manage/identities/people/$person': typeof ShellManageIdentitiesPeoplePersonRoute
+  '/_shell/manage/identities/review/$': typeof ShellManageIdentitiesReviewSplatRoute
   '/_shell/people/$person/team/$view': typeof ShellPeoplePersonTeamViewRoute
   '/_shell/dashboards/alerts/$id/': typeof ShellDashboardsAlertsIdIndexRoute
+  '/_shell/explore/$dir/$lens/': typeof ShellExploreDirLensIndexRoute
+  '/_shell/manage/identities/accounts/': typeof ShellManageIdentitiesAccountsIndexRoute
+  '/_shell/manage/identities/people/': typeof ShellManageIdentitiesPeopleIndexRoute
+  '/_shell/manage/identities/review/': typeof ShellManageIdentitiesReviewIndexRoute
   '/_shell/people/$person/team/': typeof ShellPeoplePersonTeamIndexRoute
 }
 export interface FileRouteTypes {
@@ -371,7 +515,9 @@ export interface FileRouteTypes {
     | '/dashboards/$name'
     | '/home/$view'
     | '/manage/$surface'
+    | '/manage/identities'
     | '/people/$person'
+    | '/people/work-profiles'
     | '/reports/$view'
     | '/dashboards/'
     | '/explore/'
@@ -381,6 +527,7 @@ export interface FileRouteTypes {
     | '/reports/'
     | '/dashboards/alerts/new'
     | '/dashboards/datasets/$name'
+    | '/dashboards/folders/$folder'
     | '/dashboards/metrics/$name'
     | '/dashboards/new/$kind'
     | '/dashboards/widgets/$name'
@@ -388,18 +535,30 @@ export interface FileRouteTypes {
     | '/explore/ai/$view'
     | '/manage/identities/$mode'
     | '/people/$person/$section'
+    | '/people/$person/work-profile'
+    | '/people/team/$view'
     | '/dashboards/alerts/'
     | '/dashboards/datasets/'
+    | '/dashboards/folders/'
     | '/dashboards/metrics/'
     | '/dashboards/widgets/'
     | '/explore/$dir/'
     | '/explore/ai/'
     | '/manage/identities/'
     | '/people/$person/'
+    | '/people/team/'
     | '/dashboards/alerts/$id/edit'
     | '/dashboards/edit/$kind/$name'
+    | '/explore/$dir/$lens/$'
+    | '/manage/identities/accounts/$'
+    | '/manage/identities/people/$person'
+    | '/manage/identities/review/$'
     | '/people/$person/team/$view'
     | '/dashboards/alerts/$id/'
+    | '/explore/$dir/$lens/'
+    | '/manage/identities/accounts/'
+    | '/manage/identities/people/'
+    | '/manage/identities/review/'
     | '/people/$person/team/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -408,6 +567,7 @@ export interface FileRouteTypes {
     | '/dashboards/$name'
     | '/home/$view'
     | '/manage/$surface'
+    | '/people/work-profiles'
     | '/reports/$view'
     | '/dashboards'
     | '/explore'
@@ -417,25 +577,37 @@ export interface FileRouteTypes {
     | '/reports'
     | '/dashboards/alerts/new'
     | '/dashboards/datasets/$name'
+    | '/dashboards/folders/$folder'
     | '/dashboards/metrics/$name'
     | '/dashboards/new/$kind'
     | '/dashboards/widgets/$name'
-    | '/explore/$dir/$lens'
     | '/explore/ai/$view'
     | '/manage/identities/$mode'
     | '/people/$person/$section'
+    | '/people/$person/work-profile'
+    | '/people/team/$view'
     | '/dashboards/alerts'
     | '/dashboards/datasets'
+    | '/dashboards/folders'
     | '/dashboards/metrics'
     | '/dashboards/widgets'
     | '/explore/$dir'
     | '/explore/ai'
     | '/manage/identities'
     | '/people/$person'
+    | '/people/team'
     | '/dashboards/alerts/$id/edit'
     | '/dashboards/edit/$kind/$name'
+    | '/explore/$dir/$lens/$'
+    | '/manage/identities/accounts/$'
+    | '/manage/identities/people/$person'
+    | '/manage/identities/review/$'
     | '/people/$person/team/$view'
     | '/dashboards/alerts/$id'
+    | '/explore/$dir/$lens'
+    | '/manage/identities/accounts'
+    | '/manage/identities/people'
+    | '/manage/identities/review'
     | '/people/$person/team'
   id:
     | '__root__'
@@ -446,7 +618,9 @@ export interface FileRouteTypes {
     | '/_shell/dashboards/$name'
     | '/_shell/home/$view'
     | '/_shell/manage/$surface'
+    | '/_shell/manage/identities'
     | '/_shell/people/$person'
+    | '/_shell/people/work-profiles'
     | '/_shell/reports/$view'
     | '/_shell/dashboards/'
     | '/_shell/explore/'
@@ -456,6 +630,7 @@ export interface FileRouteTypes {
     | '/_shell/reports/'
     | '/_shell/dashboards/alerts/new'
     | '/_shell/dashboards/datasets/$name'
+    | '/_shell/dashboards/folders/$folder'
     | '/_shell/dashboards/metrics/$name'
     | '/_shell/dashboards/new/$kind'
     | '/_shell/dashboards/widgets/$name'
@@ -463,18 +638,30 @@ export interface FileRouteTypes {
     | '/_shell/explore/ai/$view'
     | '/_shell/manage/identities/$mode'
     | '/_shell/people/$person/$section'
+    | '/_shell/people/$person/work-profile'
+    | '/_shell/people/team/$view'
     | '/_shell/dashboards/alerts/'
     | '/_shell/dashboards/datasets/'
+    | '/_shell/dashboards/folders/'
     | '/_shell/dashboards/metrics/'
     | '/_shell/dashboards/widgets/'
     | '/_shell/explore/$dir/'
     | '/_shell/explore/ai/'
     | '/_shell/manage/identities/'
     | '/_shell/people/$person/'
+    | '/_shell/people/team/'
     | '/_shell/dashboards/alerts/$id/edit'
     | '/_shell/dashboards/edit/$kind/$name'
+    | '/_shell/explore/$dir/$lens/$'
+    | '/_shell/manage/identities/accounts/$'
+    | '/_shell/manage/identities/people/$person'
+    | '/_shell/manage/identities/review/$'
     | '/_shell/people/$person/team/$view'
     | '/_shell/dashboards/alerts/$id/'
+    | '/_shell/explore/$dir/$lens/'
+    | '/_shell/manage/identities/accounts/'
+    | '/_shell/manage/identities/people/'
+    | '/_shell/manage/identities/review/'
     | '/_shell/people/$person/team/'
   fileRoutesById: FileRoutesById
 }
@@ -563,6 +750,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellManageSurfaceRouteImport
       parentRoute: typeof ShellRoute
     }
+    '/_shell/manage/identities': {
+      id: '/_shell/manage/identities'
+      path: '/manage/identities'
+      fullPath: '/manage/identities'
+      preLoaderRoute: typeof ShellManageIdentitiesRouteImport
+      parentRoute: typeof ShellRoute
+    }
     '/_shell/people/': {
       id: '/_shell/people/'
       path: '/people'
@@ -575,6 +769,13 @@ declare module '@tanstack/react-router' {
       path: '/people/$person'
       fullPath: '/people/$person'
       preLoaderRoute: typeof ShellPeoplePersonRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/people/work-profiles': {
+      id: '/_shell/people/work-profiles'
+      path: '/people/work-profiles'
+      fullPath: '/people/work-profiles'
+      preLoaderRoute: typeof ShellPeopleWorkProfilesRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/reports/': {
@@ -617,6 +818,20 @@ declare module '@tanstack/react-router' {
       path: '/datasets/$name'
       fullPath: '/dashboards/datasets/$name'
       preLoaderRoute: typeof ShellDashboardsDatasetsNameRouteImport
+      parentRoute: typeof ShellDashboardsRoute
+    }
+    '/_shell/dashboards/folders/': {
+      id: '/_shell/dashboards/folders/'
+      path: '/folders'
+      fullPath: '/dashboards/folders/'
+      preLoaderRoute: typeof ShellDashboardsFoldersIndexRouteImport
+      parentRoute: typeof ShellDashboardsRoute
+    }
+    '/_shell/dashboards/folders/$folder': {
+      id: '/_shell/dashboards/folders/$folder'
+      path: '/folders/$folder'
+      fullPath: '/dashboards/folders/$folder'
+      preLoaderRoute: typeof ShellDashboardsFoldersFolderRouteImport
       parentRoute: typeof ShellDashboardsRoute
     }
     '/_shell/dashboards/metrics/': {
@@ -684,17 +899,17 @@ declare module '@tanstack/react-router' {
     }
     '/_shell/manage/identities/': {
       id: '/_shell/manage/identities/'
-      path: '/manage/identities'
+      path: '/'
       fullPath: '/manage/identities/'
       preLoaderRoute: typeof ShellManageIdentitiesIndexRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/manage/identities/$mode': {
       id: '/_shell/manage/identities/$mode'
-      path: '/manage/identities/$mode'
+      path: '/$mode'
       fullPath: '/manage/identities/$mode'
       preLoaderRoute: typeof ShellManageIdentitiesModeRouteImport
-      parentRoute: typeof ShellRoute
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/people/$person/': {
       id: '/_shell/people/$person/'
@@ -709,6 +924,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/people/$person/$section'
       preLoaderRoute: typeof ShellPeoplePersonSectionRouteImport
       parentRoute: typeof ShellPeoplePersonRoute
+    }
+    '/_shell/people/$person/work-profile': {
+      id: '/_shell/people/$person/work-profile'
+      path: '/work-profile'
+      fullPath: '/people/$person/work-profile'
+      preLoaderRoute: typeof ShellPeoplePersonWorkProfileRouteImport
+      parentRoute: typeof ShellPeoplePersonRoute
+    }
+    '/_shell/people/team/': {
+      id: '/_shell/people/team/'
+      path: '/people/team'
+      fullPath: '/people/team/'
+      preLoaderRoute: typeof ShellPeopleTeamIndexRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/people/team/$view': {
+      id: '/_shell/people/team/$view'
+      path: '/people/team/$view'
+      fullPath: '/people/team/$view'
+      preLoaderRoute: typeof ShellPeopleTeamViewRouteImport
+      parentRoute: typeof ShellRoute
     }
     '/_shell/dashboards/alerts/$id/': {
       id: '/_shell/dashboards/alerts/$id/'
@@ -730,6 +966,62 @@ declare module '@tanstack/react-router' {
       fullPath: '/dashboards/edit/$kind/$name'
       preLoaderRoute: typeof ShellDashboardsEditKindNameRouteImport
       parentRoute: typeof ShellDashboardsRoute
+    }
+    '/_shell/explore/$dir/$lens/': {
+      id: '/_shell/explore/$dir/$lens/'
+      path: '/'
+      fullPath: '/explore/$dir/$lens/'
+      preLoaderRoute: typeof ShellExploreDirLensIndexRouteImport
+      parentRoute: typeof ShellExploreDirLensRoute
+    }
+    '/_shell/explore/$dir/$lens/$': {
+      id: '/_shell/explore/$dir/$lens/$'
+      path: '/$'
+      fullPath: '/explore/$dir/$lens/$'
+      preLoaderRoute: typeof ShellExploreDirLensSplatRouteImport
+      parentRoute: typeof ShellExploreDirLensRoute
+    }
+    '/_shell/manage/identities/accounts/': {
+      id: '/_shell/manage/identities/accounts/'
+      path: '/accounts'
+      fullPath: '/manage/identities/accounts/'
+      preLoaderRoute: typeof ShellManageIdentitiesAccountsIndexRouteImport
+      parentRoute: typeof ShellManageIdentitiesRoute
+    }
+    '/_shell/manage/identities/accounts/$': {
+      id: '/_shell/manage/identities/accounts/$'
+      path: '/accounts/$'
+      fullPath: '/manage/identities/accounts/$'
+      preLoaderRoute: typeof ShellManageIdentitiesAccountsSplatRouteImport
+      parentRoute: typeof ShellManageIdentitiesRoute
+    }
+    '/_shell/manage/identities/people/': {
+      id: '/_shell/manage/identities/people/'
+      path: '/people'
+      fullPath: '/manage/identities/people/'
+      preLoaderRoute: typeof ShellManageIdentitiesPeopleIndexRouteImport
+      parentRoute: typeof ShellManageIdentitiesRoute
+    }
+    '/_shell/manage/identities/people/$person': {
+      id: '/_shell/manage/identities/people/$person'
+      path: '/people/$person'
+      fullPath: '/manage/identities/people/$person'
+      preLoaderRoute: typeof ShellManageIdentitiesPeoplePersonRouteImport
+      parentRoute: typeof ShellManageIdentitiesRoute
+    }
+    '/_shell/manage/identities/review/': {
+      id: '/_shell/manage/identities/review/'
+      path: '/review'
+      fullPath: '/manage/identities/review/'
+      preLoaderRoute: typeof ShellManageIdentitiesReviewIndexRouteImport
+      parentRoute: typeof ShellManageIdentitiesRoute
+    }
+    '/_shell/manage/identities/review/$': {
+      id: '/_shell/manage/identities/review/$'
+      path: '/review/$'
+      fullPath: '/manage/identities/review/$'
+      preLoaderRoute: typeof ShellManageIdentitiesReviewSplatRouteImport
+      parentRoute: typeof ShellManageIdentitiesRoute
     }
     '/_shell/people/$person/team/': {
       id: '/_shell/people/$person/team/'
@@ -753,11 +1045,13 @@ interface ShellDashboardsRouteChildren {
   ShellDashboardsIndexRoute: typeof ShellDashboardsIndexRoute
   ShellDashboardsAlertsNewRoute: typeof ShellDashboardsAlertsNewRoute
   ShellDashboardsDatasetsNameRoute: typeof ShellDashboardsDatasetsNameRoute
+  ShellDashboardsFoldersFolderRoute: typeof ShellDashboardsFoldersFolderRoute
   ShellDashboardsMetricsNameRoute: typeof ShellDashboardsMetricsNameRoute
   ShellDashboardsNewKindRoute: typeof ShellDashboardsNewKindRoute
   ShellDashboardsWidgetsNameRoute: typeof ShellDashboardsWidgetsNameRoute
   ShellDashboardsAlertsIndexRoute: typeof ShellDashboardsAlertsIndexRoute
   ShellDashboardsDatasetsIndexRoute: typeof ShellDashboardsDatasetsIndexRoute
+  ShellDashboardsFoldersIndexRoute: typeof ShellDashboardsFoldersIndexRoute
   ShellDashboardsMetricsIndexRoute: typeof ShellDashboardsMetricsIndexRoute
   ShellDashboardsWidgetsIndexRoute: typeof ShellDashboardsWidgetsIndexRoute
   ShellDashboardsAlertsIdEditRoute: typeof ShellDashboardsAlertsIdEditRoute
@@ -770,11 +1064,13 @@ const ShellDashboardsRouteChildren: ShellDashboardsRouteChildren = {
   ShellDashboardsIndexRoute: ShellDashboardsIndexRoute,
   ShellDashboardsAlertsNewRoute: ShellDashboardsAlertsNewRoute,
   ShellDashboardsDatasetsNameRoute: ShellDashboardsDatasetsNameRoute,
+  ShellDashboardsFoldersFolderRoute: ShellDashboardsFoldersFolderRoute,
   ShellDashboardsMetricsNameRoute: ShellDashboardsMetricsNameRoute,
   ShellDashboardsNewKindRoute: ShellDashboardsNewKindRoute,
   ShellDashboardsWidgetsNameRoute: ShellDashboardsWidgetsNameRoute,
   ShellDashboardsAlertsIndexRoute: ShellDashboardsAlertsIndexRoute,
   ShellDashboardsDatasetsIndexRoute: ShellDashboardsDatasetsIndexRoute,
+  ShellDashboardsFoldersIndexRoute: ShellDashboardsFoldersIndexRoute,
   ShellDashboardsMetricsIndexRoute: ShellDashboardsMetricsIndexRoute,
   ShellDashboardsWidgetsIndexRoute: ShellDashboardsWidgetsIndexRoute,
   ShellDashboardsAlertsIdEditRoute: ShellDashboardsAlertsIdEditRoute,
@@ -786,8 +1082,39 @@ const ShellDashboardsRouteWithChildren = ShellDashboardsRoute._addFileChildren(
   ShellDashboardsRouteChildren,
 )
 
+interface ShellManageIdentitiesRouteChildren {
+  ShellManageIdentitiesModeRoute: typeof ShellManageIdentitiesModeRoute
+  ShellManageIdentitiesIndexRoute: typeof ShellManageIdentitiesIndexRoute
+  ShellManageIdentitiesAccountsSplatRoute: typeof ShellManageIdentitiesAccountsSplatRoute
+  ShellManageIdentitiesPeoplePersonRoute: typeof ShellManageIdentitiesPeoplePersonRoute
+  ShellManageIdentitiesReviewSplatRoute: typeof ShellManageIdentitiesReviewSplatRoute
+  ShellManageIdentitiesAccountsIndexRoute: typeof ShellManageIdentitiesAccountsIndexRoute
+  ShellManageIdentitiesPeopleIndexRoute: typeof ShellManageIdentitiesPeopleIndexRoute
+  ShellManageIdentitiesReviewIndexRoute: typeof ShellManageIdentitiesReviewIndexRoute
+}
+
+const ShellManageIdentitiesRouteChildren: ShellManageIdentitiesRouteChildren = {
+  ShellManageIdentitiesModeRoute: ShellManageIdentitiesModeRoute,
+  ShellManageIdentitiesIndexRoute: ShellManageIdentitiesIndexRoute,
+  ShellManageIdentitiesAccountsSplatRoute:
+    ShellManageIdentitiesAccountsSplatRoute,
+  ShellManageIdentitiesPeoplePersonRoute:
+    ShellManageIdentitiesPeoplePersonRoute,
+  ShellManageIdentitiesReviewSplatRoute: ShellManageIdentitiesReviewSplatRoute,
+  ShellManageIdentitiesAccountsIndexRoute:
+    ShellManageIdentitiesAccountsIndexRoute,
+  ShellManageIdentitiesPeopleIndexRoute: ShellManageIdentitiesPeopleIndexRoute,
+  ShellManageIdentitiesReviewIndexRoute: ShellManageIdentitiesReviewIndexRoute,
+}
+
+const ShellManageIdentitiesRouteWithChildren =
+  ShellManageIdentitiesRoute._addFileChildren(
+    ShellManageIdentitiesRouteChildren,
+  )
+
 interface ShellPeoplePersonRouteChildren {
   ShellPeoplePersonSectionRoute: typeof ShellPeoplePersonSectionRoute
+  ShellPeoplePersonWorkProfileRoute: typeof ShellPeoplePersonWorkProfileRoute
   ShellPeoplePersonIndexRoute: typeof ShellPeoplePersonIndexRoute
   ShellPeoplePersonTeamViewRoute: typeof ShellPeoplePersonTeamViewRoute
   ShellPeoplePersonTeamIndexRoute: typeof ShellPeoplePersonTeamIndexRoute
@@ -795,6 +1122,7 @@ interface ShellPeoplePersonRouteChildren {
 
 const ShellPeoplePersonRouteChildren: ShellPeoplePersonRouteChildren = {
   ShellPeoplePersonSectionRoute: ShellPeoplePersonSectionRoute,
+  ShellPeoplePersonWorkProfileRoute: ShellPeoplePersonWorkProfileRoute,
   ShellPeoplePersonIndexRoute: ShellPeoplePersonIndexRoute,
   ShellPeoplePersonTeamViewRoute: ShellPeoplePersonTeamViewRoute,
   ShellPeoplePersonTeamIndexRoute: ShellPeoplePersonTeamIndexRoute,
@@ -803,42 +1131,59 @@ const ShellPeoplePersonRouteChildren: ShellPeoplePersonRouteChildren = {
 const ShellPeoplePersonRouteWithChildren =
   ShellPeoplePersonRoute._addFileChildren(ShellPeoplePersonRouteChildren)
 
+interface ShellExploreDirLensRouteChildren {
+  ShellExploreDirLensSplatRoute: typeof ShellExploreDirLensSplatRoute
+  ShellExploreDirLensIndexRoute: typeof ShellExploreDirLensIndexRoute
+}
+
+const ShellExploreDirLensRouteChildren: ShellExploreDirLensRouteChildren = {
+  ShellExploreDirLensSplatRoute: ShellExploreDirLensSplatRoute,
+  ShellExploreDirLensIndexRoute: ShellExploreDirLensIndexRoute,
+}
+
+const ShellExploreDirLensRouteWithChildren =
+  ShellExploreDirLensRoute._addFileChildren(ShellExploreDirLensRouteChildren)
+
 interface ShellRouteChildren {
   ShellDashboardsRoute: typeof ShellDashboardsRouteWithChildren
   ShellHomeViewRoute: typeof ShellHomeViewRoute
   ShellManageSurfaceRoute: typeof ShellManageSurfaceRoute
+  ShellManageIdentitiesRoute: typeof ShellManageIdentitiesRouteWithChildren
   ShellPeoplePersonRoute: typeof ShellPeoplePersonRouteWithChildren
+  ShellPeopleWorkProfilesRoute: typeof ShellPeopleWorkProfilesRoute
   ShellReportsViewRoute: typeof ShellReportsViewRoute
   ShellExploreIndexRoute: typeof ShellExploreIndexRoute
   ShellHomeIndexRoute: typeof ShellHomeIndexRoute
   ShellManageIndexRoute: typeof ShellManageIndexRoute
   ShellPeopleIndexRoute: typeof ShellPeopleIndexRoute
   ShellReportsIndexRoute: typeof ShellReportsIndexRoute
-  ShellExploreDirLensRoute: typeof ShellExploreDirLensRoute
+  ShellExploreDirLensRoute: typeof ShellExploreDirLensRouteWithChildren
   ShellExploreAiViewRoute: typeof ShellExploreAiViewRoute
-  ShellManageIdentitiesModeRoute: typeof ShellManageIdentitiesModeRoute
+  ShellPeopleTeamViewRoute: typeof ShellPeopleTeamViewRoute
   ShellExploreDirIndexRoute: typeof ShellExploreDirIndexRoute
   ShellExploreAiIndexRoute: typeof ShellExploreAiIndexRoute
-  ShellManageIdentitiesIndexRoute: typeof ShellManageIdentitiesIndexRoute
+  ShellPeopleTeamIndexRoute: typeof ShellPeopleTeamIndexRoute
 }
 
 const ShellRouteChildren: ShellRouteChildren = {
   ShellDashboardsRoute: ShellDashboardsRouteWithChildren,
   ShellHomeViewRoute: ShellHomeViewRoute,
   ShellManageSurfaceRoute: ShellManageSurfaceRoute,
+  ShellManageIdentitiesRoute: ShellManageIdentitiesRouteWithChildren,
   ShellPeoplePersonRoute: ShellPeoplePersonRouteWithChildren,
+  ShellPeopleWorkProfilesRoute: ShellPeopleWorkProfilesRoute,
   ShellReportsViewRoute: ShellReportsViewRoute,
   ShellExploreIndexRoute: ShellExploreIndexRoute,
   ShellHomeIndexRoute: ShellHomeIndexRoute,
   ShellManageIndexRoute: ShellManageIndexRoute,
   ShellPeopleIndexRoute: ShellPeopleIndexRoute,
   ShellReportsIndexRoute: ShellReportsIndexRoute,
-  ShellExploreDirLensRoute: ShellExploreDirLensRoute,
+  ShellExploreDirLensRoute: ShellExploreDirLensRouteWithChildren,
   ShellExploreAiViewRoute: ShellExploreAiViewRoute,
-  ShellManageIdentitiesModeRoute: ShellManageIdentitiesModeRoute,
+  ShellPeopleTeamViewRoute: ShellPeopleTeamViewRoute,
   ShellExploreDirIndexRoute: ShellExploreDirIndexRoute,
   ShellExploreAiIndexRoute: ShellExploreAiIndexRoute,
-  ShellManageIdentitiesIndexRoute: ShellManageIdentitiesIndexRoute,
+  ShellPeopleTeamIndexRoute: ShellPeopleTeamIndexRoute,
 }
 
 const ShellRouteWithChildren = ShellRoute._addFileChildren(ShellRouteChildren)

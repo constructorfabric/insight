@@ -174,7 +174,7 @@ wheels = [
 
 [[package]]
 name = "bullmq"
-version = "3.7.2"
+version = "3.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "croniter" },
@@ -182,9 +182,9 @@ dependencies = [
     { name = "redis" },
     { name = "semver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/26/41/a00f8421dfa4fd2349686e8165eab50d313aae6bea329e46670ab0b73a64/bullmq-3.7.2.tar.gz", hash = "sha256:bc263a2ad0339b7509a76dd0c2ea21ae8fa9a3b6db2638ea56c0d9b6202e7308", size = 935015, upload-time = "2026-12-19T09:19:09.13Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/6d/cd787ab5d18a12508a80c4e5a368da0d6c691c487d6c578c84bdbb1702a6/bullmq-3.8.0.tar.gz", hash = "sha256:7c47d6ae97a71ca6bab764551d4c8b6b5788f0ad4bde7bea92c254b40fe64762", size = 935062, upload-time = "2026-12-22T06:06:05.678Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f3/b5/7ea3cb3431d24a446c56a0afbce769065cf3622f488cd3f794020393844a/bullmq-3.7.2-py3-none-any.whl", hash = "sha256:375722d14a8dc0bca4f0c0eabf6bc32f0c7c0fc0b10ec510b2987d79d50eee87", size = 1106812, upload-time = "2026-12-19T09:19:07.581Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/e6/72e59d55d23e52845e31381d49b46b52c6224047e9d6ef34a22a3a6eecec/bullmq-3.8.0-py3-none-any.whl", hash = "sha256:1060c8b73b55b808295594c2bf03f8ef82e0572c53d260dc0fa90f9b4f1f0253", size = 1106906, upload-time = "2026-12-22T06:06:04.34Z" },
 ]
 
 [[package]]
@@ -691,7 +691,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bullmq", specifier = "==3.7.2" },
+    { name = "bullmq", specifier = "==3.8.0" },
     { name = "clickhouse-connect", specifier = ">=0.7" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.20" },

@@ -6,7 +6,7 @@ vi.mock("@tanstack/react-router", async () => {
 
 import { portalRouter } from "@/test/portal-router";
 
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
@@ -315,6 +315,29 @@ describe("AiCostView", () => {
     render(<AiCostView item={null} />);
     expect(screen.getByText(/boss's org · 5 people/)).toBeInTheDocument();
     expect(screen.getByText("boss")).toBeInTheDocument();
+  });
+
+  it("keeps the sort of the person table in the URL", () => {
+    render(<AiCostView item={null} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Person" }));
+
+    expect(portalRouter.search).toMatchObject({ sort: "name" });
+  });
+
+  it("keeps the default order when the URL names an unknown column", () => {
+    portalRouter.reset("/explore/ai");
+    mocks.tree = person("boss", {}, [...LABELS].reverse().map((l) => person(l)));
+    mocks.roster = peopleFromIdentityTree(mocks.tree);
+    const names = () => screen.getAllByRole("rowheader").map((cell) => cell.textContent);
+
+    const page = render(<AiCostView item={null} />);
+    const byDefault = names();
+    page.unmount();
+
+    act(() => portalRouter.set({ sort: "no-such-column" }));
+    render(<AiCostView item={null} />);
+    expect(names()).toStrictEqual(byDefault);
   });
 
   it("gates on an empty scope instead of rendering zero KPIs", () => {
