@@ -18,8 +18,8 @@ description: >
   each person's bugs carrying THEIR own type -> bugs_fixed = {1,2,3,4,5} and
   bugs_ratio = {20,40,60,80,100}. heidi closes 2 Tasks and 0 bugs: sumIfOrNull
   computes NULL over her zero bug rows for bugs_fixed, so she stays out of that
-  pool of 5. The ratio treats a missing numerator as 0 when closes exist, so
-  her bugs_ratio is 0 and the bugs_ratio pool is the 6 members.
+  pool of 5. Each of her tasks emits a 0 numerator, so her bugs_ratio is 0 and
+  the bugs_ratio pool is the 6 members.
 
 bronze:
   bronze_bamboohr.employees:

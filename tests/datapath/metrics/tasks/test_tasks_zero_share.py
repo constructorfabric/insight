@@ -1,8 +1,8 @@
 """Zero-percent task ratios when every close misses the metric condition.
 
 Alice closes three late Task issues that carry a due date. On-time delivery,
-due-date compliance and bug share then have a denominator and no numerator, so
-each ratio is 0. A window with no closes still serves null.
+due-date compliance and bug share then have a denominator and a zero numerator,
+so each ratio is 0. A window with no closes still serves null.
 """
 
 from __future__ import annotations

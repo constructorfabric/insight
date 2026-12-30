@@ -73,7 +73,7 @@ def test_peer_quantiles_disclosed(spec: SpecRun) -> None:
     )
 
 
-def test_zero_bug_member_has_no_observation(spec: SpecRun) -> None:
+def test_zero_bug_member_has_zero_share_and_no_bug_count(spec: SpecRun) -> None:
     """Heidi closes 2 tasks and 0 bugs: bugs_fixed stays NULL, bugs_ratio is 0,
     and the bugs_fixed pool of 5 still discloses the quantiles."""
     r = spec.call(

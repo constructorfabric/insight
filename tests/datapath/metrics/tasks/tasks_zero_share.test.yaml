@@ -10,9 +10,8 @@ description: >
       Task type reach the unified task row
     • gold:   on-time delivery is on-time closes over all closes; due-date
       compliance is on-time closes over closes that had a due date; bug share
-      is bug closes over all closes. Gold emits a numerator row only when the
-      condition holds, so a window of late non-bug closes has a denominator
-      and no numerator.
+      is classified bug closes over all closes. A late dated close emits 0 for
+      the on-time numerator. A task emits 0 for the bug-share numerator.
 
   Cases: the June window serves 0 for all three ratios and 3 for tasks.closed.
   A January window with no closes serves null.
