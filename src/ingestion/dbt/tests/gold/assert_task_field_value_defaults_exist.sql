@@ -38,7 +38,7 @@ standardized AS (
     ] AS roles
     WHERE r.role = roles.1
 ),
--- Same bitemporal shape as task_issue_state's default CTEs: latest row per key
+-- Same bitemporal shape as `field_value_default_decisions`: latest row per key
 -- first, tombstone and domain filter after, so a retraction cannot resurrect
 -- the decision it retracts.
 decided AS (
@@ -60,8 +60,8 @@ decided AS (
         LIMIT 1 BY insight_tenant_id, insight_source_id, field
     )
     WHERE is_deleted = 0
-      AND ((field = 'issue_type' AND default_value IN ('bug', 'task', 'unknown'))
-           OR (field = 'resolution' AND default_value IN ('fixed', 'duplicate', 'wontfix', 'unknown')))
+      AND ((field = 'issue_type' AND default_value IN ({{ field_value_domain('issue_type') }}))
+           OR (field = 'resolution' AND default_value IN ({{ field_value_domain('resolution') }})))
 )
 SELECT
     u.insight_tenant_id         AS insight_tenant_id,

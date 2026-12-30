@@ -353,11 +353,6 @@ class MetricGroupLimitRequest(BaseModel):
     rank_by_metric: str | None = None
 
 
-class MetricOrigin(StrEnum):
-    builtin = 'builtin'
-    custom = 'custom'
-
-
 class Computation6(StrEnum):
     sum = 'sum'
 
@@ -1047,13 +1042,12 @@ class MetricDefinitionView(BaseModel):
     format: MetricFormat
     is_enabled: bool
     label: str
-    last_observed_date: date_aliased | None = Field(None, description="Newest `metric_date` ever observed across the definition's input\nmeasures; absent when no observation has ever been seen. Freshness\nsignal, orthogonal to `schema_status`. Not maintained for `custom`\nmetrics (see `origin`).")
+    last_observed_date: date_aliased | None = Field(None, description="Newest `metric_date` ever observed across the definition's input\nmeasures; absent when no observation has ever been seen. Freshness\nsignal, orthogonal to `schema_status`.")
     metric_key: str
-    origin: MetricOrigin = Field(..., description='`builtin` metrics read managed observation relations; `custom` metrics\nexecute inline SQL at query time. The validator stamps `schema_status`\nand `last_observed_date` from materialized relations only, so for\n`custom` those fields stay `unchecked` / absent regardless of data —\nreaders must not interpret them as "never measured" for custom metrics.')
     revision_window_days: int | None = Field(None, description='Deprecated, kept for consumers written before `settled_through`: how many\ndays back from `last_observed_date` a reading may still be revised.\n\nA duration cannot express a boundary anchored to the billing month, so\nfor a month-anchored measure this is the longest that boundary can ever\nbe — an over-statement, never an under-statement. Absence still means\n"settles on arrival", which is why a metric under any rule reports a\nnumber here rather than omitting one it cannot state exactly. Read\n`settled_through` instead.', ge=0)
     schema_error_code: MetricSchemaErrorCode | None = None
     schema_status: SchemaStatus
-    settled_through: date_aliased | None = Field(None, description='Newest delivered date considered settled under the declared revision\nrule. Absent where the source declares none, and for `custom` metrics,\nwhich read no managed source — absence means "settles on arrival", not\n"revised forever".\n\nA rule states how a supplier normally revises, not what it is incapable\nof: a correction outside that behaviour can still reach a date reported\nas settled.\n\nA date rather than the rule that produced it: how far back revision\nreaches depends on the rule\'s own anchor, and a consumer holding a day\ncount has to re-derive the anchor to use it.')
+    settled_through: date_aliased | None = Field(None, description='Newest delivered date considered settled under the declared revision\nrule. Absent where the source declares none — absence means "settles on\narrival", not "revised forever".\n\nA rule states how a supplier normally revises, not what it is incapable\nof: a correction outside that behaviour can still reach a date reported\nas settled.\n\nA date rather than the rule that produced it: how far back revision\nreaches depends on the rule\'s own anchor, and a consumer holding a day\ncount has to re-derive the anchor to use it.')
     short_label: str | None = Field(None, description='Compact label for dense surfaces; absent when the full label is\nalready compact enough.')
     subject: str | None = Field(None, description='The single topic this metric belongs to within its family, so a surface\nlisting a family can partition it into topics rather than only sorting\nby name. Exactly one per metric; absent only for metrics that declare\nnone.')
     tags: list[str] = Field(..., description='Cross-cutting labels a surface can filter or search by; many per metric,\nunlike the singular `subject`. Empty when the metric declares none.')

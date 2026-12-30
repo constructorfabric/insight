@@ -28,6 +28,7 @@ sys.path.insert(0, str(INGESTION / "scripts"))
 
 from bronze import create_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
+from removals import create_removals  # noqa: E402
 
 SOURCE = "synthetic-zendesk"
 TENANT = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -73,9 +74,20 @@ class Warehouse:
         )
         return result.success, "\n".join(messages)[-10000:]
 
-    def failing_tests(self, names: Sequence[str]) -> set[str]:
+    def failing_tests(self, names: Sequence[str], *args: str) -> set[str]:
+        # INVARIANT: pass the `--vars` of the build before; other vars make dbt parse the whole project again.
         result = dbtRunner().invoke(
-            ["test", "--project-dir", str(DBT), "--profiles-dir", str(self.profile), "--quiet", "--select", *names]
+            [
+                "test",
+                "--project-dir",
+                str(DBT),
+                "--profiles-dir",
+                str(self.profile),
+                "--quiet",
+                "--select",
+                *names,
+                *args,
+            ]
         )
         assert result.result is not None, f"dbt test did not run: {result.exception}"
         ran = {outcome.node.name for outcome in result.result.results if outcome.node.resource_type == "test"}
@@ -133,6 +145,7 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
         )
     for database in ("staging", "silver", "identity", "config"):
         client.command(f"CREATE DATABASE IF NOT EXISTS {database}")
+    create_removals(client.command)
     yield Warehouse(client, profile)
     client.close()
 

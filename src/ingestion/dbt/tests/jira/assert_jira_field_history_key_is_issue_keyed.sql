@@ -11,4 +11,4 @@ SELECT unique_key, insight_tenant_id, insight_source_id, issue_id, id_readable, 
 FROM {{ ref('jira__field_history_derived') }} FINAL
 WHERE issue_id = ''
    OR unique_key != {{ jira_history_key('insight_tenant_id', 'insight_source_id', 'issue_id', 'field_id', 'event_id') }}
-LIMIT 100
+LIMIT 100 BY insight_tenant_id, insight_source_id

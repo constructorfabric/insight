@@ -78,7 +78,7 @@
 {%- set f_listed = "arrayFilter(x -> x != '[]', " ~ f_disp ~ ")" -%}
 {%- set t_listed = "arrayFilter(x -> x != '[]', " ~ t_disp ~ ")" -%}
     multiIf(
-        {{ kind }} = 'scalar',
+        {{ kind }} IN ('scalar', 'archive_flag'),
         (
             if(COALESCE({{ from_id }}, {{ from_str }}, '') = '', [], [CAST(COALESCE({{ from_id }}, {{ from_str }}) AS String)]),
             if(COALESCE({{ from_id }}, {{ from_str }}, '') = '', [], [CAST(COALESCE({{ from_id }}, {{ from_str }}) AS String)]),

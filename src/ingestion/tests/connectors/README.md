@@ -90,8 +90,8 @@ written to the GitHub job summary on CI).
   `uv run --with airbyte-cdk==<version> python -m pytest <path>`.
   Do not use `.venv/bin/pytest` for this: it keeps the CDK of the `.venv`.
 - Make every `condition`, `predicate` and `stop_condition` render `True` or
-  `False`. CDK 7.27 reads a rendered `None` as true, so
-  `{{ a and b.get('x') }}` passes when `x` is missing. Write
+  `False`. The CDK reads most other values as true, so the result of
+  `{{ a and b.get('x') }}` depends on the value of `x`. Write
   `{{ a and b.get('x') not in (none, '') }}`. `meta/test_condition_renders.py`
   renders each one with every field missing and with every field present, and
   fails on a result that is not a bool. Add an exception to its allowlist only

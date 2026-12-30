@@ -68,9 +68,7 @@ pub(super) fn validated(
         serde_json::from_slice(raw).map_err(|_| invalid("body", "invalid JSON request body"))?;
     let request = parse(Ok(Json(value)))?;
     let crons = crate::domain::connector_schedules::validation::Crons::parse(&request.crons)
-        .map_err(|problem| {
-            super::domain_error(crate::domain::connector_schedules::Error::Invalid(problem))
-        })?;
+        .map_err(|problem| invalid(&problem.field, problem.problem))?;
     require_json(headers)?;
     Ok(crons)
 }

@@ -72,7 +72,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       - type: HttpResponseFilter
         action: RETRY
         http_codes: [500, 502, 503, 504]
@@ -101,7 +101,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       # Any other GraphQL error still arrives as HTTP 200, and a query-level
       # one omits `data` entirely; without this the extractor finds nothing and
       # the paginator throws an unreadable interpolation error. Fail with what
@@ -132,7 +132,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       - type: HttpResponseFilter
         action: IGNORE
         predicate: "{{ (response.get('errors') or []) | selectattr('type', 'in', ['NOT_FOUND', 'FORBIDDEN']) | list | length > 0 }}"
@@ -173,7 +173,7 @@ definitions:
         action: FAIL
         http_codes: [401]
         failure_type: config_error
-        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project)
+        error_message: GitHub rejected the token; check github_token scopes (repo, read:org, read:project, user:email)
       - type: HttpResponseFilter
         action: RETRY
         http_codes: [500, 502, 503, 504]
@@ -563,7 +563,6 @@ definitions:
       cursor_datetime_formats:
         - "%Y-%m-%dT%H:%M:%SZ"
       is_client_side_incremental: true
-      lookback_window: P1D
       start_datetime:
         type: MinMaxDatetime
         datetime: "{{ config['github_start_date'] }}"
@@ -1156,8 +1155,9 @@ streams:
                 # window each sync recovers them; bronze dedups the re-read rows.
                 lookback_window: "P1M"
                 # An author already resolved keeps their claim, so a later sync
-                # only needs the ones who have committed since — which is what
-                # keeps this O(active authors) rather than O(authors).
+                # only needs the ones with commits inside the lookback window —
+                # which is what keeps this O(active authors) rather than
+                # O(authors).
                 start_datetime:
                   type: MinMaxDatetime
                   datetime: "{{ config['github_start_date'] }}"
@@ -4593,20 +4593,16 @@ spec:
         order: 1
       github_token:
         type: string
+        title: Access token
         description: >-
-          GitHub personal access token or App installation token. Needs `repo`,
-          `read:org` and `read:project` (classic) or equivalent fine-grained
-          permissions; `read:project` is what the projects_v2 stream reads and
-          is not implied by the other two. The same token is forwarded to the
-          proxy for the clone and never stored there.
-        title: GitHub Token
+          Needs the permissions repo, read:org, read:project and user:email, or their
+          fine-grained equivalents.
         airbyte_secret: true
         order: 2
       github_organizations:
         type: array
         items:
           type: string
-        description: GitHub organization logins to sync.
         title: Organizations
         order: 3
       git_proxy_url:
@@ -4628,10 +4624,7 @@ spec:
         order: 5
       github_start_date:
         type: string
-        description: >-
-          Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds
-          the first-sync cost, so choosing it is a deployment decision.
-        title: Start Date
+        title: Start date
         format: date
         order: 6
     additionalProperties: true

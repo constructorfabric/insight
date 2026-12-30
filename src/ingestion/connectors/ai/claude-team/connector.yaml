@@ -171,9 +171,9 @@ streams:
           # minor units (cents, decimal_places=2 per the sibling /usage extra_usage
           # payload), e.g. monthly_credit_limit=10000 ⇒ $100.00.
           currency: { type: [string, "null"] }
-          # True once a seat has exhausted its monthly credit limit (hard
-          # block). Distinct from used_credits > monthly_credit_limit, which
-          # only flags soft overage. Often null.
+          # True once a seat has exhausted its monthly credit limit: the vendor
+          # stops the extra usage. Distinct from used_credits >
+          # monthly_credit_limit, which only flags soft overage. Can be null.
           out_of_credits: { type: [boolean, "null"] }
           # Whether used_credits is measured before or after discount
           # (e.g. 'post_discount').
@@ -250,8 +250,7 @@ streams:
             value: insight_claude_team
 
   # Per-user, per-day Claude Code metrics. The endpoint is the most
-  # expensive of the four (~3-13s per page on the upstream side, due
-  # to API-side aggregation).
+  # expensive of the four, due to API-side aggregation.
   #
   # Date semantics: the API requires both start_date and end_date
   # query params and treats them as INCLUSIVE single-day filters
@@ -344,8 +343,6 @@ streams:
         type: MinMaxDatetime
         datetime: "{{ config.get('start_date') or day_delta(-7, format='%Y-%m-%d') }}"
         datetime_format: "%Y-%m-%d"
-        # Earliest data point observed in data_collector audit for this
-        # org. Going earlier returns empty pages.
         min_datetime: "2025-11-24"
       # Re-read the tail the vendor may still revise; no end bound.
       # See README "Operational Constraints".
@@ -806,27 +803,16 @@ spec:
         order: 0
       claude_org_id:
         type: string
-        title: Claude.ai Organisation UUID
-        description: |
-          UUID of the claude.ai organisation to read from. Find it via
-          DevTools console on claude.ai: `fetch('/api/organizations').then(r=>r.json()).then(console.table)`.
+        title: Organization ID
         order: 1
       proxy_url:
         type: string
         title: Proxy URL
-        description: >-
-          Base URL of the claude-team-proxy. The customer deploys and hosts
-          this proxy, and Insight reaches it over the network. There is no
-          default.
         order: 2
       proxy_auth_token:
         type: string
-        title: Proxy Auth Token
+        title: Proxy token
         airbyte_secret: true
-        description: |
-          Shared bearer token used by Insight to authenticate to the
-          customer-hosted proxy. Sent as `Authorization: Bearer <token>`
-          on every request. Matches the proxy's PROXY_AUTH_TOKEN env var.
         order: 3
       insight_source_id:
         type: string
@@ -836,15 +822,8 @@ spec:
         order: 4
       start_date:
         type: string
-        title: Start Date (daily streams)
-        description: |
-          Earliest date to backfill the daily streams
-          (`claude_team_code_metrics`, `claude_team_member_activity` and
-          their `_org` envelopes) from (YYYY-MM-DD). Default: 7 days ago.
-          Each stream starts no earlier than its own floor: "2025-11-24"
-          for the Claude Code streams, "2026-01-01" for the member
-          activity streams. Has no effect on the three full-snapshot
-          streams.
+        title: Start date
+        description: If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.
         default: ""
         order: 5
     additionalProperties: true

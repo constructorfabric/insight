@@ -248,7 +248,6 @@ def test_a_twins_task_totals_are_its_own_tenants_arithmetic(
 @writes_rows
 @pytest.mark.requires_v3_core
 @pytest.mark.requires_seed("admin_operator")
-@pytest.mark.xfail(strict=True, reason="tenant leak #4485")
 def test_dataset_rows_of_a_shared_email_go_to_the_callers_own_person(
     lead_session: PersonaSession,
     personal_lines: PersonalLines,

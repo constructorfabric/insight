@@ -13,18 +13,16 @@ import pytest
 import yaml
 from conftest import TENANT, UMBRELLA, UMBRELLA_BASE, render
 
-CLICKHOUSE_GEARS = {
-    "analytics": "analytics",
-    "connectors": "connectors",
-    "identityResolution": "identity-resolution",
-    "insightV3Core": "insight-v3-core",
-}
+CLICKHOUSE_GEARS = {"analytics": "analytics", "connectors": "connectors", "identityResolution": "identity-resolution"}
+# The analytics ConfigMap also carries the insight-v3-core gear, which takes the bounds of analytics.
+HOSTED_GEARS = {"analytics": ["analytics", "insight-v3-core"]}
+GEARS = {gear for service in CLICKHOUSE_GEARS for gear in HOSTED_GEARS.get(service, [CLICKHOUSE_GEARS[service]])}
 
 SOURCE = re.compile(r"# Source: insight/(?:charts/([^/]+)/templates/configmap\.yaml|templates/(connectors)\.yaml)")
 
 
 def rendered_bounds(stdout: str) -> dict[str, object]:
-    """Map each ClickHouse service to the `clickhouse_query` its gear config renders."""
+    """Map each ClickHouse gear to the `clickhouse_query` its config renders."""
     bounds: dict[str, object] = {}
     for doc in stdout.split("\n---\n"):
         source = SOURCE.search(doc)
@@ -37,8 +35,9 @@ def rendered_bounds(stdout: str) -> dict[str, object]:
         if manifest.get("kind") != "ConfigMap":
             continue
         for body in manifest["data"].values():
-            gear = yaml.safe_load(body)["gears"][CLICKHOUSE_GEARS[service]]
-            bounds[service] = gear["config"].get("clickhouse_query")
+            gears = yaml.safe_load(body)["gears"]
+            for name in HOSTED_GEARS.get(service, [CLICKHOUSE_GEARS[service]]):
+                bounds[name] = gears[name]["config"].get("clickhouse_query")
     return bounds
 
 
@@ -47,7 +46,7 @@ def render_bounds(*extra: str) -> dict[str, object]:
     code, stdout, stderr = render(UMBRELLA, *UMBRELLA_BASE, *tenant, *extra)
     assert code == 0, stderr
     bounds = rendered_bounds(stdout)
-    assert set(bounds) == set(CLICKHOUSE_GEARS), f"services rendered: {sorted(bounds)}"
+    assert set(bounds) == GEARS, f"gears rendered: {sorted(bounds)}"
     return bounds
 
 
@@ -55,7 +54,7 @@ def render_bounds(*extra: str) -> dict[str, object]:
 def test_an_install_that_sets_no_bound_keeps_the_library_defaults() -> None:
     bounds = render_bounds()
 
-    assert bounds == dict.fromkeys(CLICKHOUSE_GEARS), bounds
+    assert bounds == dict.fromkeys(GEARS), bounds
 
 
 @pytest.mark.usefixtures("umbrella_deps")
@@ -70,8 +69,8 @@ def test_the_global_bounds_reach_every_clickhouse_service() -> None:
     )
 
     expected = {"timeout_secs": 60, "max_threads": 2, "max_memory_bytes": 3221225472}
-    for service, rendered in bounds.items():
-        assert rendered == expected, f"should render the global bounds: {service}"
+    for gear, rendered in bounds.items():
+        assert rendered == expected, f"should render the global bounds: {gear}"
 
 
 @pytest.mark.usefixtures("umbrella_deps")
@@ -80,9 +79,9 @@ def test_a_service_bound_overrides_the_global_one_for_that_service_only() -> Non
         "--set", "global.clickhouseQuery.maxThreads=2", "--set", "identityResolution.clickhouseQuery.maxThreads=8"
     )
 
-    for service, rendered in bounds.items():
-        expected = 8 if service == "identityResolution" else 2
-        assert rendered == {"max_threads": expected}, f"should render {expected} threads: {service}"
+    for gear, rendered in bounds.items():
+        expected = 8 if gear == "identity-resolution" else 2
+        assert rendered == {"max_threads": expected}, f"should render {expected} threads: {gear}"
 
 
 @pytest.mark.usefixtures("umbrella_deps")

@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use utoipa::openapi::schema::SchemaType;
 use utoipa::openapi::{Object, ObjectBuilder, Type};
 
 use super::model::ManagedBy;
@@ -51,9 +50,6 @@ impl toolkit::api::api_dto::ResponseApiDto for InstanceList {}
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateRequest {
     pub(crate) connector: String,
-    #[serde(default)]
-    #[schema(schema_with = requested_source_id_schema)]
-    pub(crate) source_id: Option<String>,
     pub(crate) display_name: String,
     #[serde(default)]
     pub(crate) fields: Map<String, Value>,
@@ -78,13 +74,6 @@ pub(crate) fn source_id_schema() -> Object {
         .max_length(Some(SLUG_MAX_CHARS))
         .pattern(Some(SLUG_PATTERN))
         .build()
-}
-
-fn requested_source_id_schema() -> Object {
-    let mut schema = source_id_schema();
-    schema.schema_type = SchemaType::from_iter([Type::String, Type::Null]);
-    schema.description = Some("Omit it to get `<connector>-<slug of display_name>`.".to_owned());
-    schema
 }
 
 fn null_is_a_blank_name<'de, D: Deserializer<'de>>(

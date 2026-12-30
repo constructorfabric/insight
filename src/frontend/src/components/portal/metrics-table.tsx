@@ -21,6 +21,7 @@ import {
 import { formatRange } from "@/lib/date-range-label";
 import { formatMetricFigure, formatMetricValue, formatUtcInstant } from "@/lib/format";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
+import { linkTo } from "@/lib/portal/portal-routes";
 import {
   combinedColumn,
   combinedParts,
@@ -220,8 +221,8 @@ export function MetricsTable({
                     </span>
                   ) : null}
                   <Link
-                    to="/people/$person"
-                    params={{ person: row.entityId }}
+                    {...linkTo({ zone: "person", person: row.entityId })}
+                    search
                     aria-label={`Open ${row.displayName}`}
                     className="ms-auto shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
                   >

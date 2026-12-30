@@ -155,7 +155,7 @@ async fn connector_summary_survives_a_history_read_error() {
     enrich_history(&db, "example", tenant, &mut response).await;
     assert_eq!(
         response.history_read_error.as_deref(),
-        Some("Sync run history is unavailable.")
+        Some("The sync history cannot be read now.")
     );
     assert_eq!(response.connectors[0].connector, "example");
     assert!(response.connectors[0].configured);

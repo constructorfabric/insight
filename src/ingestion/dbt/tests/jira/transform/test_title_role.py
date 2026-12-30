@@ -71,9 +71,10 @@ def assignee_row(issue: str) -> dict[str, Any]:
     return row(issue, "assignee", field_value="actor", seq=9)
 
 
-@pytest.fixture
-def gold(warehouse):
-    """A clean slate for this source, and an actor gold can attribute to."""
+@pytest.fixture(scope="module")
+def titles(warehouse: Warehouse) -> dict[str, str]:
+    """Every test's issue, under one source, through one gold run: each issue is
+    titled from its own rows only."""
     warehouse.execute(
         "DELETE FROM silver.class_task_field_history WHERE insight_source_id = {src:String}", {"src": SOURCE}
     )
@@ -94,11 +95,7 @@ def gold(warehouse):
             }
         ],
     )
-    return warehouse
-
-
-def seed_and_build(warehouse, rows: list[dict[str, Any]]) -> dict[str, str]:
-    warehouse.insert(HISTORY_TABLE, rows)
+    warehouse.insert(HISTORY_TABLE, [*RENAMED, *NAMED_ONCE, *UNNAMED])
     # The role view is a parent gold reads by name, and `+task_issue_state` would
     # drag in the silver unions, whose other arms this warehouse does not have.
     warehouse.dbt("run", "--select", "task_field_roles_current", "task_issue_state", "--full-refresh")
@@ -111,59 +108,56 @@ def seed_and_build(warehouse, rows: list[dict[str, Any]]) -> dict[str, str]:
     }
 
 
-def test_the_newest_summary_names_the_issue(gold: Warehouse) -> None:
+RENAMED = [
+    row("ROLE-1", "created", field_value=None, seq=0),
+    row("ROLE-1", "summary", field_value="the original name", seq=1),
+    row(
+        "ROLE-1",
+        "summary",
+        field_value="renamed later",
+        seq=0,
+        kind="changelog",
+        event_id="101",
+        at="2026-01-06 09:00:00",
+    ),
+    assignee_row("ROLE-1"),
+]
+
+
+def test_the_newest_summary_names_the_issue(titles: dict[str, str]) -> None:
     """A renamed issue is named by its latest summary, not its first.
 
     The initial row states the name at creation; the changelog row states the
     rename. Reading the wrong one would freeze every issue at its original name.
     """
-    titles = seed_and_build(
-        gold,
-        [
-            row("ROLE-1", "created", field_value=None, seq=0),
-            row("ROLE-1", "summary", field_value="the original name", seq=1),
-            row(
-                "ROLE-1",
-                "summary",
-                field_value="renamed later",
-                seq=0,
-                kind="changelog",
-                event_id="101",
-                at="2026-01-06 09:00:00",
-            ),
-            assignee_row("ROLE-1"),
-        ],
-    )
     assert titles["ROLE-1"] == "renamed later"
 
 
-def test_a_never_renamed_issue_is_named_by_its_initial_summary(gold: Warehouse) -> None:
+NAMED_ONCE = [
+    row("ROLE-2", "created", field_value=None, seq=0),
+    row("ROLE-2", "summary", field_value="named once", seq=1),
+    assignee_row("ROLE-2"),
+]
+
+
+def test_a_never_renamed_issue_is_named_by_its_initial_summary(titles: dict[str, str]) -> None:
     """The ordinary case: one `summary` row, from the issue JSON at creation.
 
     This is the row the derived model emits for every issue — the reason the
     denormalized column could go without leaving never-renamed issues unnamed.
     """
-    titles = seed_and_build(
-        gold,
-        [
-            row("ROLE-2", "created", field_value=None, seq=0),
-            row("ROLE-2", "summary", field_value="named once", seq=1),
-            assignee_row("ROLE-2"),
-        ],
-    )
     assert titles["ROLE-2"] == "named once"
 
 
-def test_an_issue_without_a_summary_reads_as_null(gold: Warehouse) -> None:
+UNNAMED = [
+    row("ROLE-4", "created", field_value=None, seq=0),
+    row("ROLE-4", "status", field_value="6", seq=1),
+    assignee_row("ROLE-4"),
+]
+
+
+def test_an_issue_without_a_summary_reads_as_null(titles: dict[str, str]) -> None:
     """No `summary` row: NULL, not an empty string. `argMaxIf` returns the type
     default when nothing matches, and this is a serving column the backend
     reads — its nullability is part of the contract."""
-    titles = seed_and_build(
-        gold,
-        [
-            row("ROLE-4", "created", field_value=None, seq=0),
-            row("ROLE-4", "status", field_value="6", seq=1),
-            assignee_row("ROLE-4"),
-        ],
-    )
     assert titles["ROLE-4"] is None

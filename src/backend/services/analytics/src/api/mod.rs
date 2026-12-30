@@ -9,6 +9,7 @@ mod reports;
 mod roster_names;
 mod sort_direction;
 pub(crate) mod usage;
+pub(crate) mod v3_host;
 
 pub(crate) use metric_drilldown::{MAX_CONCURRENT_EXPORTS, MAX_CONCURRENT_QUERIES};
 

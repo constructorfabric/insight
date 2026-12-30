@@ -1,18 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import {
-  momentParts,
-  momentText,
-  momentToWrite,
-  pickedDay,
-  pickerDate,
-} from "./moment";
-
-const ZONE = process.env.TZ;
-
-afterEach(() => {
-  process.env.TZ = ZONE;
-});
+import { momentParts, momentText, momentToWrite } from "./moment";
 
 describe("momentParts", () => {
   it.each([
@@ -28,31 +16,7 @@ describe("momentParts", () => {
   });
 });
 
-describe("the picked day", () => {
-  it.each([
-    ["UTC", 0],
-    ["Pacific/Kiritimati", -840],
-    ["Pacific/Pago_Pago", 660],
-    ["America/Los_Angeles", 480],
-    ["Asia/Kolkata", -330],
-  ])("never shifts in %s", (zone, offset) => {
-    process.env.TZ = zone;
-    expect(new Date(2026, 0, 1).getTimezoneOffset(), `${zone} in force`).toBe(
-      offset
-    );
-
-    for (const day of [
-      "2026-03-08",
-      "2026-10-01",
-      "2026-12-31",
-      "2026-01-01",
-    ]) {
-      const picked = pickerDate(day);
-      expect(picked?.getDate(), `${zone}: ${day}`).toBe(Number(day.slice(8)));
-      expect(pickedDay(picked as Date), `${zone}: ${day}`).toBe(day);
-    }
-  });
-
+describe("momentText", () => {
   it("writes a day and time back as an RFC 3339 UTC timestamp", () => {
     expect(momentText("2026-10-15", "07:05")).toBe("2026-10-15T07:05:00Z");
     expect(momentParts(momentText("2026-10-15", "07:05"))).toEqual({

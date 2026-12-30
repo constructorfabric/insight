@@ -26,6 +26,8 @@ from .profiles import (
     TENANT_OTHER,
     TWIN_EMAIL_OBSERVED_AT,
     Person,
+    build_lead_tenant_operator_roster,
+    build_lead_tenant_roster,
     build_other_tenant_roster,
     build_seeded_roster,
     build_twin_roster,
@@ -443,6 +445,8 @@ def run() -> None:
     cross_tenant = config.cross_tenant_fixture_enabled(os.environ)
     other_roster = build_other_tenant_roster() if cross_tenant else []
     twins = build_twin_roster(roster) if cross_tenant else []
+    leads = build_lead_tenant_roster() if cross_tenant else []
+    operators = build_lead_tenant_operator_roster() if cross_tenant else []
     if cross_tenant:
         LOG.info(
             "seeding %d caller(s) and %d twin(s) under tenant %s (cross-tenant fixture)",
@@ -462,13 +466,15 @@ def run() -> None:
         n_org = seed_org_chart(cur, tenant, roster)
         n_roles = seed_person_roles(cur, tenant, roster)
 
-        # INVARIANT: no person_roles in the second tenant. A role would make a
-        # cross-tenant refusal ambiguous: the tenant or the grant?
+        # INVARIANT: in the second tenant only its operator holds a role. A role
+        # on the lead or the reader makes a cross-tenant refusal ambiguous:
+        # the tenant or the grant?
         if other_roster:
             n_persons += seed_persons(cur, TENANT_OTHER, other_roster)
             n_login_id += seed_login_ids(cur, TENANT_OTHER, other_roster)
             n_names += seed_person_names(cur, TENANT_OTHER, other_roster)
             n_people += seed_people(cur, TENANT_OTHER, other_roster)
+            n_roles += seed_person_roles(cur, TENANT_OTHER, other_roster)
 
         # Twins do not sign in, so they get no login rows.
         if twins:
@@ -476,6 +482,21 @@ def run() -> None:
             n_names += seed_person_names(cur, TENANT_OTHER, twins)
             n_people += seed_people(cur, TENANT_OTHER, twins)
             n_org += seed_org_chart(cur, TENANT_OTHER, twins)
+
+        # A lead tenant's lead signs in and gets no role, like the second tenant's callers.
+        for lead_tenant, lead in leads:
+            n_persons += seed_persons(cur, lead_tenant, [lead])
+            n_login_id += seed_login_ids(cur, lead_tenant, [lead])
+            n_names += seed_person_names(cur, lead_tenant, [lead])
+            n_people += seed_people(cur, lead_tenant, [lead])
+
+        # Its operator holds the `admin` grant of its own tenant and nothing else.
+        for lead_tenant, operator in operators:
+            n_persons += seed_persons(cur, lead_tenant, [operator])
+            n_login_id += seed_login_ids(cur, lead_tenant, [operator])
+            n_names += seed_person_names(cur, lead_tenant, [operator])
+            n_people += seed_people(cur, lead_tenant, [operator])
+            n_roles += seed_person_roles(cur, lead_tenant, [operator])
 
     LOG.info(
         "DONE: persons=%d (new), login_id=%d (new), names=%d (new), people=%d (new), "

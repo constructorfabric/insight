@@ -3,16 +3,19 @@ replicaCount: 1
 global:
   sqlApi:
     enabled: false
-  # deploy and inAnalytics both true run insight-v3-core in this pod.
+  # deploy runs insight-v3-core in this pod.
   insightV3Core:
     deploy: false
-    inAnalytics: false
   mcp:
     enabled: false
+    # The query_sql tool. It reads the rows of every tenant.
+    querySql: true
     publicUrl: ""
     jwksUrl: ""
 
 podAnnotations: {}
+# The umbrella renders the Deployment itself to add its own pod annotations.
+renderedByUmbrella: false
 
 image:
   repository: ghcr.io/constructorfabric/insight-analytics
@@ -149,9 +152,6 @@ v3:
   serviceKey:
     secret: ""
     key: key.pem
-  # The v3 MCP server's own listener. Enabled by global.mcp.
-  mcp:
-    allowInsecurePrivateNetwork: false
   # Metric alerts. The Redis must persist (AOF or RDB on a volume).
   alerts:
     enabled: false

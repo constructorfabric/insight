@@ -11,38 +11,50 @@ import type {
 import i18n from "@/i18n";
 import { nextScheduledRun } from "@/lib/portal/connector-schedule";
 
-export function describeSchedule(schedule: AppliedSchedule): string {
-  const timezone = schedule.timezone ?? i18n.t("connectors.controller_time");
-  return schedule.suspended
-    ? i18n.t("connectors.schedule_suspended", { timezone })
-    : timezone;
+type Decided = Pick<ConnectorHealth, "status" | "actions">;
+
+export function settingsFailure({ status, actions }: Decided): string | null {
+  return status?.state === "failing" && actions?.includes("sync_now") !== true
+    ? status.reason
+    : null;
 }
 
-export interface NextRunView {
-  text: string;
-  detail: string | null;
+export function pausedByOthers(status: Decided["status"]): boolean {
+  return status?.state === "paused" && status.cause !== "admin";
 }
+
+export function settingsBlockSync(row: Decided): boolean {
+  return row.status?.state === "checking" || settingsFailure(row) !== null;
+}
+
+export function syncsOnSchedule(
+  row: Decided,
+  live: Pick<AppliedSchedule, "suspended"> | null | undefined
+): boolean {
+  return (
+    row.status?.state !== "paused" &&
+    !settingsBlockSync(row) &&
+    live?.suspended !== true
+  );
+}
+
+export type NextRunView =
+  { text: string; at: string } | { text: string; reason: string };
 
 export function describeNextRun(
-  schedule: AppliedSchedule,
+  schedule: Pick<AppliedSchedule, "crons" | "timezone">,
   now: Date
 ): NextRunView {
-  if (schedule.suspended) {
-    return {
-      text: i18n.t("connectors.suspended"),
-      detail: i18n.t("connectors.suspended_detail"),
-    };
-  }
   if (schedule.timezone == null) {
     return {
       text: i18n.t("connectors.unknown"),
-      detail: i18n.t("connectors.unknown_timezone"),
+      reason: i18n.t("connectors.unknown_timezone"),
     };
   }
 
   const unreadable = {
     text: i18n.t("connectors.unknown"),
-    detail: i18n.t("connectors.unknown_expression"),
+    reason: i18n.t("connectors.unknown_expression"),
   };
   try {
     let earliest = Infinity;
@@ -67,12 +79,15 @@ export function describeNextRun(
     if (!Number.isFinite(delay) && schedule.crons.length > 0) {
       return {
         text: i18n.t("connectors.unknown"),
-        detail: i18n.t("connectors.no_next_run"),
+        reason: i18n.t("connectors.no_next_run"),
       };
     }
     if (!Number.isFinite(delay)) return unreadable;
 
-    return { text: describeNextRunDelay(delay), detail: null };
+    return {
+      text: describeNextRunDelay(delay),
+      at: `${formatStarted(new Date(earliest).toISOString())} UTC`,
+    };
   } catch {
     return unreadable;
   }
@@ -93,8 +108,6 @@ function describeNextRunDelay(delay: number): string {
 export type ConnectorTone = "failing" | "unknown" | "active" | "ok" | "idle";
 
 export type ConnectorStateName =
-  | "no_longer_configured"
-  | "never_synced"
   | "queued"
   | "syncing"
   | "sync_failed"
@@ -123,20 +136,8 @@ const STATE: Record<SyncStatus, ConnectorStateView> = {
     label: "sync cancelled",
     tone: "idle",
   },
-  succeeded: { state: "sync_ok", label: "Ready", tone: "ok" },
+  succeeded: { state: "sync_ok", label: "Succeeded", tone: "ok" },
   unknown: { state: "state_unknown", label: "state unknown", tone: "unknown" },
-};
-
-const NO_LONGER_CONFIGURED: ConnectorStateView = {
-  state: "no_longer_configured",
-  label: "no longer configured",
-  tone: "idle",
-};
-
-const NEVER_SYNCED: ConnectorStateView = {
-  state: "never_synced",
-  label: "never synced",
-  tone: "idle",
 };
 
 function parseSyncStatus(word: string): SyncStatus {
@@ -146,19 +147,6 @@ function parseSyncStatus(word: string): SyncStatus {
 function stateOf(status: string): ConnectorStateView {
   const view = STATE[parseSyncStatus(status)];
   return { ...view, label: i18n.t(`connectors.${view.state}`) };
-}
-
-export function describeConnector(row: ConnectorHealth): ConnectorStateView {
-  if (!row.configured) {
-    return {
-      ...NO_LONGER_CONFIGURED,
-      label: i18n.t("connectors.no_longer_configured"),
-    };
-  }
-  if (row.last_sync == null) {
-    return { ...NEVER_SYNCED, label: i18n.t("connectors.never_synced") };
-  }
-  return stateOf(row.last_sync.status);
 }
 
 export function describeSync(sync: SyncFact): ConnectorStateView {
@@ -186,7 +174,7 @@ export function describeRecording(
     return {
       state: "never_read",
       label: i18n.t("connectors.never_read"),
-      detail: i18n.t("connectors.never_read_detail"),
+      detail: "",
     };
   }
 
@@ -195,7 +183,7 @@ export function describeRecording(
     return {
       state: "unreadable",
       label: i18n.t("connectors.unreadable"),
-      detail: i18n.t("connectors.unreadable_detail"),
+      detail: "",
     };
   }
 
@@ -204,24 +192,22 @@ export function describeRecording(
   if (threshold === null) {
     return {
       state: "unmeasured",
-      label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
-      detail: i18n.t("connectors.last_checked_unmeasured"),
+      label: i18n.t("connectors.updated", { age: describeAge(age) }),
+      detail: "",
     };
   }
 
   if (age > threshold) {
     return {
       state: "stopped",
-      label: i18n.t("connectors.last_checked_stopped", {
-        age: describeAge(age),
-      }),
-      detail: i18n.t("connectors.stopped_detail"),
+      label: i18n.t("connectors.updated", { age: describeAge(age) }),
+      detail: i18n.t("connectors.may_be_old"),
     };
   }
 
   return {
     state: "current",
-    label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
+    label: i18n.t("connectors.updated", { age: describeAge(age) }),
     detail: "",
   };
 }
@@ -311,6 +297,10 @@ const IN_FLIGHT: ReadonlySet<ConnectorStateName> = new Set([
   "syncing",
 ]);
 
+export function isActiveSync({ status }: Pick<SyncFact, "status">): boolean {
+  return IN_FLIGHT.has(stateOf(status).state);
+}
+
 export interface DurationView {
   text: string;
   inFlight: boolean;
@@ -322,20 +312,17 @@ export function describeDuration(
   asOf: string
 ): DurationView {
   if (sync == null) return { text: UNMEASURED, inFlight: false };
-  if (!IN_FLIGHT.has(stateOf(sync.status).state)) {
+  if (!isActiveSync(sync)) {
     return { text: formatDuration(sync.duration_ms), inFlight: false };
   }
+
+  if (sync.status === "pending") return { text: UNMEASURED, inFlight: false };
 
   const running = elapsedMs(asOf, sync.started_at);
   if (running === null) return { text: UNMEASURED, inFlight: false };
 
   return {
-    text: i18n.t(
-      sync.status === "pending"
-        ? "connectors.runs.queued_duration"
-        : "connectors.so_far",
-      { duration: formatDuration(running) }
-    ),
+    text: i18n.t("connectors.so_far", { duration: formatDuration(running) }),
     inFlight: true,
   };
 }

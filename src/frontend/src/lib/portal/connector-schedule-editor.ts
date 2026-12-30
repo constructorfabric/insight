@@ -42,6 +42,16 @@ export function choiceCrons(choice: ScheduleChoice): string[] {
 export function detectChoice(crons: string[]): ScheduleChoice {
   if (crons.length !== 1) return { kind: "custom", crons: [...crons] };
 
+  const stepped = /^([1-5]?\d) \*\/(\d+) \* \* \*$/.exec(crons[0]);
+  const steppedHours = Number(stepped?.[2]);
+  if (stepped && HOUR_CHOICES.some((hours) => hours === steppedHours)) {
+    return {
+      kind: "hours",
+      hours: steppedHours,
+      time: clock(Number(stepped[1])),
+    };
+  }
+
   for (const hours of HOUR_CHOICES) {
     for (let minute = 0; minute < hours * 60; minute++) {
       const choice = { kind: "hours", hours, time: clock(minute) } as const;
@@ -57,29 +67,21 @@ export function detectChoice(crons: string[]): ScheduleChoice {
   return { kind: "custom", crons: [...crons] };
 }
 
-export function cronTranslation(cron: string, concise = false): string | null {
+function cronWords(cron: string): string | null {
   try {
-    const words = cronstrue.toString(cron, {
-      use24HourTimeFormat: true,
-      verbose: false,
-    });
-    return concise
-      ? words.replace(/\.+$/, "")
-      : i18n.t("connectors.schedule.with_utc", { words });
+    return cronstrue
+      .toString(cron, { use24HourTimeFormat: true, verbose: false })
+      .replace(/\.+$/, "");
   } catch {
     return null;
   }
 }
 
-export function choiceSummary(
-  choice: ScheduleChoice,
-  concise = false
-): string | null {
-  const key = concise ? "concise" : "summary";
+function choiceWords(choice: ScheduleChoice): string | null {
   switch (choice.kind) {
     case "hours": {
       if (choice.hours === 1)
-        return i18n.t(`connectors.schedule.${key}.hourly`, {
+        return i18n.t("connectors.schedule.concise.hourly", {
           minute: choice.time.slice(3),
         });
 
@@ -89,28 +91,30 @@ export function choiceSummary(
         starts.push(clock(hours * 60 + minutes + step * 60));
       }
       starts.sort();
-      return i18n.t(`connectors.schedule.${key}.hours`, {
+      return i18n.t("connectors.schedule.concise.hours", {
         count: choice.hours,
         times: starts.join(", "),
       });
     }
     case "daily":
-      return i18n.t(`connectors.schedule.${key}.daily`, { time: choice.time });
+      return i18n.t("connectors.schedule.concise.daily", { time: choice.time });
     case "weekdays":
-      return i18n.t(`connectors.schedule.${key}.weekdays`, {
+      return i18n.t("connectors.schedule.concise.weekdays", {
         time: choice.time,
       });
     case "custom":
-      if (choice.crons.length === 1)
-        return cronTranslation(choice.crons[0], concise);
-      return concise
-        ? null
-        : i18n.t("connectors.schedule.summary.expressions", {
-            count: choice.crons.length,
-          });
+      return choice.crons.length === 1 ? cronWords(choice.crons[0]) : null;
   }
 }
 
-export function scheduleWords(crons: string[], concise = false): string | null {
-  return choiceSummary(detectChoice(crons), concise);
+export const lowerFirst = (text: string) =>
+  text.charAt(0).toLowerCase() + text.slice(1);
+
+export function scheduleWords(crons: string[]): string | null {
+  const words = crons.map((cron) => choiceWords(detectChoice([cron])));
+  return words.length > 0 && words.every((each) => each !== null)
+    ? words
+        .map((each, index) => (index === 0 ? each : lowerFirst(each)))
+        .join("; ")
+    : null;
 }

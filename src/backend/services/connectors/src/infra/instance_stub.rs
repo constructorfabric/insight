@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -17,7 +18,6 @@ use super::connector_secrets::KubernetesStore;
 pub(crate) const NAMESPACE: &str = "example";
 pub(crate) const SECRETS_NAMESPACE: &str = "example-connector-secrets";
 pub(crate) const RECONCILE_LOOP: &str = "example-reconcile-loop";
-pub(crate) const RECONCILE_ACCOUNT: &str = "example-reconcile";
 
 #[derive(Debug, Default)]
 struct StubState {
@@ -25,6 +25,7 @@ struct StubState {
     version: u64,
     workflows: Vec<Value>,
     cron_workflows: Vec<Value>,
+    cron_workflows_listed: Arc<AtomicBool>,
     submitted: Vec<Value>,
     refuse_workflows: bool,
     refused_lists: BTreeSet<&'static str>,
@@ -123,6 +124,10 @@ impl InstanceStub {
 
     pub(crate) async fn put_secret_after_next_list(&self, secret: Value) {
         self.state.lock().await.put_after_next_list = Some(secret);
+    }
+
+    pub(crate) async fn cron_workflows_listed(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.state.lock().await.cron_workflows_listed)
     }
 
     pub(crate) async fn list_calls(&self) -> Vec<ListCall> {
@@ -362,7 +367,7 @@ async fn reconcile_loop(Path(name): Path<String>) -> Response {
             "name": RECONCILE_LOOP, "namespace": NAMESPACE,
             "labels": {"workflows.argoproj.io/controller-instanceid": "example-controller"}
         },
-        "spec": {"schedules": ["*/15 * * * *"], "workflowSpec": {"serviceAccountName": RECONCILE_ACCOUNT}}
+        "spec": {"schedules": ["*/15 * * * *"]}
     }))
     .into_response()
 }
@@ -412,6 +417,9 @@ async fn argo_page(
     if let Some(limit) = query.limit.filter(|limit| items.len() > *limit) {
         items.truncate(limit);
         metadata["continue"] = json!("example-continue");
+    }
+    if resource == "cronworkflows" {
+        state.cron_workflows_listed.store(true, Ordering::SeqCst);
     }
     let served = names(&items);
     state.lists.push(ListCall {

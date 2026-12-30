@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-09-08
 ---
 
@@ -19,6 +19,8 @@ date: 2026-09-08
 <!-- /toc -->
 
 **ID**: `cpt-insightspec-v3-adr-a-table-per-ingest-stream`
+
+**Superseded by**: [ADR-0013](./0013-a-table-per-dataset.md) (`cpt-insightspec-v3-adr-a-table-per-dataset`). A dataset, not a stream, owns a table, and each table carries the tenant.
 
 > **Open (2026-09-10)**: this is under review. A first-class `dataset`
 > entity would likely replace the per-stream table as the thing a

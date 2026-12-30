@@ -343,10 +343,22 @@ fn paused_jobs_take_precedence_over_every_saved_schedule() {
 }
 
 #[test]
-fn release_failure_is_logged() {
-    let output =
-        insight_log_context::test_support::capture_output(|| release(Err(Error::LockBusy)));
-    assert!(output.contains("schedule lock release failed"));
+fn release_failure_is_logged_with_the_sync_job() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    let output = insight_log_context::test_support::capture_output(|| {
+        release(&instance, Err(Error::LockBusy));
+    });
+    let line: serde_json::Value = serde_json::from_str(output.trim())?;
+    assert_eq!(
+        line["fields"],
+        json!({
+            "message": "schedule lock release failed",
+            "error": "schedule lock is busy",
+            "connector": "example-tracker",
+            "source_id": "main",
+        })
+    );
+    Ok(())
 }
 
 #[test]

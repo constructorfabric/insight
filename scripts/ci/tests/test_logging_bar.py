@@ -54,6 +54,7 @@ def write_service(root: Path, name: str, *, configmap: str, api_mod: str, tests:
     (service / "helm" / "templates").mkdir(parents=True)
     (service / "src" / "api").mkdir(parents=True)
     (service / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+    (service / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
     (service / "helm" / "templates" / "configmap.yaml").write_text(configmap, encoding="utf-8")
     (service / "src" / "api" / "mod.rs").write_text(api_mod, encoding="utf-8")
     for test, content in tests.items():
@@ -123,6 +124,10 @@ class LoggingBarTests(unittest.TestCase):
             root = Path(tmp)
             write_service(root, "newcomer", configmap="", api_mod="", tests={})
             (root / "src" / "backend" / "services" / "nginx-only").mkdir(parents=True)
+            gear = root / "src" / "backend" / "services" / "gear-library" / "src"
+            gear.mkdir(parents=True)
+            (gear.parent / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+            (gear / "lib.rs").write_text("", encoding="utf-8")
 
             services = [s.name for s in logging_bar.rust_services(root)]
 

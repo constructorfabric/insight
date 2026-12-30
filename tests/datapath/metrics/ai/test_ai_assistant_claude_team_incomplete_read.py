@@ -23,7 +23,7 @@ from insight_datapath.metric_expect import MetricResponse, approx, one
 from insight_datapath.spec_runner import SpecRun
 from insight_datapath.tracked_models import TrackedModels
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "ai_assistant_claude_team_incomplete_read"
 
@@ -99,11 +99,12 @@ def _assert_days(r: MetricResponse, email: str, days: list[tuple[str, float, str
         assert _served_on(points, day) == approx(expected), f"{rule}: {day} should serve {expected}"
 
 
-def _silver_rows(instance_cfg: InstanceConfig) -> list[tuple[Any, ...]]:
+def _silver_rows(instance_cfg: InstanceConfig, tenant: str) -> list[tuple[Any, ...]]:
     rows = clickhouse.query(
         instance_cfg,
         "SELECT email, toString(day), surface, message_count FROM silver.class_ai_assistant_usage FINAL"
-        " WHERE source = 'claude_team' ORDER BY email, day, surface",
+        f" WHERE source = 'claude_team' AND insight_tenant_id = '{tenant}'"
+        " ORDER BY email, day, surface",
     )
     return [tuple(row) for row in rows]
 
@@ -134,7 +135,8 @@ def test_the_read_check_reports_only_days_no_read_of_which_was_admitted(
     rows = clickhouse.query(
         instance_cfg,
         "SELECT toString(day), read_id, members_the_pages_returned, members_the_read_stored,"
-        f" members_the_vendor_counted, verdict FROM dbt_test__audit.{READ_CHECK} ORDER BY day",
+        f" members_the_vendor_counted, verdict FROM dbt_test__audit.{READ_CHECK}"
+        f" WHERE insight_tenant_id = '{spec.tenant}' ORDER BY day",
     )
 
     assert [tuple(row) for row in rows] == [
@@ -158,7 +160,8 @@ def test_the_shortfall_check_reports_served_days_short_of_the_vendor_count(
     rows = clickhouse.query(
         instance_cfg,
         "SELECT toString(day), newest_admitted_read, members_served, members_the_vendor_counted"
-        f" FROM dbt_test__audit.{SHORTFALL_CHECK} ORDER BY day",
+        f" FROM dbt_test__audit.{SHORTFALL_CHECK} WHERE insight_tenant_id = '{spec.tenant}'"
+        " ORDER BY day",
     )
 
     assert [tuple(row) for row in rows] == [("2026-11-19", 20, 2, 3), ("2026-11-22", 23, 0, 2)]
@@ -172,7 +175,9 @@ def test_the_silence_check_reports_an_instance_with_a_roster_and_no_member_activ
     dbt_runner.build(SILENCE_CHECK)
 
     rows = clickhouse.query(
-        instance_cfg, f"SELECT insight_source_id FROM dbt_test__audit.{SILENCE_CHECK}"
+        instance_cfg,
+        f"SELECT insight_source_id FROM dbt_test__audit.{SILENCE_CHECK}"
+        f" WHERE insight_tenant_id = '{spec.tenant}'",
     )
 
     assert [row[0] for row in rows] == ["claude-team-silent"]
@@ -185,7 +190,7 @@ def test_a_full_rebuild_after_a_bronze_merge_serves_the_same_days(
     beside the rejected one and both admitted reads of Nov 26 beside each other, and
     rebuilding staging and silver from bronze serves what the incremental runs served:
     the newer admitted value, never the older one or the rejected one."""
-    served = _silver_rows(instance_cfg)
+    served = _silver_rows(instance_cfg, spec.tenant)
     assert {(ALICE, "2026-11-23", "chat", 256), (ALICE, "2026-11-26", "chat", 8192)} <= set(
         served
     ), served
@@ -200,4 +205,4 @@ def test_a_full_rebuild_after_a_bronze_merge_serves_the_same_days(
         ["claude_team__ai_assistant_usage", "class_ai_assistant_usage"], full_refresh=True
     )
 
-    assert _silver_rows(instance_cfg) == served
+    assert _silver_rows(instance_cfg, spec.tenant) == served

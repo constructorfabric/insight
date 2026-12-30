@@ -26,6 +26,7 @@ pub struct TableSpec {
     partition_key: Option<String>,
     on_existing: OnExisting,
     comment: Option<String>,
+    settings: Vec<(String, String)>,
 }
 
 impl TableSpec {
@@ -52,6 +53,7 @@ impl TableSpec {
             partition_key: None,
             on_existing: OnExisting::Fail,
             comment: None,
+            settings: Vec::new(),
         }
     }
 
@@ -66,6 +68,14 @@ impl TableSpec {
     #[must_use]
     pub fn keep_existing(mut self) -> Self {
         self.on_existing = OnExisting::Keep;
+        self
+    }
+
+    /// A table-level `SETTINGS` entry, such as
+    /// `non_replicated_deduplication_window`. `value` is written as given.
+    #[must_use]
+    pub fn setting(mut self, name: &str, value: &str) -> Self {
+        self.settings.push((name.to_owned(), value.to_owned()));
         self
     }
 
@@ -101,6 +111,9 @@ impl TableSpec {
             let _ = write!(sql, " PARTITION BY {partition_key}");
         }
         let _ = write!(sql, " ORDER BY {}", self.sort_key_sql());
+        if !self.settings.is_empty() {
+            let _ = write!(sql, " SETTINGS {}", settings_sql(&self.settings));
+        }
         if let Some(text) = &self.comment {
             let escaped = text.replace('\\', "\\\\").replace('\'', "\\'");
             let _ = write!(sql, " COMMENT '{escaped}'");
@@ -152,6 +165,14 @@ pub enum Ddl {
         partition: Uuid,
         from: String,
     },
+    /// A metadata change: no part is rewritten. Setting a value the table
+    /// already holds changes nothing.
+    ModifySetting {
+        database: String,
+        table: String,
+        name: String,
+        value: String,
+    },
 }
 
 impl Ddl {
@@ -196,13 +217,24 @@ impl Ddl {
         }
     }
 
+    #[must_use]
+    pub fn modify_setting(database: &str, table: &str, name: &str, value: &str) -> Self {
+        Self::ModifySetting {
+            database: database.to_owned(),
+            table: table.to_owned(),
+            name: name.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
     pub(crate) fn database(&self) -> &str {
         match self {
             Self::CreateTable(spec) => &spec.database,
             Self::DropTable { database, .. }
             | Self::ExchangeTables { database, .. }
             | Self::RenameTable { database, .. }
-            | Self::ReplacePartition { database, .. } => database,
+            | Self::ReplacePartition { database, .. }
+            | Self::ModifySetting { database, .. } => database,
         }
     }
 
@@ -236,8 +268,25 @@ impl Ddl {
                 qualified(database, table),
                 qualified(database, from)
             ),
+            Self::ModifySetting {
+                database,
+                table,
+                name,
+                value,
+            } => format!(
+                "ALTER TABLE {} MODIFY SETTING {name} = {value}",
+                qualified(database, table)
+            ),
         }
     }
+}
+
+fn settings_sql(settings: &[(String, String)]) -> String {
+    settings
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn qualified(database: &str, table: &str) -> String {

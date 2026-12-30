@@ -42,6 +42,7 @@ from insight_stand import (  # noqa: E402  (import follows the sys.path bootstra
     MANIFEST_PATH_ENV,
     MEMBER_ROLE,
     OTHER_TENANT_FIXTURE,
+    OTHER_TENANT_OPERATOR_FIXTURE,
     OTHER_TENANT_READER_FIXTURE,
     ApiClient,
     Manifest,
@@ -112,6 +113,7 @@ _SECOND_TENANT_SKIP = (
 OPTIONAL_SEED_FIXTURES: dict[str, str] = {
     OTHER_TENANT_FIXTURE: _SECOND_TENANT_SKIP,
     OTHER_TENANT_READER_FIXTURE: _SECOND_TENANT_SKIP,
+    OTHER_TENANT_OPERATOR_FIXTURE: _SECOND_TENANT_SKIP,
 }
 
 #: Where the coverage ledger lands at session end. Read by the gate
@@ -582,6 +584,17 @@ def other_tenant_reader_session(
     A test using this must declare `requires_seed("other_tenant_reader")`.
     """
     return session_for(OTHER_TENANT_READER_FIXTURE)
+
+
+@pytest.fixture(scope="session")
+def other_tenant_operator_session(
+    session_for: Callable[[str], PersonaSession],
+) -> PersonaSession:
+    """A real login as the second tenant's admin operator.
+
+    A test using this must declare `requires_seed("other_tenant_operator")`.
+    """
+    return session_for(OTHER_TENANT_OPERATOR_FIXTURE)
 
 
 @pytest.fixture(scope="session")

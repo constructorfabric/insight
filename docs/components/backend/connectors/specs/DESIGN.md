@@ -264,17 +264,17 @@ with the current `ETag`; 409 when the counter is exhausted) → write → apply 
 | 503 | the database is unavailable, a pool connection, slot or instance lock is busy, or a client-refused or successfully fenced unchanged patch restores the previous row |
 
 A client-refused save or an unknown patch fenced at the confirmed previous schedule restores the
-previous row and returns 503 with a not-changed detail and the reason. Pool exhaustion before any
-write, a busy instance or exhausted save slots return a not-changed, try-again response. Reset without
-its deployment annotation returns 409. If restoration fails, the 503 detail says the request is saved but not
-applied and the service logs the failure. A patch timeout says the cluster did not answer in time;
-a server error says the cluster returned an error.
+previous row and returns 503. The detail says that the schedule did not change, and the service
+logs the reason. Pool exhaustion before any
+write, a busy instance or exhausted save slots return a response that says to try again. Reset without
+its deployment annotation returns 409. If restoration fails, the 503 detail says that the schedule is
+saved but not in use yet, and the service logs the failure. The detail names no cluster error.
 An accepted or unknown patch whose verification cannot be read keeps the saved request and returns
 200 with `status: null` and `read_error` (Unavailable). A readable job running a different schedule
 keeps the request as Waiting for reconcile unless a successful fence establishes that the previous schedule remains in effect. The editor
-reloads after a failed save and displays a short message for refusals, timeouts, server errors and
-restoration failures. It keeps the Reset reconcile instruction visible and puts the full server detail
-in an expandable Details disclosure. Initial loading uses a neutral label; Unavailable requires a completed failed read.
+reloads after a failed save and shows one sentence. The sentence says that the schedule did not change,
+or that the schedule is saved but not in use yet. If the default schedule is not known, the sentence says when
+to try a Reset again. The editor shows any other service sentence as it is. Initial loading uses a neutral label; Unavailable requires a completed failed read.
 
 **Audit events.** Each successful admin write emits one event to the `insight.audit.events` topic.
 These are the writes:
@@ -487,6 +487,10 @@ It reads the chart defaults from the CronWorkflow's `insight.cyberfabric.com/dep
 Before writing overrides, the service checks CPU and memory together against each matching node's allocatable resources.
 It includes the configured Airbyte replication containers and init request when calculating that pod's size.
 The size check includes cordoned and unready nodes. The service returns HTTP 422 if the request cannot fit.
+The reason code is `UNSCHEDULABLE` when smaller values can fit, and the message asks for smaller values.
+The reason code is `NO_MACHINE` when no value can fit, and the message sends the admin to the operator.
+That occurs when no node matches the Airbyte node selector, or when the cluster lists no node.
+It also occurs when the fixed requests of the pod exceed each matching node.
 A node list error leaves the standard field validation in effect.
 A refused patch restores the previous database row. Uncertain writes use the schedule's readback and fence rules.
 
@@ -556,17 +560,17 @@ If the admission step coalesces the run, the observer closes open Bronze attempt
 The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
 For a `connection` wait, the API returns the UTC start time in `holder_started_at` in RFC 3339 format.
 A `connection` wait has no warning or timeout.
-If the result contains no matching run, `holder_started_at` is null and the page shows a generic lock message.
+If the result contains no matching run, `holder_started_at` is null and the page says that the run waits for another sync.
 
 The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock (`lock`).
-The Connectors page shows the scheduler reason and renders a generic label from the flag.
-The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
-If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+The Connectors page renders a generic label from the flag. It does not show the scheduler reason.
+The **Load data** step shows one summary for all withdrawn jobs, with their count. The last withdrawal decides whether it shows a wait to try again or a new job.
+If the last wait closes without a new job, the summary shows only that there were not enough free resources.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
 
 The page sorts the combined history before it applies the limit.
-The strip and table use this order.
+The table uses this order from top to bottom. The strip uses it from right to left.
 
 1. Active syncs with status `running`, `loading` or `transforming` and no open `connection` wait.
 2. All other active syncs without that wait, including syncs that start, wait for a writer or capacity, or cancel.
@@ -575,14 +579,14 @@ The strip and table use this order.
 
 Each active group shows the oldest sync first.
 The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
-The timeline starts at the workflow start time and includes the initial wait.
-The run duration starts at the earliest stage start time and excludes post-sync checks.
-If no stage starts before the run ends in the initial queue, the run duration is null.
+The page measures the duration of a run from the workflow start time. It includes the initial wait and excludes post-sync checks.
+The API field `duration_ms` excludes the initial wait. It starts at the earliest stage start time and excludes post-sync checks.
+If no stage starts before the run ends in the initial queue, `duration_ms` is null.
 If the observer misses the start of the latest Bronze attempt or all stage starts, the service uses elapsed workflow time.
 It subtracts recorded waits on the first attempt.
 A later transformation start cannot replace a missing Bronze start.
-Before the first stage starts, the table shows **Queued** with the elapsed wait time.
-The selected run shows this time once in **Run steps**.
+Before the first stage starts, the table shows **Queued** and no duration.
+The steps of the run show the total wait time once.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
 If the holder started on an earlier UTC day, the hint includes the day and month.
 The tooltip shows the full date and time in UTC.
@@ -633,9 +637,29 @@ comes from the session. An instance of another tenant answers 404. The full cont
   the type of the connector spec. It reads JSON only for an `array`, an `object` or a key without a
   type, so a `string` stays a text. The vectors in
   `src/ingestion/reconcile-connectors/testdata/connector-secrets.json` prove the round trip.
-- **Validation.** Before a write, the service checks the fields against the catalog and the source id
-  against the tenant. A field problem answers 400 and names the catalog key. A source id in use, a
-  21st instance and a change to an operator instance answer 409.
+- **Validation.** Before a write, the service checks the fields against the catalog. A field problem
+  answers 400 and names the catalog key. A 21st instance and a change to an operator instance
+  answer 409.
+- **Source id.** The service generates the source id of a new instance:
+  `<connector>-<12 random hex characters>`. A caller cannot choose it, so a create cannot take over
+  another instance, an operator instance or the data of a deleted instance.
+- **Display name.** A create or a rename to the name of another instance of the same connector in the
+  tenant answers 409 with `DISPLAY_NAME_IN_USE`. Only the instances that the API manages count: an
+  operator instance reserves no name. The comparison ignores letter case and the spaces at the ends.
+  So a create that a client sends again after a lost answer makes no second instance while the first
+  one keeps its name. The name is not an idempotency key: after a rename of the first instance, the
+  same create makes a second one. The service holds a lock of its process from the read of the names
+  to the write. This lock is enough while the chart runs one replica with the `Recreate` strategy.
+- **Removed data.** After a delete, reconcile records the removal in
+  `ingestion_history.connector_removals` before it deletes an Airbyte or Argo object. The silver
+  models leave the rows of a recorded instance out, and one dbt rebuild takes them out of silver and
+  gold. The rows stay in bronze and staging. When Insight no longer ships a connector, reconcile only
+  marks its removal rebuilt, so its data can count until another rebuild covers the same models. The
+  rebuild keeps the rows in `class_git_ci_runs`, `class_git_deployments` and
+  `class_git_deployment_events` (`full_refresh=false`), so a custom metric on them still counts the
+  rows, but gold does not. A SonarQube instance that an operator adds again with the same `source_id`
+  can miss analyses in silver after three copies, until a full refresh. The service neither reads nor
+  writes `connector_removals`. Section 7.2 of the management spec gives the rules.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses more than 1 MiB of values in one instance. It
   refuses a text of more than 64 KiB. It refuses a list of more than `max_items` items, or of more
@@ -673,9 +697,12 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
   `connector_cutover_pause` and the list of suspended tenants. For one instance, the query reads only
   the rows of the instance and its bundled connectors. A suspended tenant or a legacy pause
-  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The mark
-  `settings_unapplied` gives no cause, so the check result decides the status, and resume stays
-  refused.
+  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The marks
+  `settings_unapplied` and `bundle_unapplied` give no cause, so the check result decides the status.
+  A mark alone does not permit a resume. When an admin pause also holds, a resume clears the admin
+  pause, and the mark keeps the schedule suspended. While `bundle_unapplied` stands after a passed
+  check and no pause holds, the status of an instance with a stored Secret is `checking` for at most
+  1 hour after the last save. Then it is `failing`, with the reason that the check did not run.
 - **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
   bundled connector. A key without a CronWorkflow has no `sync_now`, `pause` or `resume` in its
   actions, because each of these gates needs the CronWorkflow. Its status does not change. A
@@ -698,7 +725,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   that the API made it:
   - The sync CronWorkflow of the instance in the tenant of the caller has the label
     `insight.cyberfabric.com/managed-by: connectors-api`. Reconcile copies this label from the
-    Secret. The label stays when the run submit after a delete fails.
+    Secret, and removes it when a Secret without the label gives the instance. The label stays when
+    the run submit after a delete fails.
   - Argo still keeps a reconcile run that the service started for the instance. The service starts
     runs only for the instances that it manages.
 
@@ -713,6 +741,11 @@ comes from the session. An instance of another tenant answers 404. The full cont
   For the sync CronWorkflows, it selects the main and each bundled connector, and the name of the
   CronWorkflow then identifies the instance. Its ClickHouse reads bind the connector and the source
   id of these keys, and the check result binds the `resourceVersion` of the Secret.
+  When a bundled connector has no passed result for this `resourceVersion`, the read looks for a
+  Secret of its own. Only an annotation names the connector of such a Secret, and Kubernetes cannot
+  select by an annotation. So this step lists the connector Secrets of the tenant.
+  Each answer reads the check results before the sync CronWorkflows. Reconcile removes the revision
+  label before it records a failure. So an answer never pairs a new failure with an old label.
   The status reads have their own semaphore of 4 permits, apart from the schedule writes. The read
   of one instance waits at most 5 s for a permit. Without a permit, the schedule answer has no
   status and a sync now answers 503.
@@ -746,7 +779,7 @@ loaded by `dev-compose.sh` so the routes have instances to address.
 reading the connectors spec too.
 
 **CI registrations.** `src/backend/Cargo.toml` member; `scripts/ci/components.py` entry
-(`live_db`, `live_ch`, `include_ignored`, `cover: False`, `drift_test`, paths including its `openapi.json`); the logging
+(`live_db`, `live_ch`, `include_ignored`, `cover: False`, paths including its `openapi.json`); the logging
 bar's two test files; `GEARS_SERVICES` in the identity-resolution helm test;
 `.github/workflows/build-images.yml` jobs and their `needs`, `release-helm.yml`,
 `.github/workflows/scripts/bump-service-appversions.sh`, `ghcr-cleanup.yml`, `trivy-images.yml`,

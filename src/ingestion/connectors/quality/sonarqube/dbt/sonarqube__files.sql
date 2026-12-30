@@ -4,14 +4,8 @@
     schema='staging',
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
-    settings={'deduplicate_merge_projection_mode': 'rebuild'},
-    pre_hook=["{{ sonarqube_add_ranges() }}", "{{ sonarqube_start_attempt('file') }}"],
-    projections=[{
-        'name': 'sq_file_counts',
-        'query': 'SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version, count() '
-                 ~ 'GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version'
-    }, {'name': 'sq_ranges', 'query': sonarqube_ranges()}],
     indexes=[{'name': 'sq_extracted', 'definition': '_airbyte_extracted_at TYPE minmax GRANULARITY 1'}],
+    post_hook="{{ sonarqube_drain() }}",
     query_settings=instance_query_settings({
         'max_threads': 2,
         'max_block_size': 8192,
@@ -22,9 +16,11 @@
     tags=['sonarqube', 'silver_batch_feeder:class_quality_files']
 ) }}
 
-{% set batch_rows = sonarqube_batch('file') %}
+WITH scope AS (
+    {{ sonarqube_scope() }}
+),
 
-WITH batch AS (
+batch AS (
     SELECT
         {{ bronze_tenant('b.insight_tenant_id') }} AS insight_tenant_id,
         ifNull(b.insight_source_id, '') AS insight_source_id,
@@ -39,26 +35,14 @@ WITH batch AS (
         JSONExtractString(b.metadata, 'qualifier') AS qualifier,
         JSONExtractString(b.metadata, 'metric') AS metric,
         JSONExtractString(b.metadata, 'value') AS metric_value
-    FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
-    {% if is_incremental() %}
-    PREWHERE {{ sonarqube_windows(batch_rows) }}
-        AND (
-            {{ bronze_tenant('b.insight_tenant_id') }},
-            ifNull(b.insight_source_id, ''),
-            ifNull(b.project_key, ''),
-            ifNull(b.branch, ''),
-            b.analysis_id
-        ) IN (
-            {{ sonarqube_keys(batch_rows) }}
-        )
-    {% endif %}
+    FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b
+    PREWHERE {{ sonarqube_bronze_window() }}
     WHERE b.analysis_id != '' AND b.file_key != '' AND b.record_type IN ('component', 'measure')
 ),
 
 records AS (
     SELECT
-        unique_key,
-        {% if is_incremental() %}
+        b.unique_key AS unique_key,
         argMax(tuple(
             b.insight_tenant_id,
             b.insight_source_id,
@@ -84,21 +68,9 @@ records AS (
         payload.10 AS metric,
         payload.11 AS metric_value
     FROM batch AS b
+    INNER JOIN scope AS w USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
+    WHERE b.extracted_at BETWEEN w.first_at AND w.snapshot_extracted_at
     GROUP BY unique_key
-        {% else %}
-        insight_tenant_id,
-        insight_source_id,
-        project_key,
-        branch,
-        analysis_id,
-        file_key,
-        record_type,
-        path,
-        qualifier,
-        metric,
-        metric_value
-    FROM batch
-        {% endif %}
 ),
 
 components AS (
@@ -117,6 +89,24 @@ components AS (
     FROM records
     GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key
     HAVING countIf(record_type = 'component' AND qualifier IN ('FIL', 'UTS')) > 0
+),
+
+coverage AS (
+    {{ sonarqube_coverage() }}
+),
+
+states AS (
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        project_key,
+        branch,
+        analysis_id,
+        file_key,
+        {{ sonarqube_hash() }} AS digest,
+        count() AS size
+    FROM coverage
+    GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key
 )
 
 SELECT
@@ -130,6 +120,8 @@ SELECT
     s.revision AS revision,
     c.file_key AS file_key,
     c.file_path AS file_path,
+    if(ifNull(h.size, 0) = 0, hex(sipHash128('[]')), assumeNotNull(h.digest)) AS content_hash,
+    toNullable(ifNull(h.size, toUInt64(0))) AS line_count,
     c.reported_lines_to_cover AS reported_lines_to_cover,
     c.reported_uncovered_lines AS reported_uncovered_lines,
     c.reported_line_coverage_pct AS reported_line_coverage_pct,
@@ -137,4 +129,8 @@ SELECT
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _version
 FROM components AS c
 INNER JOIN {{ ref('sonarqube__snapshots') }} AS s FINAL USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
+LEFT JOIN states AS h USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key)
 WHERE s.snapshot_status = 'complete'
+    AND (s.insight_tenant_id, s.insight_source_id, s.project_key, s.branch, s.analysis_id, s.snapshot_extracted_at) IN (
+        SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, snapshot_extracted_at FROM scope
+    )

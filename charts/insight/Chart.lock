@@ -11,9 +11,6 @@ dependencies:
 - name: insight-analytics
   repository: file://../../src/backend/services/analytics/helm
   version: 0.3.0
-- name: insight-v3-core
-  repository: file://../../src/backend/services/insight-v3-core/helm
-  version: 0.1.0
 - name: insight-identity-resolution
   repository: file://../../src/backend/services/identity-resolution/helm
   version: 0.2.0
@@ -26,5 +23,5 @@ dependencies:
 - name: insight-connectors
   repository: file://../../src/backend/services/connectors/helm
   version: 0.1.0
-digest: sha256:376451ec31cb50cd5304f506561d11fbfc1a943d53fb857506919f664dddf314
-generated: "2026-11-24T16:11:16.842225+01:00"
+digest: sha256:ccfafb9676d83c868ed903055a11ed44d622ee37d5a643bbac69a2b4f18fab67
+generated: "2026-12-23T12:06:51.293858+01:00"

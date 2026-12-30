@@ -4,7 +4,10 @@ use std::fs;
 use tempfile::TempDir;
 use utoipa::openapi::{InfoBuilder, OpenApiBuilder};
 
-use super::{Difference, DriftError, canonical_json, check_committed, first_difference};
+use super::{
+    Difference, DriftError, canonical_json, check_committed, check_committed_printed_by,
+    first_difference,
+};
 
 type R = Result<(), Box<dyn Error>>;
 
@@ -36,12 +39,19 @@ impl Layout {
     }
 
     fn commit(&self, text: &str) -> Result<(), Box<dyn Error>> {
-        fs::write(
-            self.root
-                .path()
-                .join("docs/components/backend/service/openapi.json"),
-            text,
-        )?;
+        self.commit_as("service/openapi.json", text)
+    }
+
+    fn commit_as(&self, committed: &str, text: &str) -> Result<(), Box<dyn Error>> {
+        let path = self
+            .root
+            .path()
+            .join("docs/components/backend")
+            .join(committed);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, text)?;
         Ok(())
     }
 }
@@ -139,6 +149,40 @@ fn a_stale_committed_document_names_the_line_and_the_regenerate_command() -> R {
     assert!(
         err.to_string().contains("openapi.json is stale at line"),
         "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_document_another_binary_prints_names_that_binary_and_its_file_in_the_regenerate_command() -> R
+{
+    let layout = Layout::new()?;
+    layout.commit_as(
+        "host/openapi-service.json",
+        &canonical_json(&document("1.0.0"))?,
+    )?;
+    check_committed_printed_by(
+        &document("1.0.0"),
+        &layout.manifest_dir(),
+        "host/openapi-service.json",
+        "host -- openapi-service",
+    )?;
+
+    let err = check_committed_printed_by(
+        &document("2.0.0"),
+        &layout.manifest_dir(),
+        "host/openapi-service.json",
+        "host -- openapi-service",
+    )
+    .err()
+    .ok_or("should fail on drift")?;
+
+    let DriftError::Stale { regenerate, .. } = &err else {
+        return Err(format!("should be Stale, got {err}").into());
+    };
+    assert_eq!(
+        regenerate,
+        "(cd src/backend && cargo run -p host -- openapi-service) > docs/components/backend/host/openapi-service.json"
     );
     Ok(())
 }

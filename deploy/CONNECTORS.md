@@ -35,7 +35,7 @@ Every connector Secret needs these things for the reconcile loop to discover and
 
 - **A label**, `app.kubernetes.io/part-of: insight` — the selector the reconcile loop uses to find connector Secrets.
 - **The tenant label**, `insight.cyberfabric.com/tenant: <tenant UUID>` — the tenant that owns the data of the source, in lowercase with hyphens. Only a Secret in the app namespace can omit it: such a Secret belongs to the install tenant (`authenticator.oidc.defaultTenantId`). Reconcile does not apply another Secret without a valid tenant label.
-- **Two annotations**: `insight.cyberfabric.com/connector: <name>` identifies which connector definition to use, and `insight.cyberfabric.com/source-id: <id>` names this specific source instance (the convention is `<name>-main`). Two connectors that describe accounts of the SAME vendor instance must share one source id — an account is keyed on (source type, source id, account id), so a different id makes one account into two. `github` and `github-directory` are such a pair: both use `github-main`.
+- **Two annotations**: `insight.cyberfabric.com/connector: <name>` identifies which connector definition to use, and `insight.cyberfabric.com/source-id: <id>` names this specific source instance (the convention is `<name>-main`). Two connectors that describe accounts of the SAME vendor instance must share one source id — an account is keyed on (source type, source id, account id), so a different id makes one account into two. `github` and `github-directory` are such a pair: both use the source id of the `github` Secret.
 - **`stringData`** holding the connector's required fields — credentials, base URLs, and similar settings specific to that tool.
 
 Reconcile reads connector Secrets from two namespaces: the app namespace (`insight`) and `<namespace>-connector-secrets` (`insight-connector-secrets`). The examples in this document are in the app namespace and have no tenant label, so they belong to the install tenant. For a tenant other than the install tenant, add the tenant label. See [the tenant runbook](../docs/operations/MULTI-TENANT-INSTALL.md#add-a-connector-for-a-tenant).
@@ -80,7 +80,7 @@ metadata:
 
 The canonical list is the descriptors in `src/ingestion/connectors/*/*/descriptor.yaml`; this document carries example Secrets for the common ones. Replace `CHANGE_ME` (and any other placeholder) values in whichever connector files you need, under `connectors/`:
 
-`jira`, `slack`, `github`, `gitlab`, `m365`, `zoom`, `confluence`, `zendesk`, `bamboohr`, `ms-entra`, `outline`, `hubspot`, `cursor`, `chatgpt-team`, `claude-team`, `claude-enterprise`, `bitbucket-cloud`, `zulip-proxy`, `github-directory`, `allure`.
+`jira`, `slack`, `github`, `gitlab`, `m365`, `zoom`, `confluence`, `zendesk`, `bamboohr`, `ms-entra`, `outline`, `hubspot`, `cursor`, `chatgpt-team`, `claude-team`, `claude-enterprise`, `bitbucket-cloud`, `zulip-proxy`, `allure`.
 
 Apply all of them at once, or one at a time:
 
@@ -205,26 +205,6 @@ stringData:
 ```
 
 ```yaml
-# GitHub org roster -> identity_inputs. Required for GitHub-brokered SSO:
-# without it a GitHub login resolves to no person and the callback returns 403.
-# source-id is `github-main`, NOT `github-directory-main`: this connector and
-# the `github` connector describe accounts of the same organization, and the
-# roster's member-id binding only meets the commit e-mails claimed against
-# that account when both carry one source id.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: insight-github-directory-main
-  namespace: insight
-  labels: { app.kubernetes.io/part-of: insight }
-  annotations: { insight.cyberfabric.com/connector: github-directory, insight.cyberfabric.com/source-id: github-main }
-type: Opaque
-stringData:
-  github_token:         "ghp_CHANGE_ME"   # read:org (+ user:email for member emails)
-  github_organizations: '["myorg"]'       # JSON array
-```
-
-```yaml
 # Declarative GitHub connector on the git-cli-proxy: commit-level data comes
 # from a bare clone served by the proxy instead of one vendor API call per
 # commit. Needs a deployed git-cli-proxy (gitCliProxy.deploy); its address and
@@ -238,10 +218,30 @@ metadata:
   annotations: { insight.cyberfabric.com/connector: github, insight.cyberfabric.com/source-id: github-main }
 type: Opaque
 stringData:
-  github_token:         "ghp_CHANGE_ME"   # repo, read:org, read:project
+  github_token:         "ghp_CHANGE_ME"   # repo, read:org, read:project, user:email
   github_organizations: '["myorg"]'       # JSON array
   github_start_date:    "2026-01-01"
 ```
+
+The `github` Secret also runs the `github-directory` connector (organization members, hourly). It needs no Secret of its own. Sign-in through GitHub needs this connector: without the member rows, a GitHub login resolves to no person and the callback returns 403.
+
+Before the upgrade, give the token of each `github` Secret the `user:email` permission (or `read:user`). Without it, the connection check of `github-directory` fails, and reconcile suspends the syncs of `github` too.
+
+The upgrade does not change the instance of a separate `github-directory` Secret. The instance keeps its token, organizations and schedule:
+
+- **The separate Secret has the source id of the `github` Secret.** Reconcile logs a WARN that names both Secrets. While the separate Secret exists, a change of the GitHub token in the portal does not reach `github-directory`, and removal of the `github` connector does not stop it. The removal dialog in the portal still names GitHub Directory. Its syncs continue, and its data stays visible, until you delete the separate Secret.
+- **The separate Secret has a different source id.** The `github` Secret also gives an instance, so the member list loads two times until you delete the separate Secret. When you delete the separate Secret, reconcile removes its instance and hides its data. First make sure that the `github-directory` instance of the `github` Secret has a finished sync.
+
+Do not delete the separate Secret before the upgrade. Reconcile then removes its instance, and hides the member data until the upgrade creates the bundled instance.
+
+Do not delete the separate Secret before the token of the `github` Secret has the `user:email` permission. The connection check then fails, and reconcile suspends the syncs of `github` and `github-directory` until the check passes.
+
+To run `github-directory` only on the `github` Secret, do these steps after the upgrade:
+
+1. Give the token of the `github` Secret the `user:email` permission. Make sure that its organizations include those of the separate Secret.
+2. Delete the separate Secret.
+
+When both Secrets have the same source id, the next reconcile moves the instance to the `github` Secret. It checks the connection, starts one sync and applies the schedule of the connector.
 
 ### Issue tracking & docs
 
@@ -337,7 +337,10 @@ stringData:
   azure_tenant_id:     "CHANGE_ME"
   azure_client_id:     "CHANGE_ME"
   azure_client_secret: "CHANGE_ME"
+  # calendar_days:     "7"   # optional, read by outlook-calendar
 ```
+
+The `m365` Secret also runs the `outlook-calendar` connector (Calendar Meeting Hours, daily). It needs no Secret of its own. It reads calendars only when the app holds `Calendars.ReadBasic.All`, `Calendars.Read` or `Calendars.ReadWrite`; without one, its sync reads nothing and succeeds.
 
 ```yaml
 apiVersion: v1

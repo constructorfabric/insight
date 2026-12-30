@@ -345,6 +345,11 @@ class Tenants:
     person ID and activity. `twins` maps a fixture name to the person ID of its
     twin. `twin_golden_metrics` holds the twins' own expected totals.
 
+    `leads` maps the fixture name of each lead tenant's one lead to its tenant.
+    A data-path module seeds and reads under a lead tenant of its own.
+    `operators` maps the fixture name of each lead tenant's admin operator to its
+    tenant. The operator makes the module's account bindings in that tenant.
+
     All are optional. A stand seeded without the second tenant reports them as
     None or empty, and a test that needs them declares `requires_seed`.
     """
@@ -353,6 +358,12 @@ class Tenants:
     other: str | None
     twins: Mapping[str, str]
     twin_golden_metrics: GoldenMetrics | None
+    leads: Mapping[str, str] = MappingProxyType({})
+    operators: Mapping[str, str] = MappingProxyType({})
+
+    def operator_of(self, tenant: str) -> str | None:
+        """The fixture name of the admin operator of a lead tenant, or None."""
+        return next((name for name, owner in self.operators.items() if owner == tenant), None)
 
     @classmethod
     def parse(cls, doc: Mapping[str, Any], fallback: str, where: str) -> Tenants:
@@ -363,6 +374,14 @@ class Tenants:
         for name, person_id in twins.items():
             if not isinstance(person_id, str):
                 raise ManifestError(f"{where}.twins.{name}: must be a string")
+        leads = _as_mapping(doc.get("leads") or {}, f"{where}.leads")
+        for name, tenant in leads.items():
+            if not isinstance(tenant, str):
+                raise ManifestError(f"{where}.leads.{name}: must be a string")
+        operators = _as_mapping(doc.get("operators") or {}, f"{where}.operators")
+        for name, tenant in operators.items():
+            if not isinstance(tenant, str):
+                raise ManifestError(f"{where}.operators.{name}: must be a string")
         golden = doc.get("twin_golden_metrics")
         return cls(
             default=str(doc.get("default") or fallback),
@@ -374,6 +393,8 @@ class Tenants:
                 _as_mapping(golden, f"{where}.twin_golden_metrics"),
                 f"{where}.twin_golden_metrics",
             ),
+            leads=MappingProxyType(dict(leads)),
+            operators=MappingProxyType(dict(operators)),
         )
 
 

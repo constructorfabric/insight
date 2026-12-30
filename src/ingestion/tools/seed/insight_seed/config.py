@@ -375,7 +375,7 @@ def parse_dev_user_email(env: Mapping[str, str]) -> str:
 def v3_core_present(env: Mapping[str, str]) -> bool:
     """Whether the stand runs insight-v3-core.
 
-    False by default. Compose always runs the service and sets the flag;
-    `seed-stand.sh` sets it when the release holds an insight-v3-core Deployment.
+    False by default. Compose always runs the gear and sets the flag;
+    `seed-stand.sh` sets it when the analytics ConfigMap has the insight-v3-core gear.
     """
     return parse_flag(env, V3_CORE_ENV, default=False)

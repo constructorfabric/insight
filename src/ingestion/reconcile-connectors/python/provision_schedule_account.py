@@ -41,9 +41,9 @@ def table_grants(database: str, principal: str) -> set[str]:
         (
             f"GRANT SELECT, "
             f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
-            f"`settings_unapplied`), "
+            f"`settings_unapplied`, `bundle_unapplied`), "
             f"UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
-            f"`settings_unapplied`) "
+            f"`settings_unapplied`, `bundle_unapplied`) "
             f"ON `{database}`.`connector_suspensions` TO {principal}"
         ),
         f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{database}`.`connector_cutover_pause` TO {principal}",
@@ -55,9 +55,17 @@ def view_grant(database: str, view: str, principal: str) -> str:
 
 
 def older_release_grants(database: str, principal: str) -> set[str]:
-    # INVARIANT: the role grants of releases without #247, #4386 or #497; provisioning widens the tables and revokes
-    # the views. Delete once every install ran #497.
+    # INVARIANT: the role grants of releases without #247, #4386, #497 or the bundle_unapplied mark; provisioning
+    # widens the tables and revokes the views. Delete once every install ran a release with that mark.
     return {view_grant(database, view, principal) for view in TENANTLESS_VIEWS} | {
+        (
+            f"GRANT SELECT, "
+            f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
+            f"`settings_unapplied`), "
+            f"UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
+            f"`settings_unapplied`) "
+            f"ON `{database}`.`connector_suspensions` TO {principal}"
+        ),
         (
             f"GRANT SELECT, "
             f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`), "

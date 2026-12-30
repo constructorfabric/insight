@@ -29,6 +29,7 @@ WITH fixtures AS (
             ('customfield_000003','option',            '',           'com.atlassian.jira.plugin.system.customfieldtypes:radiobuttons',   'option'),
 
             ('summary',           'string',            '',           '',                                                                'scalar'),
+            ('archiveFlag',       'softArchived',      '',           '',                                                                'archive_flag'),
             ('timespent',         'number',            '',           '',                                                                'scalar'),
             -- the two estimates, where zero and absent are the same state; a
             -- story-point estimate is the same structure and is NOT one of them

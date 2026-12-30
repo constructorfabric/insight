@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-import { resolveZoneItem } from "@/lib/portal/nav-model";
+import { isMetricsViewItem, teamViewItem } from "@/lib/portal/nav-model";
+import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 import { useZoneNav } from "@/lib/portal/use-zone-nav";
@@ -34,8 +35,9 @@ export function useMetricsViewHidesPane(): boolean {
   const { item } = useNavLocation();
   const shown = useMetricsViewPaneShown();
   const wide = useShellLayout() === "wide";
+  const showPlanned = usePortalShowPlanned();
 
   const metricsViewOpen =
-    activeZone === "people" && resolveZoneItem("people", item) === "metrics";
+    activeZone === "people" && isMetricsViewItem(teamViewItem(item, showPlanned));
   return wide && metricsViewOpen && !shown;
 }

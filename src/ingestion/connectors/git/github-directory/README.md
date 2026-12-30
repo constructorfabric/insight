@@ -9,13 +9,26 @@ the separate `github` connector. The split is deliberate: identity is a
 prerequisite for logging in at all, and it should not wait on a connector with
 a much larger surface and its own dependencies.
 
-Split in deployment, however, the two are one identity space: an account is
-keyed on (source type, source id, member id), and this roster binds a member's
-immutable numeric GitHub id to a person while the `github` connector claims
-the e-mails committed under that account. Both Secrets therefore carry the SAME
-`insight.cyberfabric.com/source-id` — `github-main`, not this connector's own
-name. Given different ids the two halves never meet, and a member whose profile
-hides their e-mail resolves to nobody or to a second, nameless person.
+The two connectors are one identity space. An account is keyed on (source type,
+source id, member id). This roster binds the immutable numeric GitHub id of a
+member to a person. The `github` connector claims the e-mails committed under
+that account. The two halves meet because both connectors have one source id.
+
+## Credentials
+
+The connector needs no Secret of its own. Its descriptor sets
+`secret.from_connector: github`, so reconcile makes one instance for each
+`github` Secret, with the same credentials and source id. Remove the `github`
+Secret to remove both connectors. If a separate `github-directory` Secret with
+the same source id exists, delete it too.
+
+Both connectors use one token. The token needs the permissions `repo`,
+`read:org`, `read:project` and `user:email`.
+
+A `github-directory` Secret with the same source id wins over the `github`
+Secret. While it exists, `github-directory` runs on it. Delete it to run
+`github-directory` on the `github` Secret. See
+[the deploy guide](../../../../../deploy/CONNECTORS.md) for the steps.
 
 ## Stream
 
@@ -102,11 +115,11 @@ fails closed.
 
 | Field | Required | Notes |
 |---|---|---|
-| `github_token` | yes | `read:org` **and** `user:email` (or `read:user`) — both required |
+| `github_token` | yes | this connector uses `read:org` **and** `user:email` (or `read:user`) — both required |
 | `github_organizations` | yes | JSON array of org logins |
 | `insight_tenant_id` / `insight_source_id` | yes | injected by the reconcile loop |
 
-`user:email` is not optional. GitHub validates the whole GraphQL document
+`user:email` (or `read:user`) is not optional. GitHub validates the whole GraphQL document
 before executing it and rejects it outright when the token cannot read the
 `email` field, so a `read:org`-only token collects nothing at all rather than
 returning members with null emails. The connector fails the check with GitHub's

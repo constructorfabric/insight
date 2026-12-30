@@ -247,6 +247,23 @@ fn real_ip_emitted_only_when_trusted_cidrs_configured() {
 }
 
 #[test]
+fn generate_rejects_set_real_ip_from_that_is_not_an_ip_or_cidr() {
+    let yaml = fixture("full.routes.yaml");
+    let err = generate(
+        &yaml,
+        &Settings {
+            set_real_ip_from: vec!["*".into()],
+            ..Settings::default()
+        },
+    )
+    .expect_err("star is not a trusted CIDR");
+    assert!(
+        err.to_string().contains("expected an IP address or CIDR"),
+        "{err}"
+    );
+}
+
+#[test]
 fn locations_without_lua_hygiene_never_append_to_a_client_supplied_xff() {
     let conf = generate(&fixture("full.routes.yaml"), &Settings::default()).unwrap();
     for block in conf.split("        location ").skip(1) {
@@ -463,4 +480,48 @@ fn reports_all_violations_at_once() {
     );
     assert!(e.contains("must start with '/api/'"), "{e}");
     assert!(e.contains("invalid upstream"), "{e}");
+}
+
+#[test]
+fn a_body_limit_raises_the_cap_on_its_exact_path_only() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://analytics:8081\n    rewrite_prefix: /v3\n    api_tokens: true\n    body_limits:\n      - path: /v1/raw-data/batch\n        max_bytes: 8388608\n";
+    let conf = generate(routes, &Settings::default()).unwrap();
+
+    let exact = conf
+        .split("        location = /api/v3/v1/raw-data/batch {\n")
+        .nth(1)
+        .and_then(|rest| rest.split("        }\n").next())
+        .unwrap_or_else(|| panic!("an exact location for the batch path: {conf}"));
+    assert!(exact.contains("client_max_body_size 8388608;"), "{exact}");
+    assert!(exact.contains("session_or_api_token()"), "{exact}");
+    assert!(
+        exact.contains("rewrite ^/api/v3(/.*)?$ /v3$1 break;"),
+        "{exact}"
+    );
+    assert_eq!(
+        conf.matches("client_max_body_size").count(),
+        1,
+        "no other location raises the cap: {conf}"
+    );
+}
+
+#[test]
+fn a_body_limit_names_a_plain_path_and_a_bounded_size() {
+    let cases = [
+        ("v1/raw-data/batch", 8, "must start with /"),
+        ("/", 8, "must start with /"),
+        ("/v1/raw data", 8, "must start with /"),
+        ("/v1/(.*)", 8, "must start with /"),
+        ("/v1/raw-data/batch", 0, "max_bytes"),
+        ("/v1/raw-data/batch", 64 * 1024 * 1024 + 1, "max_bytes"),
+    ];
+    for (path, bytes, expected) in cases {
+        let routes = format!(
+            "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://core:8086\n    strip_prefix: true\n    body_limits:\n      - path: \"{path}\"\n        max_bytes: {bytes}\n"
+        );
+        let err = generate(&routes, &Settings::default())
+            .expect_err(&format!("should reject {path:?} with {bytes}"))
+            .to_string();
+        assert!(err.contains(expected), "{path:?} {bytes}: {err}");
+    }
 }

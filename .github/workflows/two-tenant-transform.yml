@@ -24,9 +24,12 @@ on:
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/disposable.py
+      - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/git/transform/**
       - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/*.sql
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/warehouse/transform/**
@@ -37,6 +40,8 @@ on:
       - src/ingestion/scripts/dbt_profiles.py
       - src/ingestion/silver/**
       - src/ingestion/tools/seed/insight_seed/**
+      - tests/lib/insight_datapath/bronze.py
+      - tests/lib/insight_datapath/bronze_cache.py
   push:
     branches: [main]
     paths:
@@ -60,9 +65,12 @@ on:
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
       - src/ingestion/dbt/tests/bronze.py
+      - src/ingestion/dbt/tests/disposable.py
+      - src/ingestion/dbt/tests/removals.py
       - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/git/transform/**
       - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/*.sql
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/warehouse/transform/**
@@ -73,6 +81,8 @@ on:
       - src/ingestion/scripts/dbt_profiles.py
       - src/ingestion/silver/**
       - src/ingestion/tools/seed/insight_seed/**
+      - tests/lib/insight_datapath/bronze.py
+      - tests/lib/insight_datapath/bronze_cache.py
   workflow_dispatch:
 
 concurrency:
@@ -113,9 +123,12 @@ jobs:
               - 'src/ingestion/dbt/macros/**'
               - 'src/ingestion/dbt/tests/ai/transform/**'
               - 'src/ingestion/dbt/tests/bronze.py'
+              - 'src/ingestion/dbt/tests/disposable.py'
+              - 'src/ingestion/dbt/tests/removals.py'
               - 'src/ingestion/dbt/tests/collaboration/transform/**'
               - 'src/ingestion/dbt/tests/git/transform/**'
               - 'src/ingestion/dbt/tests/hr/transform/**'
+              - 'src/ingestion/dbt/tests/quality/*.sql'
               - 'src/ingestion/dbt/tests/quality/transform/**'
               - 'src/ingestion/dbt/tests/two_tenants.py'
               - 'src/ingestion/dbt/tests/wiki/transform/**'
@@ -130,6 +143,8 @@ jobs:
               - 'src/ingestion/silver/quality/**'
               - 'src/ingestion/silver/task-tracking/**'
               - 'src/ingestion/silver/wiki/**'
+              - 'tests/lib/insight_datapath/bronze.py'
+              - 'tests/lib/insight_datapath/bronze_cache.py'
               - '.github/workflows/two-tenant-transform.yml'
             warehouse:
               - '.github/workflows/scripts/start-clickhouse.sh'
@@ -137,6 +152,7 @@ jobs:
               - 'src/ingestion/connectors/**/dbt/**'
               - 'src/ingestion/connectors/**/descriptor.yaml'
               - 'src/ingestion/connectors/ai/claude-team-invoices/source_claude_team_invoices/**'
+              - 'src/ingestion/connectors/collaboration/outlook-calendar/source_outlook_calendar/**'
               - 'src/ingestion/connectors/collaboration/slack/source_slack/**'
               - 'src/ingestion/connectors/crm/hubspot/source_hubspot/**'
               - 'src/ingestion/connectors/hr-directory/active-directory/source_active_directory/**'
@@ -145,6 +161,7 @@ jobs:
               - 'src/ingestion/dbt/identity/**'
               - 'src/ingestion/dbt/macros/**'
               - 'src/ingestion/dbt/tests/bronze.py'
+              - 'src/ingestion/dbt/tests/removals.py'
               - 'src/ingestion/dbt/tests/two_tenants.py'
               - 'src/ingestion/dbt/tests/warehouse/transform/**'
               - 'src/ingestion/gold/**'
@@ -153,6 +170,8 @@ jobs:
               - 'src/ingestion/scripts/dbt_profiles.py'
               - 'src/ingestion/silver/**'
               - 'src/ingestion/tools/seed/insight_seed/**'
+              - 'tests/lib/insight_datapath/bronze.py'
+              - 'tests/lib/insight_datapath/bronze_cache.py'
               - '.github/workflows/two-tenant-transform.yml'
 
       - name: Select the suites for the changed paths
@@ -165,18 +184,25 @@ jobs:
           set -euo pipefail
           suites='[]'
           if [[ "${ALL}" == true || "${DOMAINS}" == true ]]; then
-            suites="$(jq -c '. + (["ai", "collaboration", "git", "hr", "quality", "wiki"] | map({suite: ., "timeout-minutes": 30, "clickhouse-memory": ""}))' <<< "${suites}")"
+            suites="$(jq -c '. + (["ai", "collaboration", "git", "hr", "wiki"] | map({suite: ., name: ., "timeout-minutes": 30, "clickhouse-memory": "", "pytest-args": ""}))' <<< "${suites}")"
+            suites="$(jq -c '
+              ["test_allure.py", "test_sonarqube_drain.py", "test_sonarqube_recovery.py"] as $first
+              | . + ([
+                  {name: "quality 1/2", "pytest-args": ($first | join(" "))},
+                  {name: "quality 2/2", "pytest-args": ($first | map("--ignore=" + .) | join(" "))}
+                ] | map(. + {suite: "quality", "timeout-minutes": 30, "clickhouse-memory": ""}))
+            ' <<< "${suites}")"
           fi
           if [[ "${ALL}" == true || "${WAREHOUSE}" == true ]]; then
             # The full project build needs more than the default 3g of ClickHouse memory on the large runners.
-            suites="$(jq -c '. + [{suite: "warehouse", "timeout-minutes": 45, "clickhouse-memory": "6g"}]' <<< "${suites}")"
+            suites="$(jq -c '. + [{suite: "warehouse", name: "warehouse", "timeout-minutes": 45, "clickhouse-memory": "6g", "pytest-args": ""}]' <<< "${suites}")"
           fi
           echo "matrix=${suites}" >> "$GITHUB_OUTPUT"
 
   transformations:
     needs: changes
     if: needs.changes.outputs.matrix != '[]'
-    name: transformations (${{ matrix.suite }})
+    name: transformations (${{ matrix.name }})
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: ${{ matrix.timeout-minutes }}
     strategy:
@@ -221,11 +247,26 @@ jobs:
             "dbt-clickhouse==${DBT_CLICKHOUSE_VERSION}" \
             -r "src/ingestion/dbt/tests/${{ matrix.suite }}/transform/requirements.txt"
 
-      - name: Transformation tests
-        working-directory: src/ingestion/dbt/tests/${{ matrix.suite }}/transform
+      - name: Key the bronze DDL cache
+        id: bronze-ddl
         run: |
           set -euo pipefail
-          "${VENV}/bin/pytest" -q --durations=10
+          key="$(python tests/lib/insight_datapath/bronze_cache.py)"
+          echo "key=bronze-ddl-${key}" >> "$GITHUB_OUTPUT"
+          echo "INSIGHT_BRONZE_DDL_CACHE=${RUNNER_TEMP}/bronze-ddl" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/ci-cache
+        with:
+          downloads: ${{ runner.temp }}/bronze-ddl
+          downloads-key: ${{ steps.bronze-ddl.outputs.key }}
+
+      - name: Transformation tests
+        working-directory: src/ingestion/dbt/tests/${{ matrix.suite }}/transform
+        env:
+          PYTEST_ADDOPTS: ${{ matrix.pytest-args }}
+        run: |
+          set -euo pipefail
+          "${VENV}/bin/pytest" -q --durations=10 -o log_cli=true --log-cli-level=INFO
 
       - name: ClickHouse logs
         if: failure()

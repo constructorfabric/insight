@@ -7,6 +7,7 @@
     query_settings=instance_query_settings({
         'max_bytes_before_external_group_by': 500000000,
         'max_threads': 4,
+        'min_insert_block_size_bytes': 67108864,
     }),
 ) }}
 
@@ -17,7 +18,8 @@ WITH events AS (
     INNER JOIN {{ ref('youtrack__activity_order') }} AS r USING (insight_tenant_id, insight_source_id, issue_id, event_id)
 ), grouped AS (
     SELECT insight_tenant_id, insight_source_id, issue_id, field_id,
-        arraySort(e -> e.1, groupArray((event_order, event_id, before_pairs, after_pairs, field_cardinality))) AS events
+        arraySort(e -> e.1, groupArray((event_order, event_id, before_pairs, after_pairs, field_cardinality,
+            event_at, author_id, field_name, collected_at, entry_rank))) AS events
     FROM events GROUP BY insight_tenant_id, insight_source_id, issue_id, field_id
 ), latest AS (
     SELECT insight_tenant_id, insight_source_id, issue_id, field_id, argMax(pairs, observed_at) AS pairs
@@ -50,8 +52,15 @@ WITH events AS (
 )
 SELECT concat(ifNull(insight_tenant_id, ''), '-', insight_source_id, '-youtrack-', issue_id, '-', field_id, '-', event_id) AS unique_key,
     insight_tenant_id, insight_source_id, issue_id, field_id, event_id, pairs,
+    event_at, author_id, field_name, field_cardinality, collected_at, entry_rank,
     toUInt64(toUnixTimestamp64Milli(now64(3))) AS _version
 -- INVARIANT: no lambda here may capture events or states; a captured array is copied per element.
 FROM replay ARRAY JOIN
     arrayPushFront(arrayMap(e -> e.2, events), concat('initial:', issue_id)) AS event_id,
-    states AS pairs
+    states AS pairs,
+    arrayPushFront(arrayMap(e -> toNullable(e.6), events), NULL) AS event_at,
+    arrayPushFront(arrayMap(e -> e.7, events), NULL) AS author_id,
+    arrayPushFront(arrayMap(e -> e.8, events), events[1].8) AS field_name,
+    arrayPushFront(arrayMap(e -> e.5, events), events[1].5) AS field_cardinality,
+    arrayPushFront(arrayMap(e -> toNullable(e.9), events), NULL) AS collected_at,
+    arrayPushFront(arrayMap(e -> toNullable(e.10), events), NULL) AS entry_rank

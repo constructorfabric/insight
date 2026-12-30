@@ -132,6 +132,7 @@ TASK_VALUE_DOMAIN = frozenset({"new", "in_progress", "done", "undefined"})
 FIELD_DOMAINS = {
     "issue_type": frozenset({"bug", "task", "unknown"}),
     "resolution": frozenset({"fixed", "duplicate", "wontfix", "unknown"}),
+    "status_kind": frozenset({"cancelled", "verification", "unknown"}),
 }
 
 Key = tuple[str, str, str, str, str]

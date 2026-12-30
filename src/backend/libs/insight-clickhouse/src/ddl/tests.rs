@@ -294,3 +294,44 @@ fn a_partition_replace_names_the_partition_by_its_value() {
          FROM `identity`.`identity_persons_staging_abc`"
     );
 }
+
+#[test]
+fn table_settings_follow_the_sort_key_on_either_topology() {
+    let spec = TableSpec::merge_tree(
+        "insight_datasets",
+        "ds_orders_abc",
+        &[("id", "UUID")],
+        &["id"],
+    )
+    .setting("non_replicated_deduplication_window", "1000")
+    .comment("note");
+
+    for topology in [Topology::Standalone, Topology::Replicated] {
+        let sql = Ddl::create_table(spec.clone()).render(topology);
+
+        assert!(
+            sql.ends_with(
+                "ORDER BY id SETTINGS non_replicated_deduplication_window = 1000 COMMENT 'note'"
+            ),
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn a_setting_change_names_its_table_and_no_cluster() {
+    let ddl = Ddl::modify_setting(
+        "insight_datasets",
+        "ds_orders_abc",
+        "non_replicated_deduplication_window",
+        "1000",
+    );
+
+    for topology in [Topology::Standalone, Topology::Replicated] {
+        assert_eq!(
+            ddl.render(topology),
+            "ALTER TABLE `insight_datasets`.`ds_orders_abc` MODIFY SETTING non_replicated_deduplication_window = 1000"
+        );
+    }
+    assert_eq!(ddl.database(), "insight_datasets");
+}

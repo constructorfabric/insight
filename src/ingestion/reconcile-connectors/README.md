@@ -21,6 +21,7 @@ src/ingestion/reconcile-connectors/
 ├── main.sh                  CLI dispatch
 ├── lib/                     sourceable libs (no top-level CLI)
 ├── python/                  pure-python helpers (CLI via argparse)
+│   ├── connector_removals.py  the record of removed instances, and its rebuild
 │   └── sweep/               the sync-history sweep (reads stdin, not argv)
 └── templates/               Argo/K8s YAML templates
 ```
@@ -85,6 +86,12 @@ Two Secrets of one tenant can claim the same instance. Reconcile then logs an
 ERROR that names the Secrets and does not reconcile that tenant in that run.
 The other tenants continue.
 
+A connector whose descriptor sets `secret.from_connector` runs on the Secrets of
+that main connector. It can also have a Secret of its own. When both Secrets give
+the same instance, reconcile uses the connector's own Secret and logs a WARN that
+names both Secrets. After the own Secret is deleted, the Secret of the main
+connector gives the instance.
+
 A run reconciles each tenant in turn: the tenants of the Secrets and the install
 tenant. A tenant pass sees only the instances of its own Secrets and the
 Airbyte sources whose `insight_tenant_id` is that tenant. It prunes only inside
@@ -99,7 +106,9 @@ that fails or stops does not stop the passes of the other tenants.
 and source id, so `--source-id` without `--tenant` names the instance of the
 install tenant.
 
-A run with `--connector` and `--source-id` changes only that instance. When no
+A run with `--connector` and `--source-id` changes only that instance and the
+other connectors that run on the same Secret with the same source id. It handles
+the named instance first. When no
 Secret names the instance, the run deletes its sources, their connections and
 its sync CronWorkflow. It also deletes the instance with the same source id of
 each connector that uses the Secret of this connector (`secret.from_connector`). The API starts this run after it deletes the Secret. The
@@ -130,14 +139,16 @@ To remove such an instance on purpose, do one of these steps:
 
 - Run reconcile for that instance by hand:
   `bash src/ingestion/reconcile-connectors/main.sh reconcile --tenant <tenant> --connector <connector> --source-id <source_id>`.
-- Delete its source in Airbyte.
+- Delete its source in Airbyte. Reconcile does not see this removal, so the data
+  of the instance still counts in analytics.
 
 A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
 instance removes them. The one exception is an instance that the connectors API
 made. Its Secret carries the label
 `insight.cyberfabric.com/managed-by: connectors-api`, and reconcile copies this
-label to the sync CronWorkflow of the instance. A full run removes such an
+label to the sync CronWorkflow of the instance. When a Secret without the label
+gives the instance, reconcile removes the label. A full run removes such an
 instance as the run for that instance does. So a full run removes what a failed
 run left after the delete of the last Secret of a tenant.
 
@@ -171,6 +182,39 @@ reads that pause before it suspends the earlier one, and it does not read the
 suspend of a retired CronWorkflow as a pause. Without the schedules database,
 reconcile creates the new CronWorkflow with `spec.suspend: true` and does not
 apply it, so the next apply keeps the pause.
+
+### The data of a removed instance
+
+Before reconcile deletes the first object of an instance, it writes a row to
+`ingestion_history.connector_removals`. This is true for each removal: the prune,
+the removal of a connector with no Secret, and the run for one instance. When the
+write fails, reconcile deletes nothing, counts a failure, and tries again at the
+next tick. The silver models leave out the rows of each recorded instance. The
+rows stay in bronze and staging.
+
+After the last tenant, the run starts one Workflow of the WorkflowTemplate
+`connector-removal-rebuild` for all removals that wait. The annotation
+`insight.cyberfabric.com/removals` of the Workflow names them. While a rebuild
+runs, reconcile starts no other one. A later tick reads the finished Workflow and
+sets `rebuilt_at` in the removal rows. After a failed rebuild, a full tick logs an
+ERROR, counts a failure, and starts a new one after 1 hour. Each further failure
+doubles the wait, up to 24 hours. A removal that no failed rebuild took does not
+wait. A run for one instance logs a WARN and counts no failure. The Grafana alert
+`insight-connector-removal-not-rebuilt` fires when a removal waits for more than 6
+hours. To start a rebuild sooner, correct the cause and delete the failed
+`connector-removal-rebuild` Workflows. Reconcile leaves a connector that Insight
+no longer ships out of the rebuild, and sets `rebuilt_at`. `--no-sync-trigger`
+also skips the rebuild, and the next run without the option starts it.
+
+Each pass that configures an instance takes its removal record back. When that
+write fails, the pass continues, counts a failure, and tries again at the next tick.
+
+Two removals write no record, so analytics still counts the data. Reconcile logs a
+WARN for a source whose name holds no instance. It also removes the sources of a
+connector that Insight no longer ships.
+
+The writes use `RECONCILE_SWEEP_CLICKHOUSE_USERNAME` and
+`RECONCILE_SWEEP_CLICKHOUSE_PASSWORD`. A run without them removes no instance.
 
 ### A tenant change
 
@@ -207,11 +251,21 @@ destination. A run that finds no definition takes the lock
 `#definition/<connector>` and looks again before it creates one. A migration
 of a definition deletes and creates it under the same lock. The run resolves
 the destination under the lock `#destination/<name>`, and each call under this
-lock stops after 60 seconds. These locks use the lease of the instance lock,
-with a key that names no tenant. A run takes such a lock under no lock or under
-the instance lock, and takes no other lock while it holds it. When the lock of
-the destination is busy, the run ends without a result, as for a busy instance
-lock.
+lock stops after 60 seconds. A run writes the tags of a connection under the
+lock `#tags/<workspace>`. Under this lock it also deletes each `cfg-hash:<hex>`
+and `catalog:<hex>` tag that no connection carries, because an Airbyte workspace
+holds at most 100 tags. Reconcile deletes no other tag. It deletes unused tags
+only when the schedule database is configured, because there is no lock without
+it. The run deletes them before and after it writes the tags. Each time, the
+deletes stop after 15 seconds, and one delete stops after 5 seconds. The next tag
+write tries to delete the tags that stay. When no tag is free, the run logs an
+ERROR and fails. When the next run also fails, delete a tag in Airbyte.
+These locks use the lease of the instance lock, with a key that names no tenant.
+A run takes such a lock under no lock or under the instance lock, and takes no
+other lock while it holds it. When the lock of the destination or of the tags is
+busy, the run ends without a result, as for a busy instance lock. The next tick
+writes the tags. A run that published the definition and refreshed the catalog
+submits its sync before it ends.
 
 Under the lock, the run reads the Secret again. When the `resourceVersion`
 changed, the run stops without a result. A run that does not get the lock in
@@ -285,6 +339,19 @@ separate. A later run that needs no check, or whose check passes, clears the
 mark before it provisions the instance. The apply of the CronWorkflow then
 resumes it, unless another suspension holds it. Without the schedule database,
 the run does not suspend the CronWorkflow.
+
+A connector and the bundled connectors that run on its Secret stop together.
+After the last instance of a tenant pass, the run compares the instances with
+the same Secret and source id. When one of them has the `settings_unapplied`
+mark, the run suspends the sync CronWorkflows of the others. The mark of this
+suspension is the column `bundle_unapplied`. When no other instance has the
+`settings_unapplied` mark, the run clears `bundle_unapplied`. Then the
+CronWorkflow resumes, unless another suspension holds it. When a change fails,
+the run logs an ERROR. When the mark is not saved, the next tick compares the
+instances again. When the mark is saved but the patch of the CronWorkflow
+failed, the schedule changes at the next apply of that part, which reads the
+mark. A tick does not apply a part when a step before the apply stops it, for
+example a busy lock, a used-up check budget or a failed catalog refresh.
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A

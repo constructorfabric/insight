@@ -35,6 +35,8 @@ from . import config
 from .profiles import (
     TENANT_OTHER,
     Person,
+    build_lead_tenant_operator_roster,
+    build_lead_tenant_roster,
     build_other_tenant_roster,
     build_seeded_roster,
     get_dev_user_email,
@@ -385,6 +387,8 @@ def build_realm(
         "users": [
             *(_user(person, tenant_id) for person in roster),
             *(_user(person, TENANT_OTHER) for person in other_roster),
+            *(_user(person, tenant) for tenant, person in build_lead_tenant_roster()),
+            *(_user(person, tenant) for tenant, person in build_lead_tenant_operator_roster()),
         ],
         "clients": [
             _client_insight(tenant_id),

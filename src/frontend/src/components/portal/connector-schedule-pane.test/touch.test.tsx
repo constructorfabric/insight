@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 
 function row(index: number) {
-  return screen.getByRole("textbox", { name: `Cron expression ${index}` });
+  return screen.getByRole("textbox", { name: `Expression ${index}` });
 }
 
 function message(input: HTMLElement) {
@@ -57,7 +57,7 @@ it("keeps an untouched empty row quiet after blur and lets its removal enable Sa
     screen.getByRole("button", { name: "Remove expression 2" })
   );
   expect(
-    screen.queryByRole("textbox", { name: "Cron expression 2" })
+    screen.queryByRole("textbox", { name: "Expression 2" })
   ).not.toBeInTheDocument();
   expect(row(1)).toHaveFocus();
   expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();

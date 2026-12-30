@@ -11,9 +11,9 @@ import { isPersonId } from "@/lib/metrics/entity";
 import { ADMIN_ASSIGNMENTS } from "./admin-assignments";
 import { catalogueHandlers } from "./catalogue-handlers";
 import { seedConnectorScheduleScenarios } from "./connector-schedule-scenarios";
+import { createConnectorInstanceMocks } from "./connector-instances";
 import { connectorScheduleMocks } from "./connector-schedules";
-import { connectorSyncDemo } from "@/lib/portal/connector-sync-demo";
-import { createConnectorSyncDemoHandlers } from "./connector-sync-demo";
+import { createConnectorMocks } from "./connectors";
 import { buildMetricDefinitions } from "./metric-definitions-factory";
 import { dashboardHandlers } from "./dashboard-handlers";
 import {
@@ -23,8 +23,10 @@ import {
 import { buildMetricResultsResponse } from "./metric-results-factory";
 import { mockPeople } from "./identity-accounts";
 import { identityHandlers } from "./identity-handlers";
+import { scoringHandlers } from "./scoring-handlers";
 import { rosterFacts, rosterPeople } from "./identity-seed";
 import { pageOf } from "./paging";
+import { MOCK_SESSION } from "./mock-session";
 import { buildIdentityTree, PEOPLE, PEOPLE_BY_EMAIL } from "./registry";
 
 const defaultPerson = PEOPLE[0];
@@ -71,14 +73,6 @@ function personText(person: PersonSummary): string[] {
     (value) => (value ? [value.toLowerCase()] : [])
   );
 }
-
-const MOCK_SESSION = {
-  user: defaultPerson?.person_id ?? "00000000-0000-0000-0000-0000000000bb",
-  email: defaultPerson?.email ?? "bob.park@example.com",
-  tenant_id: "00000000-0000-0000-0000-000000000001",
-  roles: ["user"],
-  csrf_token: "mock-csrf-token",
-};
 
 const MOCK_SESSION_TTL_SECS = 600;
 const MOCK_REFRESH_LEAD_SECS = 90;
@@ -131,6 +125,7 @@ const mockContext = new Map<
 export const handlers = [
   ...dashboardHandlers,
   ...catalogueHandlers,
+  ...scoringHandlers,
   http.get("/auth/me", () =>
     HttpResponse.json({ ...MOCK_SESSION, ...mockSessionTiming() })
   ),
@@ -391,7 +386,7 @@ export const handlers = [
     }
     return HttpResponse.json(tree);
   }),
-  ...connectorHealthHandlers(),
+  ...connectorHandlers(),
   ...usageHandlers(),
   ...feedbackHandlers(),
   ...aiAssistHandlers(),
@@ -492,13 +487,19 @@ function syntheticDays(count: number) {
   return days;
 }
 
-function connectorHealthHandlers() {
-  if (connectorSyncDemo) return createConnectorSyncDemoHandlers();
+function connectorHandlers() {
+  if (import.meta.env.VITE_CONNECTOR_SCHEDULE_SCENARIOS === "true")
+    return [
+      ...connectorScheduleScenarioHandlers(),
+      ...createConnectorInstanceMocks().handlers,
+    ];
+
+  return createConnectorMocks().handlers;
+}
+
+function connectorScheduleScenarioHandlers() {
   const fixturesAnchoredAt = new Date();
-  const scenarios =
-    import.meta.env.VITE_CONNECTOR_SCHEDULE_SCENARIOS === "true"
-      ? seedConnectorScheduleScenarios(fixturesAnchoredAt)
-      : null;
+  const scenarios = seedConnectorScheduleScenarios(fixturesAnchoredAt);
   const minutesAgo = (minutes: number) =>
     new Date(fixturesAnchoredAt.getTime() - minutes * 60_000).toISOString();
 
@@ -546,12 +547,16 @@ function connectorHealthHandlers() {
     tenant_id: "00000000-0000-4000-8000-000000000001",
     source_id: sourceId,
     configured,
+    ...(configured && {
+      status: { state: "working" },
+      actions: ["sync_now", "pause"],
+    }),
     ...connectorScheduleMocks.summary(connector, sourceId, schedule, scenario),
     last_sync: histories[connector]?.[0] ?? null,
   });
 
   return [
-    ...(scenarios?.handlers ?? []),
+    ...scenarios.handlers,
     ...connectorScheduleMocks.handlers,
     http.get(`${CONNECTORS_BASE}/connector-health`, () => {
       const now = new Date();
@@ -561,7 +566,7 @@ function connectorHealthHandlers() {
         typical_read_interval_ms: 15 * 60_000,
         history_available: true,
         connectors: [
-          ...(scenarios?.rows.map(({ connector, sourceId }) =>
+          ...scenarios.rows.map(({ connector, sourceId }) =>
             summaryRow(
               connector,
               true,
@@ -569,7 +574,7 @@ function connectorHealthHandlers() {
               sourceId,
               true
             )
-          ) ?? []),
+          ),
           summaryRow("example-tracker", true, {
             suspended: false,
             crons: ["0 22 * * *", "0 10 * * *"],

@@ -1,5 +1,7 @@
 import { Cron } from "croner";
 
+import type { ConnectorSchedule } from "@/api/connector-health-client";
+
 const MINUTE_MS = 60_000;
 const MAX_TIMEZONE_SHIFT_MS = 24 * 60 * MINUTE_MS;
 const MAX_SCHEDULE_CANDIDATES = 8;
@@ -8,6 +10,23 @@ export function isScheduleOverride<T extends { crons: string[] }>(
   requested: T | null | undefined
 ): requested is T {
   return requested != null && requested.crons.length > 0;
+}
+
+export function savedSchedule({
+  requested,
+  status,
+  live,
+  inherited,
+}: ConnectorSchedule): { crons: string[]; timezone: string | null } | null {
+  if (isScheduleOverride(requested))
+    return { crons: requested.crons, timezone: "UTC" };
+
+  const resetWaits =
+    requested != null && (status === "pending" || status === null);
+  const schedule = resetWaits
+    ? inherited && { crons: inherited.crons, timezone: "UTC" }
+    : live && { crons: live.crons, timezone: live.timezone ?? null };
+  return schedule?.crons.length ? schedule : null;
 }
 
 function timezoneOffset(formatter: Intl.DateTimeFormat, date: Date): number {

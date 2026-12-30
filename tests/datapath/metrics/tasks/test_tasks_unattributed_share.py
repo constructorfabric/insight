@@ -18,7 +18,7 @@ from insight_datapath.metric_expect import MetricResponse, approx, one
 from insight_datapath.spec_runner import SpecRun
 from insight_stand.personas import PersonaSession
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "tasks_unattributed_share"
 
@@ -49,13 +49,13 @@ def results(
 
 
 @pytest.fixture
-def as_admin(spec: SpecRun, operator_session: PersonaSession) -> tuple[SpecRun, str]:
+def as_admin(spec: SpecRun, tenant_operator: PersonaSession) -> tuple[SpecRun, str]:
     """The figure is organisation-wide, so the org-chart stand serves it to an admin only.
 
     The admin operator sits outside the org chart and sees nobody but itself, so its
     own person anchors the request: the view reads the tenant, not the entity.
     """
-    return replace(spec, caller=StandCaller(operator_session.client)), operator_session.person.uuid
+    return replace(spec, caller=StandCaller(tenant_operator.client)), tenant_operator.person.uuid
 
 
 @pytest.mark.parametrize(("metric_key", "dave", "unattributed"), SHARES)

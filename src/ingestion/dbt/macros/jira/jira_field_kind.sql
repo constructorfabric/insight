@@ -70,6 +70,7 @@ multiIf(
         same way on both sides (`2026-01-05`), so canonicalizing it would turn a
         value that already reconciles into a datetime and break it. -#}
     {{ styp }} = 'datetime',                                                 'datetime',
+    {{ styp }} = 'softArchived',                                             'archive_flag',
 
     {#- The time-tracking estimates, where `0` and "absent" are the same state.
         Structure cannot separate them from a story-point estimate — all three

@@ -89,12 +89,11 @@ definitions:
   # transitively, so this one gate covers all issue substreams.
   #
   # Residual risk: the client-side record filter
-  # compares strictly against the stored cursor — lookback_window does NOT
-  # widen the gate on resume. If the insight aggregate ever lags behind the
-  # source of truth, that project's data is delayed until its next issue
-  # update pushes the aggregate past the cursor. Accepted: the aggregate was
-  # observed second-fresh on live Jira Cloud, and a periodic full refresh
-  # (major version bump / connection reset) re-covers everything.
+  # compares strictly against the stored cursor. If the insight aggregate ever
+  # lags behind the source of truth, that project's data is delayed until its
+  # next issue update pushes the aggregate past the cursor. Accepted: the
+  # aggregate was observed second-fresh on live Jira Cloud, and a periodic full
+  # refresh (major version bump / connection reset) re-covers everything.
   jira_project_discovery:
     type: DeclarativeStream
     name: jira_project_discovery
@@ -119,7 +118,7 @@ definitions:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         request_parameters:
           expand: insight
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
     transformations:
       - type: AddFields
         fields:
@@ -156,7 +155,6 @@ definitions:
         type: MinMaxDatetime
         datetime: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%S.%f%z') }}"
         datetime_format: "%Y-%m-%dT%H:%M:%S.%f%z"
-      lookback_window: P3D
     schema_loader:
       type: InlineSchemaLoader
       schema:
@@ -202,7 +200,7 @@ definitions:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
     transformations:
       - type: AddFields
         fields:
@@ -257,7 +255,7 @@ definitions:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/worklog/updated?since={{ stream_slice.start_time }}"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/worklog/updated?since={{ stream_slice.start_time }}"
     incremental_sync:
       type: DatetimeBasedCursor
       cursor_field: updatedTime
@@ -307,7 +305,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/agile/1.0/board"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board"
     schema_loader:
       type: InlineSchemaLoader
       schema:
@@ -432,7 +430,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/field"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/field"
     transformations:
       - type: AddFields
         fields:
@@ -637,7 +635,7 @@ streams:
         # the lead_account_id stamp below is always empty.
         request_parameters:
           expand: lead
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
     transformations:
       - type: AddFields
         fields:
@@ -850,7 +848,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/users/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/users/search"
     transformations:
       - type: AddFields
         fields:
@@ -1019,7 +1017,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         request_parameters:
           $ref: "#/definitions/linked/HttpRequester/request_parameters"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/search/jql"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/search/jql"
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -1303,7 +1301,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/api/3/issue/{{ stream_partition.id_readable }}/changelog
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/issue/{{ stream_partition.id_readable }}/changelog
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -1516,7 +1514,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/api/3/issue/{{ stream_partition.id_readable }}/comment
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/issue/{{ stream_partition.id_readable }}/comment
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -1786,7 +1784,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/worklog/list"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/worklog/list"
         request_body_json:
           ids: "{{ stream_partition.worklog_id }}"
       # /worklog/list takes at most 1000 ids and returns them unpaginated.
@@ -2067,7 +2065,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/sprint
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/sprint
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -2092,7 +2090,7 @@ streams:
                     $ref: "#/definitions/linked/HttpRequester/authenticator"
                   error_handler:
                     $ref: "#/definitions/linked/HttpRequester/error_handler"
-                  url: "{{ config['jira_instance_url'] }}/rest/agile/1.0/board?type=scrum"
+                  url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board?type=scrum"
               schema_loader:
                 type: InlineSchemaLoader
                 schema:
@@ -2258,7 +2256,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/status"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/status"
     transformations:
       - type: AddFields
         fields:
@@ -2425,7 +2423,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/priority"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/priority"
     transformations:
       - type: AddFields
         fields:
@@ -2525,7 +2523,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/issuetype"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/issuetype"
     transformations:
       - type: AddFields
         fields:
@@ -2667,7 +2665,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/resolution"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/resolution"
     transformations:
       - type: AddFields
         fields:
@@ -2793,7 +2791,7 @@ streams:
           jql: >-
             project = "{{ stream_partition.project_key }}" AND updated >= "{{ stream_slice.start_time }}" AND updated <= "{{ stream_slice.end_time }}" ORDER BY updated ASC
           fields: updated
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/search/jql"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/search/jql"
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -2956,7 +2954,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         request_parameters:
           status: "{{ stream_partition.project_status }}"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/project/search"
       partition_router:
         type: ListPartitionRouter
         cursor_field: project_status
@@ -3138,7 +3136,7 @@ streams:
           jql: >-
             project = "{{ stream_partition.project_key }}" ORDER BY created ASC
           fields: key
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/search/jql"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/search/jql"
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -3256,7 +3254,7 @@ streams:
           $ref: "#/definitions/linked/HttpRequester/authenticator"
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
-        url: "{{ config['jira_instance_url'] }}/rest/api/3/worklog/deleted?since=0"
+        url: "{{ config['jira_instance_url'].rstrip('/') }}/rest/api/3/worklog/deleted?since=0"
     transformations:
       - type: AddFields
         fields:
@@ -3355,7 +3353,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         url: >-
-          {{ config['jira_instance_url'] }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/configuration
+          {{ config['jira_instance_url'].rstrip('/') }}/rest/agile/1.0/board/{{ stream_partition.board_id }}/configuration
       partition_router:
         type: SubstreamPartitionRouter
         parent_stream_configs:
@@ -3508,17 +3506,15 @@ spec:
     properties:
       jira_instance_url:
         type: string
-        description: Jira Cloud instance URL (e.g., https://myorg.atlassian.net)
-        title: Jira Instance URL
+        title: Jira Cloud URL
         order: 0
       jira_email:
         type: string
-        description: Email for Jira API token authentication
-        title: Jira Email
+        title: Email
         order: 1
       jira_api_token:
         type: string
-        title: Jira API Token
+        title: API token
         airbyte_secret: true
         order: 2
       insight_tenant_id:
@@ -3533,15 +3529,14 @@ spec:
         order: 4
       jira_start_date:
         type: string
-        description: "Earliest date to sync issues from (YYYY-MM-DD). Default: 2020-01-01"
-        title: Start Date
+        title: Start date
+        description: Use the format YYYY-MM-DD.
         default: "2020-01-01"
         order: 6
       jira_story_points_field_id:
         type: string
-        description: >-
-          Optional operator override for the instance-specific Story Points custom field ID (e.g., customfield_10016). Leave unset to let dbt resolve it automatically from the /rest/api/3/field metadata.
-        title: Story Points Field ID (override)
+        title: Story points field ID
+        description: If empty, Insight finds it automatically.
         order: 8
     additionalProperties: true
 

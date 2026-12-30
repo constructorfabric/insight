@@ -156,6 +156,56 @@ def test_opaque_ids_follow_same_instant_value_chain(case: Warehouse) -> None:
     assert rows[1]["event_order"] - rows[0]["event_order"] == 1
 
 
+def test_each_change_keeps_its_own_author_collection_time_and_rank(case: Warehouse) -> None:
+    case.issue([value("c")])
+    for event_id, before, after, author, observed in [
+        ("z-first", "a", "b", "user-1", "2026-01-10T00:00:00"),
+        ("a-last", "b", "c", "user-2", "2026-01-11T00:00:00"),
+    ]:
+        case.insert(
+            "youtrack_activities",
+            {
+                "id": event_id,
+                "unique_key": TENANT + "-" + SOURCE + "-" + event_id,
+                "_type": "CustomFieldActivityItem",
+                "timestamp": "1767312000000",
+                "author_id": author,
+                "field_json": json.dumps(
+                    {"id": "filter-1", "customField": {"id": "field-1"}, "name": "Synthetic field"}
+                ),
+                "target_json": json.dumps({"id": "issue-1", "idReadable": "EX-1", "$type": "Issue"}),
+                "added_json": json.dumps([value(after)]),
+                "removed_json": json.dumps([value(before)]),
+                "activity_json": "{}",
+            },
+            observed,
+        )
+    case.build()
+
+    rows = list(
+        case.rows(
+            "SELECT event_id, author_id, toString(collected_at) AS collected_at, _seq, field_name"
+            " FROM staging.youtrack__task_field_history WHERE event_kind='changelog' ORDER BY event_order"
+        )
+    )
+    assert rows == [
+        {
+            "event_id": "z-first",
+            "author_id": "user-1",
+            "collected_at": "2026-01-10 00:00:00.000",
+            "_seq": 0,
+            "field_name": "Synthetic field",
+        },
+        {
+            "event_id": "a-last",
+            "author_id": "user-2",
+            "collected_at": "2026-01-11 00:00:00.000",
+            "_seq": 1,
+            "field_name": "Synthetic field",
+        },
+    ]
+
+
 def field_dates(case: Warehouse, field_id: str = "field-1") -> list[str]:
     return [
         r["event_at"]

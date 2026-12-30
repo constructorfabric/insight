@@ -36,7 +36,7 @@ stringData:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `outline_instance_url` | Yes | Outline instance URL, no trailing slash, no `/api` suffix |
+| `outline_instance_url` | Yes | Outline instance URL. A trailing slash or `/api` is ignored |
 | `outline_api_token` | Yes | Outline API key (sensitive), sent as Bearer token |
 | `outline_start_date` | No | Earliest date for incremental sync, YYYY-MM-DD (default: 2020-01-01) |
 | `outline_page_size` | No | Results per API page (default: 100, server max: 100) |

@@ -67,6 +67,7 @@ export const ZONES: readonly Zone[] = [
 export const ZONES_FOR_EVERYONE: ReadonlySet<string> = new Set([
   "overview",
   "person",
+  "people",
   "reports",
   "custom",
 ]);
@@ -352,12 +353,18 @@ export function teamViewItem(
   item: string | null,
   showPlanned: boolean,
   policy: InstanceNavPolicy = navPolicy(),
-): string | null {
-  const resolved = resolveZoneItem("people", item, policy);
-  if (resolved == null || showPlanned || !itemPlanned("people", resolved, policy)) {
-    return resolved;
+): string {
+  if (item === "over-time") {
+    const metrics = teamViewItem("metrics", showPlanned, policy);
+    return metrics === "metrics" ? item : metrics;
   }
-  return resolveZoneItem("people", null, policy);
+  const resolved = resolveZoneItem("people", item, policy);
+  if (resolved && (showPlanned || !itemPlanned("people", resolved, policy))) return resolved;
+  return resolveZoneItem("people", null, policy) ?? "roster";
+}
+
+export function isMetricsViewItem(item: string | null): boolean {
+  return item === "metrics" || item === "over-time";
 }
 
 export function manageLandingItem(

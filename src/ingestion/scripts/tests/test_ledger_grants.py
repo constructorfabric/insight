@@ -129,12 +129,8 @@ def test_the_reader_reaches_the_ledger_in_exactly_one_statement() -> None:
 def test_no_role_at_all_is_granted_a_write_that_reaches_the_ledger() -> None:
     """The reader is not the only role a wildcard can hand the ledger to.
 
-    `insight_v3_ro` holds SELECT on `*.*` so the assistant can query a bronze
-    database a stand gains with a connector — legitimate, and caught here the
-    moment it becomes anything more than a read. It is provisioned only where
-    the assistant is deployed, which bounds who carries the wildcard, not what
-    the wildcard reaches: an installation that does deploy it still gets this
-    role over the ledger.
+    A role that a later change widens to a wildcard would reach the ledger
+    too. This test catches it the moment that grant is more than a read.
     """
     for role_sql in ROLE_SQL_FILES:
         for grant in grants(role_sql):

@@ -6,7 +6,6 @@ import pytest
 from insight_stand import Manifest, PersonaSession
 
 from .personal_lines import (
-    NOT_VISIBLE,
     NOTE,
     PAGE_ROWS,
     ROWS,
@@ -54,7 +53,6 @@ def test_a_period_with_no_record_answers_an_empty_page(
 
 @writes_rows
 @pytest.mark.reliability
-@pytest.mark.xfail(strict=True, reason="tenant leak #4485")
 def test_the_records_of_a_personal_metric_page_by_cursor_to_the_last_record(
     lead_session: PersonaSession,
     personal_lines: PersonalLines,
@@ -80,7 +78,6 @@ def test_the_records_of_a_personal_metric_page_by_cursor_to_the_last_record(
 
 @writes_rows
 @pytest.mark.reliability
-@pytest.mark.xfail(strict=True, reason="tenant leak #4485")
 def test_the_records_refuse_a_cursor_they_did_not_issue(
     lead_session: PersonaSession,
     personal_lines: PersonalLines,
@@ -103,17 +100,19 @@ def test_the_records_refuse_a_cursor_they_did_not_issue(
 @pytest.mark.requires_seed("other_tenant_lead")
 @pytest.mark.security
 def test_another_tenant_reads_no_record_of_this_tenant(
+    lead_session: PersonaSession,
     other_tenant_session: PersonaSession,
     personal_lines: PersonalLines,
     stand_manifest: Manifest,
 ) -> None:
     assert stand_manifest.fixture("other_tenant_lead").uuid != personal_lines.person_id
+    read_page(lead_session, personal_lines)
 
     hidden = other_tenant_session.client.post(
         records_path(personal_lines.metric_id),
         json_body=personal_lines.asked(),
     )
 
-    assert hidden.status_code == 403, f"status={hidden.status_code} {hidden.text[:400]}"
-    assert NOT_VISIBLE in hidden.text, hidden.text[:400]
+    assert hidden.status_code == 404, f"status={hidden.status_code} {hidden.text[:400]}"
+    assert f"metric `{personal_lines.metric_id}` was not found" in hidden.text, hidden.text[:400]
     assert "rows" not in hidden.json(), hidden.text[:400]

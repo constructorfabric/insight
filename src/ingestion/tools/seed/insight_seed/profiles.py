@@ -41,11 +41,12 @@ from . import config
 # docker-compose.yml and `keycloak_realm`.
 TENANT_DEFAULT = "00000000-df51-5b42-9538-d2b56b7ee953"
 
-# A SECOND tenant: two callers and the twins of some demo persons.
+# A SECOND tenant: three callers and the twins of some demo persons.
 #
 # The caller (`OTHER_TENANT_PERSON_UUID`) signs in and must be refused. It has no
 # team, no org-chart edge and no activity. The reader
-# (`OTHER_TENANT_READER_UUID`) is the lead above every twin.
+# (`OTHER_TENANT_READER_UUID`) is the lead above every twin. The operator
+# (`OTHER_TENANT_OPERATOR_UUID`) holds the `admin` grant of this tenant only.
 #
 # A twin carries the email of a demo person and the same connector sources, but
 # its own person ID and its own activity. Gold and the API must keep the two
@@ -54,6 +55,27 @@ TENANT_OTHER = "11111111-1111-4111-8111-111111111111"
 OTHER_TENANT_PERSON_UUID = "dddddddd-0000-0000-0000-000000000001"
 # Top of the second tenant's org chart, so it sees every twin. Twins do not sign in.
 OTHER_TENANT_READER_UUID = "dddddddd-0000-0000-0000-000000000002"
+OTHER_TENANT_OPERATOR_UUID = "dddddddd-0000-0000-0000-000000000003"
+
+# INVARIANT: `docker-compose.yml` maps every lead tenant in the authenticator's
+# `idp.local_login`, or its lead cannot sign in.
+LEAD_TENANT_COUNT = 16
+
+
+def lead_tenant(index: int) -> str:
+    """The tenant ID of lead tenant `index`, counted from 1."""
+    return f"1ead0000-0000-4000-8000-{index:012d}"
+
+
+def lead_tenant_fixture(index: int) -> str:
+    """The manifest fixture name of the lead of tenant `index`."""
+    return f"lead_tenant_{index:02d}"
+
+
+def lead_tenant_operator_fixture(index: int) -> str:
+    """The manifest fixture name of the admin operator of tenant `index`."""
+    return f"lead_tenant_{index:02d}_operator"
+
 
 DEV_LEAD_UUID = "00000000-0000-0000-0000-000000000010"
 
@@ -384,7 +406,7 @@ def build_seeded_roster(dev_user_email: str, headcount: int) -> list[Person]:
 
 
 def build_other_tenant_roster() -> list[Person]:
-    """The second tenant's sign-in personas: the refused caller and the twins' reader.
+    """The second tenant's sign-in personas: the refused caller, the twins' reader and the operator.
 
     Returned as its own roster rather than appended to `build_roster` so the
     demo organisation is untouched — the names in that list are assigned by
@@ -412,6 +434,61 @@ def build_other_tenant_roster() -> list[Person]:
             first_name="Ivo",
             last_name="Marek",
         ),
+        Person(
+            uuid=OTHER_TENANT_OPERATOR_UUID,
+            email=build_email("email_other_tenant_operator"),
+            team=None,
+            role="admin",
+            parent_uuid=None,
+            first_name="Oskar",
+            last_name="Lind",
+        ),
+    ]
+
+
+def build_lead_tenant_roster() -> list[tuple[str, Person]]:
+    """Each lead tenant with its one lead, in index order.
+
+    The name is fixed rather than drawn from `_name_at`, like the second tenant's.
+    """
+    return [
+        (
+            lead_tenant(index),
+            Person(
+                uuid=f"1ead0000-0000-0000-0000-{index:012d}",
+                email=build_email(f"email_lead_tenant_{index:02d}"),
+                team=None,
+                role="lead",
+                parent_uuid=None,
+                first_name="Lead",
+                last_name=f"Tenant {index:02d}",
+            ),
+        )
+        for index in range(1, LEAD_TENANT_COUNT + 1)
+    ]
+
+
+def build_lead_tenant_operator_roster() -> list[tuple[str, Person]]:
+    """Each lead tenant with its one admin operator, in index order.
+
+    The operator makes a spec's account bindings in its own tenant. Like the
+    stand's admin operator, it has no team and no org-chart edge, so it moves
+    no metric and no visibility.
+    """
+    return [
+        (
+            lead_tenant(index),
+            Person(
+                uuid=f"1ead0000-0000-0000-0001-{index:012d}",
+                email=build_email(f"email_lead_tenant_{index:02d}_operator"),
+                team=None,
+                role="admin",
+                parent_uuid=None,
+                first_name="Operator",
+                last_name=f"Tenant {index:02d}",
+            ),
+        )
+        for index in range(1, LEAD_TENANT_COUNT + 1)
     ]
 
 
@@ -457,8 +534,11 @@ def build_twin_roster(roster: Sequence[Person]) -> list[Person]:
     ]
 
 
-def seeded_tenants(env: Mapping[str, str]) -> tuple[str, ...]:
-    """Every tenant a seed run writes rows for: the stand tenant, then `TENANT_OTHER` if on."""
+def activity_tenants(env: Mapping[str, str]) -> tuple[str, ...]:
+    """Every tenant with generated activity: the stand tenant, then `TENANT_OTHER` if on.
+
+    The lead tenants hold identity rows only and are not in this tuple.
+    """
     tenant = config.parse_tenant_id(env)
     if config.cross_tenant_fixture_enabled(env):
         return (tenant, TENANT_OTHER)

@@ -13,8 +13,8 @@
 --
 -- The condition below is what EMITS the deletes — for every identity field and
 -- for the ADR-0002 `id` binding. Clearing a field on its own emits nothing: the
--- macro's field path keeps only `operation_type = 'UPSERT'`, so a value going
--- to '' is dropped rather than published as a delete.
+-- macro emits no identity delete for a cleared field, so a value going to ''
+-- is dropped rather than published as a delete.
 --
 -- Blanking email and name in chatgpt_team__seats_latest is what makes the
 -- transition REVERSIBLE. The macro re-emits an identity UPSERT only when the

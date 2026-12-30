@@ -19,8 +19,8 @@ const deployment = {
   crons: ["0 2 * * *"],
   origin: "descriptor",
 } satisfies InheritedSchedule;
-const running = "Running · as of 00:19 0 3 * * *; 0 15 * * * UTC";
-const different = "The sync job runs a different schedule.";
+const running =
+  "In use · as of 00:19 Every day at 03:00; every day at 15:00 UTC";
 const nextCheck = "2026-01-15T12:15:00Z";
 
 it.each<{
@@ -38,7 +38,7 @@ it.each<{
       requested: null,
       inherited: { crons: live.crons, origin: "annotation" },
     },
-    status: "Runs the schedule set at deployment in instance settings.",
+    status: "Your operator set this schedule.",
     rows: [running],
   },
   {
@@ -50,14 +50,14 @@ it.each<{
       inherited: deployment,
     },
     status: "Saved by you at 12:00 UTC.",
-    rows: [running, "Deployment · connector default 0 2 * * * UTC"],
+    rows: [running, "Default · connector default Every day at 02:00 UTC"],
   },
   {
     name: "pending saved schedule",
     badge: "Pending",
     schedule: { pending_reason: "different_schedule" },
-    status: `${different} Starts by 12:15 UTC.`,
-    rows: ["Target · saved by you at 12:00 0 6 * * * UTC", running],
+    status: `Starts by 12:15 UTC.`,
+    rows: ["New · saved by you at 12:00 Every day at 06:00 UTC", running],
   },
   {
     name: "pending reset with identical crons",
@@ -67,8 +67,11 @@ it.each<{
       requested: { ...requested, crons: [] },
       inherited: { crons: [...live.crons].reverse(), origin: "annotation" },
     },
-    status: `${different} Starts by 12:15 UTC.`,
-    rows: ["Target · instance settings 0 15 * * *; 0 3 * * * UTC", running],
+    status: `Starts by 12:15 UTC.`,
+    rows: [
+      "New · set by your operator Every day at 15:00; every day at 03:00 UTC",
+      running,
+    ],
   },
   {
     name: "pending deployment change without a request",
@@ -79,14 +82,14 @@ it.each<{
       requested: null,
       inherited: { crons: ["0 0 * * *"], origin: "default" },
     },
-    status: `${different} Takes effect after the next check.`,
-    rows: ["Target · built-in default 0 0 * * * UTC", running],
+    status: `Takes effect after the next check.`,
+    rows: ["New · built-in default Every day at 00:00 UTC", running],
   },
   {
     name: "awaiting reconciliation",
     badge: "Pending",
     schedule: { pending_reason: "awaiting_reconcile", requested: null },
-    status: "The deployment schedule is shown after 12:15 UTC.",
+    status: "The default schedule shows after 12:15 UTC.",
     rows: [running],
   },
   {
@@ -101,13 +104,13 @@ it.each<{
         timezone: "Europe/Sofia",
       },
     },
-    status: "The deployment schedule is shown after 12:15 UTC.",
+    status: "The default schedule shows after 12:15 UTC.",
     rows: [
-      "Running · as of 12 Jan 2026 · 00:19:00 0 3 * * *; 0 15 * * * Europe/Sofia",
+      "In use · as of 12 Jan 2026 · 00:19:00 Every day at 03:00; every day at 15:00 Europe/Sofia",
     ],
   },
   {
-    name: "a live observation from another year with controller time",
+    name: "a live observation from another year with server time",
     badge: "Pending",
     schedule: {
       pending_reason: "awaiting_reconcile",
@@ -118,9 +121,9 @@ it.each<{
         timezone: null,
       },
     },
-    status: "The deployment schedule is shown after 12:15 UTC.",
+    status: "The default schedule shows after 12:15 UTC.",
     rows: [
-      "Running · as of 12 Nov 2025 · 00:19:00 0 3 * * *; 0 15 * * * controller time",
+      "In use · as of 12 Nov 2025 · 00:19:00 Every day at 03:00; every day at 15:00 server time",
     ],
   },
   {
@@ -131,9 +134,10 @@ it.each<{
       live: null,
       requested: { ...requested, updated_at: "2026-01-14T23:43:00Z" },
     },
-    status:
-      "This instance has no sync schedule yet. Starts by 12:15 UTC. No sync job runs until then.",
-    rows: ["Target · saved by you on 14 Jan 2026 · 23:43:00 0 6 * * * UTC"],
+    status: "Starts by 12:15 UTC. No sync runs until then.",
+    rows: [
+      "New · saved by you on 14 Jan 2026 · 23:43:00 Every day at 06:00 UTC",
+    ],
   },
   {
     name: "Not scheduled yet without a saved target",
@@ -143,30 +147,28 @@ it.each<{
       live: null,
       requested: null,
     },
-    status:
-      "This instance has no sync schedule yet. Starts by 12:15 UTC. No sync job runs until then.",
+    status: "Starts by 12:15 UTC. No sync runs until then.",
     rows: [],
   },
   {
     name: "applied without a live observation",
     badge: "Set by admin",
     schedule: { status: "applied", live: null, inherited: deployment },
-    status:
-      "Saved by you at 12:00 UTC. The live schedule has not been recorded yet.",
-    rows: ["Deployment · connector default 0 2 * * * UTC"],
+    status: "Saved by you at 12:00 UTC. The schedule in use is not known yet.",
+    rows: ["Default · connector default Every day at 02:00 UTC"],
   },
   {
     name: "Paused",
     badge: "Paused",
     schedule: { status: "paused" },
-    status: "The sync job is paused. No sync runs are scheduled.",
+    status: "No sync runs while the schedule is paused.",
     rows: [],
   },
   {
-    name: "Can't read",
-    badge: "Can't read",
+    name: "Unknown",
+    badge: "Unknown",
     schedule: { status: null, read_error: "Could not read the sync job." },
-    status: "Could not read the sync job.",
+    status: "The schedule in use cannot be read now.",
     rows: [],
   },
   {
@@ -194,7 +196,6 @@ it.each<{
   expect(tooltip.querySelector("p")?.textContent).toBe(test.status);
   const rows = within(tooltip).queryAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual(test.rows);
-  expect(rows.every((row) => row.querySelector("code"))).toBe(true);
 });
 
 it.each<{
@@ -207,12 +208,12 @@ it.each<{
     name: "a known target",
     inherited: { crons: ["0 0 * * *"], origin: "api" },
     status: undefined,
-    rows: ["Target · API 0 0 * * * UTC"],
+    rows: ["New · set by an admin Every day at 00:00 UTC"],
   },
   {
     name: "an unknown target",
     inherited: null,
-    status: "The deployment schedule is shown after 12:15 UTC.",
+    status: "The default schedule shows after 12:15 UTC.",
     rows: [],
   },
 ])("renders the editor reset tooltip for $name", async (test) => {
@@ -220,7 +221,6 @@ it.each<{
   mocks.query.data!.schedule.next_reconcile_at = nextCheck;
   render(pane());
 
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const reset = screen.getByRole("button", { name: "Reset to default" });
   await userEvent.hover(reset.closest("[tabindex]")!);
 

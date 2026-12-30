@@ -191,6 +191,7 @@ def test_argo_passes_the_manifest_and_options_to_the_schedule_helper(
     }}
     _argo_delete_cronworkflow_named() {{ return 0; }}
     _argo_cronworkflow_tenant() {{ :; }}
+    argo_waiting_sync_trigger() {{ :; }}
     {action}
     """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)

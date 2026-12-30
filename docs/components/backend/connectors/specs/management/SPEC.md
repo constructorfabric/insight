@@ -25,10 +25,10 @@ There is no credstore in version 1. Connector settings and credentials stay in K
 | Connector | A data source type that Insight ships, for example `jira`. Defined by `descriptor.yaml` and its config spec |
 | Catalog | The list of all connectors with their fields, built from the descriptors and specs |
 | Instance | One configured source of one connector in one tenant, for example `jira / jira-main`. Key: (tenant, connector, `source_id`) |
-| `source_id` | The instance name inside the tenant. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
+| `source_id` | The id of the instance inside the tenant. The API generates it on create. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
 | Field | One config value of an instance. A **secret field** has `airbyte_secret: true` in the spec; all others are **plain fields** |
 | Connector Secret | The Kubernetes Secret that holds all fields of one instance |
-| Bundled connector | A connector with no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
+| Bundled connector | A connector that needs no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
 | Reconcile | The loop that runs every 15 minutes. It turns connector Secrets into Airbyte sources, connections and sync CronWorkflows |
 | Tenant admin | A person with the admin role in a tenant |
 
@@ -101,14 +101,14 @@ Two words of the spec change how the portal shows a field:
 
 `ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. An item needs no `minLength`, because the API refuses an empty item in every list. Keywords that only document a value, for example `examples` or `description`, do not change it.
 
-A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
+A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector needs no Secret of its own. It has no form and no catalog entry of its own:
 
 - The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
-- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too.
+- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too, and hides the data of both (section 7.2). But a Secret of the bundled connector with the same `source_id` keeps the bundled instance and its data.
 
-For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
+For this rule, the descriptor of `github-directory` sets `secret.from_connector: github`.
 
 All connectors are offered on every install. `mock` is shown only when a dev flag is on.
 
@@ -224,7 +224,7 @@ All routes are under `/api/connectors/v1`. Admin only. The tenant always comes f
 | `GET /connector-catalog` | The catalog |
 | `GET /connectors` | Instances of the caller's tenant, with their status (section 7.4) |
 | `GET /connectors/{connector}/{source_id}` | One instance |
-| `POST /connectors` | Create: `{connector, source_id?, display_name, fields}` |
+| `POST /connectors` | Create: `{connector, display_name, fields}` |
 | `PATCH /connectors/{connector}/{source_id}` | Change fields. Needs `If-Match` |
 | `DELETE /connectors/{connector}/{source_id}` | Delete. Needs `If-Match` |
 
@@ -235,8 +235,13 @@ Rules:
 - `PATCH` is a merge patch. For a secret field: absent means keep, a string means replace, `null` means clear (optional fields only).
 - When a `PATCH` changes the value of a `network` field or a `credential_route` field, it must also send each secret field of the connector. Otherwise it answers 400, with one violation for each secret field that it did not send. So an admin cannot send a secret value that another person saved to an address that the admin chooses. A `PATCH` that sends such a field with its stored value needs no secret field.
 - `PATCH` starts from all the data of the stored Secret. It keeps each key that the patch does not name, also a key that is not a catalog field, for example a setting that an operator added. It keeps the stored bytes of such a key, also when they are not UTF-8 text. A secret field that the patch does not name counts as present when its stored value is not empty, also when the value is not UTF-8 text. A patch cannot set or clear a key that is not a catalog field.
-- `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the connector Secrets of all connectors, also the Secrets of an operator (else 409). The API reads each connector Secret in the `connector-secrets` namespace whose tenant label is the tenant in its lowercase hyphenated form. The API does not see a Secret with another spelling of the label, so this check does not include it. For a Secret with the name that the API gives, the `source_id` check is atomic. For a Secret with another name, the API lists the Secrets and then creates the new one. The check also includes each row of the instance list, so an operator instance that only the ledger shows also blocks its `source_id`. The list does not show an instance that the API deleted while Argo shows that the API made it (connectors DESIGN, section 3.11). So its `source_id` is free again before its reconcile run removes it from the ledger. A bundled instance uses the `source_id` of its main instance (section 4).
-- The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
+- The API generates the `source_id` on create: `<connector>-<12 random hex characters>`, for example `github-3f9a1c07be52`. A body with a `source_id` answers 400. The id is a valid label value of at most 39 characters, because a connector name has at most 26 (section 5.5). A bundled instance uses the `source_id` of its main instance (section 4). An operator Secret keeps the `source_id` of its annotation.
+- A new instance never gets the `source_id` of another instance, of an operator instance or of a deleted instance. The caller cannot choose the id, and 48 random bits do not repeat in practice. So the API does not compare the new id with the ledger or with the other Secrets. Kubernetes still refuses a second Secret with the same name in one atomic create, and the API then answers 409 (section 5.2).
+- Two instances of one connector in one tenant cannot have the same display name. A `POST` or a `PATCH` with a name that another instance uses answers 409 with the code `DISPLAY_NAME_IN_USE`.
+  - The API compares the names without the spaces at their ends and without regard to letter case. An instance can change the letter case of its own name.
+  - The name of an instance of another connector or of another tenant does not count. The name of an operator instance does not count either. The API shows the display name annotation of its Secret, or its `source_id` when the Secret has no such annotation.
+  - So a `POST` that a client sends again after a lost answer makes no second instance while the first one keeps its name. The name is not an idempotency key.
+  - The service holds one lock from the read of the names to the write. The chart runs exactly one replica, and stops it before it starts the next one, so two requests at the same moment cannot take one name. One case stays: a write that the caller or the timeout ended can still reach Kubernetes after the service freed the lock.
 - A tenant has at most 20 instances in version 1. The limit counts only the connector Secrets of the tenant, not the rows of the ledger. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile converts the stored text to the type of the connector spec. An empty stored value is an absent value for every type, in the API and in reconcile.
 - An optional field can be absent. In a `PATCH`, `null` removes an optional field and is a violation for a required field.
@@ -255,7 +260,7 @@ Rules:
 - An instance that an operator manages, or whose connector has `ui_supported: false` or no catalog entry, is read-only. A `PATCH` or `DELETE` of it answers 409, and its row has no revision.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 - A `PATCH` that changes no stored value and not the display name writes nothing. It answers 200 with the current revision, starts no run and records no audit event. A stale `If-Match` still answers 412.
-- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
+- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again, and that `POST` answers 409, although the instance exists.
 
 ## 7. Flows
 
@@ -325,6 +330,16 @@ The run for one instance:
 - **Revision.** Reconcile reads the `resourceVersion` of the Secret before the check. Under the lock, it reads the Secret again. When the `resourceVersion` changed, reconcile stops without a result: the run of the later write, or the next tick, handles the new revision. Before reconcile deletes an object of an instance, it also reads the Secret again under the lock. So a tick that listed the Secrets before the create does not delete the new source.
 - **Busy lock.** When reconcile does not get the instance lock or the destination lock in 60 seconds, the run ends without a result. The row stays "Checking", and the next tick handles the instance.
 - **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection, and when the config hash changed. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. The check call stops after 5 minutes, and then fails with the reason "The connection check did not finish." When Airbyte refuses the check call with a 4xx status, reconcile records a failed check with the reason "The connection check failed." The statuses 401, 403, 408 and 429 are faults of the call, not of the settings, so reconcile does not count them as a refusal. When Airbyte gives no answer, one of these four statuses, or another status than 200, reconcile records no result, and the next tick checks again. A failed check does not change the Airbyte source. An instance syncs only on saved settings that reconcile applied. So reconcile suspends the sync schedule of the instance before it records any failure: a failed check, a failed provisioning, or a save that it cannot use, for example a save without a required field. It suspends each sync CronWorkflow of the instance, also one with an earlier name. When a later check passes, or a later save needs no check, reconcile removes this suspension and provisions the instance. The apply of the sync CronWorkflow then resumes it. A manual pause stays.
+- **Bundle.** A main instance and the bundled instances that run on its Secret are the parts of one bundle. The rule is the same for each bundle:
+  - The run for a main instance handles the main instance first. Then it handles each other part of the bundle.
+  - After the last part, reconcile compares the parts. When a part has unapplied settings, reconcile suspends the sync CronWorkflow of each other part. When no other part has unapplied settings, it removes this suspension. So the parts resume only after every part passes.
+  - This suspension has a mark of its own (`bundle_unapplied`). A manual pause, a pause of the operator and a pause of an upgrade stay.
+  - Reconcile changes one part at a time, under the instance lock of that part only.
+  - A tick compares the parts of each bundle again. So it repairs a run that stopped at its deadline.
+  - A bundled instance with a Secret of its own is not a part of the bundle. Its failure does not stop the main instance.
+  - Limit: the marks suspend the sync CronWorkflow. They do not stop a one-shot sync. So one part can start one sync while another part has unapplied settings:
+    - The main instance fails, and a bundled instance passes on the new settings. Reconcile can then start one sync of the bundled instance. The same is true when the main instance passes and a bundled instance fails after it.
+    - Reconcile publishes a connector definition again while a bundled instance still fails. Reconcile can then start one sync of the stopped main instance.
 - **Types.** The service saves each value as text. Before reconcile sends the config, it gives each value the type that the connector spec declares for its field: a whole number, a number, or true or false. When a value does not have that form, the instance fails with a reason that names the field, for example "The field page_size needs a whole number." The reason never shows the value.
 - **Result.** Each run that gets the lock ends in one result event for the instance, with the `resourceVersion` that it read: `connector.configured`, or `connector.check_failed` when the check or the provisioning failed. A write that changes no config field, for example the display name, gets `connector.configured` without a new check. Reconcile writes the applied `resourceVersion` on the sync CronWorkflow (label `insight.cyberfabric.com/secret-revision`). Each scheduled tick handles every instance that has no sync CronWorkflow, or whose label differs from the `resourceVersion` of its Secret. So a failed check is tried again every 15 minutes, with no action of the admin, and a lost run is repaired.
 - **First sync.** Reconcile already starts a one-shot sync when it creates a source (ADR-0008). This does not change.
@@ -333,14 +348,36 @@ The run for one instance:
 
 ### 7.2 Change and delete
 
-- **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Syncs stop. The data already loaded stays." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
-- **The data stays.** A delete keeps the bronze rows and everything built from them (section 7.3). A new instance with the same connector and `source_id` continues that data.
+- **Change:** the portal shows the plain fields, and dots in the input of each saved secret field. The dots are not a value. The admin edits plain fields, types a new secret to replace the saved one, and can clear an optional secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
+- **Delete:** the portal asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance, unless a Secret of its own with the same `source_id` configures it.
+- **Hidden data.** The data of a removed instance does not count in silver and gold. Its rows stay in bronze and staging. The rule covers each instance that reconcile removes, also a bundled instance and an instance of an operator. There is no restore in the product. An operator can restore the data by hand, because the rows stay.
+- **No double count.** A connector that an admin adds again gets a new `source_id`. So its data never meets the data of the removed instance.
+- **Removal record.** `ingestion_history.connector_removals` holds one row for each (tenant, connector, `source_id`) that reconcile removed. It has no TTL. Reconcile writes the row under the instance lock, before its first delete:
+  - A second write for the same instance inserts no row.
+  - When the write fails, reconcile deletes nothing and logs an ERROR. The next tick tries again. So a removal never leaves data that still counts without a record.
+  - When a run stops after the write, the next tick finds the instance again and completes the removal.
+- **Filter.** Every silver model reads its staging models through `union_by_tag` or `without_removed_instances`. These macros leave out the rows of each recorded instance, by tenant, connector and `source_id`. The connector comes from the tag of the staging model. An identity model stores a hash of the `source_id`, so the filter compares that hash too. `github__unowned_commit_emails` gives one `source_id` to an address of several GitHub instances. So this staging model leaves out the removed instances before it selects the `source_id`.
+- **Rebuild.** An incremental model keeps the rows that it built before the removal. So reconcile starts one Workflow of the template `connector-removal-rebuild` after the removals of all tenants. The Workflow rebuilds the models downstream of the removed connectors with a dbt `--full-refresh`, under the dbt mutexes of the syncs. It does not run a sync, and it does not rebuild the staging models of the connectors.
+  - At most one rebuild runs at a time. It takes every removal that waits. A later removal waits for the next rebuild.
+  - The removal row gets `rebuilt_at` when the rebuild succeeds. After a failed rebuild, reconcile logs an ERROR at each tick and starts a new one after 1 hour. Each further failure doubles the wait, up to 24 hours. A removal that no failed rebuild took does not wait. A run for one instance logs a WARN and does not fail.
+  - When Insight no longer ships the connector of a removal, no staging model of it selects a rebuild. Reconcile leaves the connector out of the rebuild, sets `rebuilt_at` and logs a WARN. Silver can count its data until another rebuild covers the same models.
+  - Until the rebuild ends, analytics still counts the data. The Grafana alert `insight-connector-removal-not-rebuilt` fires when a removal waits for more than 6 hours.
+  - A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does.
+- **History classes.** `class_git_ci_runs`, `class_git_deployments` and `class_git_deployment_events` have `full_refresh=false`, because they hold history that their source no longer has. So the rebuild leaves the rows of a removed instance in them. Gold reads these classes through `without_removed_data_sources`, which leaves the rows out at each build.
+- **The same instance again.** An operator can apply a Secret with the `source_id` of a removed instance. When reconcile configures that instance, it takes the removal record back after the Airbyte source exists and before the first sync. Without this rule, the new data of a running connector stays hidden. When the create of the source fails, the record stays. The next sync brings the old data of the instance back too. SonarQube copies all waiting analyses in one run. Each batch copies the lines of up to 40 analyses before their files.
+- **Limits.**
+  - A custom metric still counts the rows when it reads a bronze or staging table directly.
+  - A v3 custom metric on `class_git_ci_runs`, `class_git_deployments` or `class_git_deployment_events` still counts the rows. The rebuild leaves the rows in these classes, and the metric does not read them through `without_removed_data_sources`.
+  - An address in `github__unowned_commit_emails` can have the `source_id` of a removed instance and also be in the commits of another GitHub instance. After the rebuild, such an address is absent from `identity.identity_inputs` until the next sync of a GitHub instance that still runs.
+  - SonarQube checks file states again if the Silver line table UUID changes or the row count decreases. It records pending repairs before it saves the new count. An interruption does not remove unfinished repairs from the queue.
+  - Each SonarQube Silver model counts failures separately for each analysis. An interrupted group costs no failures. The model retries each incomplete analysis separately. An interrupted solo insert or a completed insert with missing rows costs one failure. Completion clears the count. At three failures the model skips the analysis. The removal rebuild excludes removed instances and keeps their failure counts. If the operator adds the same `source_id` again, `assert_sonarqube_silver_copies` reports any missing copies. Correct the cause and run `dbt run --select tag:sonarqube+ --full-refresh` to clear the failures.
+  - `seed_identity_inputs_from_cursor` writes one constant source id for the members of every Cursor instance. So the filter cannot leave out the identity rows of a removed Cursor instance that this seed wrote.
+  - When Insight no longer ships a connector, reconcile removes its sources without a record.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
 
 ### 7.3 Delete the data of an instance (after version 1)
 
-Version 1 keeps the data of a removed instance. A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
+Version 1 hides the data of a removed instance and keeps it (section 7.2). A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
 
 `source_id` alone does not identify an instance in a tenant. Legacy instances of different connectors share the `source_id` `main` (`extract_secret_loop.py:33`). A bundled instance has the `source_id` of its main instance (section 4). So the purge always filters on the connector too.
 
@@ -350,7 +387,7 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 - **Rebuild.** A relation in scope without `insight_source_id`, or a shared relation without a declared connector column, is not filtered. It aggregates rows of several sources, for example `gold/git_commit_file_line_totals`. After the deletes, the purge rebuilds these relations with a dbt `--full-refresh`. A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does (#4385).
 - **Identity.** The purge deletes the identity evidence of the instance, by tenant, connector and `source_id`.
 - **Shared source ids.** The API makes `source_id` unique among the instances that admins add. A bundled instance still shares the `source_id` of its main instance. So the connector filter is needed for bundled instances and for legacy instances.
-- Gold shows the rows until the purge ends. After the purge and the rebuild, no metric uses them.
+- Silver and gold already leave the rows out, with the limits of section 7.2. The purge keeps the removal record until no row of the instance is left.
 - The purge runs after reconcile removes the connection, under the same dbt mutexes as the transforms. It writes a report: each relation, filtered or rebuilt, with the deleted row count.
 - The rows of other tenants, other connectors and other instances do not change. A two-tenant test with two connectors that both have `source_id` `main` proves it.
 - Tenant delete (#4390) uses the same purge with no `insight_source_id` filter.
@@ -360,8 +397,9 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 One function in the service decides the status of an instance. The instance list, the health rows and the schedule answer show this status. No surface computes a status of its own, so two surfaces cannot disagree. The service stores no status. It decides the status from these values:
 
 - the `resourceVersion` of the Secret (the saved revision) and the time of the last save;
-- the latest result event for the saved revision, and the `secret-revision` label of the sync CronWorkflow;
-- the pauses that hold for the instance;
+- the latest result event for the saved revision, for the main connector and for each bundled connector that runs on its Secret;
+- the `secret-revision` label of each sync CronWorkflow;
+- the pauses that hold for the instance, and the `bundle_unapplied` mark of section 7.1;
 - whether the sync CronWorkflow exists, and whether it is suspended;
 - the latest finished sync of the main connector and of each bundled connector;
 - the time of the request.
@@ -370,36 +408,49 @@ The API sends the status as an object. Its field `state` has one of four values:
 
 | `state` | Other field | When |
 |---|---|---|
-| `checking` | none | No result exists for the saved revision, and the last save is less than 1 hour old. |
-| `failing` | `reason` | The check of the saved revision failed or did not run in 1 hour, or the latest finished sync of a part failed. |
+| `checking` | none | A part has no result for the saved revision, and the last save is less than 1 hour old. Or reconcile did not resume the parts yet, in the same hour. |
+| `failing` | `reason` | The check of the main connector did not run in 1 hour, reconcile did not resume the parts in 1 hour, the check of a part failed, or the latest finished sync of a part failed. |
 | `paused` | `cause` | The check passed, and a pause holds. |
 | `working` | none | The check passed, no pause holds, and no part failed its latest finished sync. |
 
 The rules, in this order:
 
 1. **No result.** While no result event has the saved revision, the status is `checking`. After 1 hour, the status is `failing` with the reason "The connection check did not run. Insight keeps trying. If this lasts, ask your operator." The `secret-revision` label with the saved revision counts as a passed check. Reconcile writes this label only after a passed check. So the status stays correct after the TTL of the ledger deletes the result event.
-2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. Only a later passed check ends it. A pause does not show while the check of the saved revision has no passed result. Reconcile suspends the sync CronWorkflow when it records a failure (section 7.1). This suspension is not a pause. It gives no `cause` and no `resume`.
+
+   The status also stays `checking` while a bundled connector that runs on the Secret of the main instance has no result for the saved revision. After 1 hour, only the result of the main connector is necessary. A missing result of a bundled connector is not a failure.
+2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. The same rule applies to each bundled connector that runs on the Secret of the main instance. The check of the main connector comes first, and the first failure gives the reason. For a bundled connector, the reason starts with its catalog title: "<title>: <reason>". Only a later passed check ends the status. A pause does not show while the check of the saved revision has no passed result. Reconcile suspends the sync CronWorkflow when it records a failure (section 7.1). This suspension is not a pause. It gives no `cause` and no `resume`.
+
+   The service does not count the failure of a bundled connector in these cases:
+   - The bundled connector has a stored Secret of its own.
+   - Its sync CronWorkflow has a `secret-revision` label. Reconcile removes the label at each failure, so the label shows that a later check passed.
+
+   Limits:
+   - The service cannot read a Secret that is outside the connector Secrets namespace. When a bundled connector moves to such a Secret and its check fails there, the older failure stays in the status of the main instance until a check passes.
+   - When a bundled connector uses such a Secret, the main instance shows `checking` and refuses sync now for up to 1 hour after each save.
+   - An operator instance has no saved revision in the service. When a bundled connector stops such a main instance, the status is `paused` with the cause `operator`.
 3. **Pause.** After a passed check, a pause makes the status `paused`. When more than one pause holds, `cause` is the first of this list. The admin cannot lift the first two:
    - `operator`: the operator paused the schedule, or suspended the tenant in the settings of the install. A sync CronWorkflow that is suspended with no recorded pause also gives this cause. The pause stays until the operator lifts it.
    - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.
    - `admin`: an admin paused the schedule. The admin can resume it.
-4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync of <part> failed." When it did not finish, the reason is "The last sync of <part> did not finish." The part is the catalog title of the main connector, or the catalog title of the bundled connector. Otherwise, and before the first sync, the status is `working`.
+
+   When no recorded pause holds and the `bundle_unapplied` mark still stands, the status is `checking` for at most 1 hour after the last save. Reconcile did not resume the schedules yet. After 1 hour, the status is `failing` with the reason of rule 1. This reason can also show for a short time when a part passes a later check and reconcile did not resume the schedules yet.
+4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync failed." When it did not finish, the reason is "The last sync did not finish." For a bundled connector, the reason in the row of the main instance names it by its catalog title: "The last sync of <title> failed." Otherwise, and before the first sync, the status is `working`.
 
 An operator instance has no Secret. The same function decides its status, and its check counts as passed.
 
 A bundled connector has a status of its own. Its health row, its schedule answer and its sync now use this status. The same function decides it from these inputs:
 
-- the check of the main instance, because the two share one Secret;
+- the check of the main instance and of its parts, as in rule 2, also when the bundled connector has a Secret of its own;
 - the pauses of the bundled connector;
 - the latest finished sync of the bundled connector only.
 
-The row of the main instance in the instance list does not change. Its parts are the main connector and each bundled connector, and it reads only the pauses of the main instance.
+In the instance list, the row of the main instance uses the checks and the finished syncs of the main connector and of each bundled connector. It reads only the pauses of the main instance.
 
 The status controls sync now. Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`. A suspended sync CronWorkflow also gives this 409, also before the status shows the pause. The service also reads the saved pauses under the instance lock. A saved pause gives this 409, also when the CronWorkflow is not suspended. When the service cannot read the status, sync now answers 503.
 
 A resume of the schedule does not read the status. It lifts the pause that an admin started, also when the status shows another state. When no admin pause holds, the answer is 409 with `EDIT_UNAVAILABLE`.
 
-The instance row, the health row and the schedule answer carry `actions` beside the status. It lists the actions that the service accepts now. It holds `sync_now` when sync now is accepted. It holds `resume` when an admin pause holds, and `pause` when none holds. A connector without a sync CronWorkflow has no schedule actions, so its `actions` is empty. The main connector and each bundled connector have their own sync CronWorkflow. The step that decides the status also decides the actions, and both gates use it. The portal offers only the listed actions. The 409 answers stay for a direct call and for a race.
+The instance row, the health row and the schedule answer carry `actions` beside the status. It lists the actions that the service accepts now. It holds `sync_now` when sync now is accepted. It holds `resume` when an admin pause holds, and `pause` when none holds. A connector without a sync CronWorkflow has no schedule actions, so its `actions` is empty. The main connector and each bundled connector have their own sync CronWorkflow. The step that decides the status also decides the actions, and both gates use it. The portal offers only the listed actions. While the operator or an upgrade holds the pause, it offers neither `pause` nor `resume`. The schedule stays open to change, because the service accepts the change. The 409 answers stay for a direct call and for a race.
 
 The portal shows `checking` as "Checking", `working` as "Working", `failing` as "Failing" with the reason, and `paused` as "Paused". It uses these labels everywhere.
 
@@ -458,7 +509,7 @@ Do not delete a legacy Secret or its SealedSecret before step 2. The sealed-secr
 
 The same connector, `source_id` and tenant give the same config hash. The source and the connection keep their names and their sync state. Reconcile replaces the CronWorkflow under its new name (section 5.5). Until step 4 the portal shows a legacy instance as read-only.
 
-`github-directory` changes to `secret.from_connector: github` (section 4) in step 1. Before that step, each `github-directory` instance needs a `github` instance with the same tenant, `source_id`, token and organizations. The migration checks this and stops when it does not hold. A changed `source_id` gives a new Airbyte source and new bronze rows.
+The descriptor of `github-directory` sets `secret.from_connector: github` (section 4). A `github-directory` Secret of its own continues to configure its instance until it is deleted. Then the `github` Secret with the same `source_id` configures the instance. A changed `source_id` gives a new Airbyte source and new bronze rows.
 
 ## 10. Security
 

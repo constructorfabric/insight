@@ -33,12 +33,7 @@ HAS_PYYAML = importlib.util.find_spec("yaml") is not None
 
 # WORKAROUND: PYTHONIOENCODING pins the child's stdout codec — the template
 # carries non-ASCII comments that a non-UTF-8 console default cannot encode.
-CHILD_ENV = {
-    **os.environ,
-    "PYTHONIOENCODING": "utf-8",
-    "INSIGHT_NAMESPACE": "insight",
-    "ARGO_INSTANCE_ID": "",
-}
+CHILD_ENV = {"PYTHONIOENCODING": "utf-8", "INSIGHT_NAMESPACE": "insight", "ARGO_INSTANCE_ID": ""}
 
 DESCRIPTOR_CASES = (
     ("a scalar schedule", "schedule: '0 4 * * *'\n", ["0 4 * * *"]),
@@ -51,7 +46,8 @@ DESCRIPTOR_CASES = (
 
 
 def _run(argv: list[str], **env: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, env={**CHILD_ENV, **env}, capture_output=True, text=True, encoding="utf-8", check=False)
+    child_env = {**os.environ, **CHILD_ENV, **env}
+    return subprocess.run(argv, env=child_env, capture_output=True, text=True, encoding="utf-8", check=False)
 
 
 def _renderer_args(schedule: str, origin: str) -> list[str]:
@@ -202,7 +198,8 @@ printf 'ok\\n'
         )
         kubectl.chmod(0o755)
         self.env = {
-            **{key: value for key, value in CHILD_ENV.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+            **{key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+            **CHILD_ENV,
             "ARGO_SCRIPT": str(ARGO),
             "FAKE_KUBECTL_LOG": str(self.kubectl_log),
             "PATH": f"{self.tmp_path}{os.pathsep}{os.environ['PATH']}",

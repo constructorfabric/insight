@@ -525,7 +525,7 @@ fn a_list_problem_names_the_item_that_has_it() -> R {
         (
             "example_codes",
             json!(["123", "1234"]),
-            Some("Item 2: Enter a value in the form that the connector accepts."),
+            Some("Item 2: This value does not have the expected format."),
         ),
         ("example_days", json!(["2026-01-15"]), None),
         (

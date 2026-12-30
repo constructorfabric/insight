@@ -187,13 +187,13 @@ async fn reads_do_not_wait_for_the_instance_lock_and_saves_have_bounded_waits() 
         save.1["detail"]
             .as_str()
             .ok_or("detail")?
-            .contains("not changed")
+            .contains("did not change")
     );
     assert!(
         save.1["detail"]
             .as_str()
             .ok_or("detail")?
-            .contains("try again")
+            .contains("Try again")
     );
     let _slots = h.state.schedule_slots.acquire_many(4).await?;
     let read = tokio::time::timeout(

@@ -10,7 +10,7 @@ it("omits saved-by attribution from a pending clear tooltip", async () => {
   await userEvent.hover(screen.getByText("Pending").closest("[tabindex]")!);
 
   const tooltip = await screen.findByRole("tooltip");
-  expect(tooltip).toHaveTextContent("Running · as of");
+  expect(tooltip).toHaveTextContent("In use · as of");
   expect(tooltip).not.toHaveTextContent(/saved by/i);
 });
 
@@ -33,13 +33,12 @@ it("explains the header chip on hover and keyboard focus with a status and a run
     const tooltip = await screen.findByRole("tooltip");
     expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
     expect(tooltip.querySelector("p"), gesture).toHaveTextContent(
-      "Runs the schedule set at deployment in instance settings."
+      "Your operator set this schedule."
     );
     const row = within(tooltip).getByRole("listitem");
     expect(row, gesture).toHaveTextContent(
-      "Running · as of 12:00 0 3 * * * UTC"
+      "In use · as of 12:00 Every day at 03:00 UTC"
     );
-    expect(row.querySelector("code")).toHaveTextContent("0 3 * * *");
     await user.unhover(trigger);
     if (gesture === "focus") await user.tab();
     await waitFor(() =>
@@ -49,12 +48,9 @@ it("explains the header chip on hover and keyboard focus with a status and a run
 });
 
 it.each([
-  ["no_cronworkflow", "This instance has no sync schedule yet"],
-  [
-    "awaiting_reconcile",
-    "The deployment schedule is shown after the next check",
-  ],
-  ["different_schedule", "The sync job runs a different schedule"],
+  ["no_cronworkflow", "Takes effect after the next check"],
+  ["awaiting_reconcile", "The default schedule shows after the next check"],
+  ["different_schedule", "Takes effect after the next check"],
 ] as const)(
   "explains the pending reason in the header and tooltip: %s",
   async (pending_reason, wording) => {
@@ -71,21 +67,8 @@ it.each([
   }
 );
 
-it("puts the deployment annotation behind Details on the default pane", async () => {
-  const schedule = mocks.query.data!.schedule;
-  schedule.status = "inherited";
-  schedule.requested = null;
-  schedule.inherited = { crons: ["0 3 * * *"], origin: "annotation" };
-  render(pane());
-
-  const annotation = screen.getByText("insight.cyberfabric.com/schedule");
-  expect(annotation).not.toBeVisible();
-  await userEvent.click(screen.getByText("Details"));
-  expect(annotation).toBeVisible();
-});
-
-it.each(["descriptor", "default", "api"] as const)(
-  "omits the operator annotation details for the %s origin",
+it.each(["annotation", "descriptor", "default", "api"] as const)(
+  "omits the internal name of the setting for the %s origin",
   (origin) => {
     const schedule = mocks.query.data!.schedule;
     schedule.status = "inherited";

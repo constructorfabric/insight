@@ -7,6 +7,7 @@ import type {
 } from "@/api/custom-client";
 import { Badge } from "@gears-frontx/ui-kit";
 import { dashboardAllows } from "@/lib/custom/dashboard-access";
+import { linkTo } from "@/lib/portal/portal-routes";
 import { changedAgo } from "@/lib/custom/changed-ago";
 import { TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -73,8 +74,8 @@ function FiledIn({ folders }: { folders: readonly Folder[] }) {
     <span className="min-w-0 truncate not-first:before:me-1.5 not-first:before:content-['·']">
       in{" "}
       <Link
-        to="/dashboards"
-        search={{ folder: first.id }}
+        {...linkTo({ zone: "custom", folder: first.id })}
+        search
         className="underline-offset-4 hover:text-foreground hover:underline"
       >
         {first.name}

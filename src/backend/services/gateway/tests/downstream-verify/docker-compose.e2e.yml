@@ -99,6 +99,10 @@ services:
       - ./analytics.e2e.yaml:/app/config/insight.yaml:ro
       - ./certs:/certs:ro
     command: ["/app/analytics", "--", "/app/analytics", "-c", "/app/config/insight.yaml", "migrate"]
+    healthcheck:
+      # INVARIANT: this one-shot uses the analytics image, whose HEALTHCHECK
+      # probes HTTP. The migrate process never listens.
+      disable: true
 
   analytics:
     build:
@@ -138,6 +142,10 @@ services:
       - ./certs:/certs:ro
     command: ["/app/identity-resolution", "--", "/app/identity-resolution", "-c", "/app/config/insight.yaml", "migrate"]
     restart: "no"
+    healthcheck:
+      # INVARIANT: this one-shot uses the identity-resolution image, whose
+      # HEALTHCHECK probes HTTP. The migrate process never listens.
+      disable: true
 
   identity-resolution:
     build:

@@ -18,9 +18,10 @@ global:
     enabled: true
 ```
 
-Enable the SQL API only in an installation with one tenant. The chart refuses
-`global.sqlApi.enabled` and `global.mcp.enabled` when `tenants` has more than
-one entry, because raw SQL cannot be bound to one tenant.
+Enable the SQL API only in an installation with one tenant. When `tenants`
+has more than one entry, the chart refuses `global.sqlApi.enabled`, and
+`global.mcp.enabled` together with `global.mcp.querySql`. Raw SQL cannot be
+bound to one tenant.
 
 MCP does not need to be enabled. The existing `analytics.mcp` values configure
 the shared listener, ClickHouse credentials, and concurrency budget. When either

@@ -11,9 +11,8 @@ from ..schemas.connectors import ScheduleResponse
 
 UNKNOWN = connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule")
 SUSPENSION = f"{UNKNOWN}/suspension"
-DISABLED = "cluster connection is unavailable"
 BODIES = {"PUT": {"crons": ["0 6 * * *"]}, "PATCH": {"dbt_cpu_millis": 500}}
-UNCHANGED = {"PATCH": "resources were not changed"}
+UNCHANGED = {"PATCH": "The resource settings did not change"}
 
 
 @pytest.mark.requires_seed("admin_operator")
@@ -61,8 +60,7 @@ def test_unavailable_cluster_preserves_the_request_and_revision(
         )
         assert refused.status_code == 503, refused.text
         detail = refused.parse(ProblemDocument).detail
-        assert UNCHANGED.get(method, "schedule was not changed") in detail
-        assert DISABLED in detail
+        assert UNCHANGED.get(method, "The schedule did not change") in detail
         current = client.get(schedule_path)
         assert current.status_code == 200, current.text
         schedule = current.parse(ScheduleResponse)

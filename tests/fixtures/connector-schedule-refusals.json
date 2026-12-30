@@ -1,0 +1,6 @@
+{
+  "busy": "The schedule did not change because Insight is busy. Try again.",
+  "not_changed": "The schedule did not change. Try again. If this repeats, ask your operator.",
+  "not_in_use": "The schedule is saved but not in use yet. If this lasts, ask your operator.",
+  "no_default": "The default schedule is not known yet. Try again after the next check."
+}

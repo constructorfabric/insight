@@ -36,6 +36,15 @@ def test_the_named_env_file_decides_which_instance_is_written_to(tmp_path: Path)
     assert cfg.source.endswith(".env.compose.test-stand-example")
 
 
+@pytest.mark.parametrize(("line", "port"), [("REDIS_PORT=16379", 16379), ("", None)])
+def test_the_redis_port_comes_from_the_env_file_when_it_names_one(
+    tmp_path: Path, line: str, port: int | None
+) -> None:
+    cfg = resolve_instance(environ={ENV_FILE_VAR: str(_env_file(tmp_path, COMPLETE + line))})
+
+    assert cfg.redis_port == port, f"should read: {line!r}"
+
+
 def test_the_source_file_is_named_when_a_port_is_missing(tmp_path: Path) -> None:
     """Every instance shares one user and database name, so the file is the only
     thing that distinguishes the warehouse a failing run reached."""

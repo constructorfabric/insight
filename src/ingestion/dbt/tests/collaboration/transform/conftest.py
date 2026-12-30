@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from two_tenants import SOURCE, Warehouse, open_warehouse  # noqa: E402
 
 # INVARIANT: gold collab reads BambooHR working hours; zoom reads zoom-joined meetings.
-CONNECTORS = ("m365", "slack", "zoom", "zoom-joined", "zulip-proxy", "bamboohr")
+CONNECTORS = ("m365", "outlook-calendar", "slack", "zoom", "zoom-joined", "zulip-proxy", "bamboohr")
 GOLD = "+collab_metric_observations"
 EMAIL = "member@example.com"
 

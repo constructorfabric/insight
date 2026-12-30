@@ -1,5 +1,6 @@
 import type { GroupId, MetricGroup } from "@/lib/insight/groups";
 import type { MetricDefinition } from "@/api/metric-definitions-client";
+import { isPersonalKey } from "@/lib/portal/personal-metrics";
 import type { DisplayText } from "@/i18n/localized-text";
 import {
   forEntity,
@@ -9,7 +10,7 @@ import {
 export type PartState = "reads" | "nothing_recorded" | "no_data_reaches_us";
 
 function hasEverObserved(d: MetricDefinition): boolean {
-  return d.origin === "custom" || d.last_observed_date != null;
+  return isPersonalKey(d.metric_key) || d.last_observed_date != null;
 }
 
 export function everObservedMetricKeys(

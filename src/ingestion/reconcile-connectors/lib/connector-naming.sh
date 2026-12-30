@@ -87,11 +87,17 @@ reconcile_resolve_schedule() {
 
 reconcile_resolve_deployment_schedule() {
   local connector="$1" secret_name="${2:-}"
-  local namespace="${INSIGHT_NAMESPACE}" schedule
+  local namespace="${INSIGHT_NAMESPACE}" schedule named
   [[ -n "${secret_name}" ]] || \
     secret_name="$(disc_match_descriptor_to_secret "${connector}" "${namespace}" 2>/dev/null)" || return 1
-  # INVARIANT: a Secret borrowed through `secret.from_connector` carries the owner's schedule.
-  if [[ -n "${secret_name}" && "$(disc_secret_owner "${connector}")" == "${connector}" ]]; then
+  if [[ -n "${secret_name}" && "$(disc_secret_owner "${connector}")" != "${connector}" ]]; then
+    named="$(disc_get_secret "${secret_name}" \
+      -o jsonpath='{.metadata.annotations.insight\.cyberfabric\.com/connector}' \
+      2>/dev/null)" || return 1
+    # INVARIANT: the schedule of a Secret belongs only to the connector that the Secret names.
+    [[ "${named}" == "${connector}" ]] || secret_name=""
+  fi
+  if [[ -n "${secret_name}" ]]; then
     schedule="$(disc_get_secret "${secret_name}" \
       -o jsonpath='{.metadata.annotations.insight\.cyberfabric\.com/schedule}' \
       2>/dev/null)" || return 1

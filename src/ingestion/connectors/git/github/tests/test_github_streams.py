@@ -1172,6 +1172,26 @@ def test_a_resumed_commit_authors_sync_lists_from_one_window_before_the_saved_da
 
 
 @freezegun.freeze_time(_FROZEN)
+def test_a_commit_pushed_late_with_a_date_below_the_cursor_is_read_by_the_next_sync(http_mocker: HttpMocker) -> None:
+    config = GithubConfigBuilder().build()
+    http_mocker.get(HttpRequest(_REPOS_URL, query_params=ANY_QUERY_PARAMS), _repos_page())
+    http_mocker.get(
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS),
+        [
+            _commits_page(_commit_row("a" * 40, "2026-06-15T10:00:00+00:00")),
+            _commits_page(_commit_row("b" * 40, "2026-06-08T10:00:00+00:00")),
+        ],
+    )
+
+    first = read_stream(_CONNECTOR, "commits", config)
+    assert not first.errors
+    resumed = read_stream(_CONNECTOR, "commits", config, state=[m.state for m in first.state_messages][-1:])
+
+    assert not resumed.errors
+    assert "b" * 40 in [r.record.data["sha"] for r in resumed.records]
+
+
+@freezegun.freeze_time(_FROZEN)
 def test_a_future_dated_commit_never_becomes_the_commits_cursor(http_mocker: HttpMocker) -> None:
     """A committer clock set ahead would otherwise become the saved cursor, and
     every later sync would ask for commits since a date that has not come. The
@@ -2162,6 +2182,55 @@ def test_a_moved_card_brings_its_issue_back_into_the_timeline_walk(http_mocker: 
     assert [r.record.data["event_id"] for r in output.records] == ["PS_9"]
     assert output.records[0].record.data["item_number"] == 7
     assert output.records[0].record.data["repo_full_name"] == "acme/app"
+
+
+@freezegun.freeze_time(_FROZEN)
+def test_a_resumed_sync_walks_no_issue_whose_card_is_older_than_the_newest_move(http_mocker: HttpMocker) -> None:
+    config = GithubConfigBuilder().build()
+    http_mocker.get(HttpRequest(_REPOS_URL, query_params=ANY_QUERY_PARAMS), _repos_page())
+    http_mocker.get(
+        HttpRequest(f"{GH_URL}/repos/acme/app/issues", query_params=ANY_QUERY_PARAMS),
+        HttpResponse(body=json.dumps([]), status_code=200),
+    )
+    _mock_projects_parent(http_mocker, [{"id": "PVT_1", "number": 5}])
+    cards = [
+        {
+            "updated_at": moved,
+            "content": {"__typename": "Issue", "number": number, "repository": {"nameWithOwner": "acme/app"}},
+        }
+        for number, moved in ((7, "2026-06-25T10:00:00Z"), (8, "2026-06-25T06:00:00Z"))
+    ]
+    page_info = {"hasNextPage": False, "endCursor": None}
+    http_mocker.post(
+        HttpRequest(f"{GH_URL}/graphql", body=_project_card_issues_body("PVT_1")),
+        HttpResponse(
+            body=json.dumps({"data": {"node": {"items": {"pageInfo": page_info, "nodes": cards}}}}), status_code=200
+        ),
+    )
+    no_events = {"data": {"repository": {"issue": {"timelineItems": {"pageInfo": page_info, "nodes": []}}}}}
+    for number in (7, 8):
+        http_mocker.post(
+            HttpRequest(
+                f"{GH_URL}/graphql",
+                body=_graphql_body("issue_timeline_events", {"owner": "acme", "name": "app", "number": number}),
+            ),
+            HttpResponse(body=json.dumps(no_events), status_code=200),
+        )
+
+    def walked() -> list[int]:
+        bodies = [r.json() for r in http_mocker._mocker.request_history if r.method == "POST"]
+        return [b["variables"]["number"] for b in bodies if "number" in b["variables"]]
+
+    first = read_stream(_CONNECTOR, "issue_timeline_events", config)
+    assert not first.errors
+    assert sorted(walked()) == [7, 8]
+
+    resumed = read_stream(
+        _CONNECTOR, "issue_timeline_events", config, state=[m.state for m in first.state_messages][-1:]
+    )
+
+    assert not resumed.errors
+    assert walked()[2:] == [7]
 
 
 @freezegun.freeze_time(_FROZEN)

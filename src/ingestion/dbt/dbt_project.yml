@@ -52,6 +52,12 @@ vars:
   # catch-up (a branch is re-walked when its head moves) is not read as a gap.
   git_coverage_recent_days: 14
 
+  # The UTC instant ('YYYY-MM-DD hh:mm:ss') that gold measures to
+  # (macros/reference_now.sql): the end of an open task status span, the task
+  # staleness check and the recent window of git_file_change_coverage. Empty
+  # means now(). A test sets it so that two builds of the same bronze agree.
+  reference_time: ""
+
   # Guardrail for assert_git_file_change_coverage_holds. Operational values,
   # not semantic invariants: the floor is where a healthy connector instance
   # sits with room for a provider hiccup, and the sample size keeps a new or

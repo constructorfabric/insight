@@ -276,6 +276,84 @@ models:
         description: "Connector source instance id"
         data_tests:
           - not_null
+  - name: github__task_history_issues
+    description: "The issue columns that github__task_field_history reads, one row per bronze issue row with a creation time."
+    columns:
+      - name: unique_key
+        description: "One row per (tenant, source, issue, repository name): bronze keeps a row per name of a renamed repository"
+        data_tests:
+          - not_null
+          - unique
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: issue_id
+        description: "The issue's numeric id as text"
+      - name: id_readable
+        description: "`owner/repo#number`; renameable, never a key part"
+      - name: title
+        description: "The issue title in the snapshot"
+      - name: repo_full_name
+        description: "Repository the issue belongs to, for the join to timeline events"
+      - name: number
+        description: "Issue number in its repository, for the join to timeline events"
+      - name: created_at
+        description: "Creation time of the issue"
+      - name: author_login
+        description: "Login of the issue author"
+      - name: author_id
+        description: "Numeric account id of the issue author as text"
+      - name: issue_type_id
+        description: "Issue type node id in the snapshot, or empty"
+      - name: field_values_json
+        description: "Native issue-field values in the snapshot, as a JSON array"
+      - name: assignee_ids
+        description: "Assignee account ids in the snapshot"
+      - name: _airbyte_extracted_at
+        description: "Extraction time of the bronze row"
+  - name: github__task_history_events
+    description: "Timeline events of the issues in github__task_history_issues, each mapped onto (field_id, value). One row per (issue row, event)."
+    columns:
+      - name: unique_key
+        description: "One row per (tenant, source, issue, event, readable issue key)"
+        data_tests:
+          - not_null
+          - unique
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: issue_id
+        description: "The issue's numeric id as text"
+      - name: id_readable
+        description: "`owner/repo#number` of the issue"
+      - name: event_id
+        description: "Timeline event node id"
+      - name: event_at
+        description: "Time of the event, to the second"
+      - name: actor_id
+        description: "Numeric account id of the actor as text"
+      - name: field_id
+        description: "Vendor field the event changed; never empty"
+      - name: value_id
+        description: "Value after the event"
+      - name: value_display
+        description: "Display text of the value after the event"
+      - name: prev_value_id
+        description: "Value before the event"
+      - name: _airbyte_extracted_at
+        description: "Extraction time of the bronze row"
   - name: github__task_links
     description: "Per-source staging projection unioned into silver.class_task_links."
     columns:

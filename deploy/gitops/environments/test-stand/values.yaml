@@ -364,11 +364,18 @@ airbyte:
 
 analytics:
   replicaCount: 1 # chart default is 2; one is enough for a test stand
+  v3:
+    serviceKey:
+      secret: insight-v3-service-key
+    alerts:
+      enabled: true
+      redis:
+        host: redis-master.redis.svc.cluster.local
   metricCatalog:
     tenantMetricsEnabled: true
   resources:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {cpu: 500m, memory: 512Mi}
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
 
 gitCliProxy:
   deploy: true
@@ -512,14 +519,6 @@ authenticator:
             egJf87hDVtRmdWgogXBRdgfv8H/AiVuugCN9JxplVsKbPVqlHLgLgE9dag==
             -----END PUBLIC KEY-----
         roles: ["service"]
-
-insightV3Core:
-  serviceKey:
-    secret: insight-v3-service-key
-  alerts:
-    enabled: true
-    redis:
-      host: redis-master.redis.svc.cluster.local
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Identity Resolution — the only identity service, plus its two CronJobs

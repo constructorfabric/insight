@@ -202,7 +202,7 @@ true
 {{- end }}
 {{- end }}
 - name: MCP_ENABLED
-  value: {{ .Values.global.mcp.enabled | quote }}
+  value: {{ and .Values.global.mcp.enabled (dig "mcp" "querySql" true .Values.global) | quote }}
 - name: SQL_API_ENABLED
   value: {{ .Values.global.sqlApi.enabled | quote }}
 # Whether the custom assistant's ClickHouse reader is provisioned at all. Its
@@ -214,7 +214,7 @@ true
 # when no such Job runs.
 - name: CLICKHOUSE_STRIP_DISABLED_ACCESS
   value: {{ or (not $.preUpgrade) (not (and .Values.clickhouse.runMigrations .Values.ingestion.toolboxImage)) | quote }}
-{{- if or .Values.global.mcp.enabled .Values.global.sqlApi.enabled }}
+{{- if or (and .Values.global.mcp.enabled (dig "mcp" "querySql" true .Values.global)) .Values.global.sqlApi.enabled }}
 - name: CLICKHOUSE_MCP_PASSWORD
   valueFrom:
     secretKeyRef:
@@ -223,7 +223,7 @@ true
 {{- end }}
 {{- if (((.Values.global).insightV3Core).deploy) }}
 - name: CLICKHOUSE_V3_READER_USER
-  value: {{ required "insightV3Core.clickhouseReaderUsername is required" .Values.insightV3Core.clickhouseReaderUsername | quote }}
+  value: {{ required "analytics.v3.clickhouseReaderUsername is required" .Values.analytics.v3.clickhouseReaderUsername | quote }}
 {{- end }}
 # Grant-less SELECT-only `grafana` user's password, shared
 # with the Grafana datasource secret in insight-infra. Optional:
@@ -337,6 +337,18 @@ run writes a finding for each of them, so each per-tenant alert can resolve.
 {{- $ids | uniq | sortAlpha | toJson -}}
 {{- end -}}
 
+{{- /* The tenants the v3 nightly job scores: every known tenant that is not suspended. */ -}}
+{{- define "insight.v3.scoringTenants" -}}
+{{- $suspended := include "insight.suspendedTenants" . | fromJsonArray -}}
+{{- $ids := list -}}
+{{- range $t := include "insight.knownTenants" . | fromJsonArray -}}
+{{- if not (has $t $suspended) -}}
+{{- $ids = append $ids $t -}}
+{{- end -}}
+{{- end -}}
+{{- $ids | toJson -}}
+{{- end -}}
+
 {{- define "insight.gateway.host"             -}}{{- printf "%s-gateway"              .Release.Name -}}{{- end -}}
 {{- define "insight.authenticator.host"       -}}{{- printf "%s-authenticator"        .Release.Name -}}{{- end -}}
 {{- define "insight.analytics.host"           -}}{{- printf "%s-analytics"            .Release.Name -}}{{- end -}}
@@ -350,6 +362,8 @@ Invoked from NOTES.txt so they fire on every install.
 {{- define "insight.validate" -}}
   {{- include "insight.validateTenantRoutes" . -}}
   {{- include "insight.validateSingleTenantFeatures" . -}}
+  {{- include "insight.validateMcpToolSets" . -}}
+  {{- include "insight.validateV3Host" . -}}
   {{- /* GitOps + autoGenerate guard.
          Under ArgoCD/Flux, charts are rendered with `helm template` where
          Helm's `lookup` always returns nil. Combined with `autoGenerate=true`,
@@ -463,9 +477,16 @@ Invoked from NOTES.txt so they fire on every install.
 
 {{/* The chart that runs insight-v3-core: its values and the path an error names. */}}
 {{- define "insight.v3.host" -}}
-{{- if (((.Values.global).insightV3Core).inAnalytics) -}}
 {{- dict "path" "analytics.v3" "values" .Values.analytics.v3 | toJson -}}
-{{- else -}}
-{{- dict "path" "insightV3Core" "values" .Values.insightV3Core | toJson -}}
+{{- end }}
+
+{{/* insight-v3-core runs only in the analytics pod. Settings for the removed standalone pod must not pass silently. */}}
+{{- define "insight.validateV3Host" -}}
+{{- $global := (.Values.global).insightV3Core | default dict -}}
+{{- if and (hasKey $global "inAnalytics") (not $global.inAnalytics) -}}
+{{- fail "global.insightV3Core.inAnalytics: false is removed: insight-v3-core runs only in the analytics pod. Move the insightV3Core settings to analytics.v3, then delete global.insightV3Core.inAnalytics. See deploy/HELM_DEPLOY.md." -}}
+{{- end -}}
+{{- if .Values.insightV3Core -}}
+{{- fail (printf "insightV3Core is removed: insight-v3-core runs only in the analytics pod. Move %s to analytics.v3 (databaseName, clickhouseReaderUsername, existingSecret, migrateEnvSecret, serviceKey, alerts), then delete the insightV3Core block. See deploy/HELM_DEPLOY.md." (keys .Values.insightV3Core | sortAlpha | join ", ")) -}}
 {{- end -}}
 {{- end }}

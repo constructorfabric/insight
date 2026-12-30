@@ -27,6 +27,7 @@ sys.path.insert(0, str(INGESTION / "scripts"))
 
 from bronze import create_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
+from removals import create_removals  # noqa: E402
 
 SOURCE = "synthetic-github"
 # Canonical tenant UUIDs: a Bronze tenant that is not one fails the build (bronze_tenant()).
@@ -124,6 +125,7 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
         )
     for database in ("staging", "silver", "identity", "config"):
         client.command(f"CREATE DATABASE IF NOT EXISTS {database}")
+    create_removals(client.command)
     yield Warehouse(client, profile)
     client.close()
 
@@ -132,5 +134,6 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
 def case(warehouse: Warehouse) -> Warehouse:
     for table in sorted(warehouse.tables):
         warehouse.client.command(f"TRUNCATE TABLE {table}")
+    warehouse.client.command("TRUNCATE TABLE ingestion_history.connector_removals")
     warehouse.client.command("DROP TABLE IF EXISTS staging.github__item_events")
     return warehouse

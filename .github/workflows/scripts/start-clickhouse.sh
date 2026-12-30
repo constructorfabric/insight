@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# start-clickhouse.sh <container-name> — bring up one throwaway ClickHouse for
-# the field-parity lane and wait until it answers queries.
+# start-clickhouse.sh <container-name> [<host-port>] — bring up one throwaway
+# ClickHouse for the field-parity lane and wait until it answers queries. The
+# HTTP port is 8123 unless a second argument names another host port.
 #
 # Same version production runs (CLICKHOUSE_SERVER_IMAGE from
 # scripts/bootstrap-db/pins.env, loaded into the job env), and the same flags the
@@ -21,7 +22,8 @@
 # cluster (see the workflow header).
 set -euo pipefail
 
-NAME="${1:?usage: start-clickhouse.sh <container-name>}"
+NAME="${1:?usage: start-clickhouse.sh <container-name> [<host-port>]}"
+PORT="${2:-8123}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
 : "${CLICKHOUSE_SERVER_IMAGE:?CLICKHOUSE_SERVER_IMAGE must be set (from pins.env)}"
@@ -29,7 +31,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 : "${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD must be set}"
 : "${CLICKHOUSE_DATABASE:?CLICKHOUSE_DATABASE must be set}"
 
-docker run -d --name "${NAME}" -p 8123:8123 \
+docker run -d --name "${NAME}" -p "${PORT}:8123" \
   --memory "${CLICKHOUSE_MEM_LIMIT:-3g}" \
   -v "${REPO_ROOT}/deploy/compose/clickhouse-memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro" \
   -e CLICKHOUSE_USER \
@@ -39,12 +41,12 @@ docker run -d --name "${NAME}" -p 8123:8123 \
   "${CLICKHOUSE_SERVER_IMAGE}"
 
 for _ in $(seq 1 60); do
-  if curl -sS --fail-with-body "http://localhost:8123/" \
+  if curl -sS --fail-with-body "http://localhost:${PORT}/" \
       -H "X-ClickHouse-User: ${CLICKHOUSE_USER}" \
       -H "X-ClickHouse-Key: ${CLICKHOUSE_PASSWORD}" \
       --data-binary 'SELECT 1' >/dev/null 2>&1; then
     echo -n "${NAME}: ready, memory budget "
-    curl -sS --fail-with-body "http://localhost:8123/" \
+    curl -sS --fail-with-body "http://localhost:${PORT}/" \
       -H "X-ClickHouse-User: ${CLICKHOUSE_USER}" \
       -H "X-ClickHouse-Key: ${CLICKHOUSE_PASSWORD}" \
       --data-binary "SELECT formatReadableSize(toUInt64(value)) FROM system.server_settings WHERE name = 'max_server_memory_usage'" \

@@ -14,7 +14,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs
 - Formula: sum(runs)
 - Shape: integer, higher_is_better
-- Notes: Every CI pipeline run with a decided outcome, dated by the day the run started, whatever its trigger. Runs still in progress are not counted until they decide. History accumulates from when collection started; the source API retains only a bounded window, so earlier runs were never observable.
+- Notes: CI pipeline runs that finished, with any trigger and any result, dated by the day on which the run started. A retried run counts once. A GitHub run that waits for approval to start also counts, and so does a Bitbucket run that is paused at a manual step. On GitLab, a run does not count while a manual job blocks it, or if it ended before any job started. On GitLab, a child pipeline does not count as a separate run. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
 
 ## ci.gate_pass_rate — Gate pass rate
 
@@ -22,7 +22,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_passed, gate_runs
 - Formula: 100 * (gate_passed / gate_runs)
 - Shape: percent, higher_is_better
-- Notes: Success share of gate runs — runs triggered by a push, a pull request, or the merge queue that reached a decided outcome (success, failure, or timeout). Cancelled and skipped runs decide nothing and stay out of both sides; runs waiting for a manual approval never executed and stay out as well.
+- Notes: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. Cancelled and skipped runs, and GitHub runs that wait for an approval, do not count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run does not count while a manual job blocks it, or if it failed before any job started.
 
 ## ci.gate_first_try_pass_rate — First-try pass rate
 
@@ -30,7 +30,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_first_try_passed, gate_runs
 - Formula: 100 * (gate_first_try_passed / gate_runs)
 - Shape: percent, higher_is_better
-- Notes: Gate runs that passed on their first attempt, as a share of all gate runs. The gap to the plain pass rate is the retry tax — green that had to be bought with a re-run.
+- Notes: CI runs that passed without a retry, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so a GitLab run that passed after a retry also counts.
 
 ## ci.gate_retry_share — Retried gate runs
 
@@ -38,7 +38,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: gate_retried, gate_runs
 - Formula: 100 * (gate_retried / gate_runs)
 - Shape: percent, lower_is_better
-- Notes: Gate runs whose final state came from a re-run, as a share of all gate runs. A retried run counts once, at its last attempt.
+- Notes: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at the last attempt that Insight read. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so GitLab runs never count as retried.
 
 ## ci.run_duration_min — Gate run duration
 
@@ -46,7 +46,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: median(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: Median wall-clock minutes from a gate run's start to its decision, over decided runs dated by the day they started. Wall clock, not billable compute. Instant failures that never really ran are excluded from durations while still counting toward rates.
+- Notes: Median time that a CI run takes, in minutes, by the day on which the run started. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. Parallel jobs count as the elapsed time of the run, not as their sum. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
 
 ## ci.run_duration_min_p90 — Gate run duration p90
 
@@ -54,7 +54,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: p90(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: The 90th percentile of gate run duration — nine in ten runs finish faster. The gap to the median is the bad-day penalty a developer actually waits for.
+- Notes: Nine in ten CI runs finish within this time. It is the 90th percentile of the run time, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
 
 ## ci.run_duration_min_stddev — Gate run duration spread
 
@@ -62,7 +62,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_duration_min
 - Formula: stddev(run_duration_min)
 - Shape: decimal, lower_is_better, unit min
-- Notes: Sample standard deviation of gate run durations, in minutes. A pipeline whose duration swings wildly is harder to plan around than a slow but steady one.
+- Notes: How much the CI run time changes from run to run, in minutes, as a sample standard deviation. A small value means that the runs take almost the same time. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
 
 ## ci.run_hours — CI hours
 
@@ -70,7 +70,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: run_hours
 - Formula: sum(run_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Wall-clock hours all decided runs spent executing, whatever the trigger. Not billable compute minutes — parallel jobs inside one run count as the run's elapsed time, not their sum. Filter by outcome to see hours burned on red runs.
+- Notes: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. A retried run counts with the last attempt that Insight read. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause. Filter by outcome to see the hours of failed runs.
 
 ## ci.runs_matched_commit — Runs matching a collected commit
 
@@ -78,7 +78,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: runs_matched_commit
 - Formula: sum(runs_matched_commit)
 - Shape: integer, higher_is_better
-- Notes: Decided runs whose head commit exists among the collected git commits. PR runs build synthetic merge refs and fork commits the commit stream never sees, so the gap between this and total runs is the honest ceiling for ANY analysis that joins CI to git history — chart it next to runs and collected commits to see how far the two streams can be trusted to join.
+- Notes: Finished CI runs that Insight can link to a git commit. Each CI run is for one commit, but Insight does not have all commits, for example the commits of a fork.
 
 ## ci.commits_observed — Commits collected
 
@@ -86,7 +86,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commits_observed
 - Formula: sum(commits_observed)
 - Shape: integer, neutral
-- Notes: Commits the git connector collected, dated at their commit time — the other side of the run-to-commit join. Where runs far outnumber matched runs while commits stay high, CI is running on refs the commit stream does not see (PR merge refs, forks), not on missing history.
+- Notes: All git commits that Insight collected, merge commits included, by the date of the commit.
 
 ## ci.deployments — Deployments
 
@@ -94,7 +94,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: deployments
 - Formula: sum(deployments)
 - Shape: integer, higher_is_better
-- Notes: Deployments recorded in the period. The outcome is the latest status the deployment reached; one with no status yet shows as pending rather than being rounded away.
+- Notes: Deployments created in the period, finished or not, with any result. On Bitbucket, a deployment that waits for a manual step does not count until that step runs. The outcome is the latest status of the deployment, and a deployment without a status is pending.
 
 ## ai.accepted_lines — AI-added lines
 
@@ -102,7 +102,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: accepted_lines
 - Formula: sum(accepted_lines)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Accepted AI-generated added lines across coding AI tools.
+- Notes: Lines that Cursor, Claude Code and Codex added and the person accepted, as each vendor counts them. Codex does not report if the person accepted the lines, so all lines that it added count. On the Claude Team plan, lines that Claude Code removed count here too, because the vendor gives only one total.
 
 ## ai.removed_lines — AI-removed lines
 
@@ -110,7 +110,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: removed_lines
 - Formula: sum(removed_lines)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Accepted AI-generated removed lines across coding AI tools.
+- Notes: Lines that Cursor and Claude Code removed and the person accepted. For Claude Code, Insight gets this number only from the Enterprise plan.
 
 ## ai.active_days — AI active days
 
@@ -126,7 +126,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: cost_usd
 - Formula: sum(cost_usd)
 - Shape: currency, lower_is_better
-- Notes: Person-attributed AI usage priced at the vendor's token rates — what the consumption would cost if billed purely by usage. It includes usage a seat already covered and excludes seat fees, so it is not the invoiced amount, and only tools that price usage per person contribute. Never add it to actual usage cost, which is the billed part of this same consumption.
+- Notes: The cost of all Cursor and Claude Code usage at vendor rates, as if the vendor billed each use. It includes the usage that the seat covers and the extra usage, but not the seat fee, so it is not the invoiced amount. For Claude Code, Insight gets this cost only from the Team plan. Do not add it to AI extra cost, because the extra usage of Claude Code is already in this number.
 
 ## ai.seat_cost — AI seat cost
 
@@ -134,7 +134,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: seat_cost_usd
 - Formula: sum(seat_cost_usd)
 - Shape: currency, lower_is_better
-- Notes: The invoiced price of one seat for a billing month, from the invoice's per-seat amount. Dated at that month's first day, so a window must hold it to return the fee. The month comes from the read, not from the vendor. A seat whose tier the invoice does not price returns no value.
+- Notes: The price of the person's Claude Team seat for one billing period, before any extra usage. Insight reads the price from the invoice. The cost has the date of the first day of the month, so a period without that day shows no value. If the plan has yearly billing, the first month of the billing year shows the price of the full year. The other months of that year show no value. A seat also shows no value without a spending ceiling, or when the invoice has several prices and Insight cannot match one to it.
 
 ## ai.extra_usage_cost — AI extra cost
 
@@ -142,7 +142,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: extra_usage_usd
 - Formula: sum(extra_usage_usd)
 - Shape: currency, lower_is_better
-- Notes: What the vendor billed on top of the seat fee, once included usage ran out. Exact as of that month's last reading, dated at its first day, so a window missing that day returns nothing — read the per-day distribution. The month comes from the read, not the vendor. Never added to potential usage cost.
+- Notes: The usage cost of Claude Team and Codex for one month, on top of the seat fee. For Claude, it is the amount that the vendor billed after the included usage ran out, at the last reading of the month. For Codex, it is an estimate from the credits used and the price in the Insight configuration. Without that price, or without credits used, Codex shows no value. The cost has the date of the first day of the month, so a period without that day shows no value. Do not add it to AI potential cost.
 
 ## ai.daily_approximate_extra_usage_cost — AI extra cost, spread by day
 
@@ -150,7 +150,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: daily_extra_usage_usd
 - Formula: sum(daily_extra_usage_usd)
 - Shape: currency, lower_is_better
-- Notes: The billed extra-usage cost placed on the days spent. Only a month-to-date total is reported, so a day is the step between readings — exact in sum against it, approximate in placement. The month comes from the read, so the 1st can cover several days. No reading means no point, and none is negative.
+- Notes: The usage cost of Claude Team and Codex on top of the seat fee, for each day. Claude reports only the total of the month up to now. The cost of a day is the increase since the last reading, so it can cover several days. Codex reports each day, and its cost is an estimate from the credits used. The days of a month add up to AI extra cost for that month. A day without a reading shows no value.
 
 ## ai.extra_usage_utilisation — Extra-usage ceiling used
 
@@ -158,7 +158,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: extra_usage_usd, extra_usage_limit_usd
 - Formula: 100 * (extra_usage_usd / extra_usage_limit_usd)
 - Shape: percent, lower_is_better
-- Notes: Extra usage measured against the seat's ceiling. At 100% the vendor stops the seat, so this reads as proximity to being blocked, not waste. A seat with no ceiling returns no value, not zero. Above 100%, the ceiling was lowered below what the seat had spent. Its month comes from the read, not the vendor.
+- Notes: The extra usage cost of the month, as a percentage of the spending ceiling of the Claude Team seat. At 100% the vendor stops the extra usage. The value can go above 100% when one charge crosses the ceiling, or when the ceiling was lowered. A person without any ceiling shows no value, not zero. When a person has a ceiling on one seat, the extra usage of the other seats counts too, Codex included. The value has the date of the first day of the month, so a period without that day shows no value.
 
 ## ai.accepted_edit_actions — Accepted AI edits
 
@@ -166,7 +166,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: accepted_edit_actions
 - Formula: sum(accepted_edit_actions)
 - Shape: integer, higher_is_better, unit actions
-- Notes: Accepted AI edit or tool suggestions across supported coding AI tools.
+- Notes: AI suggestions that the person accepted in Cursor and Claude Code. For Cursor, these are Tab completions. For Claude Code, these are changes to files, and Insight gets them only from the Enterprise plan.
 
 ## ai.tool_acceptance_rate — AI tool acceptance
 
@@ -174,7 +174,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: accepted_edit_actions, tool_use_offered
 - Formula: 100 * (accepted_edit_actions / tool_use_offered)
 - Shape: percent, higher_is_better
-- Notes: Accepted AI edit or tool suggestions divided by offered suggestions.
+- Notes: AI suggestions that the person accepted in Cursor and Claude Code, divided by all suggestions offered. For Cursor, these are Tab completions. For Claude Code, these are changes to files, and Insight gets them only from the Enterprise plan.
 
 ## ai.assistant_messages — AI assistant messages
 
@@ -182,7 +182,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: assistant_messages
 - Formula: sum(assistant_messages)
 - Shape: integer, higher_is_better, unit messages
-- Notes: Person-attributed assistant messages from supported AI assistant tools.
+- Notes: Messages in ChatGPT and in Claude chat, Cowork, Excel and PowerPoint, as each vendor counts them. Insight gets the Excel and PowerPoint messages only from the Claude Enterprise plan. Most messages in the combined Chat and Cowork mode do not count. Messages in coding tools do not count.
 
 ## ai.assistant_actions — AI assistant actions
 
@@ -190,7 +190,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: assistant_actions
 - Formula: sum(assistant_actions)
 - Shape: integer, higher_is_better, unit actions
-- Notes: Person-attributed assistant actions from supported AI assistant tools.
+- Notes: Actions that Claude Cowork did for the person. Insight gets this number only from the Enterprise plan. Most actions in the combined Chat and Cowork mode do not count.
 
 ## ai.dev_conversations — AI dev conversations
 
@@ -198,7 +198,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: dev_conversations
 - Formula: sum(dev_conversations)
 - Shape: integer, higher_is_better, unit conversations
-- Notes: Person-attributed conversations with coding AI tools, counted as the vendor counts them. For the agent tools this is the session or thread count — a session is the unit of conversation there, and no vendor publishes a separate conversation counter — so the number reads as "times the person started working with the assistant", not as messages exchanged. Tools that report no such unit, inline-completion tools among them, return no value rather than a zero.
+- Notes: Claude Code sessions and Codex threads, as each vendor counts them. Insight gets no sessions from Cursor, so Cursor gives no value.
 
 ## ai.chat_assistant_conversations — AI chat conversations
 
@@ -206,7 +206,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: chat_assistant_conversations
 - Formula: sum(chat_assistant_conversations)
 - Shape: integer, higher_is_better, unit conversations
-- Notes: Person-attributed chat assistant conversations from supported AI chat tools.
+- Notes: Conversations in Claude chat, as the vendor counts them. A conversation that continues on another day can count again. Most conversations in the combined Chat and Cowork mode do not count. ChatGPT reports messages but not conversations, so it gives no value.
 
 ## ai.prs_with_assistant — PRs with AI assistance
 
@@ -214,7 +214,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: prs_with_assistant
 - Formula: sum(prs_with_assistant)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Pull requests where the coding assistant was active at least once, as the vendor attributes them. Reported only by sources that connect to the code host themselves, so a person working without that connection returns no value rather than a zero. Counts pull requests, not commits or lines, and says nothing about how much of the change the assistant wrote.
+- Notes: Merged pull requests with at least one line that Claude Code wrote, as Anthropic counts them. The number does not show how much of the change Claude Code wrote. Insight gets it only from the Claude Team plan, and it needs the Claude GitHub app. Without that app, the value is 0.
 
 ## ai.prs_total — PRs seen by the AI vendor
 
@@ -222,7 +222,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: prs_total
 - Formula: sum(prs_total)
 - Shape: integer, neutral, unit PRs
-- Notes: Pull requests the AI vendor observed for the person, served as the context for PRs with AI assistance rather than as a goal of its own. It is the vendor's count over the vendor's own window, which need not be the day it is reported against and need not agree with the git sources — read it next to that measure, not next to git pull-request metrics.
+- Notes: All merged pull requests that Anthropic saw for the person through the Claude GitHub app. Insight gets this number only from the Claude Team plan. Use it only as the total for PRs with AI assistance. It can differ from the git metrics, because Anthropic sees only repositories on github.com that use the app. Without that app, the value is 0.
 
 ## git.commits — Commits, any branch
 
@@ -230,7 +230,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commit_count
 - Formula: sum(commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: Distinct authored commits on any branch across connected git sources, excluding merge commits.
+- Notes: Commits that the person authored, on any branch. A commit that is in a repository and also in its fork (same hash) counts once. Merge commits, rebased copies and cherry-picks do not count. When a squash merge makes one squash commit from the 5 commits of a pull request, Insight counts 5. If Insight did not read these 5 commits, because the branch was deleted or is in a fork, it counts 1. If it read only some of them, or if the branch contains a merge commit, it counts the squash commit too.
 
 ## git.default_branch_commits — Commits
 
@@ -238,7 +238,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_commit_count
 - Formula: sum(default_commit_count)
 - Shape: integer, higher_is_better, unit commits
-- Notes: Authored commits reachable from the repository's default branch, or carried onto it by a merged pull request. A commit joins this metric when its branch lands, so a past period's figure rises as work merges. Dated by the commit, so the request that merged it can fall in a later period. Merge commits excluded.
+- Notes: Commits that the person authored and that reached the default branch. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. Merge commits, rebased copies and cherry-picks do not count. When a squash merge makes one squash commit from the 5 commits of a pull request, Insight counts 5. If Insight did not read these 5 commits, because the branch was deleted or is in a fork, it counts 1. If it read only some of them, or if the branch contains a merge commit, it counts the squash commit too.
 
 ## git.non_default_branch_commits — Commits, other branches
 
@@ -246,7 +246,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_commit_count
 - Formula: sum(non_default_commit_count)
 - Shape: integer, neutral, unit commits
-- Notes: Authored commits not reachable from the repository's default branch — work in flight, or abandoned. A commit leaves this metric when its branch lands, so a past period's figure falls as work merges. Dated by the commit, not by the merge. A source reporting no branch membership counts here. Merge commits excluded.
+- Notes: Commits that the person authored and that did not reach the default branch. This is usually work in progress, abandoned work, or work that merged into another branch. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. A commit also counts here when its source does not report the branch. Merge commits, rebased copies and cherry-picks do not count.
 
 ## git.code_lines — Code lines, any branch
 
@@ -278,7 +278,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: lines_added
 - Formula: sum(lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Lines added, attributed by file category when file changes are available; a commit whose diff was never collected contributes its commit-level size as Unknown. Each change counts once: when the same change content appears in more than one commit, the lines belong to the first such commit.
+- Notes: Lines that the person added to all files, on any branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines, any branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.default_branch_lines_added — Lines added
 
@@ -286,7 +286,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_lines_added
 - Formula: sum(default_lines_added)
 - Shape: integer, higher_is_better, unit lines
-- Notes: Lines added whose commit is reachable from the repository's default branch, or was carried onto it by a merged pull request. Lines follow their commit, so this rises as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person added to all files and that reached the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.non_default_branch_lines_added — Lines added, other branches
 
@@ -294,7 +294,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_lines_added
 - Formula: sum(non_default_lines_added)
 - Shape: integer, neutral, unit lines
-- Notes: Lines added whose commit has not reached the repository's default branch — work in flight, or abandoned. Lines follow their commit, so this falls as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person added to all files and that did not reach the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines, other branches. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.test_change_share — Test change share
 
@@ -310,7 +310,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: lines_removed
 - Formula: sum(lines_removed)
 - Shape: integer, neutral, unit lines
-- Notes: Lines removed, attributed by file category when file changes are available; a commit whose diff was never collected contributes its commit-level size as Unknown. Each change counts once: when the same change content appears in more than one commit, the lines belong to the first such commit.
+- Notes: Lines that the person removed from all files, on any branch. Tests, data files, documentation, configuration, third-party code and generated code count too. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.default_branch_lines_removed — Lines removed
 
@@ -318,7 +318,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_lines_removed
 - Formula: sum(default_lines_removed)
 - Shape: integer, neutral, unit lines
-- Notes: Lines removed whose commit is reachable from the repository's default branch, or was carried onto it by a merged pull request. Lines follow their commit, so this rises as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person removed from all files, when the change reached the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.non_default_branch_lines_removed — Lines removed, other branches
 
@@ -326,7 +326,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_lines_removed
 - Formula: sum(non_default_lines_removed)
 - Shape: integer, neutral, unit lines
-- Notes: Lines removed whose commit has not reached the repository's default branch — work in flight, or abandoned. Lines follow their commit, so this falls as work merges. Dated by the commit, not by the merge.
+- Notes: Lines that the person removed from all files, when the change did not reach the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
 
 ## git.prs_created — PRs opened, any branch
 
@@ -342,7 +342,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_pr_created
 - Formula: sum(default_pr_created)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Pull requests opened against the repository's default branch, dated by creation. Unlike the commit and line splits this one is settled when the request is opened and does not move afterwards.
+- Notes: Pull requests that the person opened against the default branch. A request that was closed and reopened counts once, on the day on which it was first opened.
 
 ## git.non_default_branch_prs_created — PRs opened, other branches
 
@@ -350,7 +350,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_pr_created
 - Formula: sum(non_default_pr_created)
 - Shape: integer, neutral, unit PRs
-- Notes: Pull requests opened against something other than the repository's default branch — a release branch, a stacked request, an integration branch. Dated by creation. A request whose destination the source does not report counts here rather than inventing an answer.
+- Notes: Pull requests that the person opened against a branch other than the default branch, for example a release branch or a feature branch. A request that was closed and reopened counts once, on the day on which it was first opened. A request also counts here when its source does not report the target branch or the default branch.
 
 ## git.prs_merged — PRs merged, any branch
 
@@ -358,7 +358,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_merged
 - Formula: sum(pr_merged)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Authored pull requests that merged, dated by the merge in UTC — so a request counts in the period it landed and can carry commits written in earlier ones. Under a branch-scope breakdown the split says where the request was aimed, not where its commits sit.
+- Notes: Pull requests that the person opened and that merged into any branch. The date is the day of the merge, so the commits of a request can be older.
 
 ## git.default_branch_prs_merged — PRs merged
 
@@ -366,7 +366,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_pr_merged
 - Formula: sum(default_pr_merged)
 - Shape: integer, higher_is_better, unit PRs
-- Notes: Pull requests that merged into the repository's default branch, dated by the merge. This is the surface that also promotes a branch's commits and lines into their default-branch metrics. A request counts in the period it merged, so it can carry commits written in earlier ones.
+- Notes: Pull requests that the person opened and that merged into the default branch. The date is the day of the merge, so the commits of a request can be older. After the merge, the commits and lines of the request count in the default-branch metrics.
 
 ## git.non_default_branch_prs_merged — PRs merged, other branches
 
@@ -374,7 +374,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: non_default_pr_merged
 - Formula: sum(non_default_pr_merged)
 - Shape: integer, neutral, unit PRs
-- Notes: Pull requests that merged into something other than the repository's default branch, dated by the merge. Their commits do not count as having reached the default branch on this evidence alone. A request counts in the period it merged, so it can carry commits written in earlier ones.
+- Notes: Pull requests that the person opened and that merged into a branch other than the default branch, for example a release branch. The date is the day of the merge, so the commits of a request can be older. A request also counts here when its source does not report the target branch or the default branch.
 
 ## git.merge_rate — PR merge rate, any branch
 
@@ -406,7 +406,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_reviewed, pr_created
 - Formula: 100 * (pr_reviewed / pr_created)
 - Shape: percent, higher_is_better
-- Notes: Of pull requests created in the period, the share with at least one submitted review or approval. Assigned reviewers who never act do not count. Some sources provide approvals without review timestamps.
+- Notes: Pull requests with at least one review, divided by all pull requests that the person opened in the period. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.reviewers_per_pr — Reviewers per PR
 
@@ -414,7 +414,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_reviewer_count, pr_created
 - Formula: pr_reviewer_count / pr_created
 - Shape: decimal, neutral
-- Notes: Distinct reviewers who submitted a review or approval, divided by pull requests created in the period. Pull requests without review contribute zero, so read this with review coverage to separate breadth from coverage.
+- Notes: The number of different reviewers of a pull request, as an average over the pull requests that the person opened in the period. A pull request without a review counts as zero, so read this together with Review coverage. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.multi_reviewer_rate — Multi-reviewer rate
 
@@ -422,7 +422,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_multi_reviewed, pr_reviewed
 - Formula: 100 * (pr_multi_reviewed / pr_reviewed)
 - Shape: percent, neutral
-- Notes: Of pull requests with at least one submitted review or approval, the share with two or more distinct acting reviewers. This measures review breadth without conflating it with unreviewed pull requests.
+- Notes: Pull requests with two or more reviewers, divided by pull requests with at least one review. Only pull requests that the person opened in the period count. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.merges_without_approval_rate — Merges without approval
 
@@ -438,7 +438,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: commit_day
 - Formula: distinct_count(commit_day)
 - Shape: integer, neutral, unit days
-- Notes: Distinct calendar days with authored, non-merge commits. Repository breakdowns count active days independently; the total still counts each calendar day once across repositories.
+- Notes: Days with at least one commit that the person authored, on any branch. Only commits count, not reviews, comments or other actions on pull requests. A day with only merge commits, rebased copies or cherry-picks does not count.
 
 ## git.default_branch_active_days — Active commit days
 
@@ -446,7 +446,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: default_commit_day
 - Formula: distinct_count(default_commit_day)
 - Shape: integer, neutral, unit days
-- Notes: Distinct calendar days with authored, non-merge commits that reached the default branch. A commit joins when its branch lands, so a past period's figure rises as work merges. Repository breakdowns count active days independently; the total still counts each calendar day once across repositories.
+- Notes: Days with at least one commit that the person authored and that reached the default branch. Only commits count, not reviews, comments or other actions on pull requests. The number for a past period can rise after a merge. A day with only merge commits, rebased copies or cherry-picks does not count.
 
 ## git.commits_per_active_day — Commits per active day, any branch
 
@@ -478,7 +478,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_change_size
 - Formula: median(pr_change_size)
 - Shape: integer, lower_is_better, unit lines
-- Notes: Median diff size of authored pull requests (lines added plus removed), dated by the day the request was OPENED in UTC and counted whatever state the request reached. Smaller requests are easier to review. A source that never reported line counts contributes no value; a request whose counts were reported as zero — a rename or a mode change — contributes a zero, which is an observed diff of no lines rather than an absence.
+- Notes: Median of lines added plus lines removed in all files, for the pull requests that the person opened in the period, merged or not. Tests, data files, documentation, configuration, third-party code and generated code count too. A changed line counts as two, one removed and one added. A request that only renames files counts as zero lines.
 
 ## git.pr_commits — Commits per PR
 
@@ -494,7 +494,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_cycle_hours
 - Formula: median(pr_cycle_hours)
 - Shape: decimal, neutral, unit h
-- Notes: Median hours from opening a pull request to merging it, dated by the merge in UTC, over requests merged in the period. Mostly waiting — for a reviewer, for a build, for someone to press merge — so it describes the path a change travels rather than the person who opened it. A source that does not report a merge time contributes no duration.
+- Notes: Median hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. The time includes the wait for a review, for a build and for the merge. A pull request does not count when its source does not report the time of the merge.
 
 ## git.pr_cycle_time_p75_h — PR cycle time (p75)
 
@@ -502,7 +502,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_cycle_hours
 - Formula: p75(pr_cycle_hours)
 - Shape: decimal, neutral, unit h
-- Notes: 75th percentile of hours from opening a pull request to merging it, dated by the merge in UTC, over requests merged in the period. Reads the same waiting as the median and describes the same path, so it too is not a statement about the person who opened the request.
+- Notes: Three in four merged pull requests took this time or less from open to merge. It is the 75th percentile of the hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. A pull request does not count when its source does not report the time of the merge.
 
 ## git.first_review_time_h — Time to first review
 
@@ -510,7 +510,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_first_review_hours
 - Formula: median(pr_first_review_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from opening a pull request to its first submitted review, over first reviews recorded in the period. Pull requests without a review and sources without review timestamps contribute no duration.
+- Notes: Median hours from open to the first review, for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.first_review_time_p75_h — Time to first review (p75)
 
@@ -518,7 +518,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_first_review_hours
 - Formula: p75(pr_first_review_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: 75th percentile of hours from opening a pull request to its first submitted review, over first reviews recorded in the period. Pull requests without a review and sources without review timestamps contribute no duration.
+- Notes: Three in four reviewed pull requests get their first review within this time after the opening. It is the 75th percentile for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.review_wait_share — Review wait share
 
@@ -526,7 +526,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_review_wait_share
 - Formula: median(pr_review_wait_share)
 - Shape: percent, lower_is_better
-- Notes: Median percentage of open-to-merge time elapsed before the first submitted review, over merged pull requests in the period. Sources without review timestamps contribute no value. High values suggest first review is the main cycle-time constraint.
+- Notes: How much of its open time a pull request waits for the first review, for example 60% when it waits 6 of 10 hours. The metric is the median for reviewed pull requests that the person opened and that merged in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.review_to_merge_time_h — Review-to-merge time
 
@@ -534,7 +534,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_review_to_merge_hours
 - Formula: median(pr_review_to_merge_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from first submitted review to merge, over merged pull requests in the period. Sources without review timestamps contribute no value. Read with time to first review to locate delay before or after review starts.
+- Notes: Median hours from the first review to the merge, for pull requests that the person opened and that merged in the period. Compare it with Time to first review to see if the delay is before or after the first review. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
 
 ## git.approval_to_merge_time_h — Approval-to-merge time
 
@@ -542,7 +542,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pr_approval_to_merge_hours
 - Formula: median(pr_approval_to_merge_hours)
 - Shape: decimal, lower_is_better, unit h
-- Notes: Median hours from the latest reported approval with a timestamp to merge, over merged pull requests in the period. Sources that expose approvals without per-approval timestamps contribute no value. High values can identify delay after review gates clear.
+- Notes: Median hours from the last approval to the merge, for pull requests that the person opened and that merged in the period. A high value means that approved pull requests wait for the merge.
 
 ## git.reviews_performed — Reviews performed
 
@@ -550,7 +550,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: review_submitted
 - Formula: sum(review_submitted)
 - Shape: integer, higher_is_better, unit reviews
-- Notes: Review verdicts the person submitted on any pull request, dated by submission. This is the reviewer's side of review coverage — it counts the reviews a person performed, not the reviews their own requests received.
+- Notes: Reviews that the person submitted, by the day of the review. It is a review when the person approves a pull request or requests changes. On GitHub, it is also a review when the person leaves comments on the code but does not approve or request changes. On GitLab, a withdrawn approval counts as one more review. Reviews on the person's own pull requests count too.
 
 ## git.pr_comments — PR comments
 
@@ -582,7 +582,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: channel_posts
 - Formula: sum(channel_posts)
 - Shape: integer, neutral, unit messages
-- Notes: Messages a person posted to shared channels, posts and thread replies together, across messaging tools. Tools that report posts and replies separately are folded so counts stay comparable.
+- Notes: Posts and thread replies that the person sent in channels of Slack and Microsoft Teams.
 
 ## collab.dm_ratio — Private chat share
 
@@ -614,7 +614,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: active_day
 - Formula: distinct_count(active_day)
 - Shape: integer, higher_is_better, unit days
-- Notes: Distinct days on which a person took a deliberate collaboration action — sending a message, sending email, engaging or sharing a file, or attending a meeting or call. Passive activity such as receiving or reading email is excluded.
+- Notes: Days on which the person did at least one of these: sent a chat message, sent an email, opened, edited, uploaded, downloaded or shared a file in OneDrive or SharePoint, or joined a meeting or a call in Microsoft Teams, or a meeting in Zoom. Received and read emails do not count.
 
 ## collab.emails_sent — Emails sent
 
@@ -630,7 +630,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: emails_received
 - Formula: sum(emails_received)
 - Shape: integer, neutral, unit emails
-- Notes: Messages delivered to the mailbox, including mailing lists and automated notifications. Measures inbox volume, not work, and is not comparable with read events.
+- Notes: Emails received, including mailing lists and automated notifications.
 
 ## collab.emails_read — Email read events
 
@@ -680,6 +680,14 @@ is an order statistic instead, and always answers with one that did.
 - Shape: decimal, lower_is_better, unit h
 - Notes: Hours spent in meetings and calls; Microsoft Teams includes one-to-one calls. Microsoft Teams reports audio, video and screen-share time only as daily totals, so a Teams day counts the longest of the three, an estimate rather than exact meeting time. Zoom time counts only while someone else was in the meeting, so a room left open or a pause with nobody else adds nothing.
 
+## collab.calendar_meeting_hours — Calendar Meeting Hours
+
+- Source: collab (collab_metric_observations)
+- Reads: calendar_meeting_hours
+- Formula: sum(calendar_meeting_hours)
+- Shape: decimal, lower_is_better, unit h
+- Notes: Hours a person's calendar is taken up by meetings, whether or not they joined, counted on UTC days. A meeting is one they accepted, or organized with someone else invited, and that shows them as busy; tentative and unanswered invitations, cancelled and all-day events, and events longer than eight hours are left out, and overlapping meetings count once. Ad-hoc calls that were never on the calendar do not appear here; Meeting Hours counts time actually spent in calls. Stays empty until reading calendars is switched on for Microsoft 365.
+
 ## collab.meetings_count — Meetings
 
 - Source: collab (collab_metric_observations)
@@ -694,7 +702,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: meeting_free_day
 - Formula: sum(meeting_free_day)
 - Shape: integer, higher_is_better, unit days
-- Notes: Days on which a person was actively collaborating but spent no time in meetings or calls — a proxy for uninterrupted working days. Only addresses some meeting source reports on count, so a person no meeting tool knows has no value.
+- Notes: Active days without a meeting or a call in Microsoft Teams, and without a meeting in Zoom. Weekend days count. A person without data from a meeting tool has no value.
 
 ## collab.focus_time_pct — Time outside meetings
 
@@ -718,7 +726,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: tasks_closed
 - Formula: sum(tasks_closed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: All issues a person moved into a closed status during the period. Bugs are part of this number and are listed separately by type.
+- Notes: Issues closed during the period. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
 
 ## tasks.bugs_fixed — Bugs closed
 
@@ -726,7 +734,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: bugs_fixed
 - Formula: sum(bugs_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues of a bug type a person closed during the period. Part of issues closed, not a separate total.
+- Notes: Bugs closed during the period. A reopened issue does not count until it is closed again, and then it counts once. The configuration decides which issue types are bugs. Each issue counts for its current assignee, whoever closed it. Duplicates and won't-fix bugs also count when their status is configured as done.
 
 ## tasks.closed_task — Tasks closed
 
@@ -734,7 +742,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_task
 - Formula: sum(closed_task)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues of a known task (non-bug) type a person closed during the period. Issues whose type cannot be determined are excluded rather than counted here.
+- Notes: Tasks closed during the period. A reopened issue does not count until it is closed again, and then it counts once. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
 
 ## tasks.closed_unknown — Unclassified issues closed
 
@@ -742,7 +750,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_unknown_type
 - Formula: sum(closed_unknown_type)
 - Shape: integer, lower_is_better, unit issues
-- Notes: Issues a person closed whose type the operator type table maps to no kind, so they count in neither bugs nor tasks. Completes the split of issues closed.
+- Notes: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it. A reopened issue does not count until it is closed again, and then it counts once.
 
 ## tasks.closed_fixed — Closed fixed
 
@@ -750,7 +758,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_fixed
 - Formula: sum(closed_fixed)
 - Shape: integer, higher_is_better, unit issues
-- Notes: Issues a person closed during the period whose resolution class is fixed — work that was really done rather than dismissed. Part of issues closed, not a separate total.
+- Notes: Issues closed during the period with a resolution that is configured as fixed. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.closed_duplicate — Closed duplicates
 
@@ -758,7 +766,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_duplicate
 - Formula: sum(closed_duplicate)
 - Shape: integer, neutral, unit issues
-- Notes: Issues a person closed during the period whose resolution class is duplicate. Part of issues closed, not a separate total.
+- Notes: Issues closed during the period with a resolution that is configured as duplicate. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.closed_wontfix — Closed won't-fix
 
@@ -766,7 +774,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: closed_wontfix
 - Formula: sum(closed_wontfix)
 - Shape: integer, neutral, unit issues
-- Notes: Issues a person closed during the period whose resolution class is wontfix. Part of issues closed, not a separate total.
+- Notes: Issues closed during the period with a resolution that is configured as won't-fix. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
 
 ## tasks.resolution_time — Time to resolution
 
@@ -774,7 +782,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: resolution_days
 - Formula: median(resolution_days)
 - Shape: decimal, lower_is_better, unit d
-- Notes: Median time from issue creation to close.
+- Notes: Time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed does not count.
 
 ## tasks.pickup_time — Pickup time
 
@@ -782,7 +790,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pickup_days
 - Formula: median(pickup_days)
 - Shape: decimal, lower_is_better, unit d
-- Notes: Median time from issue creation to first entering an in-progress status.
+- Notes: Median time from creation to the first in-progress status, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed, or never had an in-progress status, does not count.
 
 ## tasks.flow_efficiency — Flow efficiency
 
@@ -790,7 +798,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: flow_dev_seconds, flow_lead_seconds
 - Formula: 100 * (flow_dev_seconds / flow_lead_seconds) -> x, clamped to <= 100
 - Shape: percent, higher_is_better
-- Notes: Time in active development as a share of total issue lifetime, across closed issues.
+- Notes: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when it is configured as in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The maximum value is 100%.
 
 ## tasks.reopen_rate — Reopen rate
 
@@ -798,7 +806,15 @@ is an order statistic instead, and always answers with one that did.
 - Reads: reopened_within_14d, close_events
 - Formula: 100 * (reopened_within_14d / close_events), missing numerator = 0
 - Shape: percent, lower_is_better
-- Notes: Share of issue closes followed by a reopen within 14 days.
+- Notes: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, duplicate or won't fix does not count, and neither does a close undone in less than 5 minutes. A return by an excluded account or in a bulk move does not count. A close that moves on to verification within 14 days does not count here. The verification return rate counts its result. The field value map names the cancelled and the verification statuses.
+
+## tasks.verification_return_rate — Verification return rate
+
+- Source: task (task_metric_observations)
+- Reads: verification_returns, verification_results
+- Formula: 100 * (verification_returns / verification_results), missing numerator = 0
+- Shape: percent, lower_is_better
+- Notes: Share of verification results where a person sent the issue back to work instead of closing it. Verification is each status where the work waits for a check, an approval or a release. The field value map names these statuses. A verification shorter than 5 minutes does not count. With no such status the metric has no value.
 
 ## tasks.due_date_compliance — Due date compliance
 
@@ -814,7 +830,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: due_date_on_time, tasks_closed
 - Formula: 100 * (due_date_on_time / tasks_closed)
 - Shape: percent, higher_is_better
-- Notes: Share of all closed issues that were closed on or before their due date.
+- Notes: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower. A reopened issue does not count until it is closed again, and then it counts once.
 
 ## tasks.avg_slip — Average slip
 
@@ -822,7 +838,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: slip_days_total, late_count
 - Formula: slip_days_total / late_count
 - Shape: decimal, lower_is_better, unit d
-- Notes: Average days past the due date for issues closed late.
+- Notes: Average days past the due date, for issues closed late. Issues closed on time and issues without a due date do not count.
 
 ## tasks.estimation_accuracy — Estimation accuracy
 
@@ -846,7 +862,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: worklog_seconds, in_progress_seconds
 - Formula: 100 * (worklog_seconds / in_progress_seconds) -> x, clamped to <= 100
 - Shape: percent, higher_is_better
-- Notes: Logged work time as a share of time issues spent in in-progress statuses.
+- Notes: Logged hours divided by the clock hours that the person's issues were in progress. Nights, weekends and parallel issues count in the clock hours, so a low value is normal. Time logged on a day without an issue in progress does not count. The maximum value is 100%.
 
 ## tasks.bugs_ratio — Bug share
 
@@ -862,7 +878,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: stale_in_progress
 - Formula: sum(stale_in_progress)
 - Shape: integer, lower_is_better, unit issues
-- Notes: Issues in progress with no status change in more than 14 days.
+- Notes: Issues that are in progress now and had no status change for more than 14 days. Each issue is dated by its last status change, so an issue that last changed before the period does not show. Comments and other edits do not count as a change.
 
 ## wiki.pages_created — Pages created
 
@@ -878,7 +894,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: edits
 - Formula: sum(edits)
 - Shape: integer, higher_is_better, unit edits
-- Notes: Logical wiki edits the person made during the period. Consecutive saves of the same page within a short window count as one edit, so autosaves do not inflate the number.
+- Notes: The number of times that the person edited a wiki page. Saves of the same page at most 30 minutes apart count as one edit, so autosaves do not raise the number. An edit that continues after midnight counts on both days. The first save of a new page counts too. If several people edit a page together, each save counts for only one of them.
 
 ## wiki.pages_edited — Pages edited
 
@@ -886,7 +902,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: pages_edited
 - Formula: sum(pages_edited)
 - Shape: integer, higher_is_better, unit pages
-- Notes: Distinct wiki pages the person edited during the period, counted per day the page was touched.
+- Notes: Wiki pages that the person edited, each counted once per day. A page edited on five days counts five times. A new page counts too. If several people edit a page together, it sometimes counts for only one of them.
 
 ## wiki.comments — Comments received
 
@@ -894,4 +910,4 @@ is an order statistic instead, and always answers with one that did.
 - Reads: comments
 - Formula: sum(comments)
 - Shape: integer, higher_is_better, unit comments
-- Notes: Comments and replies other people left on wiki pages the person authored — a signal of how much their documentation is read and discussed.
+- Notes: Comments and replies on the wiki pages that the person created, by the day of the comment. The person's own comments count too. On Confluence, a reply to a reply does not count. An edited Confluence comment counts on the day of its last edit, and sometimes also on the earlier day.

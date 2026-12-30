@@ -67,3 +67,46 @@ export const waiting: ConnectorRun = {
     },
   ],
 };
+
+const PLACEMENT_REASON =
+  "0/1 nodes are available: 1 Insufficient memory. no new claims to deallocate, preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.";
+
+export const withdrawn: ConnectorRun = {
+  sync_id: "withdrawn",
+  status: "succeeded",
+  started_at: "2026-01-15T07:00:00Z",
+  finished_at: "2026-01-15T09:47:56Z",
+  duration_ms: 3_062_000,
+  stages: [
+    {
+      stage: "bronze",
+      attempt: 1,
+      status: "succeeded",
+      airbyte_job_id: "28",
+      queued_at: "2026-01-15T07:00:00Z",
+      started_at: "2026-01-15T08:56:54Z",
+      finished_at: "2026-01-15T09:40:22Z",
+      waits: Array.from({ length: 8 }, (_, index) => ({
+        kind: "placement" as const,
+        withdrawn_job: String(20 + index),
+        reason: PLACEMENT_REASON,
+        started_at: `2026-01-15T07:${10 + index * 5}:00Z`,
+        ended_at: `2026-01-15T07:${14 + index * 5}:00Z`,
+      })),
+    },
+    {
+      stage: "transform-staging",
+      attempt: 1,
+      status: "succeeded",
+      started_at: "2026-01-15T09:40:54Z",
+      finished_at: "2026-01-15T09:44:21Z",
+    },
+    {
+      stage: "identity-seed",
+      attempt: 1,
+      status: "succeeded",
+      started_at: "2026-01-15T09:44:37Z",
+      finished_at: "2026-01-15T09:44:45Z",
+    },
+  ],
+};

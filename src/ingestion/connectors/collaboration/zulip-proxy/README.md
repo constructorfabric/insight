@@ -37,7 +37,7 @@ stringData:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `zulip_proxy_base_url` | Yes | Root URL of the proxy (`scheme://host[:port]/api`, no trailing slash). |
+| `zulip_proxy_base_url` | Yes | Root URL of the proxy (`scheme://host[:port]/api`). A trailing slash is ignored. |
 | `zulip_proxy_api_key` | Yes | Opaque Bearer token. `airbyte_secret: true` in the manifest. |
 | `zulip_proxy_start_date` | Yes | ISO date (`YYYY-MM-DD`) — backfill anchor for the first sync only. |
 | `zulip_proxy_throttle_ms` | No (default 5000) | Server-side pacing hint forwarded as the `throttle` query param on `/messages`. |

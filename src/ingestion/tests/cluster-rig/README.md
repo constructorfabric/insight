@@ -14,7 +14,7 @@ Job is read with `if ... then ... else ... end`), `curl`, a `python3.12` and
 `cargo`; `warm-upgrade.sh` needs neither `helm` nor `cargo`.
 `RIG_DBT_VENV=<venv>` reuses a venv with the pinned dbt, PyMySQL and pytest
 instead of building one; `RIG_SERVICES_BIN=<dir>` reuses built
-`identity-resolution` and `insight-v3-core` binaries instead of building them.
+`identity-resolution` and `analytics` binaries instead of building them.
 `RIG_KEEP=1` leaves the containers up.
 
 The lane runs in the merge queue, not on the pull request: its `Cluster rig`
@@ -98,7 +98,8 @@ A MariaDB beside the warehouse holds the two services' definitions.
 6. the services, first run ([`services.sh`](services.sh)): identity-resolution
    migrates, its persons log is seeded, and `sync` publishes the log into
    `identity.identity_persons` (no live table yet: the staging is renamed into
-   place); insight-v3-core migrates and runs, a dataset is declared, filled by
+   place); analytics migrates and runs with its insight-v3-core gear, a
+   dataset is declared, filled by
    eight callers posting at once, paged back whole, and dropped;
 7. `dbt run --select tag:github+ tag:sync:always`, the way the Argo dbt-run
    step runs it: the profile from `dbt_profiles.py`, logged in as the sync

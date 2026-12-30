@@ -628,12 +628,12 @@ describe("MetricEvidenceTable", () => {
       [
         "a row with room gives the spare to its text columns",
         1036,
-        ["178.9px", "755.1px", "66.0px"],
+        ["178.9px", "755.1px", "66px"],
       ],
       [
         "a crowded row keeps every column at its width and scrolls",
         400,
-        ["82.0px", "346.0px", "66.0px"],
+        ["82px", "346px", "66px"],
       ],
     ])("%s", (_case, viewportPx, expected) => {
       const { tracks, minWidth } = tracksAt(viewportPx);
@@ -650,7 +650,7 @@ describe("MetricEvidenceTable", () => {
         badge: { row: 0, column: "lines", label: "Median" },
       });
 
-      expect(tracks[2]).toBe("110.0px");
+      expect(tracks[2]).toBe("110px");
     });
   });
 

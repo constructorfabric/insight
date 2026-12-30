@@ -31,6 +31,15 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+HELP_PATTERNS = ("Needs ", "If empty, ")
+HELP_SENTENCES = {
+    "Use the format YYYY-MM-DD.",
+    "Without TLS, the password travels unencrypted.",
+    "On gitlab.com, enter false.",
+    "Each value is a regular expression that can match any part of the path.",
+    "Each value is a regular expression that can match any part of the repository slug.",
+    "Include the API path, for example https://zulip.example.com/api.",
+}
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 
 
@@ -569,6 +578,45 @@ def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: 
     (proxy_url,) = (form_field for form_field in entries[connector].fields if form_field.key == "proxy_url")
 
     assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
+
+
+def free_form_sentences(description: str) -> list[str]:
+    sentences = re.split(r"(?<=\.)\s+", description.strip())
+    return [
+        sentence for sentence in sentences if not sentence.startswith(HELP_PATTERNS) and sentence not in HELP_SENTENCES
+    ]
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("Use the format YYYY-MM-DD. Without TLS, the password travels unencrypted.", []),
+        ("Without TLS, the password travels unencrypted.\nUse the format YYYY-MM-DD.\n", []),
+        ("Needs access to the reports.\nCreate a token in account settings.", ["Create a token in account settings."]),
+        ("If empty, Insight loads the last 7 days. Ask an administrator.", ["Ask an administrator."]),
+    ],
+)
+def test_the_help_check_reads_each_sentence_on_its_own(description: str, expected: list[str]) -> None:
+    assert free_form_sentences(description) == expected
+
+
+def test_every_help_sentence_follows_one_of_the_shared_patterns() -> None:
+    descriptors = sorted((REPO_ROOT / catalog.CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
+    connectors = [catalog.load_connector(REPO_ROOT, path) for path in descriptors]
+
+    free_form = [
+        f"{connector.descriptor.name}.{key}: {sentence}"
+        for connector in connectors
+        if not connector.descriptor.secret.from_connector
+        for key, form_field in catalog.form_properties(connector).items()
+        if form_field.description
+        for sentence in free_form_sentences(form_field.description)
+    ]
+
+    assert free_form == [], (
+        f"{free_form}: start each help sentence with one of {HELP_PATTERNS}, "
+        f"use one of {HELP_SENTENCES}, or delete the help"
+    )
 
 
 def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:

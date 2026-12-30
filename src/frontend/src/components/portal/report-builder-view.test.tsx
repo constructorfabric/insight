@@ -1,4 +1,12 @@
 // @vitest-environment jsdom
+vi.mock("@tanstack/react-router", async () => {
+  const { portalRouterMock } = await import("@/test/portal-router");
+  return portalRouterMock();
+});
+vi.mock("@/auth", () => ({
+  useViewer: () => ({ email: "reader@example.com", personId: "00000000-0000-0000-0000-000000000001" }),
+}));
+
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,6 +59,7 @@ vi.mock("@/telemetry", async () => {
 });
 
 import { ReportBuilderView } from "@/components/portal/report-builder-view";
+import { portalRouter } from "@/test/portal-router";
 import { AppTooltips, openTooltip } from "@/test/tooltip";
 
 const personId = "00000000-0000-0000-0000-000000000001";
@@ -82,7 +91,6 @@ function metric(overrides: Record<string, unknown>) {
     direction: "neutral",
     dimensions: [],
     is_enabled: true,
-    origin: "builtin",
     schema_status: "ok",
     schema_error_code: null,
     last_observed_date: "2026-05-01",
@@ -91,6 +99,7 @@ function metric(overrides: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  portalRouter.reset("/reports");
   mocks.dateRange = { from: "2026-05-13", to: "2026-08-12" };
   mocks.definitions = [
     metric({}),
@@ -286,9 +295,9 @@ describe("ReportBuilderView", () => {
     ).toBeNull();
   });
 
-  it("offers a custom person metric no person section shows", () => {
+  it("offers a personal metric no person section shows", () => {
     mocks.definitions.push(
-      metric({ metric_key: "custom.velocity", label: "Velocity", origin: "custom" })
+      metric({ metric_key: "personal.velocity", label: "Velocity" })
     );
     render(<ReportBuilderView />);
 

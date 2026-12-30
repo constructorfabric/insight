@@ -43,7 +43,7 @@ title: "Microsoft 365"
 # 5.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "5.2.0"
+version: "5.2.1"
 schedule: 0 2 * * *
 dbt_select: tag:m365+
 workflow: sync

@@ -138,6 +138,18 @@ models:
         description: "Connector source instance id"
         tests:
           - not_null
+      - name: event_at
+        description: "Time of the activity that made the state. NULL on the initial state."
+      - name: author_id
+        description: "Author of the activity. NULL on the initial state."
+      - name: field_name
+        description: "Field name the activity gives. On the initial state, the name its first activity gives."
+      - name: field_cardinality
+        description: "Cardinality of the field at the activity: single, multi or unknown. On the initial state, the cardinality at its first activity."
+      - name: collected_at
+        description: "Collection time of the activity. NULL on the initial state."
+      - name: entry_rank
+        description: "Rank of the activity among the activities of its issue at the same instant. NULL on the initial state."
   - name: youtrack__task_comments
     description: "Per-source staging projection unioned into silver.class_task_comments."
     columns:

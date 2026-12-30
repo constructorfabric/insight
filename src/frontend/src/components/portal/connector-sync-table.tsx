@@ -48,8 +48,9 @@ interface HistoryRow {
 
 interface HistorySelection {
   selectedId: string;
+  choice: object | null;
   detailsId: string;
-  inlineDetails?: ReactNode;
+  details: ReactNode;
   onSelect: (id: string) => void;
 }
 
@@ -66,9 +67,10 @@ export function ConnectorSyncTable({
   const tableViewport = useRef<HTMLDivElement>(null);
   const fullPageHeight = useRef(0);
   const selectedId = selection?.selectedId;
-  const [page, setPage] = useState({ index: 0, selectedId });
+  const choice = selection?.choice ?? null;
+  const [page, setPage] = useState({ index: 0, choice });
   const lastPage = Math.max(0, Math.ceil(rows.length / RUNS_PER_PAGE) - 1);
-  const selectionChanged = page.selectedId !== selectedId;
+  const selectionChanged = page.choice !== choice;
   const pageIndex = selectionChanged
     ? Math.floor(
         Math.max(
@@ -78,12 +80,11 @@ export function ConnectorSyncTable({
       )
     : Math.min(page.index, lastPage);
   if (selectionChanged || page.index !== pageIndex)
-    setPage({ index: pageIndex, selectedId });
+    setPage({ index: pageIndex, choice });
 
   const start = pageIndex * RUNS_PER_PAGE;
   const end = Math.min(start + RUNS_PER_PAGE, rows.length);
   const pageRows = rows.slice(start, end);
-  const inlineDetails = selection?.inlineDetails;
   const paginated = lastPage > 0;
   const partialPage = paginated && end - start < RUNS_PER_PAGE;
 
@@ -225,10 +226,10 @@ export function ConnectorSyncTable({
                     )}
                   </TableCell>
                 </TableRow>
-                {row.id === selectedId && inlineDetails && (
+                {selection && row.id === selectedId && (
                   <TableRow data-slot="sync-history-details-row">
                     <TableCell colSpan={4} className="px-1 whitespace-normal">
-                      {inlineDetails}
+                      {selection.details}
                     </TableCell>
                   </TableRow>
                 )}
@@ -256,7 +257,7 @@ export function ConnectorSyncTable({
             aria-label={t("connectors.history.newer_runs")}
             aria-controls={id}
             disabled={pageIndex === 0}
-            onClick={() => setPage({ index: pageIndex - 1, selectedId })}
+            onClick={() => setPage({ index: pageIndex - 1, choice })}
           >
             <ChevronLeft aria-hidden="true" />
           </Button>
@@ -268,15 +269,12 @@ export function ConnectorSyncTable({
             aria-label={t("connectors.history.older_runs")}
             aria-controls={id}
             disabled={pageIndex === lastPage}
-            onClick={() => setPage({ index: pageIndex + 1, selectedId })}
+            onClick={() => setPage({ index: pageIndex + 1, choice })}
           >
             <ChevronRight aria-hidden="true" />
           </Button>
         </div>
       )}
-      {inlineDetails &&
-        !pageRows.some((row) => row.id === selectedId) &&
-        inlineDetails}
     </>
   );
 }

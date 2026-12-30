@@ -81,7 +81,7 @@ The parent [separate-service ADR](../ADR/0001-separate-service.md) still applies
 | `cpt-insightspec-v3-sharing-nfr-audit` | Sharing | `granted_by`, `placed_by`; info logs | Handler tests over log lines |
 | `cpt-insightspec-v3-sharing-nfr-upgrade-integrity` | Migrations | [Upgrade Procedure](#upgrade-procedure) | Live MariaDB upgrade tests |
 | `cpt-insightspec-v3-sharing-nfr-list-latency` | List queries | Predicate: an indexed `OR` of owner, null owner, `EXISTS` on grants to the caller or `everyone`, and `EXISTS` on carrying entries in folders the caller sees | `EXPLAIN`; synthetic load against the parent target |
-| `cpt-insightspec-v3-nfr-security` | Dependencies | No new dependency | Required scans |
+| `cpt-insightspec-v3-nfr-security` | Dependencies | No new dependency | `security scan` and `secrets (diff)` on the pull request |
 | `cpt-insightspec-v3-nfr-efficiency` | Store | Three small tables, four columns | Parent baseline comparison |
 
 ### 1.3 Architecture Layers
@@ -385,13 +385,13 @@ The picker searches `GET /v1/persons?q=` and offers every person it returns exce
 
 | Dependency | Interface Used | Purpose |
 |------------|----------------|---------|
-| [API authorization](../../../../../src/backend/services/insight-v3-core/src/api/mod.rs) | `caller`, resolving any signed-in person and their role; `require_admin` over it | Who every operation acts as, and what they may reach |
-| [Metric runs](../../../../../src/backend/services/insight-v3-core/src/api/metric_run.rs) | The stored-metric run and drilldown | What a dashboard-scoped widget run executes |
-| [MCP authorization](../../../../../src/backend/services/insight-v3-core/src/mcp/auth.rs) | The token's subject | Who MCP acts as |
-| [Identity client](../../../../../src/backend/services/insight-v3-core/src/store/identity.rs) | `/v1/me`, administrator assignments | Caller, grant targets, orphaned dashboards and folders |
-| [Chat storage](../../../../../src/backend/services/insight-v3-core/src/api/chat.rs) | `store_proposed` | Gains the caller and the access rule |
-| [In-use refusal](../../../../../src/backend/services/insight-v3-core/src/domain/surfaces.rs) | `CustomError::InUse` | Holder names filtered to visible ones |
-| [Definition store](../../../../../src/backend/services/insight-v3-core/src/store/definitions/sql/) | Migration ledger and scripts | New columns and tables |
+| [API authorization](../../../../../src/backend/services/analytics/src/v3/api/mod.rs) | `caller`, resolving any signed-in person and their role; `require_admin` over it | Who every operation acts as, and what they may reach |
+| [Metric runs](../../../../../src/backend/services/analytics/src/v3/api/metric_run.rs) | The stored-metric run and drilldown | What a dashboard-scoped widget run executes |
+| [MCP authorization](../../../../../src/backend/libs/insight-mcp/src/verifier.rs) | The token's subject | Who MCP acts as |
+| [Identity client](../../../../../src/backend/services/analytics/src/v3/store/identity.rs) | `/v1/me`, administrator assignments | Caller, grant targets, orphaned dashboards and folders |
+| [Chat storage](../../../../../src/backend/services/analytics/src/v3/api/chat.rs) | `store_proposed` | Gains the caller and the access rule |
+| [In-use refusal](../../../../../src/backend/services/analytics/src/v3/domain/surfaces.rs) | `CustomError::InUse` | Holder names filtered to visible ones |
+| [Definition store](../../../../../src/backend/services/analytics/src/v3/store/definitions/sql/) | Migration ledger and scripts | New columns and tables |
 | [Alerts](../alerts/DESIGN.md) | `alert_rules.metric`, `alert_notifications.metric` and `metric_name` | `metric` holds the metric id; a notification also records the metric's name |
 | [Usage telemetry](../../../../../src/frontend/src/telemetry.ts) | `screenPath` masks the segment after `/dashboards` | An older dashboard's id is its former name, so masking UUIDs alone would let it reach usage |
 
@@ -581,4 +581,4 @@ Grants, level changes, withdrawals, entries added, removed or demoted, and trans
 - **Parent PRD**: [Insight v3](../PRD.md), §5.4.
 - **Parent DESIGN**: [Insight v3](../DESIGN.md), §3.7.
 - **Applicable ADRs**: [Separate service](../ADR/0001-separate-service.md), [Definitions are addressed by generated identity](../ADR/0010-definitions-are-addressed-by-generated-identity.md), [UUIDv7 as universal primary key](../../../../shared/glossary/ADR/0001-uuidv7-primary-key.md).
-- **Implementation**: `src/backend/services/insight-v3-core/src/api`, `src/mcp`, `src/chat`, `src/domain`, `src/store/definitions`; portal in `src/frontend/src/routes/portal.custom.*`, `src/frontend/src/components/custom`, `src/frontend/src/api/custom-client.ts`.
+- **Implementation**: `src/backend/services/analytics/src/v3/api`, `src/mcp`, `src/chat`, `src/domain`, `src/store/definitions`; portal in `src/frontend/src/routes/portal.custom.*`, `src/frontend/src/components/custom`, `src/frontend/src/api/custom-client.ts`.

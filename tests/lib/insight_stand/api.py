@@ -10,11 +10,12 @@ Prefixes come from `deploy/compose/gateway/routes.yaml`:
 
     /api/analytics  ->  http://analytics:8081   (strip_prefix: true)
     /api/identity   ->  http://identity-resolution:8082  (strip_prefix: true)
-    /api/v3         ->  http://insight-v3-core:8086  (strip_prefix: true)
+    /api/v3         ->  http://analytics:8081  (rewrite_prefix: /v3)
 
-`strip_prefix` means the service sees its own `/v1/...`, so a caller writes the
-full gateway path (`/api/analytics/v1/metrics`) and the rewrite is the
-gateway's business.
+`strip_prefix` means the service sees its own `/v1/...`, and `rewrite_prefix`
+gives the insight-v3-core gear its `/v3/v1/...`. A caller writes the full
+gateway path (`/api/analytics/v1/metrics`) and the rewrite is the gateway's
+business.
 
 Response bodies are read two ways. `ApiResponse.parse(Model)` validates against
 a pydantic model and is how a test that cares about a payload should read it;

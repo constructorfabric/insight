@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{instance_rows, instance_status};
-use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause};
+use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause, pause_of};
 use crate::domain::connector_health::read_health;
+use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::connector_status::Decision;
 use crate::test_support::audited_caller;
@@ -49,7 +50,7 @@ impl Seed {
     }
 }
 
-fn seeds() -> [Seed; 13] {
+fn seeds() -> [Seed; 18] {
     [
         Seed {
             result: None,
@@ -105,6 +106,32 @@ fn seeds() -> [Seed; 13] {
             ..Seed::of("gitlab", "deleted")
         },
         Seed {
+            result: Some(CHECK_FAILED),
+            ..Seed::of("github-directory", "without-main")
+        },
+        Seed {
+            result: Some(CHECK_FAILED),
+            ..Seed::of("github-directory", "main-deleted")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            run: true,
+            ..Seed::of("github", "main-deleted")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            jobs: &[("github-directory", Job::Live)],
+            ..Seed::of("github-directory", "operated")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            run: true,
+            ..Seed::of("github", "operated")
+        },
+        Seed {
             tenant: TENANT_B,
             result: Some(CHECK_FAILED),
             jobs: &[("github", Job::Suspended)],
@@ -142,6 +169,12 @@ async fn seeded() -> Result<Harness, Box<dyn std::error::Error>> {
                     reason,
                 ];
                 recorded.results.push(row.map(str::to_owned));
+                let bundled = harness.catalog.entry(seed.connector).into_iter();
+                for part in bundled.flat_map(|entry| &entry.bundled_connectors) {
+                    let (event, reason) = CONFIGURED;
+                    let row = [&part.name, &tenant, seed.source_id, revision, event, reason];
+                    recorded.results.push(row.map(str::to_owned));
+                }
             }
             for (connector, status) in seed.finished {
                 let row = [*connector, &tenant, seed.source_id, *status];
@@ -251,6 +284,14 @@ async fn single(harness: &Harness, instance: &Instance) -> Result<Option<Decisio
 }
 
 async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decision>, String> {
+    Ok(all_listed(harness)
+        .await?
+        .into_iter()
+        .find(|row| instance.matches(&row.connector, &row.source_id))
+        .map(|row| row.decision))
+}
+
+async fn all_listed(harness: &Harness) -> Result<Vec<InstanceStatus>, String> {
     let ctx = audited_caller(TENANT_A, PERSON, None).map_err(|error| error.to_string())?;
     let store = harness.store.as_deref();
     let scoped = harness
@@ -261,7 +302,7 @@ async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decisio
     let health = read_health(scoped)
         .await
         .map_err(|error| error.to_string())?;
-    let rows = instance_rows(
+    instance_rows(
         &harness.state,
         &harness.catalog,
         store,
@@ -269,11 +310,7 @@ async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decisio
         &health.summaries,
     )
     .await
-    .map_err(|error| format!("{error:?}"))?;
-    Ok(rows
-        .into_iter()
-        .find(|row| instance.matches(&row.connector, &row.source_id))
-        .map(|row| row.decision))
+    .map_err(|error| format!("{error:?}"))
 }
 
 fn shown(decision: Option<&Decision>) -> Value {
@@ -342,6 +379,25 @@ async fn the_status_of_one_instance_is_the_status_the_list_gives_it() -> R {
             json!(["sync_now", "pause"]),
         ),
         ("gitlab", "deleted", Value::Null, Value::Null),
+        ("github", "main-deleted", Value::Null, Value::Null),
+        (
+            "github-directory",
+            "operated",
+            json!("working"),
+            json!(["sync_now", "pause"]),
+        ),
+        (
+            "github-directory",
+            "without-main",
+            json!("failing"),
+            json!([]),
+        ),
+        (
+            "github-directory",
+            "main-deleted",
+            json!("failing"),
+            json!([]),
+        ),
     ] {
         let instance = Instance::parse(connector, source_id)?;
 
@@ -353,6 +409,379 @@ async fn the_status_of_one_instance_is_the_status_the_list_gives_it() -> R {
         assert_eq!(one, shown(all.as_ref()), "{case}");
         assert_eq!(one["status"]["state"], state, "{case}: {one}");
         assert_eq!(one["actions"], actions, "{case}: {one}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bundled_connector_with_a_secret_of_its_own_shows_once_as_part_of_its_main() -> R {
+    let harness = Harness::with_pauses(ADMIN_ROLE, vec![pause(None, false, false)]).await?;
+    let tenant = TENANT_A.to_string();
+    let main = Seed::of("github", "github-example");
+    put_secret(&harness, &main, Utc::now() - TimeDelta::hours(2)).await;
+    let mut own = harness.stub.secrets().await.remove(0);
+    own["metadata"]["name"] = json!("insight-github-directory-example");
+    own["metadata"]["annotations"]["insight.cyberfabric.com/connector"] = json!("github-directory");
+    harness.stub.put_secret(own).await;
+    for secret in harness.stub.secrets().await {
+        let connector = secret["metadata"]["annotations"]["insight.cyberfabric.com/connector"]
+            .as_str()
+            .ok_or("connector")?;
+        let revision = secret["metadata"]["resourceVersion"]
+            .as_str()
+            .ok_or("revision")?;
+        let (event, reason) = if connector == "github" {
+            CONFIGURED
+        } else {
+            CHECK_FAILED
+        };
+        let row = [connector, &tenant, main.source_id, revision, event, reason];
+        let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+        recorded.results.push(row.map(str::to_owned));
+        let mut configured = harness.configured.lock().map_err(|_| "ledger")?;
+        configured.push([connector, &tenant, main.source_id].map(str::to_owned));
+    }
+    let bundled = Instance::parse("github-directory", main.source_id)?;
+
+    let (_, _, list) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    let statuses = all_listed(&harness).await?;
+    let one = single(&harness, &bundled).await?;
+
+    let rows = list["instances"].as_array().ok_or("instances")?;
+    assert_eq!(rows.len(), 1, "{list}");
+    assert_eq!(rows[0]["connector"], "github");
+    assert_eq!(rows[0]["bundled"], json!(["github-directory"]));
+    let of_bundled: Vec<&Decision> = statuses
+        .iter()
+        .filter(|row| bundled.matches(&row.connector, &row.source_id))
+        .map(|row| &row.decision)
+        .collect();
+    assert_eq!(of_bundled.len(), 1, "{statuses:?}");
+    let one = shown(one.as_ref());
+    assert_eq!(one, shown(Some(of_bundled[0])));
+    assert_eq!(one["status"]["state"], "working", "the check of the main");
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PartRunsOn {
+    SecretOfMain,
+    SecretOfMainMadeByOperator,
+    OwnSecret,
+    OwnSecretOfOperator,
+    MainOfOperator,
+}
+
+#[derive(Debug)]
+struct Given {
+    runs_on: PartRunsOn,
+    saved_minutes_ago: i64,
+    main: Option<(&'static str, &'static str)>,
+    part: Option<(&'static str, &'static str)>,
+    job: Job,
+    pause: Option<&'static str>,
+    group_mark: bool,
+}
+
+const APPLIED: Given = Given {
+    runs_on: PartRunsOn::SecretOfMain,
+    saved_minutes_ago: 5,
+    main: Some(CONFIGURED),
+    part: Some(CONFIGURED),
+    job: Job::Live,
+    pause: None,
+    group_mark: false,
+};
+
+const STOPPED: Given = Given {
+    job: Job::Suspended,
+    group_mark: true,
+    ..APPLIED
+};
+
+const BUNDLE_SOURCE: &str = "github-example";
+
+async fn bundle_harness(given: &Given) -> Result<Harness, Box<dyn std::error::Error>> {
+    let mut pauses = vec![pause(None, false, false)];
+    for connector in ["github", "github-directory"] {
+        let mut row = pause_of(Some((connector, BUNDLE_SOURCE)), false, false);
+        row.insert("bundle_unapplied", u64::from(given.group_mark).into());
+        if let Some(column) = given.pause {
+            row.insert(column, 1_u64.into());
+        }
+        pauses.push(row);
+    }
+    let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+    let main = Seed::of("github", BUNDLE_SOURCE);
+    let saved_at = Utc::now() - TimeDelta::minutes(given.saved_minutes_ago);
+    let mut revision = match given.runs_on {
+        PartRunsOn::MainOfOperator => None,
+        _ => put_secret(&harness, &main, saved_at).await,
+    };
+    if given.runs_on == PartRunsOn::SecretOfMainMadeByOperator {
+        let mut secret = harness.stub.secrets().await.remove(0);
+        let labels = secret["metadata"]["labels"]
+            .as_object_mut()
+            .ok_or("labels")?;
+        labels.remove("insight.cyberfabric.com/managed-by");
+        harness.stub.put_secret(secret).await;
+        let saved = harness.stub.secrets().await.remove(0);
+        revision = saved["metadata"]["resourceVersion"]
+            .as_str()
+            .map(str::to_owned);
+    }
+    if given.runs_on == PartRunsOn::OwnSecret {
+        let mut own = harness.stub.secrets().await.remove(0);
+        own["metadata"]["name"] = json!("insight-github-directory-example");
+        own["metadata"]["annotations"]["insight.cyberfabric.com/connector"] =
+            json!("github-directory");
+        harness.stub.put_secret(own).await;
+    }
+    let tenant = TENANT_A.to_string();
+    for (connector, result) in [("github", given.main), ("github-directory", given.part)] {
+        let mut job = cron_workflow(&main, connector, given.job)?;
+        if given.runs_on == PartRunsOn::OwnSecretOfOperator {
+            job["metadata"]["labels"]["insight.cyberfabric.com/secret-revision"] = json!("1");
+        }
+        harness.stub.put_cron_workflow(job).await;
+        let key = [connector, &tenant, BUNDLE_SOURCE].map(str::to_owned);
+        harness.configured.lock().map_err(|_| "ledger")?.push(key);
+        if let (Some((event, reason)), Some(revision)) = (result, &revision) {
+            let row = [connector, &tenant, BUNDLE_SOURCE, revision, event, reason];
+            let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+            recorded.results.push(row.map(str::to_owned));
+        }
+    }
+    Ok(harness)
+}
+
+fn row(status: &Value, actions: &[&str]) -> Value {
+    json!({"status": status, "actions": actions})
+}
+
+fn checks_of_a_bundle() -> [(Given, Value); 5] {
+    let working = || row(&json!({"state": "working"}), &["sync_now", "pause"]);
+    let checking = || row(&json!({"state": "checking"}), &["pause"]);
+    let reason = "GitHub Directory: The token expired.";
+    let failing = row(&json!({"state": "failing", "reason": reason}), &["pause"]);
+    let failed = Some(CHECK_FAILED);
+    let operator = PartRunsOn::OwnSecretOfOperator;
+    [
+        (APPLIED, working()),
+        (
+            Given {
+                part: failed,
+                ..APPLIED
+            },
+            failing,
+        ),
+        (
+            Given {
+                part: None,
+                ..APPLIED
+            },
+            checking(),
+        ),
+        (
+            Given {
+                part: None,
+                saved_minutes_ago: 61,
+                ..APPLIED
+            },
+            working(),
+        ),
+        (
+            Given {
+                part: failed,
+                runs_on: operator,
+                ..APPLIED
+            },
+            working(),
+        ),
+    ]
+}
+
+fn stops_of_a_bundle() -> [(Given, Value); 11] {
+    let checking = || row(&json!({"state": "checking"}), &["pause"]);
+    let paused =
+        |cause: &str, action: &str| row(&json!({"state": "paused", "cause": cause}), &[action]);
+    let reason = "GitHub Directory: The token expired.";
+    let failing = row(&json!({"state": "failing", "reason": reason}), &["pause"]);
+    let no_answer =
+        "The connection check did not run. Insight keeps trying. If this lasts, ask your operator.";
+    let not_run = || {
+        row(
+            &json!({"state": "failing", "reason": no_answer}),
+            &["pause"],
+        )
+    };
+    let old = || Given {
+        saved_minutes_ago: 61,
+        ..STOPPED
+    };
+    [
+        (STOPPED, checking()),
+        (old(), not_run()),
+        (
+            Given {
+                part: None,
+                ..old()
+            },
+            not_run(),
+        ),
+        (
+            Given {
+                main: None,
+                ..old()
+            },
+            not_run(),
+        ),
+        (
+            Given {
+                runs_on: PartRunsOn::SecretOfMainMadeByOperator,
+                ..STOPPED
+            },
+            checking(),
+        ),
+        (
+            Given {
+                part: Some(CHECK_FAILED),
+                ..STOPPED
+            },
+            failing,
+        ),
+        (
+            Given {
+                pause: Some("manual"),
+                ..STOPPED
+            },
+            paused("admin", "resume"),
+        ),
+        (
+            Given {
+                pause: Some("legacy"),
+                ..STOPPED
+            },
+            paused("operator", "pause"),
+        ),
+        (
+            Given {
+                pause: Some("technical"),
+                ..STOPPED
+            },
+            paused("upgrade", "pause"),
+        ),
+        (
+            Given {
+                group_mark: false,
+                ..STOPPED
+            },
+            paused("operator", "pause"),
+        ),
+        (
+            Given {
+                runs_on: PartRunsOn::MainOfOperator,
+                ..STOPPED
+            },
+            paused("operator", "pause"),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn every_surface_gives_a_main_and_the_parts_on_its_secret_one_status() -> R {
+    for (given, expected) in checks_of_a_bundle().into_iter().chain(stops_of_a_bundle()) {
+        let harness = bundle_harness(&given).await?;
+
+        let (_, _, list) = harness
+            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+            .await?;
+        let url = format!("/v1/connectors/github/{BUNDLE_SOURCE}");
+        let (_, _, read) = harness.call(TENANT_A, Method::GET, &url, &[], None).await?;
+        for (surface, row) in [("list", &list["instances"][0]), ("single read", &read)] {
+            let row = json!({"status": row["status"], "actions": row["actions"]});
+            assert_eq!(row, expected, "{surface}: {given:?}");
+        }
+        for connector in ["github", "github-directory"] {
+            let instance = Instance::parse(connector, BUNDLE_SOURCE)?;
+            let gate = single(&harness, &instance).await?;
+            let health = listed(&harness, &instance).await?;
+            let case = format!("{connector}: {given:?}");
+            assert_eq!(
+                shown(gate.as_ref()),
+                expected,
+                "schedule and sync now of {case}"
+            );
+            assert_eq!(shown(health.as_ref()), expected, "health page of {case}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_surface_waits_for_a_bundled_connector_with_a_stored_secret_of_its_own() -> R {
+    for part in [None, Some(CHECK_FAILED)] {
+        let given = Given {
+            part,
+            runs_on: PartRunsOn::OwnSecret,
+            ..APPLIED
+        };
+        let harness = bundle_harness(&given).await?;
+
+        let (_, _, list) = harness
+            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+            .await?;
+
+        let url = format!("/v1/connectors/github/{BUNDLE_SOURCE}");
+        let (_, _, read) = harness.call(TENANT_A, Method::GET, &url, &[], None).await?;
+        let working = row(&json!({"state": "working"}), &["sync_now", "pause"]);
+        for (surface, shown) in [("list", &list["instances"][0]), ("single read", &read)] {
+            let shown = json!({"status": shown["status"], "actions": shown["actions"]});
+            assert_eq!(shown, working, "{surface}: {given:?}");
+        }
+        for connector in ["github", "github-directory"] {
+            let instance = Instance::parse(connector, BUNDLE_SOURCE)?;
+            let gate = shown(single(&harness, &instance).await?.as_ref());
+            let health = shown(listed(&harness, &instance).await?.as_ref());
+            assert_eq!(gate, working, "sync now of {connector}: {given:?}");
+            assert_eq!(health, working, "health page of {connector}: {given:?}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_that_lands_during_a_read_never_shows_the_main_as_working() -> R {
+    let labelled_by_the_first_save = Given {
+        part: None,
+        runs_on: PartRunsOn::OwnSecretOfOperator,
+        ..APPLIED
+    };
+    let instance = Instance::parse("github", BUNDLE_SOURCE)?;
+    let tenant = TENANT_A.to_string();
+    let result = |connector: &str, (event, reason): (&str, &str)| {
+        [connector, &tenant, BUNDLE_SOURCE, "2", event, reason].map(str::to_owned)
+    };
+    for surface in ["schedule and sync now", "health page"] {
+        let harness = bundle_harness(&labelled_by_the_first_save).await?;
+        let second_save = harness.stub.secrets().await.remove(0);
+        harness.stub.put_secret(second_save).await;
+        {
+            let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+            recorded.results.push(result("github", CONFIGURED));
+            recorded.result_after_the_labels = Some(result("github-directory", CHECK_FAILED));
+        }
+
+        let decision = if surface == "health page" {
+            listed(&harness, &instance).await?
+        } else {
+            single(&harness, &instance).await?
+        };
+
+        let status = &shown(decision.as_ref())["status"];
+        assert_eq!(*status, json!({"state": "checking"}), "{surface}");
     }
     Ok(())
 }
@@ -523,7 +952,7 @@ async fn a_write_takes_its_slot_while_every_status_slot_is_taken() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     let _reads = harness.state.status_slots.acquire_many(4).await?;
 
-    let (status, _, created) = harness.create(TENANT_A, super::github(None)).await?;
+    let (status, _, created) = harness.create(TENANT_A, super::github()).await?;
 
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(harness.stub.workflows().await.len(), 1);

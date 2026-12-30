@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from insight_datapath.dataset_batches import content_tokens, overlap, plan_batches
+from insight_datapath.dataset_batches import content_tokens, overlap
 from insight_datapath.fixture_loader import IdentityAccount, TestYaml, load
 from insight_datapath.shared_dataset import combine, namespace
 
@@ -90,22 +90,19 @@ def test_git_content_collisions_are_rejected_before_seeding() -> None:
         combine([first, second])
 
 
-def test_git_batches_preserve_prefix_and_content_identity_conflicts() -> None:
-    specs = {
-        "a": content_tokens({"sha": "ABCDEF", "post_image_oid": "blob-a"}),
-        "b": content_tokens({"raw_data": '{"merge_commit_sha": "abc"}'}),
-        "c": content_tokens({"pre_image_oid": "blob-a"}),
-        "d": content_tokens({"sha": "xyz"}),
-    }
-    groups = plan_batches(specs)
-    assert groups == plan_batches(dict(reversed(list(specs.items()))))
-    assert groups["a"] != groups["b"]
-    assert groups["a"] != groups["c"]
-    assert len(set(groups.values())) == 2
-    for name, group in groups.items():
-        for other, other_group in groups.items():
-            if other != name and group == other_group:
-                assert not overlap(specs[name], specs[other])
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        pytest.param({"raw_data": '{"merge_commit_sha": "abc"}'}, True, id="sha-prefix-in-json"),
+        pytest.param({"pre_image_oid": "blob-a"}, True, id="same-blob"),
+        pytest.param({"sha": "xyz"}, False, id="unrelated-sha"),
+    ],
+)
+def test_content_identities_overlap_by_prefix_and_inside_json(
+    other: dict[str, str], expected: bool
+) -> None:
+    first = content_tokens({"sha": "ABCDEF", "post_image_oid": "blob-a"})
+    assert overlap(first, content_tokens(other)) is expected, f"overlap with {other!r}"
 
 
 def test_tasks_census_keys_keep_the_derived_source_formula() -> None:

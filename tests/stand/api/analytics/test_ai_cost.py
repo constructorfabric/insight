@@ -238,9 +238,7 @@ def test_the_catalogue_serves_one_billed_overage_figure(api: ApiClient) -> None:
     served = {
         metric.metric_key
         for metric in response.parse(MetricDefinitionListResponse).metrics
-        if metric.origin == "builtin"
-        and metric.subject == "cost"
-        and metric.metric_key.startswith("ai.")
+        if metric.subject == "cost" and metric.metric_key.startswith("ai.")
     }
 
     assert served == set(AI_COST_TOPIC), (

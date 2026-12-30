@@ -156,7 +156,7 @@ describe("PortalTopBar · zones that filter nothing", () => {
   });
 
   it("drops the whole filter group on Scoring, which shows one saved run", () => {
-    portalRouter.go(`/people/${pid("boss")}/team/score`);
+    portalRouter.go("/people/work-profiles");
     bar();
 
     expect(screen.queryByTestId("period-bar")).toBeNull();
@@ -195,7 +195,10 @@ describe("PortalTopBar · planned sections", () => {
 
 describe("PortalTopBar · team over time", () => {
   it("shows the change date and the window instead of the period presets", async () => {
-    act(() => portalRouter.set({ team: pid("boss"), change: "2025-10-15", weeks: 2 }));
+    act(() => {
+      portalRouter.go(`/people/${pid("boss")}/team/over-time`);
+      portalRouter.set({ change: "2025-10-15", weeks: 2 });
+    });
     bar();
 
     expect(await screen.findByText("15 Oct 2025 · 14 days each")).toBeInTheDocument();

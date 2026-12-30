@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from insight_datapath.dbt_parse import Manifest, parse_project
+from insight_datapath.dbt_parse import Manifest
 
 TAG = "history"
 
@@ -98,9 +98,10 @@ Models = dict[str, dict[str, Any]]
 
 
 @pytest.fixture(scope="module")
-def models(tmp_path_factory: pytest.TempPathFactory) -> Models:
-    manifest: Manifest = parse_project(tmp_path_factory.mktemp("history"))
-    return {n["name"]: n for n in manifest["nodes"].values() if n["resource_type"] == "model"}
+def models(standalone_manifest: Manifest) -> Models:
+    return {
+        n["name"]: n for n in standalone_manifest["nodes"].values() if n["resource_type"] == "model"
+    }
 
 
 def _tagged(node: dict[str, Any]) -> bool:

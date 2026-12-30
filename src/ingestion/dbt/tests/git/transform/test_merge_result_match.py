@@ -51,14 +51,14 @@ def test_a_reported_hash_matches_every_commit_it_is_a_prefix_of(
 
 
 def test_a_request_is_not_paired_with_every_commit_of_its_repository(warehouse: Warehouse, condition: str) -> None:
-    # INVARIANT: each request carries its linked hashes, as in the gold models; the pairs copy that list.
+    # INVARIANT: each pair copies the linked hashes, so a join that makes extra pairs exceeds the memory limit.
     rows = warehouse.client.query(
         "SELECT count(), sum(length(prs.linked_hashes[1])) FROM ("
-        f"SELECT {REPOSITORY}, lower(hex(SHA1(toString(number)))) AS merge_commit_hash,"
+        f"SELECT {REPOSITORY}, lower(hex(SHA1(toString(number)))) AS commit_hash"
+        f" FROM numbers({MERGED_REQUESTS})) AS result"
+        f" INNER JOIN (SELECT {REPOSITORY}, lower(hex(SHA1(toString(number)))) AS merge_commit_hash,"
         f" arrayMap(i -> lower(hex(SHA1(concat(toString(number), '-', toString(i))))), range({LINKED_PER_REQUEST}))"
-        f" AS linked_hashes FROM numbers({MERGED_REQUESTS})) AS prs"
-        f" INNER JOIN (SELECT {REPOSITORY}, lower(hex(SHA1(toString(number)))) AS commit_hash"
-        f" FROM numbers({MERGED_REQUESTS})) AS result ON {condition}",
+        f" AS linked_hashes FROM numbers({MERGED_REQUESTS})) AS prs ON {condition}",
         settings={"max_memory_usage": MEMORY_LIMIT_BYTES},
     ).result_rows
 

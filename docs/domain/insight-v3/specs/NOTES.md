@@ -30,7 +30,7 @@ Built from scratch in `insight-v3-core`. Nothing from analytics.
 - Metrics, widgets and dashboards are JSON, so a new one is added without a code change.
 - One table per kind: `metrics`, `widgets`, `dashboards`.
 - A widget names a metric; the metric carries the query over `raw_data`.
-- The chat calls the model directly from `insight-v3-core`, with the token in service config. The chat engine gear comes later.
+- The chat calls the model through analytics. Analytics supplies the deployment key `ai_assist.api_key`, the model `ai_assist.model` and the cap on calls in flight. The chat needs AI assist on for the tenant.
 - A metric's JSON is a structured query the service interprets — table, select, group by, where. No SQL in the definition.
 - The chat writes through the same endpoints the UI uses, so it needs the portal session.
 - For the MVP, definitions are global: no owner column, everyone on the stand sees the same ones. Per-user and sharing are feature scope, not MVP.

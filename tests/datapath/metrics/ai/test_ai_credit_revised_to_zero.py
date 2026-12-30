@@ -25,7 +25,7 @@ from insight_datapath.instance import InstanceConfig
 from insight_datapath.metric_expect import approx
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "ai_credit_revised_to_zero"
 

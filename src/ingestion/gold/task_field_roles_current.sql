@@ -42,30 +42,24 @@ vendor_defaults AS (
         d.1                                     AS field_id,
         d.2                                     AS role,
         d.3                                     AS value_unit
+    -- INVARIANT: one read of `observed_sources`. The CTE is inlined at each
+    -- reference, and each reference reads the field history again.
     FROM observed_sources AS s
-    ARRAY JOIN [
-        ('status',               'status',    'none'),
-        ('summary',              'title',     'none'),
-        ('assignee',             'assignee',  'none'),
-        ('issuetype',            'issuetype', 'none'),
-        ('resolution',           'resolution', 'none'),
-        ('duedate',              'duedate',   'none'),
-        ('timeoriginalestimate', 'estimate',  'seconds'),
-        ('timespent',            'spent',     'seconds')
-    ] AS d
-    WHERE s.data_source = 'jira'
-
-    UNION ALL
-
-    SELECT
-        s.insight_tenant_id                             AS insight_tenant_id,
-        s.insight_source_id                     AS insight_source_id,
-        s.data_source                           AS data_source,
-        if(s.data_source = 'youtrack', 'summary', 'title') AS field_id,
-        'title'                                 AS role,
-        'none'                                  AS value_unit
-    FROM observed_sources AS s
-    WHERE s.data_source IN ('github', 'youtrack')
+    ARRAY JOIN multiIf(
+        s.data_source = 'jira', [
+            ('status',               'status',    'none'),
+            ('summary',              'title',     'none'),
+            ('assignee',             'assignee',  'none'),
+            ('issuetype',            'issuetype', 'none'),
+            ('resolution',           'resolution', 'none'),
+            ('duedate',              'duedate',   'none'),
+            ('timeoriginalestimate', 'estimate',  'seconds'),
+            ('timespent',            'spent',     'seconds')
+        ],
+        s.data_source = 'youtrack', [('summary', 'title', 'none')],
+        s.data_source = 'github',   [('title',   'title', 'none')],
+        []
+    ) AS d
 ),
 
 -- INVARIANT: `recorded_at` is part of `unique_key`, so a retraction is a NEWER

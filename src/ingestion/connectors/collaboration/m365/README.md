@@ -36,6 +36,7 @@ stringData:
 | `azure_tenant_id` | Yes | Azure AD tenant ID |
 | `azure_client_id` | Yes | App registration client ID |
 | `azure_client_secret` | Yes | App registration client secret (sensitive) |
+| `calendar_days` | No | Read by the `outlook-calendar` connector, which shares this Secret: finished days each calendar read round reads (default `"7"`). See its README. |
 
 ### Automatically injected
 

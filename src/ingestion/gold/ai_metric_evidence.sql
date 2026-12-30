@@ -27,117 +27,125 @@ FROM (
 
 
 WITH
+-- INVARIANT: each class relation has one reader. ClickHouse inlines a CTE at
+-- each reference, so one measure branch per reference reads the table again.
 ai_dev_usage_source AS (
     SELECT
         insight_tenant_id,
         {{ normalized_email('email') }} AS entity_id,
         day AS metric_date,
-        CAST(
-            [
-                tuple('tool', tool, {{ ai_tool_label('tool') }}),
-                -- Seat state as of the last read, not as of metric_date: the
-                -- sources restate it for every day they re-read. 'unknown'
-                -- where the source has no seat lifecycle concept.
-                tuple('seat_status', coalesce(seat_status, 'unknown'), CAST(NULL AS Nullable(String)))
-            ] AS Array(Tuple(key String, value String, label Nullable(String)))
-        ) AS tool_dimensions,
-        conversation_count,
-        lines_added,
-        lines_removed,
-        tool_use_offered,
-        tool_use_accepted,
-        cost_cents,
-        prs_with_cc_count,
-        prs_total_count
-    FROM {{ ref('class_ai_dev_usage') }}
-    WHERE email IS NOT NULL
-      AND email != ''
+        [
+            tuple('accepted_lines', toNullable(toFloat64(lines_added)), tool_dimensions),
+            tuple('removed_lines', toNullable(toFloat64(lines_removed)), tool_dimensions),
+            tuple('active_day', toNullable(toFloat64(1)), empty_dimensions),
+            tuple('cost_usd', toNullable(toFloat64(cost_cents / 100)), tool_dimensions),
+            tuple('accepted_edit_actions', toNullable(toFloat64(tool_use_accepted)), tool_dimensions),
+            tuple('tool_use_offered', toNullable(toFloat64(tool_use_offered)), tool_dimensions),
+            tuple('dev_conversations', toNullable(toFloat64(conversation_count)), tool_dimensions),
+            tuple('prs_with_assistant', toNullable(toFloat64(prs_with_cc_count)), tool_dimensions),
+            tuple('prs_total', toNullable(toFloat64(prs_total_count)), tool_dimensions)
+        ] AS measures
+    FROM (
+        SELECT
+            insight_tenant_id,
+            email,
+            day,
+            CAST([] AS Array(Tuple(key String, value String, label Nullable(String)))) AS empty_dimensions,
+            CAST(
+                [
+                    tuple('tool', tool, {{ ai_tool_label('tool') }}),
+                    -- Seat state as of the last read, not as of metric_date: the
+                    -- sources restate it for every day they re-read. 'unknown'
+                    -- where the source has no seat lifecycle concept.
+                    tuple('seat_status', coalesce(seat_status, 'unknown'), CAST(NULL AS Nullable(String)))
+                ] AS Array(Tuple(key String, value String, label Nullable(String)))
+            ) AS tool_dimensions,
+            conversation_count,
+            lines_added,
+            lines_removed,
+            tool_use_offered,
+            tool_use_accepted,
+            cost_cents,
+            prs_with_cc_count,
+            prs_total_count
+        FROM {{ ref('class_ai_dev_usage') }}
+        WHERE email IS NOT NULL
+          AND email != ''
+    )
 ),
+
 ai_assistant_usage_source AS (
     SELECT
         insight_tenant_id,
         {{ normalized_email('email') }} AS entity_id,
         day AS metric_date,
-        surface,
-        CAST(
-            [tuple('tool', tool, {{ ai_tool_label('tool') }})]
-            AS Array(Tuple(key String, value String, label Nullable(String)))
-        ) AS tool_dimensions,
-        CAST(
-            [
-                tuple('tool', tool, {{ ai_tool_label('tool') }}),
-                tuple('surface', surface, {{ ai_surface_label('surface') }})
-            ] AS Array(Tuple(key String, value String, label Nullable(String)))
-        ) AS tool_surface_dimensions,
-        conversation_count,
-        message_count,
-        action_count,
-        cost_cents
-    FROM {{ ref('class_ai_assistant_usage') }}
-    WHERE email IS NOT NULL
-      AND email != ''
+        [
+            tuple('active_day', toNullable(toFloat64(1)), empty_dimensions),
+            tuple('cost_usd', toNullable(toFloat64(cost_cents / 100)), tool_dimensions),
+            tuple('assistant_messages', toNullable(toFloat64(message_count)), tool_surface_dimensions),
+            tuple('assistant_actions', toNullable(toFloat64(action_count)), tool_surface_dimensions),
+            tuple('chat_assistant_conversations',
+                  if(surface = 'chat', toNullable(toFloat64(conversation_count)), NULL),
+                  tool_surface_dimensions)
+        ] AS measures
+    FROM (
+        SELECT
+            insight_tenant_id,
+            email,
+            day,
+            surface,
+            CAST([] AS Array(Tuple(key String, value String, label Nullable(String)))) AS empty_dimensions,
+            CAST(
+                [tuple('tool', tool, {{ ai_tool_label('tool') }})]
+                AS Array(Tuple(key String, value String, label Nullable(String)))
+            ) AS tool_dimensions,
+            CAST(
+                [
+                    tuple('tool', tool, {{ ai_tool_label('tool') }}),
+                    tuple('surface', surface, {{ ai_surface_label('surface') }})
+                ] AS Array(Tuple(key String, value String, label Nullable(String)))
+            ) AS tool_surface_dimensions,
+            conversation_count,
+            message_count,
+            action_count,
+            cost_cents
+        FROM {{ ref('class_ai_assistant_usage') }}
+        WHERE email IS NOT NULL
+          AND email != ''
+    )
 ),
+
 measure_observations AS (
-    {{ sum_measure('accepted_lines', 'ai_dev_usage_source', 'lines_added', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('removed_lines', 'ai_dev_usage_source', 'lines_removed', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ presence_measure('active_day', ['ai_dev_usage_source', 'ai_assistant_usage_source']) }}
-
-    UNION ALL
-
-    {{ sum_measure('cost_usd', 'ai_dev_usage_source', 'cost_cents / 100', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('cost_usd', 'ai_assistant_usage_source', 'cost_cents / 100', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('accepted_edit_actions', 'ai_dev_usage_source', 'tool_use_accepted', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('tool_use_offered', 'ai_dev_usage_source', 'tool_use_offered', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('dev_conversations', 'ai_dev_usage_source', 'conversation_count', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('prs_with_assistant', 'ai_dev_usage_source', 'prs_with_cc_count', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('prs_total', 'ai_dev_usage_source', 'prs_total_count', 'tool_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('assistant_messages', 'ai_assistant_usage_source', 'message_count', 'tool_surface_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('assistant_actions', 'ai_assistant_usage_source', 'action_count', 'tool_surface_dimensions') }}
-
-    UNION ALL
-
-    {{ sum_measure('chat_assistant_conversations', 'ai_assistant_usage_source', 'conversation_count', 'tool_surface_dimensions', where="surface = 'chat'") }}
+    SELECT
+        insight_tenant_id,
+        entity_id,
+        metric_date,
+        measure.1 AS measure_key,
+        measure.2 AS measure_value,
+        measure.3 AS dimensions
+    FROM (
+        SELECT insight_tenant_id, entity_id, metric_date, measures FROM ai_dev_usage_source
+        UNION ALL
+        SELECT insight_tenant_id, entity_id, metric_date, measures FROM ai_assistant_usage_source
+    )
+    ARRAY JOIN measures AS measure
 ),
+
+-- A measure with no stated value in a group emits no row. `active_day` counts
+-- the day once, whatever the number of rows and sources.
 evidence_summaries AS (
     SELECT
         insight_tenant_id,
         entity_id,
         metric_date,
         measure_key,
-        toNullable(sum(value)) AS value,
+        if(measure_key = 'active_day',
+           toNullable(toFloat64(1)),
+           toNullable(sumIf(measure_value, measure_value IS NOT NULL))) AS value,
         dimensions
     FROM measure_observations
     GROUP BY insight_tenant_id, entity_id, metric_date, measure_key, dimensions
+    HAVING countIf(measure_value IS NOT NULL) > 0
 )
 SELECT
     assumeNotNull(insight_tenant_id) AS insight_tenant_id,

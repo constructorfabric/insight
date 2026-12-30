@@ -15,11 +15,12 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import sync_user
+from reconcile_inputs import NO_SYNC_SCHEDULES, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,12 +54,19 @@ def run_tick(loader: str, tmp_path: Path, stubs: str = "", args: str = '"" ""') 
     export CALLS="{calls}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
+    {NO_SYNC_SCHEDULES}
     {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ {loader}; }}
     {stubs}
     reconcile_run 0 1 0 {args}
     """
-    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+    )
     recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
     return result.returncode, recorded, result.stderr
 
@@ -204,12 +212,16 @@ def test_a_tick_without_any_connector_secret_removes_nothing_while_airbyte_can_h
 
 
 @pytest.mark.parametrize(
-    ("definitions", "args"),
-    [((), '"" ""'), (("marketplace-definition",), '"" ""'), (("alpha-definition",), '"alpha" "main"')],
+    ("definitions", "args", "call"),
+    [
+        ((), '"" ""', "RECONCILE alpha"),
+        (("marketplace-definition",), '"" ""', "RECONCILE alpha"),
+        (("alpha-definition",), '"alpha" "main"', "REMOVE alpha main"),
+    ],
     ids=["no-source", "foreign-source", "instance-run"],
 )
 def test_a_run_without_any_connector_secret_goes_on_when_it_cannot_remove_a_source_by_mistake(
-    tmp_path: Path, definitions: tuple[str, ...], args: str
+    tmp_path: Path, definitions: tuple[str, ...], args: str, call: str
 ) -> None:
     removal = """reconcile_remove_instance() { printf 'REMOVE %s %s\\n' "$2" "$3" >> "$CALLS"; }"""
     stubs = namespace_answer(0, "") + airbyte_sources(*definitions) + removal
@@ -217,6 +229,4 @@ def test_a_run_without_any_connector_secret_goes_on_when_it_cannot_remove_a_sour
     code, calls, stderr = run_tick(f"printf '%b\\n' '{NO_SECRET_PLAN}'", tmp_path, stubs, args)
 
     assert code == 0, stderr
-    assert "RECONCILE alpha" in calls
-    if args != '"" ""':
-        assert "REMOVE alpha main" in calls, "the run after a delete removes its instance"
+    assert call in calls

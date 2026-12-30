@@ -132,7 +132,7 @@ helm list -n insight --deployed --failed --pending --uninstalling \
 Status flags are enumerated, not `--all` — Helm 4 removed `--all` and would
 report every release absent.
 
-**4. Restart the four `envFrom` readers.** `checksum/config` hashes each
+**4. Restart the three `envFrom` readers.** `checksum/config` hashes each
 subchart's ConfigMap, not the umbrella-rendered `insight-*-config` Secrets the
 pods read once at start (INFRA.md §25). So a changed datastore host or secret
 updates the Secret, leaves the pod spec identical, and never reaches a running
@@ -140,12 +140,12 @@ process:
 
 ```bash
 kubectl -n insight rollout restart \
-  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution deploy/insight-v3-core
+  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution
 kubectl -n insight rollout status --timeout=5m \
-  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution deploy/insight-v3-core
+  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution
 ```
 
-All four, on purpose — a shorter list leaves a service holding stale config.
+All three, on purpose — a shorter list leaves a service holding stale config. The analytics restart also reloads the v3 settings (`insight-v3-core-config`), because v3 runs in the analytics pod.
 
 **5. Check the edge accepted the routes** (`helm --wait` doesn't):
 

@@ -58,6 +58,9 @@ class Bronze(Stream):
     def read_records(self, sync_mode: SyncMode, **kwargs: object) -> Iterator[Record]:
         yield from self.reader(self.client)
 
+    def get_error_display_message(self, exception: BaseException) -> str | None:
+        return str(exception) if isinstance(exception, ReadError) else None
+
 
 class ProjectData(Bronze, CheckpointMixin):
     cursor_field = "project_key"

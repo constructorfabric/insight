@@ -106,9 +106,9 @@ async function open() {
     </QueryClientProvider>,
     { wrapper: AppTooltips }
   );
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await screen.findByRole("combobox", { name: "Runs" });
   await pickPreset("custom");
-  fireEvent.change(screen.getByRole("textbox", { name: "Cron expression 1" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Expression 1" }), {
     target: { value: "0 8 * * *" },
   });
 }
@@ -219,7 +219,6 @@ it("a background poll preserves the draft and Save reloads a pending conflict", 
   expect(puts).toEqual([{ etag: '"1"', body: { crons: ["0 8 * * *"] } }]);
   expect(screen.getByRole("textbox")).toHaveValue("0 9 * * 0");
   expect(screen.getByText("Pending")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(
     screen.getByText("Takes effect after the next check.")
   ).toBeInTheDocument();
@@ -247,7 +246,7 @@ it("a double click on Save sends one PUT while its response is held", async () =
   await act(async () => {
     release.resolve();
   });
-  await screen.findByRole("button", { name: "Edit" });
+  await screen.findByRole("combobox", { name: "Runs" });
   expect(puts).toHaveLength(1);
 });
 
@@ -282,7 +281,7 @@ it("a stale GET resolving after a successful PUT cannot restore the old revision
   });
   await entered.promise;
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByRole("button", { name: "Edit" });
+  await screen.findByRole("combobox", { name: "Runs" });
   await act(async () => {
     release.resolve();
     await arrived.promise;
@@ -298,13 +297,14 @@ it("a stale GET resolving after a successful PUT cannot restore the old revision
       ])?.schedule.revision
     ).toBe(2)
   );
-  expect(screen.getByText(/0 8 \* \* \*/)).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("combobox", { name: "Runs" })).toHaveTextContent(
+    "Every day"
+  );
   await pickPreset("custom");
   expect(screen.getByRole("textbox")).toHaveValue("0 8 * * *");
 });
 
-it("an applied poll keeps the editor open and Cancel reveals applied status", async () => {
+it("an applied poll keeps the draft and Cancel reveals applied status", async () => {
   await open();
   current = changed(1, "0 6 * * *", "applied");
   await refresh();
@@ -313,7 +313,7 @@ it("an applied poll keeps the editor open and Cancel reveals applied status", as
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.getByText("Set by admin")).toBeInTheDocument();
   expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent(
-    /^Schedule applied/
+    /^Schedule saved/
   );
   expect(
     screen.queryByText(/Saved. Applying it to the sync job/)

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TENANT = "11111111-1111-4111-8111-111111111111"
 EMPTY_DATA_CFG_HASH = hashlib.sha256(b"{}").hexdigest()
 SOURCE = f"example-connector-main-{TENANT}"
+FORGET = "FORGET example-connector main"
 
 HARNESS = r"""
 set -uo pipefail
@@ -48,6 +49,8 @@ argo_suspend_unapplied_settings() { calls "SUSPEND"; return "$(cat "$STATE/suspe
 argo_lift_unapplied_settings() { calls "LIFT"; return "$(cat "$STATE/lift_rc" 2>/dev/null || printf 0)"; }
 reconcile_lock_instance() { calls "LOCK"; return "$(cat "$STATE/lock_rc" 2>/dev/null || printf 0)"; }
 reconcile_unlock_instance() { calls "UNLOCK"; }
+removals_forget() { calls "FORGET $1 $2"; return "$(cat "$STATE/forget_rc" 2>/dev/null || printf 0)"; }
+removals_rebuild() { :; }
 sweep_record_result() { local reason; reason="$(cat)"; calls "RESULT $3 $4${reason:+ $reason}"; }
 kubectl() {
   case "$*" in
@@ -60,6 +63,7 @@ kubectl() {
       [[ -f "$STATE/cronworkflow" ]] || return 0
       printf '{"metadata": {"labels": {"insight.cyberfabric.com/tenant": "%s", "insight.cyberfabric.com/secret-revision": "%s"}}}' \
         "$INSIGHT_TENANT_ID" "$(cat "$STATE/cronworkflow")" ;;
+    *' label '*managed-by*) ;;
     *' label '*)
       calls "LABEL ${*: -1}"
       case "${*: -1}" in
@@ -171,12 +175,44 @@ def test_a_new_instance_is_checked_then_provisioned_and_recorded_for_its_revisio
         "LOCK",
         "LIFT",
         "SOURCE",
+        FORGET,
         "CONNECTION",
         "APPLY",
         "RESULT 4711 configured",
         "LABEL insight.cyberfabric.com/secret-revision=4711",
         "UNLOCK",
     ]
+
+
+@pytest.mark.parametrize("source_step", ["return 1", "printf 'create\\t\\n'"], ids=["create-failed", "no-source-id"])
+def test_an_instance_without_a_source_keeps_its_removal_record(run: Run, source_step: str) -> None:
+    _, calls = run(stubs=f'reconcile_sources() {{ calls "SOURCE"; {source_step}; }}')
+
+    assert "SOURCE" in calls
+    assert FORGET not in calls
+
+
+def test_a_dry_run_keeps_the_removal_record(run: Run) -> None:
+    code, calls = run(dry_run=True)
+
+    assert code == 0
+    assert "SOURCE" in calls
+    assert FORGET not in calls
+
+
+def test_a_removal_record_that_stays_is_a_failure_of_the_tick_and_does_not_stop_the_instance(run: Run) -> None:
+    run.fail("forget_rc", 1)
+
+    _, calls = run.script(
+        f"""
+        _reconcile_one_connector example-connector {shlex.quote(str(run.root))} 1 nocode '' '' \\
+          bronze_example main example-secret 0 1 '' '' example-workspace
+        calls "FAILED $_RECONCILE_FAILED"
+        """
+    )
+
+    assert "RESULT 4711 configured" in calls
+    assert calls[-1] == "FAILED 1"
 
 
 @pytest.mark.parametrize(
@@ -202,7 +238,7 @@ def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run, v
         ('reconcile_sources() { calls "SOURCE"; return 3; }', ["CHECK", "LOCK", "LIFT", "SOURCE", "UNLOCK"]),
         (
             'reconcile_connections() { calls "CONNECTION"; return 3; }',
-            ["CHECK", "LOCK", "LIFT", "SOURCE", "CONNECTION", "UNLOCK"],
+            ["CHECK", "LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", "UNLOCK"],
         ),
     ],
     ids=["source-step", "connection-step"],
@@ -279,7 +315,84 @@ def test_a_republish_with_a_failed_check_refreshes_nothing_and_syncs_nothing(run
     code, calls = run(source_id=source_id, stubs=REPUBLISHED, trigger=True)
 
     assert code == 0
-    assert calls == ["CHECK", "LOCK", "SUSPEND", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
+    assert calls == [
+        "CHECK",
+        "LOCK",
+        "SUSPEND",
+        "LABEL insight.cyberfabric.com/secret-revision-",
+        "RESULT 4711 check_failed GitHub refused the token",
+        "UNLOCK",
+    ], "a label that stays would say that the CronWorkflow runs on applied settings"
+
+
+def bundle_run(run: Run, *, failed: str, source_id: str = "main") -> list[str]:
+    def row(connector: str, secret: str) -> str:
+        return "\t".join([connector, str(run.root), "1", "nocode", "", "", "bronze_example", "main", secret, "hash"])
+
+    plan = "\n".join(
+        [
+            row("example-bundled", "example/shared"),
+            row("example-own", "example/own"),
+            row("example-connector", "example/shared"),
+            row("example-other", "example/other"),
+        ]
+    )
+    _, calls = run.script(
+        f"""
+        connector_schedules_read() {{ :; }}
+        _reconcile_mark_colliding_connectors() {{ :; }}
+        reconcile_remove_instance() {{ calls "REMOVE $2"; }}
+        reconcile_prune_removed_instances() {{ :; }}
+        reconcile_sweep_orphan_schedules() {{ :; }}
+        reconcile_gc_orphans() {{ :; }}
+        reconcile_definitions() {{ printf 'noop\\tnone\\t%s\\n' "$2"; }}
+        ab_check_source() {{
+          calls "CHECK $2"
+          [[ "$2" != {shlex.quote(failed)} ]] && printf 'passed\\n' || printf 'failed\\tThe token has no permission.\\n'
+        }}
+        argo_applied_revision() {{ :; }}
+        argo_label_revision() {{ :; }}
+        argo_suspend_unapplied_settings() {{ calls "SUSPEND $1"; }}
+        sweep_record_result() {{ local reason; reason="$(cat)"; calls "RESULT $1 $4${{reason:+ $reason}}"; }}
+        argo_settle_bundles() {{ calls "SETTLE $(sort | tr '\\t\\n' ' ;')"; }}
+        _reconcile_tenant {shlex.quote(plan)} 0 1 {"example-connector main" if source_id else "'' ''"}
+        """
+    )
+    return [call for call in calls if call.split()[0] in ("CHECK", "SUSPEND", "RESULT", "SETTLE", "REMOVE")]
+
+
+def test_a_run_for_one_instance_checks_the_main_then_its_bundled_connectors_then_settles_the_group(run: Run) -> None:
+    assert bundle_run(run, failed="example-bundled") == [
+        "CHECK example-connector",
+        "RESULT example-connector configured",
+        "CHECK example-bundled",
+        "SUSPEND example-bundled",
+        "RESULT example-bundled check_failed The token has no permission.",
+        "SETTLE example-bundled main example/shared;example-connector main example/shared;",
+        "REMOVE example-connector",
+    ]
+
+
+def test_source_ids_that_are_equal_as_numbers_name_different_bundles(run: Run) -> None:
+    plan = "\n".join(
+        "\t".join([connector, "dir", "1", "nocode", "", "", "bronze_example", source_id, secret, "hash"])
+        for source_id, secret in (("07", "7"), ("7", "7.0"))
+        for connector in ("example-connector", "example-bundled")
+    )
+
+    _, calls = run.script(f'_reconcile_bundle_rows {shlex.quote(plan)} example-connector 07 | cut -f1,8 >> "$CALLS"')
+
+    assert calls == ["example-connector\t07", "example-bundled\t07"]
+
+
+def test_a_tick_settles_every_part_of_its_plan_after_the_last_check(run: Run) -> None:
+    calls = bundle_run(run, failed="", source_id="")
+
+    assert len([call for call in calls if call.startswith("CHECK")]) == 4
+    assert calls[-1] == (
+        "SETTLE example-bundled main example/shared;example-connector main example/shared;"
+        "example-other main example/other;example-own main example/own;"
+    )
 
 
 def test_a_later_passed_check_lifts_the_settings_unapplied_mark_and_provisions_in_full(run: Run) -> None:
@@ -295,6 +408,7 @@ def test_a_later_passed_check_lifts_the_settings_unapplied_mark_and_provisions_i
         "LOCK",
         "LIFT",
         "SOURCE",
+        FORGET,
         "CONNECTION",
         "REFRESH",
         "APPLY",
@@ -396,45 +510,68 @@ def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run)
     assert "RESULT 4712 configured" in calls
 
 
-@pytest.mark.parametrize(
-    ("labels", "marker"),
-    [
-        (
-            {"insight.cyberfabric.com/managed-by": "connectors-api"},
-            " insight.cyberfabric.com/managed-by=connectors-api",
-        ),
-        ({}, ""),
-    ],
-    ids=["connectors-api", "operator"],
-)
-def test_a_configured_instance_carries_the_managed_by_label_of_its_secret(
-    run: Run, labels: dict[str, str], marker: str
-) -> None:
-    _, calls = run(stubs=secret_labelled(labels))
-
-    assert f"LABEL insight.cyberfabric.com/secret-revision=4711{marker}" in calls
+MANAGED_BY = "insight.cyberfabric.com/managed-by"
+API_MADE = {MANAGED_BY: "connectors-api"}
 
 
 @pytest.mark.parametrize(
-    ("labels", "written"),
-    [
-        (
-            {"insight.cyberfabric.com/managed-by": "connectors-api"},
-            ["LABEL insight.cyberfabric.com/secret-revision=4711 insight.cyberfabric.com/managed-by=connectors-api"],
-        ),
-        ({}, []),
-    ],
-    ids=["connectors-api", "operator"],
+    ("secret_labels", "job_labels", "made_by"),
+    [({}, API_MADE, None), ({}, {}, None), (API_MADE, {}, "connectors-api"), (API_MADE, API_MADE, "connectors-api")],
+    ids=["operator-takes-over", "operator", "api-takes-over", "api"],
 )
-def test_a_tick_gives_the_managed_by_label_to_a_cronworkflow_that_carries_the_revision(
-    run: Run, labels: dict[str, str], written: list[str]
+@pytest.mark.parametrize("applied", ["4700", "4711"], ids=["new-revision", "carried-revision"])
+@pytest.mark.parametrize(
+    ("verdict", "stub"),
+    [
+        ("passed", ""),
+        ("failed\tThe token expired.", ""),
+        ("passed", "valsec_check_secret() { printf token; return 2; }"),
+    ],
+    ids=["configured", "check-failed", "refused"],
+)
+def test_the_managed_by_label_names_the_maker_of_the_secret_that_gives_the_instance_now(
+    run: Run,
+    secret_labels: dict[str, str],
+    job_labels: dict[str, str],
+    made_by: str | None,
+    applied: str,
+    verdict: str,
+    stub: str,
 ) -> None:
-    run.airbyte(source=True)
-    run.cronworkflow("4711")
+    run.airbyte(source=True, cfg_hash="f" * 64)
+    run.verdict(verdict)
+    job = run.state / "job-labels.json"
+    job.write_text(
+        json.dumps(
+            {"insight.cyberfabric.com/tenant": TENANT, "insight.cyberfabric.com/secret-revision": applied, **job_labels}
+        )
+    )
 
-    _, calls = run(source_id="", stubs=secret_labelled(labels))
+    code, _ = run(source_id="", stubs=secret_labelled(secret_labels) + JOB_THAT_KEEPS_ITS_LABELS + stub)
 
-    assert [call for call in calls if call.startswith(("LABEL", "RESULT"))] == written
+    assert code == 0
+    assert json.loads(job.read_text()).get(MANAGED_BY) == made_by
+
+
+JOB_THAT_KEEPS_ITS_LABELS = """
+eval "$(declare -f kubectl | sed '1s/^kubectl /labelled_secret_kubectl /')"
+kubectl() {
+  local labels="$STATE/job-labels.json" word
+  case "$*" in
+    *' get cronworkflow.argoproj.io/'*) jq '{metadata: {labels: .}}' "$labels" ;;
+    *' label '*)
+      for word in "${@:4}"; do
+        case "$word" in
+          insight.*=*) jq --arg k "${word%%=*}" --arg v "${word#*=}" '.[$k] = $v' "$labels" > "$labels.new" ;;
+          insight.*-) jq --arg k "${word%-}" 'del(.[$k])' "$labels" > "$labels.new" ;;
+          *) continue ;;
+        esac
+        mv "$labels.new" "$labels"
+      done ;;
+    *) labelled_secret_kubectl "$@" ;;
+  esac
+}
+"""
 
 
 def secret_labelled(labels: dict[str, str]) -> str:
@@ -445,7 +582,6 @@ def secret_labelled(labels: dict[str, str]) -> str:
     kubectl() {{
       case "$*" in
         *' get secret '*) printf '%s' {shlex.quote(secret)} ;;
-        *' label '*) calls "LABEL ${{*:6}}" ;;
         *) harness_kubectl "$@" ;;
       esac
     }}
@@ -659,7 +795,7 @@ def test_a_check_that_fails_after_another_run_configured_the_revision_keeps_it_c
     code, calls = run(source_id=source_id, stubs=other_run_configures)
 
     assert code == 0
-    assert calls == ["CHECK", "LOCK", "LIFT", "SOURCE", "CONNECTION", *tail]
+    assert calls == ["CHECK", "LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", *tail]
 
 
 def test_an_unreadable_airbyte_after_a_failed_check_records_nothing(run: Run) -> None:
@@ -841,7 +977,7 @@ def test_a_tick_owes_no_result_for_the_revision_its_cronworkflow_carries(run: Ru
     code, calls = run(source_id="")
 
     assert code == 0
-    assert calls == ["LOCK", "LIFT", "SOURCE", "CONNECTION", "APPLY", "UNLOCK"]
+    assert calls == ["LOCK", "LIFT", "SOURCE", FORGET, "CONNECTION", "APPLY", "UNLOCK"]
 
 
 @pytest.mark.parametrize("applied", ["4700", None], ids=["older-revision", "no-cronworkflow"])

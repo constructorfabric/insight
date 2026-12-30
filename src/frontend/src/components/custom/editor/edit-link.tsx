@@ -24,6 +24,7 @@ export function EditLink({
         <Link
           to="/dashboards/edit/$kind/$name"
           params={{ kind, name: id }}
+          search
         />
       }
     >
@@ -40,7 +41,7 @@ export function NewLink({ kind, noun }: { kind: EditableKind; noun: string }) {
       size="sm"
       icon={<Plus />}
       nativeButton={false}
-      render={<Link to="/dashboards/new/$kind" params={{ kind }} />}
+      render={<Link to="/dashboards/new/$kind" params={{ kind }} search />}
     >
       New {noun}
     </Button>

@@ -58,6 +58,10 @@ class TenantRefs(TypedDict):
     twins: dict[str, str]
     # The twins' own expected totals, keyed by the email they share. None without the fixture.
     twin_golden_metrics: GoldenMetricsDoc | None
+    # Fixture name -> tenant of each lead tenant's one lead. Empty without the fixture.
+    leads: dict[str, str]
+    # Fixture name -> tenant of each lead tenant's admin operator. Empty without the fixture.
+    operators: dict[str, str]
 
 
 class Capabilities(TypedDict):
@@ -284,6 +288,8 @@ def _fixtures(personas: list[PersonaEntry]) -> dict[str, PersonaEntry]:
         catalog["other_tenant_lead"] = ref(by_uuid[profiles.OTHER_TENANT_PERSON_UUID])
     if profiles.OTHER_TENANT_READER_UUID in by_uuid:
         catalog["other_tenant_reader"] = ref(by_uuid[profiles.OTHER_TENANT_READER_UUID])
+    if profiles.OTHER_TENANT_OPERATOR_UUID in by_uuid:
+        catalog["other_tenant_operator"] = ref(by_uuid[profiles.OTHER_TENANT_OPERATOR_UUID])
     for name, uuid in (
         ("sales_lead", profiles.SALES_LEAD_UUID),
         ("hr_lead", profiles.HR_LEAD_UUID),
@@ -330,8 +336,29 @@ def build_manifest(
         )
         roster += profiles.build_other_tenant_roster()
 
+    # The leads stay out of the golden roster below: they own no seeded activity.
+    leads = profiles.build_lead_tenant_roster() if config.cross_tenant_fixture_enabled(env) else []
+    operators = (
+        profiles.build_lead_tenant_operator_roster()
+        if config.cross_tenant_fixture_enabled(env)
+        else []
+    )
     personas = [_persona(p) for p in roster]
     fixtures = _fixtures(personas)
+    lead_tenants: dict[str, str] = {}
+    for index, (lead_tenant, lead) in enumerate(leads, start=1):
+        persona = _persona(lead)
+        personas.append(persona)
+        name = profiles.lead_tenant_fixture(index)
+        fixtures[name] = persona
+        lead_tenants[name] = lead_tenant
+    operator_tenants: dict[str, str] = {}
+    for index, (lead_tenant, operator) in enumerate(operators, start=1):
+        persona = _persona(operator)
+        personas.append(persona)
+        name = profiles.lead_tenant_operator_fixture(index)
+        fixtures[name] = persona
+        operator_tenants[name] = lead_tenant
 
     # INVARIANT: the `analytics` step writes the catalogue whenever this names a
     # database, so the manifest declares it on the same condition.
@@ -358,6 +385,8 @@ def build_manifest(
                 if ref["uuid"] in twinned
             },
             "twin_golden_metrics": twin_golden,
+            "leads": lead_tenants,
+            "operators": operator_tenants,
         },
         "realm": {"name": REALM_NAME, "issuer": issuer},
         "personas": personas,

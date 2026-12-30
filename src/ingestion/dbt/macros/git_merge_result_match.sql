@@ -1,6 +1,5 @@
 {# Join condition matching a merged pull request to the commit its merge
-   produced, for the two models that need that commit: git_derived_commits and
-   git_superseded_file_changes.
+   produced, for git_merge_results.
 
    WORKAROUND: the reported hash is RESOLVED against the collected commit, not
    compared to it. Bitbucket Cloud answers `merge_commit.hash` with a
@@ -14,8 +13,8 @@
 
    Scoped to the request's own repository: a prefix is a weak key, and a commit
    in another repository that happens to share it is another author's work.
-   The caller decides what to do when more than one commit matches — both
-   callers refuse to mark anything. #}
+   The caller decides what to do when more than one commit matches —
+   git_merge_results keeps no row for that request. #}
 {% macro git_merge_result_match(request, commit) -%}
 {{ commit }}.insight_tenant_id = {{ request }}.insight_tenant_id
         AND {{ commit }}.insight_source_id = {{ request }}.insight_source_id

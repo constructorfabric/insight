@@ -21,6 +21,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 CLICKHOUSE_PORT_KEY = "CLICKHOUSE_HTTP_PORT"
 MARIADB_PORT_KEY = "MARIADB_PORT"
+REDIS_PORT_KEY = "REDIS_PORT"
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,9 @@ class InstanceConfig:
     mariadb_password: str
     mariadb_database: str
     source: str
+    redis_host: str = PUBLISHED_HOST
+    #: None when the env file names no Redis port.
+    redis_port: int | None = None
 
     def __str__(self) -> str:
         return f"clickhouse {self.ch_host}:{self.ch_http_port}, mariadb {self.mariadb_host}:{self.mariadb_port} (from {self.source})"
@@ -102,6 +106,7 @@ def resolve_instance(
             mariadb_password=_required(values, "MARIADB_PASSWORD", path),
             mariadb_database=values.get("MARIADB_DATABASE", "analytics").strip() or "analytics",
             source=str(path),
+            redis_port=_port(values, REDIS_PORT_KEY, path) if values.get(REDIS_PORT_KEY) else None,
         )
     tried = ", ".join(str(path) for path in candidates)
     raise StandConnectionError(f"cannot find an instance env file — tried {tried}")

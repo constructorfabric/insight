@@ -178,6 +178,20 @@ def test_only_existing_service_users_hold_the_quota(clickhouse: str) -> None:
     assert holders.strip() == "['insight_identity','presentation']"
 
 
+def test_a_reader_under_a_configured_name_holds_the_quota(clickhouse: str) -> None:
+    ok, resp = _admin("CREATE USER metrics_ro IDENTIFIED BY 'reader-example'")
+    assert ok, resp
+    try:
+        _enable(CLICKHOUSE_TENANT_QUOTA_MAX_QUERIES="1000", CLICKHOUSE_V3_READER_USER="metrics_ro")
+
+        ok, holders = _admin("SELECT arraySort(apply_to_list) FROM system.quotas WHERE name = 'insight_tenant'")
+
+        assert ok, holders
+        assert holders.strip() == "['insight_identity','metrics_ro','presentation']"
+    finally:
+        _admin("DROP USER IF EXISTS metrics_ro")
+
+
 @pytest.mark.parametrize(
     "env",
     [

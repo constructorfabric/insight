@@ -66,10 +66,10 @@ from .generators.snapshots import existing_snapshots, prune_seeded_snapshots, so
 from .profiles import (
     TENANT_OTHER,
     Person,
+    activity_tenants,
     build_other_tenant_org,
     build_seeded_roster,
     get_dev_user_email,
-    seeded_tenants,
 )
 
 LOG = logging.getLogger("seed.silver")
@@ -195,11 +195,12 @@ COLLAB_CHAIN_SELECT = (
     "m365__collab_chat_activity+",
     "m365__collab_email_activity+",
     "m365__collab_meeting_activity+",
-    # No row is emitted for these two, but the class they feed has to exist:
-    # gold's collab evidence reads it, and an unbuilt relation fails the model
+    # No row is emitted for these, but the classes they feed have to exist:
+    # gold's collab evidence reads them, and an unbuilt relation fails the model
     # rather than contributing nothing.
     "m365__collab_document_activity_onedrive+",
     "m365__collab_document_activity_sharepoint+",
+    "m365__collab_calendar_activity+",
     "slack__collab_chat_activity+",
     # Named before the activity model, which reads it by raw name rather than
     # ref() — so dbt cannot infer the dependency and would build neither.
@@ -262,6 +263,10 @@ GIT_CHAIN_SELECT = (
     # an unbuilt relation fails the model.
     "github__pull_requests_reviewers+",
 )
+
+# Classes gold reads that a stand seeded before they existed lacks: a gold-only
+# rebuild over that retained dataset builds them first, empty where no bronze is.
+GOLD_PREREQUISITE_SELECT = ("m365__collab_calendar_activity+",)
 
 CI_CHAIN_SELECT = (
     "github__ci_runs+",
@@ -348,7 +353,7 @@ def reset_seeded_snapshots(client: clickhouse_connect.driver.client.Client) -> N
     sources = sources_to_rebuild(present)
     if sources:
         build_gold(dbt_select=" ".join(f"+{model}" for model in sources), full_refresh=True)
-    for tenant in seeded_tenants(os.environ):
+    for tenant in activity_tenants(os.environ):
         prune_seeded_snapshots(client, tenant, present)
 
 
@@ -471,7 +476,7 @@ def run_gold() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     apply_ch_migrations()
-    build_gold()
+    build_gold(dbt_select=" ".join(("tag:gold", *GOLD_PREREQUISITE_SELECT)))
     LOG.info("DONE: gold models rebuilt over the current identity map.")
 
 

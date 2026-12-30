@@ -16,6 +16,7 @@
         'max_bytes_before_external_group_by': 2000000000,
         'max_bytes_before_external_sort': 2000000000,
         'query_plan_join_swap_table': 'false',
+        'join_algorithm': 'hash',
     }),
     pre_hook=[
         "{{ jira_journal_drop_rows_bronze_cannot_account_for() }}",

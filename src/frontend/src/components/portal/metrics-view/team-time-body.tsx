@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 
@@ -16,7 +17,10 @@ import {
 } from "@/lib/portal/metrics-team-time";
 import { keysWithData, type CompareTeam } from "@/lib/portal/metrics-view";
 import { teamTimeFilename, teamTimeMatrix } from "@/lib/portal/metrics-view-export";
-import { useSetPortalSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
+import { linkTo } from "@/lib/portal/portal-routes";
+import { useNavLocation } from "@/lib/portal/use-nav-location";
+import { useVisibilityPolicy } from "@/queries/identity-me";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import type { MetricsViewData } from "@/queries/metrics-view";
 
@@ -51,7 +55,10 @@ export function TeamTimeBody({
   onCompareTeam: (teamId: string) => void;
 }) {
   const { t } = useTranslation();
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
+  const navigate = useNavigate();
+  const { person } = useNavLocation();
+  const { isFlat } = useVisibilityPolicy();
   const loading =
     after.isPending ||
     before.isPending ||
@@ -79,7 +86,20 @@ export function TeamTimeBody({
           people={members}
           teams={teams}
           picked={[]}
-          onCompare={(ids) => setSearch({ ...LEAVE_TEAM_TIME, compare: ids.join(",") })}
+          onCompare={(ids) => {
+            void navigate({
+              ...linkTo({
+                zone: "people",
+                person: isFlat ? undefined : person,
+                item: "metrics",
+              }),
+              search: (prev) => ({
+                ...prev,
+                ...LEAVE_TEAM_TIME,
+                compare: ids.join(","),
+              }),
+            });
+          }}
           team={team.id}
           onCompareTeam={onCompareTeam}
           align="start"
@@ -96,7 +116,16 @@ export function TeamTimeBody({
             variant="ghost"
             size="sm"
             icon={<X />}
-            onClick={() => setSearch(LEAVE_TEAM_TIME)}
+            onClick={() => {
+              void navigate({
+                ...linkTo({
+                  zone: "people",
+                  person: isFlat ? undefined : person,
+                  item: "metrics",
+                }),
+                search: (prev) => ({ ...prev, ...LEAVE_TEAM_TIME }),
+              });
+            }}
           >
             {t("metrics_view.exit_compare")}
           </Button>
@@ -122,13 +151,12 @@ export function TeamTimeBody({
             change={change}
             weeks={weeks}
             latest={latestChangeDate(weeks, today)}
-            onChange={(next) => setSearch({ change: next }, { replace: true })}
-            onWeeks={(next) =>
-              setSearch(
-                { weeks: next, change: resolveChangeDate(change, next, today) },
-                { replace: true },
-              )
-            }
+            onChange={(next) => {
+              setPageChoice({ change: next });
+            }}
+            onWeeks={(next) => {
+              setPageChoice({ weeks: next, change: resolveChangeDate(change, next, today) });
+            }}
           />
         </div>
       </div>

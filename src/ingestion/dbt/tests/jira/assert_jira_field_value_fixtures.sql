@@ -25,6 +25,10 @@ WITH fixtures AS (
             ('scalar string',      'scalar',       '"Example summary"',        ['Example summary'],   ['Example summary']),
             ('scalar number',      'scalar',       '8100',                     ['8100'],              ['8100']),
             ('scalar bool',        'scalar',       'true',                     ['true'],              ['true']),
+            ('archived',           'archive_flag', '{"isArchived":true}',      ['true'],              ['true']),
+            ('active',             'archive_flag', '{"isArchived":false}',     ['false'],             ['false']),
+            ('absent flag',        'archive_flag', '{}',                      CAST([] AS Array(String)), CAST([] AS Array(String))),
+            ('null flag',          'archive_flag', '{"isArchived":null}',      CAST([] AS Array(String)), CAST([] AS Array(String))),
             ('scalar null',        'scalar',       'null',                     CAST([] AS Array(String)), CAST([] AS Array(String))),
             ('scalar absent',      'scalar',       '',                         CAST([] AS Array(String)), CAST([] AS Array(String))),
 

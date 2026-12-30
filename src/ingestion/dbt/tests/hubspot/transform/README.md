@@ -51,3 +51,4 @@ are support customers, and the support classes. A bronze row without a valid
 tenant fails the build of the CRM staging model that reads it; with
 `--vars '{bronze_tenant_on_invalid: warn}'` it builds, and the `not_empty` test on
 the tenant of each support model that reads it reports the row.
+The property decision check reports only the properties that the portal still defines.

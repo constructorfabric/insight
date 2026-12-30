@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import SECRETS_STILL_GONE, Definition, Source, listing, plan_row, sync_user
+from reconcile_inputs import NO_SYNC_SCHEDULES, SECRETS_STILL_GONE, Definition, Source, listing, plan_row, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -182,6 +182,8 @@ class TestTheRestOfTheTick:
         ab_list_definitions() {{ return 1; }}
         ab_list_sources() {{ printf '%s' {json.dumps(listing([DOOMED]))}; }}
         disc_load_instances() {{ printf '%b\\n' '{plan}'; }}
+        disc_load_secrets() {{ :; }}
+        {NO_SYNC_SCHEDULES}
         {sync_user(tmp_path / "sync-user")}
         reconcile_run 0 1 0 "" ""
         """

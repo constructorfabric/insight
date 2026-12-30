@@ -17,6 +17,10 @@ const adminGate = vi.hoisted(() => ({
 vi.mock("@/queries/identity-me", () => ({
   useIsAdmin: () => adminGate.value,
 }));
+vi.mock("@tanstack/react-router", async () => {
+  const { portalRouterMock } = await import("@/test/portal-router");
+  return portalRouterMock();
+});
 
 vi.mock("@/components/portal/identities/workbench", () => ({
   Workbench: () => <div data-testid="identities-workbench" />,
@@ -53,7 +57,9 @@ describe("Manage · What's new", () => {
     render(<ManageView item="whats-new" />);
 
     expect(screen.getByText("Insight · What's new")).toBeInTheDocument();
-    expect(screen.getByText("Metrics view")).toBeInTheDocument();
+    expect(
+      screen.getByText("Set up connectors (administrators)")
+    ).toBeInTheDocument();
     expect(screen.queryByRole("banner")).not.toBeInTheDocument();
   });
 });
@@ -66,7 +72,7 @@ describe("Manage · Connectors", () => {
     expect(
       screen.queryByTestId("connector-health-pane")
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
   });
 
   it("opens for an operator", () => {
@@ -87,7 +93,7 @@ describe("Manage · API tokens", () => {
     render(<ManageView item="api-tokens" />);
 
     expect(screen.queryByTestId("api-tokens-view")).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
   });
 
   it("opens for an admin", () => {
@@ -120,7 +126,7 @@ describe("identities gate", () => {
     gate({});
     render(<ManageView item="identities" />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent(/admin surface/i);
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
     expect(screen.queryByText(/under construction/i)).not.toBeInTheDocument();
   });
 
@@ -128,7 +134,7 @@ describe("identities gate", () => {
     gate({ isPending: true });
     render(<ManageView item="identities" />);
 
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
     expect(screen.queryByText(/under construction/i)).not.toBeInTheDocument();
   });
 
@@ -137,7 +143,7 @@ describe("identities gate", () => {
     render(<ManageView item="identities" />);
 
     expect(screen.getByTestId("identities-workbench")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
   });
 
   it("says 'could not verify' with a retry when the check itself failed", async () => {

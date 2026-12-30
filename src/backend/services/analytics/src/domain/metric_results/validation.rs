@@ -209,7 +209,7 @@ pub async fn validate_request(
     }
     definition_keys.sort();
     definition_keys.dedup();
-    let definitions = load_definitions(db, tenant_id, &definition_keys).await?;
+    let definitions = load_definitions(db, &definition_keys).await?;
     let mut metrics = Vec::with_capacity(req.metrics.len());
 
     for metric in req.metrics {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use axum::body::to_bytes;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Json, Router};
@@ -76,9 +76,18 @@ async fn body(response: Response, expected: StatusCode) -> Result<Value, Box<dyn
 }
 
 async fn refresh(state: &Arc<AppState>, grant: &RefreshGrant, refresh_token: &str) -> Response {
+    refresh_with_headers(state, HeaderMap::new(), grant, refresh_token).await
+}
+
+async fn refresh_with_headers(
+    state: &Arc<AppState>,
+    headers: HeaderMap,
+    grant: &RefreshGrant,
+    refresh_token: &str,
+) -> Response {
     token(
         Extension(state.clone()),
-        HeaderMap::new(),
+        headers,
         Form(TokenRequest {
             grant_type: "refresh_token".to_owned(),
             client_id: Some(grant.client_id.clone()),
@@ -414,9 +423,10 @@ async fn an_mcp_refresh_of_a_suspended_tenant_is_refused_and_another_tenant_refr
     )
     .await?;
 
-    for (tenant, refused) in [(suspended, true), (active, false)] {
+    for (host, tenant, refused) in [("a.example", suspended, true), ("b.example", active, false)] {
         let stored = RefreshGrant {
             tenant_id: tenant,
+            resource: format!("https://{host}/mcp"),
             ..grant(now_secs() + 600)
         };
         let token = Uuid::now_v7().to_string();
@@ -425,7 +435,9 @@ async fn an_mcp_refresh_of_a_suspended_tenant_is_refused_and_another_tenant_refr
             .put_refresh(&token_hash(&token), &stored, 600)
             .await?;
 
-        let response = refresh(&state, &stored, &token).await;
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static(host));
+        let response = refresh_with_headers(&state, headers, &stored, &token).await;
 
         if refused {
             assert_eq!(

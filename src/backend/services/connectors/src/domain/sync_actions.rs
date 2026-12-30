@@ -29,7 +29,7 @@ pub(crate) enum Error {
     NotReady,
     #[error("The sync is already running.")]
     Active,
-    #[error("The sync execution changed.")]
+    #[error("The sync changed. Reload the page and try again.")]
     Stale,
     #[error("The sync operation is unavailable.")]
     Unavailable,
@@ -77,7 +77,12 @@ pub(crate) async fn start(
     let lock = lock::acquire(&state.db, tenant, instance).await?;
     let result = submit(state, &api, tenant, instance, request_id, decision).await;
     if let Err(error) = lock.release().await {
-        tracing::warn!(%error, "The sync operation lock release did not complete.");
+        tracing::warn!(
+            %error,
+            connector = instance.connector(),
+            source_id = instance.source_id(),
+            "The sync operation lock release did not complete."
+        );
     }
     result
 }

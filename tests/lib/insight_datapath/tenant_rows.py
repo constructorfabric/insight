@@ -3,6 +3,9 @@
 The tenant delete test seeds two tenants this way and counts their rows. A table holds
 tenant rows when it has the standard tenant column, or a catalogue entry of class
 tenant, builtin or child (`src/ingestion/config/tenant-stores.yaml`).
+
+The helpers take an open client: the test reads every tenant table many times, and a
+new connection per statement costs more than the statement.
 """
 
 from __future__ import annotations
@@ -12,6 +15,10 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
+
+from clickhouse_connect.driver.client import Client
+from pymysql.connections import Connection
 
 from insight_datapath import clickhouse as ch
 from insight_datapath import mariadb
@@ -36,6 +43,17 @@ class TenantTable:
     @property
     def name(self) -> str:
         return f"{self.database}.{self.table}"
+
+    @property
+    def quoted(self) -> str:
+        return f"`{self.database}`.`{self.table}`"
+
+
+@dataclass(frozen=True)
+class TableRows:
+    #: Rows per tenant asked for. Empty for a child: it has no tenant column to count by.
+    of_tenant: Mapping[uuid.UUID, int]
+    whole: int
 
 
 def _tenant_tables(
@@ -99,13 +117,12 @@ def _clickhouse_value(column_type: str) -> str | None:
     return f"CAST({expression} AS {column_type})"
 
 
-def insert_clickhouse_row(cfg: InstanceConfig, table: TenantTable, tenant: uuid.UUID) -> None:
-    columns = ch.query(
-        cfg,
+def insert_clickhouse_row(client: Client, table: TenantTable, tenant: uuid.UUID) -> None:
+    columns = client.query(
         "SELECT name, type FROM system.columns "
         f"WHERE database = {ch.literal(table.database)} AND table = {ch.literal(table.table)} "
         "AND default_kind NOT IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL') ORDER BY position",
-    )
+    ).result_rows
     names: list[str] = []
     values: list[str] = []
     for name, column_type in columns:
@@ -117,20 +134,33 @@ def insert_clickhouse_row(cfg: InstanceConfig, table: TenantTable, tenant: uuid.
         if value is not None:
             names.append(f"`{name}`")
             values.append(value)
-    ch.execute(
-        cfg,
-        f"INSERT INTO `{table.database}`.`{table.table}` ({', '.join(names)}) SELECT {', '.join(values)}",
-    )
+    client.command(f"INSERT INTO {table.quoted} ({', '.join(names)}) SELECT {', '.join(values)}")
 
 
-def clickhouse_count(cfg: InstanceConfig, table: TenantTable, tenant: uuid.UUID) -> int:
+def _clickhouse_tenant(table: TenantTable) -> str:
     assert table.column is not None
-    rows = ch.query(
-        cfg,
-        f"SELECT count() FROM `{table.database}`.`{table.table}` "
-        f"WHERE lower(toString(`{table.column}`)) = {ch.literal(str(tenant))}",
+    return f"lower(toString(`{table.column}`))"
+
+
+def clickhouse_rows(client: Client, table: TenantTable, tenants: Sequence[uuid.UUID]) -> TableRows:
+    """Rows of each tenant and of the whole table, in one scan."""
+    column = _clickhouse_tenant(table)
+    per_tenant = [f"countIf({column} = {ch.literal(str(tenant))})" for tenant in tenants]
+    (row,) = client.query(
+        f"SELECT {', '.join(per_tenant)}, count() FROM {table.quoted}"
+    ).result_rows
+    *found, whole = (int(value) for value in row)
+    return TableRows(dict(zip(tenants, found, strict=True)), whole)
+
+
+def delete_clickhouse_rows(
+    client: Client, table: TenantTable, tenants: Sequence[uuid.UUID]
+) -> None:
+    listed = ", ".join(ch.literal(str(tenant)) for tenant in tenants)
+    client.command(
+        f"ALTER TABLE {table.quoted} DELETE WHERE {_clickhouse_tenant(table)} IN ({listed}) "
+        "SETTINGS mutations_sync = 2"
     )
-    return int(rows[0][0])
 
 
 @dataclass(frozen=True)
@@ -163,10 +193,18 @@ def mariadb_tenant_tables(cfg: InstanceConfig, catalogue: ts.Catalogue) -> list[
     return _tenant_tables(catalogue.mariadb, ts.mariadb_relations(cfg), stored)
 
 
-def _foreign_keys(cfg: InstanceConfig, table: TenantTable) -> dict[str, tuple[str, str]]:
+def _maria_rows(
+    connection: Connection, sql: str, parameters: Sequence[Any] = ()
+) -> list[tuple[Any, ...]]:
+    with connection.cursor() as cursor:
+        cursor.execute(sql, tuple(parameters))
+        return list(cursor.fetchall())
+
+
+def _foreign_keys(connection: Connection, table: TenantTable) -> dict[str, tuple[str, str]]:
     """Column -> (parent table, parent column)."""
-    rows = mariadb.query(
-        cfg,
+    rows = _maria_rows(
+        connection,
         "SELECT column_name, CONCAT(referenced_table_schema, '.', referenced_table_name), referenced_column_name "
         "FROM information_schema.key_column_usage "
         "WHERE table_schema = %s AND table_name = %s AND referenced_table_name IS NOT NULL",
@@ -177,9 +215,9 @@ def _foreign_keys(cfg: InstanceConfig, table: TenantTable) -> dict[str, tuple[st
     }
 
 
-def _columns(cfg: InstanceConfig, table: TenantTable) -> list[_Column]:
-    rows = mariadb.query(
-        cfg,
+def _columns(connection: Connection, table: TenantTable) -> list[_Column]:
+    rows = _maria_rows(
+        connection,
         "SELECT column_name, data_type, column_type, is_nullable, column_default, extra, character_maximum_length "
         "FROM information_schema.columns WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
         (table.database, table.table),
@@ -231,12 +269,12 @@ def _tenant_value(table: TenantTable, tenant: uuid.UUID) -> object:
 
 
 def insert_mariadb_row(
-    cfg: InstanceConfig, table: TenantTable, tenant: uuid.UUID, seed: MariaSeed
+    connection: Connection, table: TenantTable, tenant: uuid.UUID, seed: MariaSeed
 ) -> None:
-    keys = _foreign_keys(cfg, table)
+    keys = _foreign_keys(connection, table)
     now = datetime.now(UTC).replace(microsecond=0, tzinfo=None)
     row: dict[str, object] = {}
-    for column in _columns(cfg, table):
+    for column in _columns(connection, table):
         if column.generated:
             continue
         if column.name == table.column:
@@ -255,19 +293,17 @@ def insert_mariadb_row(
 
     names = ", ".join(f"`{name}`" for name in row)
     marks = ", ".join(["%s"] * len(row))
-    mariadb.query(
-        cfg,
-        f"INSERT INTO `{table.database}`.`{table.table}` ({names}) VALUES ({marks})",
-        list(row.values()),
+    _maria_rows(
+        connection, f"INSERT INTO {table.quoted} ({names}) VALUES ({marks})", list(row.values())
     )
     seed.rows[(table.name, tenant)] = row
 
 
-def parents_first(cfg: InstanceConfig, tables: Sequence[TenantTable]) -> list[TenantTable]:
+def parents_first(connection: Connection, tables: Sequence[TenantTable]) -> list[TenantTable]:
     """Each table after every table it has a foreign key to, so its row can point at theirs."""
     by_name = {table.name: table for table in tables}
     needs = {
-        name: {parent for parent, _ in _foreign_keys(cfg, table).values()}
+        name: {parent for parent, _ in _foreign_keys(connection, table).values()}
         & (by_name.keys() - {name})
         for name, table in by_name.items()
     }
@@ -281,26 +317,48 @@ def parents_first(cfg: InstanceConfig, tables: Sequence[TenantTable]) -> list[Te
     return ordered
 
 
-def mariadb_counts(cfg: InstanceConfig, tables: Sequence[TenantTable]) -> Mapping[str, int]:
-    """Rows per table, every tenant together: a child has no tenant of its own to count by."""
-    return {
-        table.name: int(
-            mariadb.query(cfg, f"SELECT COUNT(*) FROM `{table.database}`.`{table.table}`")[0][0]
-        )
-        for table in tables
-    }
-
-
-def mariadb_count(cfg: InstanceConfig, table: TenantTable, tenant: uuid.UUID) -> int:
-    assert table.column is not None
-    condition = (
+def _maria_tenant(table: TenantTable) -> str:
+    return (
         f"`{table.column}` = %s"
         if (table.column_type or "").startswith("binary")
         else f"LOWER(`{table.column}`) = %s"
     )
-    rows = mariadb.query(
-        cfg,
-        f"SELECT COUNT(*) FROM `{table.database}`.`{table.table}` WHERE {condition}",
-        (_tenant_value(table, tenant),),
+
+
+def mariadb_rows(
+    connection: Connection, table: TenantTable, tenants: Sequence[uuid.UUID]
+) -> TableRows:
+    """Rows of each tenant and of the whole table, in one scan. A child counts only the whole table."""
+    if table.column is None:
+        ((whole,),) = _maria_rows(connection, f"SELECT COUNT(*) FROM {table.quoted}")
+        return TableRows({}, int(whole))
+
+    per_tenant = [f"COALESCE(SUM({_maria_tenant(table)}), 0)" for _ in tenants]
+    (row,) = _maria_rows(
+        connection,
+        f"SELECT {', '.join(per_tenant)}, COUNT(*) FROM {table.quoted}",
+        [_tenant_value(table, tenant) for tenant in tenants],
     )
-    return int(rows[0][0])
+    *found, whole = (int(value) for value in row)
+    return TableRows(dict(zip(tenants, found, strict=True)), whole)
+
+
+def delete_mariadb_rows(
+    connection: Connection, table: TenantTable, tenants: Sequence[uuid.UUID], seed: MariaSeed
+) -> None:
+    """Delete the rows of the tenants. A child row goes by the values it was seeded with."""
+    if table.column is not None:
+        for tenant in tenants:
+            _maria_rows(
+                connection,
+                f"DELETE FROM {table.quoted} WHERE {_maria_tenant(table)}",
+                [_tenant_value(table, tenant)],
+            )
+        return
+
+    for tenant in tenants:
+        row = seed.rows.get((table.name, tenant))
+        if row is None:
+            continue
+        match = " AND ".join(f"`{name}` = %s" for name in row)
+        _maria_rows(connection, f"DELETE FROM {table.quoted} WHERE {match}", list(row.values()))

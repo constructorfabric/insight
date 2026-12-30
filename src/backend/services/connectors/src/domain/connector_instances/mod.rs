@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
 use crate::domain::connector_health::{
-    ConnectorSummary, read_configured, read_finished, read_health, read_results,
+    ConnectorSummary, RunResult, read_configured, read_finished, read_health, read_results,
 };
 use crate::domain::connector_schedules::validation::Violation;
 use crate::domain::connector_schedules::{self, Instance, Pauses, Tenant};
@@ -23,7 +23,7 @@ use crate::domain::connector_status::Decision;
 use crate::infra::cluster::{self, Cluster};
 use dto::{ConnectorInstance, CreateRequest, PatchRequest};
 pub(crate) use fields::{Fields, SecretData, StoredData};
-use model::SourceId;
+use model::generate_source_id;
 pub(crate) use model::{DisplayName, ManagedBy, Revision};
 use reconcile_run::{CONNECTOR_LABEL, TENANT_LABEL};
 pub(crate) use rows::InstanceStatus;
@@ -31,23 +31,22 @@ use store::{ConnectorStore, StoreError, Stored, Write};
 
 const INSTANCE_LIMIT: usize = 20;
 const DISPLAY_NAME: &str = "Enter a name of 1 to 100 characters.";
-const SOURCE_ID: &str = "Enter lowercase letters, digits and hyphens, 63 characters or fewer, that start and end with a letter or a digit.";
 const UNKNOWN_CONNECTOR: &str = "Choose a connector from the catalog.";
 const OPERATOR_ONLY: &str = "Only an operator can add this connector.";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("The connector instance was not found.")]
+    #[error("The connector was not found.")]
     NotFound,
     #[error("The request has fields with problems.")]
     Invalid(Vec<Violation>),
     #[error(transparent)]
     Conflict(#[from] Conflict),
-    #[error("The connector instance changed after it was read. Reload it and try again.")]
+    #[error("The connector changed. Reload the page and try again.")]
     Stale,
-    #[error("Connector management is not available on this install.")]
+    #[error("Connectors cannot be managed here. Ask your operator.")]
     Unavailable,
-    #[error("Every status read slot is in use.")]
+    #[error("Insight is busy. Try again.")]
     Busy,
     #[error(transparent)]
     Store(StoreError),
@@ -61,13 +60,13 @@ pub(crate) enum Error {
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 pub(crate) enum Conflict {
-    #[error("Another connector instance of this tenant uses this source id.")]
+    #[error("Another connector already uses this ID. Try again.")]
     SourceIdInUse,
-    #[error("The tenant has the largest number of connector instances it can have.")]
+    #[error("Another connector of this type uses this name.")]
+    DisplayNameInUse,
+    #[error("You cannot add more connectors. Remove one first.")]
     Limit,
-    #[error(
-        "An operator manages this connector instance. Only an operator can change or delete it."
-    )]
+    #[error("Your operator manages this connector. Only your operator can change or remove it.")]
     ReadOnly,
 }
 
@@ -75,6 +74,7 @@ impl Conflict {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::SourceIdInUse => "SOURCE_ID_IN_USE",
+            Self::DisplayNameInUse => "DISPLAY_NAME_IN_USE",
             Self::Limit => "INSTANCE_LIMIT",
             Self::ReadOnly => "READ_ONLY",
         }
@@ -114,15 +114,8 @@ impl From<StoreError> for Error {
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    with_health(caller, store.list(caller.tenant).map_err(Error::from)).await
-}
-
-async fn with_health(
-    caller: &Caller<'_>,
-    stored: impl Future<Output = Result<Vec<Stored>, Error>>,
-) -> Result<Vec<ConnectorInstance>, Error> {
     let (signals, health) = tokio::try_join!(
-        tenant_signals(caller, stored),
+        tenant_signals(caller, store.list(caller.tenant).map_err(Error::from)),
         read_health(caller.ledger).map_err(Error::from),
     )?;
     rows_of(caller, signals, &health.summaries, rows::rows).await
@@ -170,7 +163,7 @@ async fn one<T>(
         .map(|member| (member.connector(), member.source_id()))
         .collect();
     let (signals, health) = tokio::try_join!(
-        instance_signals(caller, &main, &members, known),
+        instance_signals(caller, instance, &main, &members, known),
         read_configured(caller.ledger, &keys).map_err(Error::from),
     )?;
     rows_of(caller, signals, &health, build).await
@@ -179,6 +172,7 @@ async fn one<T>(
 #[derive(Debug)]
 struct Signals {
     stored: Vec<Stored>,
+    results: Vec<RunResult>,
     runs: Vec<Instance>,
     cron_workflows: Vec<DynamicObject>,
     pauses: Pauses,
@@ -188,15 +182,17 @@ async fn tenant_signals(
     caller: &Caller<'_>,
     stored: impl Future<Output = Result<Vec<Stored>, Error>>,
 ) -> Result<Signals, Error> {
+    let stored = stored.await?;
+    let results = results_of(caller, &stored).await?;
     let jobs = format!("{TENANT_LABEL}={}", caller.tenant);
-    let (stored, runs, cron_workflows, pauses) = tokio::try_join!(
-        stored,
+    let (runs, cron_workflows, pauses) = tokio::try_join!(
         reconcile_runs(caller, None).map(Ok),
         sync_cron_workflows(caller, &jobs).map(Ok),
         connector_schedules::pauses(caller.db, caller.cluster, caller.tenant).map_err(Error::from),
     )?;
     Ok(Signals {
         stored,
+        results,
         runs,
         cron_workflows,
         pauses,
@@ -205,29 +201,36 @@ async fn tenant_signals(
 
 async fn instance_signals(
     caller: &Caller<'_>,
+    instance: &Instance,
     main: &Instance,
     members: &[Instance],
     known: Option<Vec<Stored>>,
 ) -> Result<Signals, Error> {
-    let stored = async {
-        match (known, caller.store) {
-            (Some(known), _) => Ok(known),
-            (None, Some(store)) => store
-                .get(caller.tenant, main)
-                .await
-                .map(|found| found.into_iter().collect())
-                .map_err(Error::from),
-            (None, None) => Ok(Vec::new()),
+    let mut stored: Vec<Stored> = match (known, caller.store) {
+        (Some(known), _) => known,
+        (None, Some(store)) => {
+            let mut found = store.get(caller.tenant, main).await?;
+            if found.is_none() && !instance.matches(main.connector(), main.source_id()) {
+                found = store.get(caller.tenant, instance).await?;
+            }
+            found.into_iter().collect()
         }
+        (None, None) => Vec::new(),
     };
+    let results = results_of(caller, &stored).await?;
+    if let Some(store) = caller.store {
+        for part in rows::parts_without_a_pass(caller.tenant, main, members, &stored, &results) {
+            stored.extend(store.get(caller.tenant, part).await?);
+        }
+    }
+
     let names: Vec<&str> = members.iter().map(Instance::connector).collect();
     let jobs = format!(
         "{TENANT_LABEL}={},{CONNECTOR_LABEL} in ({})",
         caller.tenant,
         names.join(",")
     );
-    let (stored, runs, cron_workflows, pauses) = tokio::try_join!(
-        stored,
+    let (runs, cron_workflows, pauses) = tokio::try_join!(
         reconcile_runs(caller, Some(main)).map(Ok),
         sync_cron_workflows(caller, &jobs).map(Ok),
         connector_schedules::instance_pauses(caller.db, caller.cluster, caller.tenant, members)
@@ -235,10 +238,21 @@ async fn instance_signals(
     )?;
     Ok(Signals {
         stored,
+        results,
         runs,
         cron_workflows,
         pauses,
     })
+}
+
+// INVARIANT: the results are read before the sync jobs. Reconcile removes the revision label before it records a
+// failure, so a new failure never meets its old label.
+async fn results_of(caller: &Caller<'_>, stored: &[Stored]) -> Result<Vec<RunResult>, Error> {
+    let revisions: Vec<&str> = stored
+        .iter()
+        .map(|stored| stored.revision.as_str())
+        .collect();
+    Ok(read_results(caller.ledger, &revisions).await?)
 }
 
 async fn rows_of<T>(
@@ -249,14 +263,11 @@ async fn rows_of<T>(
 ) -> Result<T, Error> {
     let Signals {
         stored,
+        results,
         runs,
         cron_workflows,
         pauses,
     } = signals;
-    let revisions: Vec<&str> = stored
-        .iter()
-        .map(|stored| stored.revision.as_str())
-        .collect();
     let parts = rows::sync_parts(
         caller.catalog,
         caller.tenant,
@@ -265,10 +276,7 @@ async fn rows_of<T>(
         &runs,
         &cron_workflows,
     );
-    let (results, finished) = tokio::try_join!(
-        read_results(caller.ledger, &revisions),
-        read_finished(caller.ledger, &parts),
-    )?;
+    let finished = read_finished(caller.ledger, &parts).await?;
     let facts = rows::Facts {
         health,
         finished: &finished,
@@ -328,21 +336,15 @@ pub(crate) async fn create(
     let form = NewInstance::parse(caller.catalog, &request).map_err(Error::Invalid)?;
     let store = caller.store.ok_or(Error::Unavailable)?;
 
-    let existing = store.list(caller.tenant).await?;
-    let at_limit = existing.len() >= INSTANCE_LIMIT;
-    let listed = with_health(caller, async { Ok(existing) }).await?;
-    // INVARIANT: not atomic for a Secret of another name shape until every Secret has the API name shape.
-    // SAFETY: reconcile prefers this Secret to an operator Secret of the app namespace, which only the ledger shows.
-    if listed
-        .iter()
-        .any(|row| row.source_id == form.instance.source_id())
-    {
-        return Err(Conflict::SourceIdInUse.into());
+    // INVARIANT: held from the read of the names and of the count to the write.
+    let names = store.hold_names().await?;
+    let stored = store.list(caller.tenant).await?;
+    if is_name_in_use(&stored, &form.instance, &form.display_name) {
+        return Err(Conflict::DisplayNameInUse.into());
     }
-    if at_limit {
+    if stored.len() >= INSTANCE_LIMIT {
         return Err(Conflict::Limit.into());
     }
-
     let created = store
         .create(&Write {
             tenant: caller.tenant,
@@ -354,6 +356,8 @@ pub(crate) async fn create(
             at: Utc::now(),
         })
         .await?;
+    drop(names);
+
     submit_run(caller, &form.instance).await;
     Ok(rows::written(caller.catalog, created, Utc::now()))
 }
@@ -395,6 +399,16 @@ pub(crate) async fn update(
         return Ok(Update::Unchanged(current));
     }
 
+    // INVARIANT: held from the read of the names to the write.
+    let names = if display_name.is_same_name(&stored.display_name) {
+        None
+    } else {
+        let names = store.hold_names().await?;
+        if is_name_in_use(&store.list(caller.tenant).await?, instance, display_name) {
+            return Err(Conflict::DisplayNameInUse.into());
+        }
+        Some(names)
+    };
     let changed = store
         .update(
             &stored.name,
@@ -410,12 +424,23 @@ pub(crate) async fn update(
             revision,
         )
         .await?;
+    drop(names);
+
     submit_run(caller, instance).await;
     Ok(Update::Written(rows::written(
         caller.catalog,
         changed,
         Utc::now(),
     )))
+}
+
+fn is_name_in_use(stored: &[Stored], instance: &Instance, name: &DisplayName) -> bool {
+    stored.iter().any(|other| {
+        other.managed_by == ManagedBy::ConnectorsApi
+            && other.instance.connector() == instance.connector()
+            && other.instance.source_id() != instance.source_id()
+            && name.is_same_name(&other.display_name)
+    })
 }
 
 pub(crate) async fn delete(
@@ -485,15 +510,6 @@ impl NewInstance {
         if display_name.is_none() {
             violations.push(Violation::new("display_name", DISPLAY_NAME));
         }
-        let source_id = match request.source_id.as_deref() {
-            Some(raw) => SourceId::parse(raw),
-            None => display_name
-                .as_ref()
-                .and_then(|name| SourceId::derive(&request.connector, name)),
-        };
-        if source_id.is_none() && (request.source_id.is_some() || display_name.is_some()) {
-            violations.push(Violation::new("source_id", SOURCE_ID));
-        }
         let fields = match entry.map(|entry| Fields::validate(entry, &request.fields)) {
             Some(Ok(fields)) => Some(fields),
             Some(Err(problems)) => {
@@ -503,12 +519,12 @@ impl NewInstance {
             None => None,
         };
 
-        let (Some(display_name), Some(source_id), Some(fields)) = (display_name, source_id, fields)
-        else {
+        let (Some(display_name), Some(fields)) = (display_name, fields) else {
             return Err(violations);
         };
-        let instance = Instance::parse(&request.connector, source_id.as_str())
-            .map_err(|_| vec![Violation::new("source_id", SOURCE_ID)])?;
+        let source_id = generate_source_id(&request.connector);
+        let instance =
+            Instance::parse(&request.connector, &source_id).map_err(|violation| vec![violation])?;
         Ok(Self {
             instance,
             display_name,

@@ -60,8 +60,7 @@ pub async fn get_connector_health(
     .await
     {
         tracing::error!(error = %error, "connector health schedule read failed");
-        response.schedule_read_error =
-            Some("Current sync job schedules could not be read.".to_owned());
+        response.schedule_read_error = Some("The schedules cannot be read now.".to_owned());
         for row in &mut response.connectors {
             row.schedule = None;
             row.schedule_request = None;
@@ -78,7 +77,7 @@ pub async fn get_connector_health(
         }
         tracing::warn!(%error,"connector inventory unavailable; serving durable run history");
         response.schedule_read_error =
-            Some("Current connector configuration and schedules could not be read.".into());
+            Some("The connectors and their schedules cannot be read now.".into());
     }
     if let Some(rows) = statuses {
         let statuses = rows
@@ -176,7 +175,7 @@ async fn enrich_history(
 
 fn history_note(error: &sea_orm::DbErr) -> String {
     tracing::error!(%error, "Sync run history read did not complete.");
-    "Sync run history is unavailable.".into()
+    "The sync history cannot be read now.".into()
 }
 
 fn caller_tenant(ctx: &SecurityContext) -> Result<Tenant, CanonicalError> {

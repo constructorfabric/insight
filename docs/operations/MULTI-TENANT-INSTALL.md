@@ -80,12 +80,14 @@ render fails when a tenant host is not a hostname of `gateway.route` or
 Keep these values off in an install with more than one tenant. The chart
 refuses the first three: the render fails and names the value. The chart does
 not refuse the last two: check them yourself before each deploy.
+insight-v3-core (`global.insightV3Core.deploy`) and its MCP tools can stay on:
+every read and write of v3 keeps to the tenant of the caller (#4379).
 
 | Value | Chart refuses | Why |
 |---|---|---|
 | `global.sqlApi.enabled: false` | Yes | The SQL explorer and the SQL API run raw SQL with no tenant filter. One tenant can read the rows of all tenants (#4378). |
-| `global.mcp.enabled: false` | Yes | The MCP tools run raw SQL with no tenant filter (#4378). This value also starts the MCP server of insight-v3-core. |
-| `global.insightV3Core.deploy: false` | Yes | insight-v3-core keeps no tenant on its rows (#4379). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
+| `global.mcp.querySql: false` | Yes | The MCP tool `query_sql` runs raw SQL with no tenant filter (#4590). With `global.mcp.enabled: true`, the MCP server then serves only the v3 tools. The chart refuses an MCP server with no tool set (#4593). |
+| `analytics.v3.alerts.enabled: false` | Yes | An alert destination belongs to the install, not to a tenant. An admin of one tenant can send the metric rows of that tenant to the channel of another tenant (#4777). |
 | `authenticator.overrideEnabled: false` | No | View-as (`/auth/login?__override=`) is for dev and demo stands only. |
 | `authenticator.tokenLoginEnabled: false` | No | Token sign-in is for stand smoke tests only. |
 
@@ -154,6 +156,13 @@ Do these steps:
    each key. The `sourceType` is the source type that the HR or directory
    connector of the tenant writes. Do not write `$(env:...)` in a YAML
    comment: the Keycloak config Job substitutes comments too.
+
+   When insight-v3-core has a scoring service key
+   (`analytics.v3.serviceKey.secret`), add
+   the tenant to `authenticator.serviceTokens.services.insight-v3.tenants`
+   too. The nightly scoring asks for a service token of each tenant, and the
+   authenticator refuses a token for a tenant that is not in this list. The
+   chart refuses the render when the list does not have every tenant.
 4. Optional: give the tenant its own client secret for the authenticator.
    Set `clientSecretEnv` on the tenant, put the secret in
    `insight-keycloak-config`, and add the variable to
@@ -298,15 +307,40 @@ for the details and for resume.
 
 ## Delete a tenant
 
-Do not plan to delete a tenant in an install with more than one tenant. The
-tenant delete refuses to run there, and changes nothing, until
-insight-v3-core has a tenant model (#4379).
+The tenant delete removes every ClickHouse and MariaDB row of one suspended
+tenant, the insight-v3-core tables and datasets included (#4481). It also
+removes the insight-v3-core jobs of the tenant from Redis (#4697):
+
+- the alert checks of the tenant (queue `insight-v3-alerts-evaluate`);
+- the queued alert notifications of the tenant (`insight-v3-alerts-deliver`);
+- the nightly scoring run of the tenant (`insight-v3-scoring-nightly`).
+
+The rows and the jobs of the other tenants stay. When a worker runs a job of
+the tenant, the delete waits up to 10 minutes and removes the job when the
+worker ends it. When a worker still runs the job after 10 minutes, the delete
+fails. Run it again. Rows that the job writes before it ends are deleted too.
+A suspended tenant gets no nightly scoring run, so insight-v3-core does not
+add the run again.
+
+Jobs from an insight-v3-core release before #4646 have no tenant in their
+ids, so the delete keeps them. insight-v3-core removes their schedulers
+itself. Their finished records stay until newer jobs replace them.
+
+In an install with more than one tenant, the delete refuses to run, and
+changes nothing, when a relation in `presentation` with no tenant column
+holds rows (#4390). The delete cannot separate the tenants in it. A relation
+with a filled `insight_tenant_id` column does not block the delete. So create
+each blocking relation again with that column, and run the delete again. Drop
+a relation only when no other tenant needs its rows: a drop deletes the rows
+of every tenant.
 
 To stop the service for a tenant now, keep the tenant suspended. See
 [Suspend a tenant](#suspend-a-tenant).
 
-Do not remove the entry of the tenant from `tenants`. When you remove it,
-these things occur:
+Do not remove the entry of the tenant from `tenants` while its connector
+Secrets, CronWorkflows or Airbyte sources stay. Keep the tenant suspended
+until the runbook step that deletes them is done. When you remove the entry
+too early, these things occur:
 
 - The suspend stops. Reconcile finds the tenants from the labels of the
   connector Secrets, not from `tenants`. Thus it syncs the connectors of the
@@ -316,10 +350,11 @@ these things occur:
 - The data, the Keycloak realm, the Airbyte objects and the CronWorkflows of
   the tenant stay.
 
-In an install with one tenant, read "Delete the data of a tenant" in
+For the steps, read "Delete the data of a tenant" in
 [`deploy/gitops/README.md`](../../deploy/gitops/README.md#delete-the-data-of-a-tenant).
 The delete keeps no export. It does not remove the Keycloak realm, the Airbyte
-objects, the CronWorkflows or the Redis keys of the tenant.
+objects, the CronWorkflows or the other Redis keys of the tenant, for example
+the authenticator sessions.
 
 ## Quotas and rate limits
 
@@ -396,11 +431,21 @@ ClickHouse and MariaDB tables hold the rows of all tenants.
 
 ## Upgrade notes
 
+- **One MCP server (#4593).** One MCP server in analytics serves `query_sql`
+  at `/mcp` and the v3 tools at `/mcp/v3`. The chart refuses
+  `global.mcp.enabled` when the server has no tool set: turn on
+  `global.mcp.querySql` or `global.insightV3Core.deploy`. In an install with
+  more than one tenant, `global.mcp.querySql` is refused: set it to `false`,
+  and the server serves only the v3 tools.
 - **Features that read every tenant (#4589).** After this upgrade, the render
-  of an install with more than one tenant fails when `global.sqlApi.enabled`,
-  `global.mcp.enabled` or `global.insightV3Core.deploy` is on. Turn these
-  values off before the upgrade. See
+  of an install with more than one tenant fails when `global.sqlApi.enabled`
+  or `global.mcp.querySql` with `global.mcp.enabled` is on. Turn these values
+  off before the upgrade. See
   [Features that must stay off](#features-that-must-stay-off).
+- **insight-v3-core with more than one tenant (#4379).** The chart no longer
+  refuses `global.insightV3Core.deploy` in an install with more than one
+  tenant. It refuses `analytics.v3.alerts.enabled` there until each alert
+  destination belongs to one tenant (#4777).
 - **Host check of sessions and tokens (#4424).** From umbrella 0.7.271, the
   authenticator refuses a session or an API token of one tenant on the host of
   another tenant. The gateway sends the Host to the authenticator for this

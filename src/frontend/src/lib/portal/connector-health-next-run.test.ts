@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AppliedSchedule } from "@/api/connector-health-client";
-import { describeNextRun } from "@/lib/portal/connector-health";
+import { describeNextRun, formatStarted } from "@/lib/portal/connector-health";
 import { nextScheduledRun } from "@/lib/portal/connector-schedule";
 
 const NOW = new Date("2026-01-15T12:00:00Z");
@@ -21,7 +21,10 @@ function expectStart(
   expected: string,
   text: string
 ): void {
-  expect(describeNextRun(recorded, now)).toEqual({ text, detail: null });
+  expect(describeNextRun(recorded, now)).toEqual({
+    text,
+    at: `${formatStarted(expected)} UTC`,
+  });
 
   const starts = recorded.crons.map((cron) =>
     nextScheduledRun(cron, recorded.timezone!, now)?.toISOString()
@@ -147,21 +150,12 @@ describe("the next scheduled start", () => {
     );
   });
 
-  it("suspension takes precedence over unreadable expressions and missing timezone", () => {
-    expect(
-      describeNextRun(
-        schedule({ suspended: true, timezone: null, crons: ["@every 5m"] }),
-        NOW
-      )
-    ).toEqual({ text: "Suspended", detail: "Suspended: no run is scheduled." });
-  });
-
   it("a missing timezone takes precedence over unreadable expressions", () => {
     expect(
       describeNextRun(schedule({ timezone: null, crons: ["unreadable"] }), NOW)
     ).toEqual({
       text: "Unknown",
-      detail: "The schedule has no recorded time zone.",
+      reason: "The time zone of the schedule is unknown.",
     });
   });
 
@@ -181,7 +175,7 @@ describe("the next scheduled start", () => {
   ])("refuses unreadable expressions %j without throwing", (...crons) => {
     expect(describeNextRun(schedule({ crons }), NOW)).toEqual({
       text: "Unknown",
-      detail: "Next run unknown: a recorded expression cannot be read.",
+      reason: "The schedule cannot be read.",
     });
   });
 
@@ -192,7 +186,7 @@ describe("the next scheduled start", () => {
         describeNextRun(schedule({ crons: [expression], timezone: "UTC" }), NOW)
       ).toEqual({
         text: "Unknown",
-        detail: "No next run: the recorded expressions never run.",
+        reason: "This schedule has no coming run.",
       });
     }
   );
@@ -207,7 +201,7 @@ describe("the next scheduled start", () => {
         describeNextRun(schedule({ crons, timezone: "UTC" }), NOW)
       ).toEqual({
         text: "in ~1 h",
-        detail: null,
+        at: "15 Jan 2026 · 13:00:00 UTC",
       });
     }
   );
@@ -219,7 +213,7 @@ describe("the next scheduled start", () => {
     ] as const) {
       expect(describeNextRun(recorded, now)).toEqual({
         text: "Unknown",
-        detail: "Next run unknown: a recorded expression cannot be read.",
+        reason: "The schedule cannot be read.",
       });
     }
   });

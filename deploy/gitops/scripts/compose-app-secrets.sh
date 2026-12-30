@@ -26,11 +26,10 @@
 #   .clickhouse.host .clickhouse.port .clickhouse.database
 #   .redis.host      .redis.port
 #   .identityResolution.databaseName (defaults to "identity")
-#   .insightV3Core.existingSecret (optional; when set and
+#   .analytics.v3.existingSecret (optional; when set and
 #                                  .global.insightV3Core.deploy is true, compose
-#                                  that Secret. With .global.insightV3Core.inAnalytics,
-#                                  .analytics.v3.existingSecret and
-#                                  .analytics.v3.serviceKey.secret instead)
+#                                  that Secret; .analytics.v3.serviceKey.secret adds
+#                                  the scoring credential)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -94,17 +93,19 @@ CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 # against a Replicated database (assert_database_topology).
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
-# INVARIANT: the chart reads the v3 settings from analytics.v3 when v3 runs in the analytics pod.
-V3_SETTINGS=.insightV3Core
-if [ "$(yq -r '.global.insightV3Core.inAnalytics // false' "$VALUES")" = "true" ]; then
-  V3_SETTINGS=.analytics.v3
+if [ "$(yq -r '.insightV3Core // "" | type' "$VALUES")" != "!!str" ] || [ "$(yq -r '.global.insightV3Core.inAnalytics | tostring' "$VALUES")" = "false" ]; then
+  echo "ERROR: insightV3Core and global.insightV3Core.inAnalytics: false are removed in $VALUES: insight-v3-core runs only in the analytics pod. Move the settings to analytics.v3." >&2
+  exit 1
 fi
-CORE_CONFIG_SECRET=$(yq -r "${V3_SETTINGS}.existingSecret // \"\"" "$VALUES")
+CORE_CONFIG_SECRET=$(yq -r '.analytics.v3.existingSecret // ""' "$VALUES")
 # A Secret name left behind after the service is turned off composes nothing.
 if [ "$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")" != "true" ]; then
   CORE_CONFIG_SECRET=""
+elif [ -z "$CORE_CONFIG_SECRET" ]; then
+  echo "ERROR: global.insightV3Core.deploy is true in $VALUES, but analytics.v3.existingSecret is empty. Name the config Secret (insight-v3-core-config): the analytics pod does not start without it." >&2
+  exit 1
 fi
-CORE_SERVICE_KEY_SECRET=$(yq -r "${V3_SETTINGS}.serviceKey.secret // \"\"" "$VALUES")
+CORE_SERVICE_KEY_SECRET=$(yq -r '.analytics.v3.serviceKey.secret // ""' "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
 TENANT_ID=$(yq -r '.authenticator.oidc.defaultTenantId // ""' "$VALUES")
@@ -123,9 +124,9 @@ if [ "$(yq -r '.identityResolution.bootstrapAdminPersonId | type' "$VALUES")" !=
   exit 1
 fi
 IDENTITY_RESOLUTION_DB=$(yq -r '.identityResolution.databaseName // "identity"' "$VALUES")
-CORE_DB=$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")
+CORE_DB=$(yq -r '.analytics.v3.databaseName // "insight_v3"' "$VALUES")
 AUTHENTICATOR_DB=$(yq -r '.authenticator.databaseName // "authenticator"' "$VALUES")
-CORE_CH_READER=$(yq -r '.insightV3Core.clickhouseReaderUsername // "insight_v3_reader"' "$VALUES")
+CORE_CH_READER=$(yq -r '.analytics.v3.clickhouseReaderUsername // "insight_v3_reader"' "$VALUES")
 # The identity URL ANALYTICS calls. Empty = the identity-resolution Service.
 # The AUTHENTICATOR does NOT use this — see AUTHENTICATOR_IDENTITY_URL below.
 IDENTITY_URL=$(yq -r '.identityUrl // ""' "$VALUES")
@@ -133,7 +134,6 @@ AUDIT_BROKERS=$(yq -r '.redpanda.brokers // ""' "$VALUES")
 AUDIT_RETENTION_MS=$(yq -r '.audit.topicRetentionMs // 604800000' "$VALUES")
 AUDIT_REPLICATION_FACTOR=$(yq -r '.audit.topicReplicationFactor // 1' "$VALUES")
 [ -n "$IDENTITY_URL" ] && [ "$IDENTITY_URL" != "null" ] || IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
-ANALYTICS_URL="http://${RELEASE}-analytics:8081"
 
 # The authenticator's login-bootstrap resolve
 # (GET /internal/persons/by-external-id / by-email-override) only exists on
@@ -233,7 +233,6 @@ AUTH_OVERRIDE_ENABLED=$(yq -r '.authenticator.overrideEnabled // false' "$VALUES
 AUTH_TOKEN_LOGIN_ENABLED=$(yq -r '.authenticator.tokenLoginEnabled // false' "$VALUES")
 # The authn-tls discovery FQDN — the minted token `iss` and downstream issuer.
 GATEWAY_ISSUER="https://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8443"
-GATEWAY_JWKS_URL="http://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8083/.well-known/jwks.json"
 AUTH_TOKEN_AUD="http://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8093/internal/token"
 
 case "$AUTH_RESOLVE_BY" in
@@ -469,7 +468,6 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_name="${CH_CLUSTER_NAME}" \
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
     --from-literal=APP__gears__insight_v3_core__config__identity_url="${IDENTITY_URL}" \
-    --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
     --from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_url="redis://${RD_HOST}:${RD_PORT}" \
     ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}" \

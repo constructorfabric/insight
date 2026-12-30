@@ -46,7 +46,7 @@ Create files:
 
 The manifest MUST be compatible with Airbyte Builder (import/export without manual fixes).
 
-**Manifest version**: Use `version: 7.0.4` for new connectors. Existing connectors may use older versions (e.g. 6.44.0, 6.60.9) — do NOT change their version unless upgrading. The version refers to the Airbyte CDK declarative schema version. Breaking changes between 6.x and 7.x:
+**Manifest version**: Use `version: 7.0.4` for new connectors. The version refers to the Airbyte CDK declarative schema version. Breaking changes between 6.x and 7.x:
 - v7 requires `type: DeclarativeSource` at top level
 - v7 field definitions use `type: AddedFieldDefinition` explicitly
 - v7 schemas use `http://json-schema.org/schema#` (not `draft-07`)

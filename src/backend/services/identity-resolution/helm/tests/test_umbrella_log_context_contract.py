@@ -11,6 +11,9 @@ VERSION_ATTR = re.compile(r'service\.version:\s*"([^"]*)"')
 IMAGE_TAG = re.compile(r'image: "[^"]+:([^":/@]+)"')
 # Services whose subchart templates the umbrella renders itself (templates/<service>.yaml).
 UMBRELLA_RENDERED = ("connectors", "authenticator")
+# Deployments that templates/v3-pods.yaml renders from subchart templates, by their pod name label.
+UMBRELLA_PODS = {"analytics": "analytics"}
+POD_NAME = re.compile(r"app\.kubernetes\.io/name: (\S+)")
 
 
 def rendered_per_service(stdout: str, template: str, pattern: re.Pattern) -> dict[str, list[str]]:
@@ -25,6 +28,10 @@ def rendered_per_service(stdout: str, template: str, pattern: re.Pattern) -> dic
                 or (template == r"configmap\.yaml" and "kind: ConfigMap" in doc)
             ):
                 per_service.setdefault(service, []).extend(pattern.findall(doc))
+        if template == r"deployment\.yaml" and "# Source: insight/templates/v3-pods.yaml" in doc:
+            name = POD_NAME.search(doc)
+            if name and name.group(1) in UMBRELLA_PODS:
+                per_service.setdefault(UMBRELLA_PODS[name.group(1)], []).extend(pattern.findall(doc))
     return per_service
 
 
