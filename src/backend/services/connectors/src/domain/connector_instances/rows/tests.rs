@@ -134,6 +134,13 @@ fn result(tenant: Tenant, source_id: &str, revision: &str, outcome: RunOutcome) 
     }
 }
 
+fn bundled_passed(tenant: Tenant, source_id: &str) -> RunResult {
+    RunResult {
+        instance: key(tenant, "github-directory", source_id),
+        ..result(tenant, source_id, REVISION, RunOutcome::Configured)
+    }
+}
+
 fn refused() -> RunOutcome {
     RunOutcome::CheckFailed {
         reason: REFUSED.to_owned(),
@@ -190,6 +197,7 @@ fn a_saved_instance_shows_only_the_result_of_its_current_revision() -> R {
             result(owner, "stale-pass", OLDER_REVISION, RunOutcome::Configured),
             result(owner, "stale-failure", OLDER_REVISION, refused()),
             result(owner, "working", REVISION, RunOutcome::Configured),
+            bundled_passed(owner, "working"),
             result(owner, "failing", REVISION, refused()),
         ],
         ..Given::default()
@@ -293,6 +301,7 @@ fn after_a_passed_check_the_latest_finished_sync_of_the_tenant_sets_the_status()
         given
             .results
             .push(result(owner, source_id, REVISION, RunOutcome::Configured));
+        given.results.push(bundled_passed(owner, source_id));
     }
     stored.push(github(&catalog, "elsewhere", TOKEN)?);
     given
@@ -301,6 +310,7 @@ fn after_a_passed_check_the_latest_finished_sync_of_the_tenant_sets_the_status()
     given
         .results
         .push(result(owner, "elsewhere", REVISION, RunOutcome::Configured));
+    given.results.push(bundled_passed(owner, "elsewhere"));
 
     let rows = listed(&catalog, owner, stored, &given)?;
 
@@ -330,6 +340,13 @@ fn an_applied_revision_without_a_result_follows_the_latest_finished_sync() -> R 
         owner,
         "applied",
         &[(REVISION_LABEL, REVISION)],
+    )?);
+    given.cron_workflows.push(cron_workflow(
+        owner,
+        "github-directory",
+        "applied",
+        &[(REVISION_LABEL, REVISION)],
+        false,
     )?);
     given.cron_workflows.push(sync_cron_workflow(
         owner,

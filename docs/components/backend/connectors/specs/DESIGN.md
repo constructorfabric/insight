@@ -696,9 +696,12 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
   `connector_cutover_pause` and the list of suspended tenants. For one instance, the query reads only
   the rows of the instance and its bundled connectors. A suspended tenant or a legacy pause
-  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The mark
-  `settings_unapplied` gives no cause, so the check result decides the status, and resume stays
-  refused.
+  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The marks
+  `settings_unapplied` and `bundle_unapplied` give no cause, so the check result decides the status.
+  A mark alone does not permit a resume. When an admin pause also holds, a resume clears the admin
+  pause, and the mark keeps the schedule suspended. While `bundle_unapplied` stands after a passed
+  check and no pause holds, the status of an instance with a stored Secret is `checking` for at most
+  1 hour after the last save. Then it is `failing`, with the reason that the check did not run.
 - **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
   bundled connector. A key without a CronWorkflow has no `sync_now`, `pause` or `resume` in its
   actions, because each of these gates needs the CronWorkflow. Its status does not change. A
@@ -737,6 +740,11 @@ comes from the session. An instance of another tenant answers 404. The full cont
   For the sync CronWorkflows, it selects the main and each bundled connector, and the name of the
   CronWorkflow then identifies the instance. Its ClickHouse reads bind the connector and the source
   id of these keys, and the check result binds the `resourceVersion` of the Secret.
+  When a bundled connector has no passed result for this `resourceVersion`, the read looks for a
+  Secret of its own. Only an annotation names the connector of such a Secret, and Kubernetes cannot
+  select by an annotation. So this step lists the connector Secrets of the tenant.
+  Each answer reads the check results before the sync CronWorkflows. Reconcile removes the revision
+  label before it records a failure. So an answer never pairs a new failure with an old label.
   The status reads have their own semaphore of 4 permits, apart from the schedule writes. The read
   of one instance waits at most 5 s for a permit. Without a permit, the schedule answer has no
   status and a sync now answers 503.

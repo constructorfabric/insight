@@ -126,8 +126,13 @@ pub(crate) enum PauseCause {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Check<'a> {
-    Waiting { saved_at: DateTime<Utc> },
-    Failed { reason: &'a str },
+    Waiting {
+        saved_at: DateTime<Utc>,
+    },
+    Failed {
+        part: Option<&'a str>,
+        reason: &'a str,
+    },
     Passed,
 }
 
@@ -139,12 +144,47 @@ impl<'a> Check<'a> {
         saved_at: DateTime<Utc>,
     ) -> Self {
         match result {
-            Some(RunOutcome::CheckFailed { reason }) => Self::Failed { reason },
+            Some(RunOutcome::CheckFailed { reason }) => Self::Failed { part: None, reason },
             Some(RunOutcome::Configured) => Self::Passed,
             None if applied => Self::Passed,
             None => Self::Waiting { saved_at },
         }
     }
+
+    // INVARIANT: a failure removes the label, so a label shows a later passed check. A bundled connector can use a
+    // Secret that this service cannot read, so a missing result does not count after the limit.
+    pub(crate) fn of_part(
+        title: &'a str,
+        result: Option<&'a RunOutcome>,
+        label: Option<&str>,
+        revision: &str,
+        saved_at: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        match result {
+            Some(RunOutcome::CheckFailed { reason }) if label.is_none() => Self::Failed {
+                part: Some(title),
+                reason,
+            },
+            None if label != Some(revision) && is_recent(saved_at, now) => {
+                Self::Waiting { saved_at }
+            }
+            Some(RunOutcome::CheckFailed { .. } | RunOutcome::Configured) | None => Self::Passed,
+        }
+    }
+
+    pub(crate) fn and(self, part: Self) -> Self {
+        match (self, part) {
+            (Self::Failed { .. }, _) | (_, Self::Passed) => self,
+            (Self::Waiting { .. } | Self::Passed, Self::Waiting { .. } | Self::Failed { .. }) => {
+                part
+            }
+        }
+    }
+}
+
+fn is_recent(saved_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now - saved_at < TimeDelta::seconds(CHECK_RESULT_LIMIT_SECS)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -160,13 +200,12 @@ fn status(
     now: DateTime<Utc>,
 ) -> Status {
     match check {
-        Check::Waiting { saved_at }
-            if now - saved_at < TimeDelta::seconds(CHECK_RESULT_LIMIT_SECS) =>
-        {
-            Status::Checking
-        }
+        Check::Waiting { saved_at } if is_recent(saved_at, now) => Status::Checking,
         Check::Waiting { .. } => settings(CHECK_DID_NOT_RUN.to_owned()),
-        Check::Failed { reason } => settings(reported(reason)),
+        Check::Failed { part, reason } => {
+            let title = part.map_or_else(String::new, |title| format!("{title}: "));
+            settings(title + &reported(reason))
+        }
         Check::Passed => passed(pauses, parts),
     }
 }

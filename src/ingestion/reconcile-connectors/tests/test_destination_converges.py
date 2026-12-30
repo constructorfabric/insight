@@ -593,7 +593,13 @@ def test_reconcile_writes_a_masked_password_once_per_secret_revision(tmp_path: P
         else:
             update_answer.write_text("{}")
         log.unlink(missing_ok=True)
-        done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+        done = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+        )
         assert done.returncode == (2 if rejected else 0), done.stderr
         writes = [
             json.loads(line.split(" ", 2)[2])

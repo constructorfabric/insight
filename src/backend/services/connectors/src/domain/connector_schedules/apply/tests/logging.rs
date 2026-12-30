@@ -197,11 +197,17 @@ fn invalid_resource_settings_are_logged_once_with_the_connector() -> R {
                 object["metadata"]["annotations"]["insight.cyberfabric.com/deployment-resources"] =
                     "not json".into();
                 stub.set_object(object).await;
-                let suspension = ["manual", "legacy", "technical", "settings_unapplied"]
-                    .map(|column| (column, sea_orm::Value::from(0_u64)))
-                    .into_iter()
-                    .chain([("revision", sea_orm::Value::String(None))])
-                    .collect::<std::collections::BTreeMap<_, _>>();
+                let suspension = [
+                    "manual",
+                    "legacy",
+                    "technical",
+                    "settings_unapplied",
+                    "bundle_unapplied",
+                ]
+                .map(|column| (column, sea_orm::Value::from(0_u64)))
+                .into_iter()
+                .chain([("revision", sea_orm::Value::String(None))])
+                .collect::<std::collections::BTreeMap<_, _>>();
                 let db = sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql)
                     .append_query_results([Vec::<
                         crate::infra::db::entities::connector_schedules::Model,

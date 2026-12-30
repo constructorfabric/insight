@@ -9,7 +9,9 @@ use super::model::ManagedBy;
 use super::reconcile_run::TENANT_LABEL;
 use super::store::Stored;
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
-use crate::domain::connector_health::{ConnectorSummary, InstanceKey, RunResult, SyncStatus};
+use crate::domain::connector_health::{
+    ConnectorSummary, InstanceKey, RunOutcome, RunResult, SyncStatus,
+};
 use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
 use crate::domain::connector_status::{Check, Decision, Job, Part, decide};
 
@@ -33,6 +35,23 @@ pub(crate) struct InstanceStatus {
     pub(crate) decision: Decision,
 }
 
+impl Facts<'_> {
+    fn settled<'a>(
+        &self,
+        connector: &str,
+        source_id: &str,
+        check: Check<'a>,
+        saved_at: Option<DateTime<Utc>>,
+    ) -> Check<'a> {
+        match saved_at {
+            Some(saved_at) if self.pauses.only_its_bundle_stops(connector, source_id) => {
+                check.and(Check::Waiting { saved_at })
+            }
+            _ => check,
+        }
+    }
+}
+
 pub(crate) fn rows(
     catalog: &ConnectorCatalog,
     tenant: Tenant,
@@ -41,7 +60,7 @@ pub(crate) fn rows(
 ) -> Vec<ConnectorInstance> {
     listed(catalog, tenant, stored, facts)
         .into_iter()
-        .map(|(row, _)| row)
+        .map(|listed| listed.row)
         .collect()
 }
 
@@ -53,7 +72,12 @@ pub(crate) fn statuses(
 ) -> Vec<InstanceStatus> {
     let tenant_id = tenant.to_string();
     let mut statuses = Vec::new();
-    for (row, check) in listed(catalog, tenant, stored, facts) {
+    for Listed {
+        row,
+        check,
+        saved_at,
+    } in listed(catalog, tenant, stored, facts)
+    {
         let bundled = catalog
             .entry(&row.connector)
             .into_iter()
@@ -70,6 +94,7 @@ pub(crate) fn statuses(
             };
             let job = job(facts.cron_workflows, tenant, &bundled.name, &row.source_id);
             let pauses = facts.pauses.of(&bundled.name, &row.source_id);
+            let check = facts.settled(&bundled.name, &row.source_id, check, saved_at);
             statuses.push(InstanceStatus {
                 connector: bundled.name.clone(),
                 source_id: row.source_id.clone(),
@@ -88,12 +113,19 @@ pub(crate) fn statuses(
     statuses
 }
 
+#[derive(Debug)]
+struct Listed<'a> {
+    row: ConnectorInstance,
+    check: Check<'a>,
+    saved_at: Option<DateTime<Utc>>,
+}
+
 fn listed<'a>(
-    catalog: &ConnectorCatalog,
+    catalog: &'a ConnectorCatalog,
     tenant: Tenant,
     stored: Vec<Stored>,
     facts: &Facts<'a>,
-) -> Vec<(ConnectorInstance, Check<'a>)> {
+) -> Vec<Listed<'a>> {
     let tenant_id = tenant.to_string();
     let results: &'a [RunResult] = facts.results;
     let operated = operated(
@@ -104,23 +136,37 @@ fn listed<'a>(
         facts.runs,
         facts.cron_workflows,
     );
-    let result_of = |stored: &Stored| {
-        results.iter().find(|result| {
-            result.instance.tenant_id == tenant_id
-                && result.revision == stored.revision.as_str()
-                && stored
-                    .instance
-                    .matches(&result.instance.connector, &result.instance.source_id)
-        })
+    let label =
+        |instance: &Instance| sync_label(facts.cron_workflows, tenant, instance, REVISION_LABEL);
+    let secrets = &stored;
+    let check_of = |stored: &Stored| {
+        let main = &stored.instance;
+        let revision = stored.revision.as_str();
+        let saved_at = saved_at(stored);
+        let check = Check::of(
+            outcome(results, &tenant_id, main, revision),
+            label(main) == Some(revision),
+            saved_at,
+        );
+        catalog
+            .entry(main.connector())
+            .into_iter()
+            .flat_map(|entry| &entry.bundled_connectors)
+            .filter_map(|part| Some((part, Instance::parse(&part.name, main.source_id()).ok()?)))
+            .filter(|(_, instance)| !is_stored(secrets, instance.connector(), instance.source_id()))
+            .fold(check, |check, (part, instance)| {
+                let result = outcome(results, &tenant_id, &instance, revision);
+                check.and(Check::of_part(
+                    &part.title,
+                    result,
+                    label(&instance),
+                    revision,
+                    saved_at,
+                    facts.now,
+                ))
+            })
     };
-    let applied = |stored: &Stored| {
-        sync_label(
-            facts.cron_workflows,
-            tenant,
-            &stored.instance,
-            REVISION_LABEL,
-        ) == Some(stored.revision.as_str())
-    };
+    let checks: Vec<Check<'a>> = stored.iter().map(check_of).collect();
     let status_of = |connector: &str, source_id: &str, check: Check<'_>| {
         let parts = parts(catalog, &tenant_id, connector, source_id, facts.finished);
         decide(
@@ -132,38 +178,70 @@ fn listed<'a>(
         )
     };
 
-    let mut rows: Vec<(ConnectorInstance, Check<'a>)> = stored
+    let mut rows: Vec<Listed<'a>> = stored
         .into_iter()
-        .map(|stored| {
-            let outcome = result_of(&stored).map(|result| &result.outcome);
-            let check = Check::of(outcome, applied(&stored), saved_at(&stored));
+        .zip(checks)
+        .map(|(stored, check)| {
+            let connector = stored.instance.connector();
+            let source_id = stored.instance.source_id();
+            let saved_at = Some(saved_at(&stored));
             let decision = status_of(
-                stored.instance.connector(),
-                stored.instance.source_id(),
-                check,
+                connector,
+                source_id,
+                facts.settled(connector, source_id, check, saved_at),
             );
-            (secret_row(catalog, stored, decision), check)
+            Listed {
+                row: secret_row(catalog, stored, decision),
+                check,
+                saved_at,
+            }
         })
         .collect();
     let operator_rows = operated.into_iter().map(|summary| {
         let instance = &summary.instance;
         let decision = status_of(&instance.connector, &instance.source_id, Check::Passed);
-        (operator_row(catalog, summary, decision), Check::Passed)
+        Listed {
+            row: operator_row(catalog, summary, decision),
+            check: Check::Passed,
+            saved_at: None,
+        }
     });
     rows.extend(operator_rows);
     let bundled: HashSet<(String, String)> = rows
         .iter()
-        .flat_map(|(row, _)| {
+        .flat_map(|Listed { row, .. }| {
             row.bundled
                 .iter()
                 .map(|name| (name.clone(), row.source_id.clone()))
         })
         .collect();
-    rows.retain(|(row, _)| !bundled.contains(&(row.connector.clone(), row.source_id.clone())));
-    rows.sort_by(|(left, _), (right, _)| {
+    rows.retain(|Listed { row, .. }| {
+        !bundled.contains(&(row.connector.clone(), row.source_id.clone()))
+    });
+    rows.sort_by(|Listed { row: left, .. }, Listed { row: right, .. }| {
         (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
     });
     rows
+}
+
+fn outcome<'a>(
+    results: &'a [RunResult],
+    tenant_id: &str,
+    instance: &Instance,
+    revision: &str,
+) -> Option<&'a RunOutcome> {
+    let result = results.iter().find(|result| {
+        result.instance.tenant_id == tenant_id
+            && result.revision == revision
+            && instance.matches(&result.instance.connector, &result.instance.source_id)
+    })?;
+    Some(&result.outcome)
+}
+
+fn is_stored(stored: &[Stored], connector: &str, source_id: &str) -> bool {
+    stored
+        .iter()
+        .any(|stored| stored.instance.matches(connector, source_id))
 }
 
 fn operated<'a>(
@@ -182,11 +260,6 @@ fn operated<'a>(
                     == Some(ManagedBy::API_LABEL)
             })
     };
-    let is_stored = |connector: &str, source_id: &str| {
-        stored
-            .iter()
-            .any(|stored| stored.instance.matches(connector, source_id))
-    };
     let configured = |connector: &str, source_id: &str| {
         health.iter().any(|summary| {
             summary.configured
@@ -201,7 +274,7 @@ fn operated<'a>(
     };
     let comes_with_main = |instance: &InstanceKey| {
         catalog.main_of(&instance.connector).is_some_and(|main| {
-            is_stored(&main.name, &instance.source_id)
+            is_stored(stored, &main.name, &instance.source_id)
                 || if made_by_api(&main.name, &instance.source_id) {
                     !has_sync_job(instance)
                 } else {
@@ -213,7 +286,13 @@ fn operated<'a>(
         .iter()
         .filter(|summary| summary.instance.tenant_id == tenant_id)
         .filter(|summary| summary.configured && !comes_with_main(&summary.instance))
-        .filter(|summary| !is_stored(&summary.instance.connector, &summary.instance.source_id))
+        .filter(|summary| {
+            !is_stored(
+                stored,
+                &summary.instance.connector,
+                &summary.instance.source_id,
+            )
+        })
         .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
         .collect()
 }
@@ -265,6 +344,32 @@ pub(crate) fn members(catalog: &ConnectorCatalog, main: &Instance) -> Vec<Instan
         .flat_map(|entry| &entry.bundled_connectors)
         .filter_map(|bundled| Instance::parse(&bundled.name, main.source_id()).ok());
     std::iter::once(main.clone()).chain(bundled).collect()
+}
+
+pub(crate) fn parts_without_a_pass<'a>(
+    tenant: Tenant,
+    main: &Instance,
+    members: &'a [Instance],
+    stored: &[Stored],
+    results: &[RunResult],
+) -> Vec<&'a Instance> {
+    let tenant_id = tenant.to_string();
+    let Some(secret) = stored
+        .iter()
+        .find(|stored| stored.instance.matches(main.connector(), main.source_id()))
+    else {
+        return Vec::new();
+    };
+    let passed = |part: &Instance| {
+        matches!(
+            outcome(results, &tenant_id, part, secret.revision.as_str()),
+            Some(RunOutcome::Configured)
+        )
+    };
+    members
+        .iter()
+        .filter(|part| !part.matches(main.connector(), main.source_id()) && !passed(part))
+        .collect()
 }
 
 fn parts<'a>(

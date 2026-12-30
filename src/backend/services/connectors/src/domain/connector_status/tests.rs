@@ -65,12 +65,106 @@ fn a_failed_check_shows_its_reason_and_hides_every_pause() {
         ("  ", "The connection check failed.".to_owned()),
         (long.as_str(), "é".repeat(1000)),
     ] {
-        let check = Check::Failed { reason };
+        let check = Check::Failed { part: None, reason };
 
         assert_eq!(
             status(check, &pauses, &[main(None)], now),
             failing(&expected, Failure::Settings),
             "should show: {expected:?}"
+        );
+    }
+}
+
+const STOPPED: Status = Status::Paused {
+    cause: PauseCause::Operator,
+};
+
+fn of_parts(
+    main: Check<'_>,
+    results: &[Option<RunOutcome>; 2],
+    label: Option<&str>,
+    saved_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Status {
+    let first = Check::of_part("First", results[0].as_ref(), label, "7", saved_at, now);
+    let second = Check::of_part("Second", results[1].as_ref(), label, "7", saved_at, now);
+    status(
+        main.and(first).and(second),
+        &[PauseCause::Operator],
+        &[],
+        now,
+    )
+}
+
+fn refused(reason: &str) -> RunOutcome {
+    RunOutcome::CheckFailed {
+        reason: reason.to_owned(),
+    }
+}
+
+const PASSED: Option<RunOutcome> = Some(RunOutcome::Configured);
+
+#[test]
+fn the_first_failed_check_of_a_bundle_gives_the_status_and_names_a_bundled_connector() {
+    let now = now();
+    let main_failed = Check::Failed {
+        part: None,
+        reason: REFUSED,
+    };
+    let waiting = Check::Waiting { saved_at: now };
+
+    for (main, results, expected) in [
+        (main_failed, [Some(refused("Other.")), None], REFUSED),
+        (
+            Check::Passed,
+            [Some(refused("One.")), Some(refused("Two."))],
+            "First: One.",
+        ),
+        (Check::Passed, [None, Some(refused("Two."))], "Second: Two."),
+        (waiting, [PASSED, Some(refused("Two."))], "Second: Two."),
+        (
+            Check::Passed,
+            [PASSED, Some(refused("  "))],
+            "Second: The connection check failed.",
+        ),
+    ] {
+        assert_eq!(
+            of_parts(main, &results, None, now, now),
+            failing(expected, Failure::Settings),
+            "{main:?} with {results:?}"
+        );
+    }
+    assert_eq!(
+        of_parts(
+            Check::Passed,
+            &[Some(refused("One.")), None],
+            Some("8"),
+            now - TimeDelta::hours(1),
+            now
+        ),
+        STOPPED,
+        "a label shows a later passed check"
+    );
+}
+
+#[test]
+fn a_bundle_checks_until_every_part_has_a_result_for_at_most_one_hour() {
+    let now = now();
+    let recent = now - TimeDelta::minutes(59);
+    let old = now - TimeDelta::hours(1);
+
+    for (second, label, saved_at, expected) in [
+        (None, None, recent, Status::Checking),
+        (None, Some("6"), recent, Status::Checking),
+        (None, Some("7"), recent, STOPPED),
+        (None, None, old, STOPPED),
+        (PASSED, None, recent, STOPPED),
+    ] {
+        let results = [PASSED, second];
+        assert_eq!(
+            of_parts(Check::Passed, &results, label, saved_at, now),
+            expected,
+            "{results:?} with the label {label:?}, saved at {saved_at}"
         );
     }
 }
@@ -262,7 +356,13 @@ fn checks(now: DateTime<Utc>) -> [(Check<'static>, Vec<Part<'static>>); 5] {
             },
             vec![],
         ),
-        (Check::Failed { reason: REFUSED }, vec![]),
+        (
+            Check::Failed {
+                part: None,
+                reason: REFUSED,
+            },
+            vec![],
+        ),
         (Check::Passed, vec![main(Some(SyncStatus::Succeeded))]),
         (Check::Passed, vec![main(Some(SyncStatus::Failed))]),
     ]

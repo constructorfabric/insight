@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::State;
@@ -44,6 +45,7 @@ type Recorded = Arc<std::sync::Mutex<LedgerRows>>;
 #[derive(Debug, Default)]
 struct LedgerRows {
     results: Vec<[String; 6]>,
+    result_after_the_labels: Option<[String; 6]>,
     finished: Vec<[String; 4]>,
     queries: Vec<String>,
 }
@@ -89,13 +91,15 @@ impl Harness {
         let recorded = Recorded::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let ledger_url = format!("{MOCKED_CLICKHOUSE}:{}", listener.local_addr()?.port());
-        let ledger = Router::new()
-            .fallback(any(ledger))
-            .with_state((Arc::clone(&configured), Arc::clone(&recorded)));
+        let stub = InstanceStub::start().await?;
+        let ledger = Router::new().fallback(any(ledger)).with_state((
+            Arc::clone(&configured),
+            Arc::clone(&recorded),
+            stub.cron_workflows_listed().await,
+        ));
         let ledger = tokio::spawn(async move {
             let _ = axum::serve(listener, ledger).await;
         });
-        let stub = InstanceStub::start().await?;
         let (audit, records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
         let state = Arc::new(AppState {
             db: pause_reads(pauses),
@@ -191,7 +195,7 @@ fn put_string(out: &mut Vec<u8>, value: &str) {
 }
 
 async fn ledger(
-    State((configured, recorded)): State<(Configured, Recorded)>,
+    State((configured, recorded, labels_read)): State<(Configured, Recorded, Arc<AtomicBool>)>,
     uri: axum::http::Uri,
     sql: Bytes,
 ) -> Response {
@@ -231,7 +235,11 @@ async fn ledger(
             rows.push(0);
         }
     } else if sql.contains("result_event") {
-        let shown = recorded.results.iter().filter(|row| {
+        let late = recorded
+            .result_after_the_labels
+            .iter()
+            .filter(|_| labels_read.load(Ordering::SeqCst));
+        let shown = recorded.results.iter().chain(late).filter(|row| {
             scope.contains(row[1].as_str()) && sql.contains(&format!("'{}'", row[3]))
         });
         for column in shown.flatten() {
@@ -280,6 +288,7 @@ fn pause_of(instance: Option<(&str, &str)>, manual: bool, technical: bool) -> Pa
         ("manual", u64::from(manual).into()),
         ("legacy", 0_u64.into()),
         ("technical", u64::from(technical).into()),
+        ("bundle_unapplied", 0_u64.into()),
     ])
 }
 
@@ -1305,24 +1314,26 @@ async fn an_instance_whose_sync_cron_workflow_carries_its_revision_works_without
         assert_eq!(status, StatusCode::CREATED, "{created}");
         let revision = created["revision"].as_str().ok_or("revision")?;
         let source_id = created["source_id"].as_str().ok_or("source_id")?;
-        let instance = Instance::parse("github", source_id)?;
-        harness
-            .stub
-            .put_cron_workflow(json!({
-                "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
-                "metadata": {
-                    "name": instance.workflow_name(tenant)?,
-                    "labels": {
-                        "app.kubernetes.io/component": "connector-sync",
-                        "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
-                        "insight.cyberfabric.com/connector": "github",
-                        "insight.cyberfabric.com/source-id": source_id,
-                        "insight.cyberfabric.com/secret-revision": applied.unwrap_or(revision),
-                    }
-                },
-                "spec": {"schedules": ["0 5 * * *"]}
-            }))
-            .await;
+        for connector in ["github", "github-directory"] {
+            let instance = Instance::parse(connector, source_id)?;
+            harness
+                .stub
+                .put_cron_workflow(json!({
+                    "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+                    "metadata": {
+                        "name": instance.workflow_name(tenant)?,
+                        "labels": {
+                            "app.kubernetes.io/component": "connector-sync",
+                            "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                            "insight.cyberfabric.com/connector": connector,
+                            "insight.cyberfabric.com/source-id": source_id,
+                            "insight.cyberfabric.com/secret-revision": applied.unwrap_or(revision),
+                        }
+                    },
+                    "spec": {"schedules": ["0 5 * * *"]}
+                }))
+                .await;
+        }
         source_ids.push(source_id.to_owned());
     }
 

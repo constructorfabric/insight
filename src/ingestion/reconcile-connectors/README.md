@@ -106,7 +106,9 @@ that fails or stops does not stop the passes of the other tenants.
 and source id, so `--source-id` without `--tenant` names the instance of the
 install tenant.
 
-A run with `--connector` and `--source-id` changes only that instance. When no
+A run with `--connector` and `--source-id` changes only that instance and the
+other connectors that run on the same Secret with the same source id. It handles
+the named instance first. When no
 Secret names the instance, the run deletes its sources, their connections and
 its sync CronWorkflow. It also deletes the instance with the same source id of
 each connector that uses the Secret of this connector (`secret.from_connector`). The API starts this run after it deletes the Secret. The
@@ -335,6 +337,19 @@ separate. A later run that needs no check, or whose check passes, clears the
 mark before it provisions the instance. The apply of the CronWorkflow then
 resumes it, unless another suspension holds it. Without the schedule database,
 the run does not suspend the CronWorkflow.
+
+A connector and the bundled connectors that run on its Secret stop together.
+After the last instance of a tenant pass, the run compares the instances with
+the same Secret and source id. When one of them has the `settings_unapplied`
+mark, the run suspends the sync CronWorkflows of the others. The mark of this
+suspension is the column `bundle_unapplied`. When no other instance has the
+`settings_unapplied` mark, the run clears `bundle_unapplied`. Then the
+CronWorkflow resumes, unless another suspension holds it. When a change fails,
+the run logs an ERROR. When the mark is not saved, the next tick compares the
+instances again. When the mark is saved but the patch of the CronWorkflow
+failed, the schedule changes at the next apply of that part, which reads the
+mark. A tick does not apply a part when a step before the apply stops it, for
+example a busy lock, a used-up check budget or a failed catalog refresh.
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A

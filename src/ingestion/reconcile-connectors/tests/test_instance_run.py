@@ -315,7 +315,84 @@ def test_a_republish_with_a_failed_check_refreshes_nothing_and_syncs_nothing(run
     code, calls = run(source_id=source_id, stubs=REPUBLISHED, trigger=True)
 
     assert code == 0
-    assert calls == ["CHECK", "LOCK", "SUSPEND", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
+    assert calls == [
+        "CHECK",
+        "LOCK",
+        "SUSPEND",
+        "LABEL insight.cyberfabric.com/secret-revision-",
+        "RESULT 4711 check_failed GitHub refused the token",
+        "UNLOCK",
+    ], "a label that stays would say that the CronWorkflow runs on applied settings"
+
+
+def bundle_run(run: Run, *, failed: str, source_id: str = "main") -> list[str]:
+    def row(connector: str, secret: str) -> str:
+        return "\t".join([connector, str(run.root), "1", "nocode", "", "", "bronze_example", "main", secret, "hash"])
+
+    plan = "\n".join(
+        [
+            row("example-bundled", "example/shared"),
+            row("example-own", "example/own"),
+            row("example-connector", "example/shared"),
+            row("example-other", "example/other"),
+        ]
+    )
+    _, calls = run.script(
+        f"""
+        connector_schedules_read() {{ :; }}
+        _reconcile_mark_colliding_connectors() {{ :; }}
+        reconcile_remove_instance() {{ calls "REMOVE $2"; }}
+        reconcile_prune_removed_instances() {{ :; }}
+        reconcile_sweep_orphan_schedules() {{ :; }}
+        reconcile_gc_orphans() {{ :; }}
+        reconcile_definitions() {{ printf 'noop\\tnone\\t%s\\n' "$2"; }}
+        ab_check_source() {{
+          calls "CHECK $2"
+          [[ "$2" != {shlex.quote(failed)} ]] && printf 'passed\\n' || printf 'failed\\tThe token has no permission.\\n'
+        }}
+        argo_applied_revision() {{ :; }}
+        argo_label_revision() {{ :; }}
+        argo_suspend_unapplied_settings() {{ calls "SUSPEND $1"; }}
+        sweep_record_result() {{ local reason; reason="$(cat)"; calls "RESULT $1 $4${{reason:+ $reason}}"; }}
+        argo_settle_bundles() {{ calls "SETTLE $(sort | tr '\\t\\n' ' ;')"; }}
+        _reconcile_tenant {shlex.quote(plan)} 0 1 {"example-connector main" if source_id else "'' ''"}
+        """
+    )
+    return [call for call in calls if call.split()[0] in ("CHECK", "SUSPEND", "RESULT", "SETTLE", "REMOVE")]
+
+
+def test_a_run_for_one_instance_checks_the_main_then_its_bundled_connectors_then_settles_the_group(run: Run) -> None:
+    assert bundle_run(run, failed="example-bundled") == [
+        "CHECK example-connector",
+        "RESULT example-connector configured",
+        "CHECK example-bundled",
+        "SUSPEND example-bundled",
+        "RESULT example-bundled check_failed The token has no permission.",
+        "SETTLE example-bundled main example/shared;example-connector main example/shared;",
+        "REMOVE example-connector",
+    ]
+
+
+def test_source_ids_that_are_equal_as_numbers_name_different_bundles(run: Run) -> None:
+    plan = "\n".join(
+        "\t".join([connector, "dir", "1", "nocode", "", "", "bronze_example", source_id, secret, "hash"])
+        for source_id, secret in (("07", "7"), ("7", "7.0"))
+        for connector in ("example-connector", "example-bundled")
+    )
+
+    _, calls = run.script(f'_reconcile_bundle_rows {shlex.quote(plan)} example-connector 07 | cut -f1,8 >> "$CALLS"')
+
+    assert calls == ["example-connector\t07", "example-bundled\t07"]
+
+
+def test_a_tick_settles_every_part_of_its_plan_after_the_last_check(run: Run) -> None:
+    calls = bundle_run(run, failed="", source_id="")
+
+    assert len([call for call in calls if call.startswith("CHECK")]) == 4
+    assert calls[-1] == (
+        "SETTLE example-bundled main example/shared;example-connector main example/shared;"
+        "example-other main example/other;example-own main example/own;"
+    )
 
 
 def test_a_later_passed_check_lifts_the_settings_unapplied_mark_and_provisions_in_full(run: Run) -> None:

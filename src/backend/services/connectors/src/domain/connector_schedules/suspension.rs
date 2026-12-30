@@ -24,6 +24,7 @@ pub(super) struct Suspension {
     /// `tenants[].suspended` in the chart.
     tenant: bool,
     settings_unapplied: bool,
+    bundle_unapplied: bool,
 }
 
 impl Suspension {
@@ -45,7 +46,7 @@ impl Suspension {
     }
 
     pub(super) fn expected(&self) -> bool {
-        self.manual || self.legacy || self.technical || self.tenant || self.settings_unapplied
+        self.settings_unapplied || self.bundle_unapplied || !self.causes().is_empty()
     }
 
     pub(super) fn take_legacy(&mut self, observed: &apply::Observation) {
@@ -76,6 +77,7 @@ impl Suspension {
             technical,
             tenant,
             settings_unapplied: _,
+            bundle_unapplied: _,
         } = self;
         [
             (*tenant || *legacy, PauseCause::Operator),
@@ -100,6 +102,12 @@ impl Pauses {
             .get(&(connector.to_owned(), source_id.to_owned()))
             .unwrap_or(&self.other)
             .causes()
+    }
+
+    pub(crate) fn only_its_bundle_stops(&self, connector: &str, source_id: &str) -> bool {
+        self.by_instance
+            .get(&(connector.to_owned(), source_id.to_owned()))
+            .is_some_and(|suspension| suspension.bundle_unapplied && suspension.causes().is_empty())
     }
 }
 
@@ -146,13 +154,14 @@ async fn read_pauses(
                 "SELECT s.connector, s.source_id,
                      CAST(COALESCE(s.manual_paused, FALSE) AS UNSIGNED) AS manual,
                      CAST(COALESCE(s.legacy_paused, FALSE) AS UNSIGNED) AS legacy,
+                     CAST(COALESCE(s.bundle_unapplied, FALSE) AS UNSIGNED) AS bundle_unapplied,
                      {TECHNICAL} AS technical
                  FROM (SELECT 1 AS id) AS scope
                  LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                  LEFT JOIN (
-                     SELECT connector, source_id, manual_paused, legacy_paused, catalog_generation
+                     SELECT connector, source_id, manual_paused, legacy_paused, catalog_generation, bundle_unapplied
                      FROM connector_suspensions WHERE insight_tenant_id = ?{scope}
-                     UNION ALL SELECT NULL, NULL, NULL, NULL, NULL
+                     UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL
                  ) AS s ON TRUE"
             ),
             std::iter::once(tenant.id().into()).chain(values),
@@ -187,6 +196,7 @@ fn flags(row: &QueryResult) -> Result<Suspension, sea_orm::DbErr> {
         manual: row.try_get::<u64>("", "manual")? != 0,
         legacy: row.try_get::<u64>("", "legacy")? != 0,
         technical: row.try_get::<u64>("", "technical")? != 0,
+        bundle_unapplied: row.try_get::<u64>("", "bundle_unapplied")? != 0,
         ..Suspension::default()
     })
 }
@@ -206,7 +216,8 @@ pub(super) async fn read(
                      s.manual_revision AS revision,
                      CAST(COALESCE(s.legacy_paused, FALSE) AS UNSIGNED) AS legacy,
                      {TECHNICAL} AS technical,
-                     CAST(COALESCE(s.settings_unapplied, FALSE) AS UNSIGNED) AS settings_unapplied
+                     CAST(COALESCE(s.settings_unapplied, FALSE) AS UNSIGNED) AS settings_unapplied,
+                     CAST(COALESCE(s.bundle_unapplied, FALSE) AS UNSIGNED) AS bundle_unapplied
                  FROM (SELECT 1 AS id) AS scope
                  LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                  LEFT JOIN connector_suspensions s
@@ -281,11 +292,10 @@ mod tests {
         ] {
             let suspension = Suspension {
                 manual,
-                revision: None,
                 legacy,
                 technical,
                 tenant,
-                settings_unapplied: false,
+                ..Suspension::default()
             };
 
             assert_eq!(suspension.causes(), causes, "{suspension:?}");
@@ -328,13 +338,19 @@ mod tests {
             ),
             (
                 false,
-                Check::Failed { reason: refused },
+                Check::Failed {
+                    part: None,
+                    reason: refused,
+                },
                 failing.clone(),
                 vec![Action::Pause],
             ),
             (
                 true,
-                Check::Failed { reason: refused },
+                Check::Failed {
+                    part: None,
+                    reason: refused,
+                },
                 failing,
                 vec![Action::Resume],
             ),

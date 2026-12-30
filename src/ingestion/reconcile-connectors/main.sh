@@ -50,7 +50,8 @@ Options:
   --tenant <uuid>        Limit reconcile to one tenant (reconcile only). Two
                          tenants can have the same connector and source id.
   --connector <name>     Limit reconcile to one connector — every instance of it
-  --source-id <id>       Narrow further to one instance. Only accepted beside
+  --source-id <id>       Narrow further to one instance, and the connectors
+                         that run on its Secret. Only accepted beside
                          --connector, and only for `reconcile`: a source id
                          names an instance WITHIN a connector and is not
                          guaranteed unique across them, and `adopt` refuses a
