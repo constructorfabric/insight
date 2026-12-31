@@ -14,6 +14,27 @@ heal runs, and names the release to deploy first.
 A warehouse that has a `tenant_id` or `source_id` column in `bronze_*`, `config`,
 `staging`, `silver` or `insight` is below the floor.
 
+## Copies from the tenant migration
+
+The tenant migration kept each original table as `<table>__tenant_backup` or
+`<table>__tenant_backup_<n>`. An interrupted run could also leave
+`<table>__tenant_copy`. The deploy stops before the upgrade if `bronze_*`,
+`config`, `staging`, `silver` or `insight` holds a table with one of these
+endings, because its rows would be read again as live data. Do not give a stream
+such a name.
+
+No release removes these tables. Before you upgrade, list them:
+
+```sql
+SELECT database, name, total_rows FROM system.tables
+WHERE match(name, '.__tenant_(copy|backup(_[0-9]+)?)$')
+  AND (database LIKE 'bronze\_%' OR database IN ('config', 'staging', 'silver', 'insight'));
+```
+
+Check that each live table holds its rows, then drop the copy. For a Bronze
+table on a cluster, add `ON CLUSTER`. If the live table is missing, the copy can
+hold the only rows, so keep them first.
+
 ## Retired in #4062
 
 Every repair below ships in both floor releases. The shape it fixed belongs to

@@ -850,7 +850,7 @@ class TestSweptRowsLandAndResolve:
         against a real server.
         """
         _query(f"CREATE DATABASE IF NOT EXISTS bronze_departed_tracker{ON_CLUSTER}")
-        stream = "bronze_departed_tracker.rows__tenant_backup"
+        stream = "bronze_departed_tracker.rows__tenant_backup_events"
         _query(f"DROP TABLE IF EXISTS {stream}{ON_CLUSTER}")
         _query(
             f"CREATE TABLE {stream}{ON_CLUSTER} "
