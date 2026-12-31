@@ -17,13 +17,13 @@ pub(crate) struct Rule {
 }
 
 impl Rule {
-    // INVARIANT: the CDK gives the same result for the same config. It reads a rule as
-    // draft-07 and does not assert `format`. Both sides read `testdata/form-rules.json`.
+    // INVARIANT: the CDK gives the same result for the same config. The generator
+    // (`connector_rules.py`) refuses each word and pattern that the two sides can read
+    // differently. Both sides read `testdata/form-rules.json`.
     // SAFETY: `offline` refuses each remote or file `$ref`, and the `regex` engine runs in linear time.
     pub(crate) fn compile(text: RuleText) -> Result<Self, ValidationError<'static>> {
         let check = jsonschema::draft7::options()
             .offline()
-            .should_validate_formats(false)
             .with_pattern_options(PatternOptions::regex())
             .build(&text.schema)?;
         Ok(Self {

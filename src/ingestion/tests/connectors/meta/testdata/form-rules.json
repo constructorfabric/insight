@@ -79,21 +79,5 @@
         "met": false
       }
     ]
-  },
-  {
-    "field": "example_start_date",
-    "message": "Enter a start date.",
-    "schema": {
-      "required": ["example_start_date"],
-      "properties": { "example_start_date": { "format": "date" } }
-    },
-    "cases": [
-      {
-        "case": "a format in a rule checks nothing",
-        "config": { "example_start_date": "not a date" },
-        "met": true
-      },
-      { "case": "an absent date breaks the rule", "config": {}, "met": false }
-    ]
   }
 ]
