@@ -1,0 +1,83 @@
+[
+  {
+    "field": "example_groups",
+    "message": "On tracker.example.com, enter at least one group or project.",
+    "schema": {
+      "if": {
+        "properties": {
+          "example_url": { "pattern": "^https://(www\\.)?tracker\\.example\\.com/?$" }
+        }
+      },
+      "then": {
+        "required": ["example_all_users"],
+        "properties": { "example_all_users": { "const": false } },
+        "anyOf": [
+          { "required": ["example_groups"], "properties": { "example_groups": { "minItems": 1 } } },
+          { "required": ["example_projects"], "properties": { "example_projects": { "minItems": 1 } } }
+        ]
+      }
+    },
+    "cases": [
+      {
+        "case": "a group meets the rule",
+        "config": {
+          "example_url": "https://tracker.example.com",
+          "example_all_users": false,
+          "example_groups": ["example-group"]
+        },
+        "met": true
+      },
+      {
+        "case": "a project meets the rule",
+        "config": {
+          "example_url": "https://www.tracker.example.com/",
+          "example_all_users": false,
+          "example_projects": ["example-group/example-project"]
+        },
+        "met": true
+      },
+      {
+        "case": "no group and no project break the rule",
+        "config": { "example_url": "https://tracker.example.com", "example_all_users": false },
+        "met": false
+      },
+      {
+        "case": "an empty list is no group",
+        "config": {
+          "example_url": "https://tracker.example.com",
+          "example_all_users": false,
+          "example_groups": []
+        },
+        "met": false
+      },
+      {
+        "case": "all users break the rule",
+        "config": {
+          "example_url": "https://tracker.example.com",
+          "example_all_users": true,
+          "example_groups": ["example-group"]
+        },
+        "met": false
+      },
+      {
+        "case": "the text false is not the value false",
+        "config": {
+          "example_url": "https://tracker.example.com",
+          "example_all_users": "false",
+          "example_groups": ["example-group"]
+        },
+        "met": false
+      },
+      {
+        "case": "another host has no limit",
+        "config": { "example_url": "https://tracker.example.org", "example_all_users": true },
+        "met": true
+      },
+      {
+        "case": "an absent address meets the condition",
+        "config": { "example_all_users": false },
+        "met": false
+      }
+    ]
+  }
+]

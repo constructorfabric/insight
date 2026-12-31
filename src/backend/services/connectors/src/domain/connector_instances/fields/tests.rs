@@ -1,7 +1,8 @@
 use serde_json::{Map, Value, json};
 
 use super::{Fields, StoredData, whole_value};
-use crate::domain::connector_catalog::{CatalogEntry, load};
+use crate::domain::connector_catalog::{CatalogEntry, Rule, RuleText, load};
+use crate::domain::connector_schedules::validation::Violation;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -691,5 +692,125 @@ fn the_values_of_a_form_together_fit_in_one_secret() -> R {
     assert!(at_the_limit.is_ok(), "{at_the_limit:?}");
     let fields: Vec<&str> = over_the_limit.iter().map(|v| v.field.as_str()).collect();
     assert_eq!(fields, ["fields"]);
+    Ok(())
+}
+
+const RULE_SENTENCE: &str = "On tracker.example.com, enter a label or a filter.";
+
+fn entry_with_rule() -> Result<CatalogEntry, Box<dyn std::error::Error>> {
+    let mut entry = entry()?;
+    entry.rules = vec![Rule::compile(RuleText {
+        field: "example_label".to_owned(),
+        message: RULE_SENTENCE.to_owned(),
+        schema: json!({
+            "if": {"properties": {"example_url": {"pattern": r"^https://tracker\.example\.com$"}}},
+            "then": {"anyOf": [{"required": ["example_label"]}, {"required": ["example_filter"]}]},
+        }),
+    })?];
+    Ok(entry)
+}
+
+fn found(result: Result<Fields, Vec<Violation>>) -> Vec<(String, String)> {
+    result
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|violation| (violation.field, violation.problem))
+        .collect()
+}
+
+fn sentence() -> Vec<(String, String)> {
+    vec![("example_label".to_owned(), RULE_SENTENCE.to_owned())]
+}
+
+#[test]
+fn a_create_that_breaks_a_rule_gets_the_sentence_on_the_field_of_the_rule() -> R {
+    let entry = entry_with_rule()?;
+
+    for (case, extra, expected) in [
+        ("no value", json!({}), sentence()),
+        ("empty text", json!({"example_label": ""}), sentence()),
+        ("only spaces", json!({"example_filter": "  "}), sentence()),
+        ("null", json!({"example_label": null}), sentence()),
+        ("one value", json!({"example_filter": "open"}), Vec::new()),
+        (
+            "another address",
+            json!({"example_url": "https://tracker.example.org"}),
+            Vec::new(),
+        ),
+    ] {
+        let mut raw = complete();
+        raw.extend(form(extra));
+
+        assert_eq!(found(Fields::validate(&entry, &raw)), expected, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_is_checked_on_the_stored_values_with_the_change_over_them() -> R {
+    let entry = entry_with_rule()?;
+    let mut saved = complete();
+    saved.insert("example_filter".to_owned(), json!("open"));
+    let saved = Fields::validate(&entry, &saved)
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
+    let stored = StoredData::new(saved.entries().clone());
+
+    for (case, patch, expected) in [
+        (
+            "removes the last value",
+            json!({"example_filter": null}),
+            sentence(),
+        ),
+        (
+            "empties the last value",
+            json!({"example_filter": ""}),
+            sentence(),
+        ),
+        (
+            "moves the value",
+            json!({"example_filter": null, "example_label": "abc"}),
+            Vec::new(),
+        ),
+        (
+            "changes another field",
+            json!({"example_page_size": 50}),
+            Vec::new(),
+        ),
+    ] {
+        assert_eq!(
+            found(stored.validate_patch(&entry, &form(patch))),
+            expected,
+            "{case}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rule_does_not_run_while_a_field_is_not_valid() -> R {
+    let mut raw = complete();
+    raw.insert("example_page_size".to_owned(), json!(0));
+
+    let fields: Vec<String> = found(Fields::validate(&entry_with_rule()?, &raw))
+        .into_iter()
+        .map(|(field, _)| field)
+        .collect();
+
+    assert_eq!(fields, ["example_page_size"]);
+    Ok(())
+}
+
+#[test]
+fn a_rule_never_sees_a_secret() -> R {
+    let mut entry = entry()?;
+    entry.rules = vec![Rule::compile(RuleText {
+        field: "example_label".to_owned(),
+        message: RULE_SENTENCE.to_owned(),
+        schema: json!({"not": {"required": ["example_token"]}}),
+    })?];
+
+    assert_eq!(found(Fields::validate(&entry, &complete())), Vec::new());
     Ok(())
 }

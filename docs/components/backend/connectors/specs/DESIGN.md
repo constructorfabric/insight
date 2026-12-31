@@ -665,6 +665,13 @@ comes from the session. An instance of another tenant answers 404. The full cont
   refuses a text of more than 64 KiB. It refuses a list of more than `max_items` items, or of more
   than 1000 items when the catalog field has no `max_items`. It refuses
   regular expressions of more than 4 KiB together in one field, before it compiles one.
+- **Rules across fields.** When each field is valid, the service applies the rules of the catalog entry
+  to the values that it will save, without the secret fields. A broken rule is a field problem on the
+  field of the rule, with the sentence of the rule. The service compiles the rules when it starts. A
+  rule that does not compile stops the start, and the error names the connector. The limits on the
+  values and the linear time of the `regex` engine bound the cost. The CDK applies the same rules, so
+  the generator refuses a rule that Python and Rust can read differently. Both sides test the shared
+  cases in `src/ingestion/tests/connectors/meta/testdata/form-rules.json`.
 - **Body.** A body must be a JSON object. `PATCH` takes only `application/merge-patch+json` and
   answers 415 to another media type. A merge patch cannot clear the display name or a required field.
 - **Revision.** The `ETag` is the quoted Secret `resourceVersion`. A change or a delete needs it in

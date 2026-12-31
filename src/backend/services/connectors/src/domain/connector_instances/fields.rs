@@ -84,6 +84,9 @@ impl Fields {
             violations.push(Violation::new(FIELDS, too_large_together()));
         }
         if violations.is_empty() {
+            violations = broken_rules(entry, raw, &fields);
+        }
+        if violations.is_empty() {
             return Ok(Self(fields));
         }
         violations.sort_by(|left, right| left.field.cmp(&right.field));
@@ -216,6 +219,29 @@ impl StoredData {
         }
         merged
     }
+}
+
+fn broken_rules(
+    entry: &CatalogEntry,
+    raw: &Map<String, Value>,
+    saved: &BTreeMap<String, String>,
+) -> Vec<Violation> {
+    if entry.rules.is_empty() {
+        return Vec::new();
+    }
+    let config: Map<String, Value> = entry
+        .fields
+        .iter()
+        .filter(|field| !field.secret && saved.contains_key(&field.key))
+        .filter_map(|field| Some((field.key.clone(), raw.get(&field.key)?.clone())))
+        .collect();
+    let config = Value::Object(config);
+    entry
+        .rules
+        .iter()
+        .filter(|rule| !rule.is_met_by(&config))
+        .map(|rule| Violation::new(rule.field.clone(), rule.message.clone()))
+        .collect()
 }
 
 fn in_catalog(entry: &CatalogEntry, key: &str) -> bool {

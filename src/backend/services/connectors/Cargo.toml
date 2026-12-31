@@ -46,6 +46,7 @@ service_discovery = { workspace = true }
 types_registry = { workspace = true }
 regex = "1"
 fancy-regex = "0.19"
+jsonschema = { version = "0.58", default-features = false }
 reqwest = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
