@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{instance_rows, instance_status};
-use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause, pause_of};
+use super::{
+    ADMIN_ROLE, Harness, PERSON, PauseRow, R, Removals, TENANT_A, TENANT_B, pause, pause_of,
+};
 use crate::domain::connector_health::read_health;
 use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::{Instance, Tenant};
@@ -146,7 +148,11 @@ async fn seeded() -> Result<Harness, Box<dyn std::error::Error>> {
         pause(Some("paused-upgrade"), false, true),
         pause(None, false, false),
     ];
-    let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+    seeded_with(pauses).await
+}
+
+async fn seeded_with(rows: Vec<PauseRow>) -> Result<Harness, Box<dyn std::error::Error>> {
+    let harness = Harness::with_pauses(ADMIN_ROLE, rows).await?;
     let saved_at = Utc::now() - TimeDelta::minutes(5);
     for seed in seeds() {
         let tenant = seed.tenant.to_string();
@@ -213,6 +219,7 @@ async fn put_secret(
                 "annotations": {
                     "insight.cyberfabric.com/connector": seed.connector,
                     "insight.cyberfabric.com/source-id": seed.source_id,
+                    "insight.cyberfabric.com/display-name": format!("Example {}", seed.source_id),
                     "insight.cyberfabric.com/updated-at": saved_at.to_rfc3339(),
                 }
             },
@@ -318,6 +325,10 @@ fn shown(decision: Option<&Decision>) -> Value {
         Value::Null,
         |decision| json!({"status": decision.status, "actions": decision.actions}),
     )
+}
+
+fn condition_of(decision: Option<Decision>) -> Value {
+    decision.map_or(Value::Null, |decision| json!(decision.condition))
 }
 
 fn pause_reads(harness: &mut Harness) -> Result<String, &'static str> {
@@ -715,6 +726,13 @@ async fn every_surface_gives_a_main_and_the_parts_on_its_secret_one_status() -> 
                 "schedule and sync now of {case}"
             );
             assert_eq!(shown(health.as_ref()), expected, "health page of {case}");
+            for condition in [
+                &read["condition"],
+                &condition_of(gate),
+                &condition_of(health),
+            ] {
+                assert_eq!(*condition, list["instances"][0]["condition"], "{case}");
+            }
         }
     }
     Ok(())
@@ -743,10 +761,20 @@ async fn no_surface_waits_for_a_bundled_connector_with_a_stored_secret_of_its_ow
         }
         for connector in ["github", "github-directory"] {
             let instance = Instance::parse(connector, BUNDLE_SOURCE)?;
-            let gate = shown(single(&harness, &instance).await?.as_ref());
-            let health = shown(listed(&harness, &instance).await?.as_ref());
-            assert_eq!(gate, working, "sync now of {connector}: {given:?}");
-            assert_eq!(health, working, "health page of {connector}: {given:?}");
+            let gate = single(&harness, &instance).await?;
+            let health = listed(&harness, &instance).await?;
+            let case = format!("{connector}: {given:?}");
+            assert_eq!(shown(gate.as_ref()), working, "sync now of {case}");
+            assert_eq!(shown(health.as_ref()), working, "health page of {case}");
+            let confirmed = json!({"connection": {"state": "confirmed"}, "pause": null});
+            for condition in [
+                &list["instances"][0]["condition"],
+                &read["condition"],
+                &condition_of(gate),
+                &condition_of(health),
+            ] {
+                assert_eq!(*condition, confirmed, "{case}");
+            }
         }
     }
     Ok(())
@@ -782,6 +810,8 @@ async fn a_failure_that_lands_during_a_read_never_shows_the_main_as_working() ->
 
         let status = &shown(decision.as_ref())["status"];
         assert_eq!(*status, json!({"state": "checking"}), "{surface}");
+        let checking = json!({"connection": {"state": "checking"}, "pause": null});
+        assert_eq!(condition_of(decision), checking, "{surface}");
     }
     Ok(())
 }
@@ -932,6 +962,266 @@ async fn the_health_page_reads_the_health_of_the_ledger_once() -> R {
         .find(|row| row["connector"] == "gitlab" && row["source_id"] == "operated")
         .map(|row| row["status"].clone());
     assert_eq!(shown, Some(json!({"state": "working"})), "{health}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_health_row_names_its_instance_as_the_instance_list_does() -> R {
+    let harness = seeded_with(vec![finished_run("gitlab", "gone")]).await?;
+    let operated = ["zoom", &TENANT_A.to_string(), "operated"].map(str::to_owned);
+    harness
+        .configured
+        .lock()
+        .map_err(|_| "ledger")?
+        .push(operated);
+
+    let (status, _, list) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{health}");
+    let instances = list["instances"].as_array().ok_or("instances")?;
+    let rows = health["connectors"].as_array().ok_or("connectors")?;
+
+    let find = |rows: &[Value], connector: &str, source_id: &str| {
+        rows.iter()
+            .find(|row| row["connector"] == connector && row["source_id"] == source_id)
+            .cloned()
+    };
+    for (connector, source_id, title, included_with) in [
+        ("zoom", "main", "Zoom", None),
+        ("zoom-joined", "main", "Zoom Joined Meetings", Some("zoom")),
+        ("zoom", "operated", "Zoom", None),
+        (
+            "zoom-joined",
+            "operated",
+            "Zoom Joined Meetings",
+            Some("zoom"),
+        ),
+        ("gitlab", "gone", "GitLab", None),
+    ] {
+        let case = format!("{connector}/{source_id}");
+        let instance = find(instances, included_with.unwrap_or(connector), source_id);
+        let row = find(rows, connector, source_id).ok_or("row")?;
+
+        assert_eq!(instance.is_none(), source_id == "gone", "{case}");
+        let instance = instance.unwrap_or_default();
+        for fact in ["display_name", "read_only"] {
+            assert_eq!(row[fact], instance[fact], "{case} {fact}");
+        }
+        assert_eq!(row["included_with"], json!(included_with), "{case}");
+        assert_eq!(row["title"], title, "{case}");
+        let bundled = instance["bundled"].as_array().cloned().unwrap_or_default();
+        assert_eq!(
+            bundled.contains(&json!(connector)),
+            included_with.is_some(),
+            "{case}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreadable_instance_list_fails_both_answers_with_the_same_status() -> R {
+    for (refused, expected) in [
+        (false, StatusCode::SERVICE_UNAVAILABLE),
+        (true, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let harness = seeded().await?;
+        if refused {
+            harness.stub.refuse_list("secrets").await;
+        } else {
+            let delay = std::time::Duration::ZERO;
+            harness.stub.serve_endless_empty_pages(delay).await;
+        }
+
+        for path in ["/v1/connectors", "/v1/connector-health"] {
+            let (status, _, body) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
+
+            assert_eq!(status, expected, "{path} refused {refused}: {body}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ledger_that_cannot_be_read_fails_the_whole_health_answer() -> R {
+    let harness = seeded_with(vec![finished_run("github", "gone")]).await?;
+    harness.ledger.abort();
+
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{health}");
+    assert!(health.get("connectors").is_none(), "{health}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_history_read_without_stored_runs_answers_503() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.ledger.abort();
+    let path = "/v1/connector-health/github/syncs";
+
+    let (status, _, history) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{history}");
+    Ok(())
+}
+
+async fn both_answers(
+    harness: &Harness,
+) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
+    let mut answers = Vec::new();
+    for (path, field) in [
+        ("/v1/connectors", "instances"),
+        ("/v1/connector-health", "connectors"),
+    ] {
+        let (status, _, body) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows = body[field].as_array().ok_or("rows")?;
+        let names = rows
+            .iter()
+            .filter_map(|row| {
+                Some(format!(
+                    "{}/{}",
+                    row["connector"].as_str()?,
+                    row["source_id"].as_str()?
+                ))
+            })
+            .collect();
+        answers.push(names);
+    }
+    let health = answers.pop().ok_or("health")?;
+    let list = answers.pop().ok_or("list")?;
+    Ok((list, health))
+}
+
+#[tokio::test]
+async fn a_removal_record_hides_a_connector_that_has_no_settings() -> R {
+    let harness = seeded().await?;
+    let tenant = TENANT_A.to_string();
+    let removed = [
+        ["gitlab", &tenant, "operated"],
+        ["github", &tenant, "working"],
+    ]
+    .map(|instance| instance.map(str::to_owned));
+    let (operated, stored) = ("gitlab/operated".to_owned(), "github/working".to_owned());
+
+    let (list, health) = both_answers(&harness).await?;
+    assert!(
+        list.contains(&operated) && health.contains(&operated),
+        "without a record"
+    );
+
+    harness.recorded.lock().map_err(|_| "ledger")?.removals = Removals::Rows(removed.to_vec());
+    let (list, health) = both_answers(&harness).await?;
+
+    assert!(!list.contains(&operated), "{list:?}");
+    assert!(!health.contains(&operated), "{health:?}");
+    assert!(list.contains(&stored), "it has settings: {list:?}");
+    assert!(health.contains(&stored), "it has settings: {health:?}");
+    Ok(())
+}
+
+// WORKAROUND: the mock database gives the same rows to each read, so this row is a pause and a run.
+fn finished_run(connector: &'static str, source_id: &'static str) -> PauseRow {
+    let at = Utc::now() - TimeDelta::hours(1);
+    let mut row = pause_of(Some((connector, source_id)), false, false);
+    row.extend([
+        ("sync_id", "example".into()),
+        ("workflow_name", "example".into()),
+        ("insight_tenant_id", TENANT_A.into()),
+        ("run_status", "succeeded".into()),
+        ("run_start", at.into()),
+        ("execution_started_at", at.into()),
+        ("run_end", at.into()),
+        ("workflow_end", at.into()),
+        ("stage", "".into()),
+        ("attempt", 0_u32.into()),
+        ("status", "".into()),
+        ("queued_at", at.into()),
+    ]);
+    for column in ["waits", "airbyte_job_id", "reason", "resources"] {
+        row.insert(column, None::<String>.into());
+    }
+    for column in ["started_at", "finished_at"] {
+        row.insert(column, None::<chrono::DateTime<Utc>>.into());
+    }
+    for column in ["records_reported", "peak_query_memory_bytes"] {
+        row.insert(column, None::<u64>.into());
+    }
+    row
+}
+
+#[tokio::test]
+async fn a_removal_record_hides_a_connector_that_only_an_old_run_names() -> R {
+    let harness = seeded_with(vec![finished_run("github", "gone")]).await?;
+    let gone = "github/gone".to_owned();
+
+    let (_, health) = both_answers(&harness).await?;
+    assert!(health.contains(&gone), "without a record: {health:?}");
+
+    let removed = ["github", &TENANT_A.to_string(), "gone"].map(str::to_owned);
+    harness.recorded.lock().map_err(|_| "ledger")?.removals = Removals::Rows(vec![removed]);
+    let (_, health) = both_answers(&harness).await?;
+
+    assert!(!health.contains(&gone), "{health:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_health_answer_puts_a_failed_connection_first_and_a_removed_connector_last() -> R {
+    let harness = seeded().await?;
+
+    let (_, health) = both_answers(&harness).await?;
+
+    assert_eq!(
+        health.first_chunk(),
+        Some(&["github/check-failed", "github-directory/check-failed"].map(str::to_owned)),
+        "{health:?}"
+    );
+    assert_eq!(
+        health.last().map(String::as_str),
+        Some("gitlab/deleted"),
+        "{health:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connector_that_no_tick_names_shows_its_schedule_request() -> R {
+    let harness = seeded_with(Vec::new()).await?;
+
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{health}");
+    let row = health["connectors"]
+        .as_array()
+        .ok_or("connectors")?
+        .iter()
+        .find(|row| row["connector"] == "github" && row["source_id"] == "working")
+        .ok_or("row")?;
+    assert_eq!(row["schedule_request"]["revision"], 0, "{row}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_read_of_the_removals_leaves_every_connector_in_the_answers() -> R {
+    let harness = seeded().await?;
+    harness.recorded.lock().map_err(|_| "ledger")?.removals = Removals::Refused;
+
+    let (list, health) = both_answers(&harness).await?;
+
+    let operated = "gitlab/operated".to_owned();
+    assert!(list.contains(&operated), "{list:?}");
+    assert!(health.contains(&operated), "{health:?}");
     Ok(())
 }
 

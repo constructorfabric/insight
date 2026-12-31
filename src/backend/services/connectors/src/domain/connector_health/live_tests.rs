@@ -9,6 +9,7 @@ use super::model::{InstanceKey, LastSync, LedgerFacts, ScheduleOrigin, SyncStatu
 use super::name::SourceId;
 use super::read::{absent_ledger, read_finished, read_health, read_syncs};
 
+mod removals;
 mod results;
 mod schedules;
 

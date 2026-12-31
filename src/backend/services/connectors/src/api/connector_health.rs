@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -10,16 +10,16 @@ use serde::Deserialize;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
-use super::connector_instances::{Store, instance_rows};
+use super::connector_instances::{Store, domain_error, instance_rows};
 use super::error::ConnectorHealthError;
 use super::{ADMIN_ONLY, AppState, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{
-    ConnectorHealth, ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
-    SyncHistoryResponse, read_health, read_syncs,
+    ConnectorHealth, ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, SourceId,
+    SyncHistoryResponse, order, read_health, read_syncs,
 };
+use crate::domain::connector_instances::InstanceStatus;
 use crate::domain::connector_schedules::Tenant;
-use crate::domain::connector_status::Decision;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
@@ -37,20 +37,12 @@ pub async fn get_connector_health(
     let tenant = caller_tenant(&ctx)?;
     let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
-    let (facts, ledger_error) = match read_health(scoped).await {
-        Ok(facts) => (facts, None),
-        Err(error) if state.cluster.client.is_some() => (LedgerFacts::default(), Some(error)),
-        Err(error) => return Err(read_error(error)),
-    };
-
-    let statuses = if ledger_error.is_none() {
-        instance_rows(&state, &catalog, store.as_deref(), &ctx, &facts.summaries)
-            .await
-            .ok()
-    } else {
-        None
-    };
+    let mut facts = read_health(scoped).await.map_err(read_error)?;
+    let listed = instance_rows(&state, &catalog, store.as_deref(), &ctx, &facts.summaries).await?;
+    let checked_at = facts.sealed_at;
+    let removed = std::mem::take(&mut facts.removed);
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
+    attach_listed(&mut response.connectors, tenant, listed);
     if let Err(error) = crate::domain::connector_health::schedules::enrich(
         &state.db,
         &state.cluster,
@@ -71,40 +63,58 @@ pub async fn get_connector_health(
         response.sync_actions_available = true;
         enrich_history(&state.db, &state.cluster.namespace, tenant, &mut response).await;
     }
-    if let Some(error) = ledger_error {
-        if response.connectors.is_empty() {
-            return Err(read_error(error));
-        }
-        tracing::warn!(%error,"connector inventory unavailable; serving durable run history");
-        response.schedule_read_error =
-            Some("The connectors and their schedules cannot be read now.".into());
-    }
-    if let Some(rows) = statuses {
-        let statuses = rows
-            .iter()
-            .map(|row| {
-                (
-                    (row.connector.as_str(), row.source_id.as_str()),
-                    &row.decision,
-                )
-            })
-            .collect();
-        attach_statuses(&mut response.connectors, &statuses);
-    }
+    response.connectors.retain(|row| !row.is_removed(&removed));
+    attach_titles(&mut response.connectors, &catalog);
+    response.connectors = order(response.connectors, checked_at, &catalog);
     Ok(Json(response))
 }
 
-fn attach_statuses(
-    connectors: &mut [ConnectorHealth],
-    statuses: &HashMap<(&str, &str), &Decision>,
+fn attach_listed(
+    connectors: &mut Vec<ConnectorHealth>,
+    tenant: Tenant,
+    listed: Vec<InstanceStatus>,
 ) {
-    for row in connectors {
-        let decision = row
+    let mut listed: BTreeMap<(String, String), InstanceStatus> = listed
+        .into_iter()
+        .map(|row| ((row.connector.clone(), row.source_id.clone()), row))
+        .collect();
+
+    for row in connectors.iter_mut() {
+        let instance = row
             .source_id
-            .as_deref()
-            .and_then(|source_id| statuses.get(&(row.connector.as_str(), source_id)));
-        row.status = decision.map(|decision| decision.status.clone());
-        row.actions = decision.map(|decision| decision.actions.clone());
+            .clone()
+            .and_then(|source_id| listed.remove(&(row.connector.clone(), source_id)));
+        attach(row, instance);
+    }
+    connectors.extend(
+        listed
+            .into_iter()
+            .map(|((connector, source_id), instance)| {
+                let mut row =
+                    ConnectorHealth::unrecorded(connector, tenant.to_string(), Some(source_id));
+                attach(&mut row, Some(instance));
+                row
+            }),
+    );
+}
+
+fn attach(row: &mut ConnectorHealth, instance: Option<InstanceStatus>) {
+    row.configured = instance.is_some();
+    if let Some(instance) = instance {
+        row.display_name = Some(instance.display_name);
+        row.read_only = Some(instance.read_only);
+        row.included_with = instance.included_with;
+        row.condition = Some(instance.decision.condition);
+        row.status = Some(instance.decision.status);
+        row.actions = Some(instance.decision.actions);
+    }
+}
+
+fn attach_titles(connectors: &mut [ConnectorHealth], catalog: &ConnectorCatalog) {
+    for row in connectors {
+        if let Some(title) = catalog.title_of(&row.connector) {
+            title.clone_into(&mut row.title);
+        }
     }
 }
 
@@ -220,13 +230,8 @@ fn unnamed_source() -> CanonicalError {
         .create()
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
 fn read_error(error: insight_clickhouse::Error) -> CanonicalError {
-    if let Some(refusal) = super::error::quota_refusal("connector health read", &error) {
-        return refusal;
-    }
-    tracing::error!(error = %error, "connector health read failed");
-    CanonicalError::internal("failed to read connector health").create()
+    domain_error(error.into())
 }
 
 #[cfg(test)]

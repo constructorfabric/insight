@@ -830,7 +830,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: due_date_on_time, tasks_closed
 - Formula: 100 * (due_date_on_time / tasks_closed)
 - Shape: percent, higher_is_better
-- Notes: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower. A reopened issue does not count until it is closed again, and then it counts once.
+- Notes: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower. With no dated close the metric has no value. A reopened issue does not count until it is closed again, and then it counts once.
 
 ## tasks.avg_slip — Average slip
 
@@ -867,10 +867,10 @@ is an order statistic instead, and always answers with one that did.
 ## tasks.bugs_ratio — Bug share
 
 - Source: task (task_metric_observations)
-- Reads: bugs_fixed, tasks_closed
-- Formula: 100 * (bugs_fixed / tasks_closed)
+- Reads: bugs_ratio_numerator, tasks_closed
+- Formula: 100 * (bugs_ratio_numerator / tasks_closed)
 - Shape: percent, lower_is_better
-- Notes: Bug-type issues as a share of all closed issues, issues of an undetermined type included in the denominator. A share, so it cannot exceed 100%.
+- Notes: Bug-type issues as a share of all closed issues, issues of an undetermined type included in the denominator. A share, so it cannot exceed 100%. With no classified close the metric has no value.
 
 ## tasks.stale_in_progress — Stale in progress
 

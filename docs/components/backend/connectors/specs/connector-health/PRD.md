@@ -95,7 +95,7 @@ Two failure classes are invisible today even to a diligent operator reading dash
 | **Sync** | one execution of the data mover for one connector's connection |
 | **Sync ledger** | the append-only record of sync outcomes this PRD introduces |
 | **Sweep** | the periodic reconciliation that copies sync outcomes from the mover's job history into the ledger, and records which connectors the install has configured |
-| **Configured connector** | a connector the install has supplied credentials for — which is the criterion the controller itself acts on — and which is present in its newest COMPLETE snapshot; absence from that snapshot means no longer configured. A snapshot still being written is not one. Every connector the build ships is a wider set and is not this one |
+| **Configured connector** | a connector in the instance list of the connectors service, or one bundled with it. Section 7.4 of the [management spec](../management/SPEC.md) gives the rule. Every connector the build ships is a wider set and is not this one |
 | **Reported records** | the record count the mover states for a sync. It describes what the mover sent, not what storage kept |
 
 ## 2. Actors
@@ -153,8 +153,9 @@ connector's recent syncs.
 Facts flow one way. On a fixed cadence the reconcile loop reads the mover's job history and
 records each sync's outcome into the sync ledger, alongside a snapshot of the connectors it
 manages. At read time the service reads sync history from the ledger and enriches schedules
-from saved requests and live sync jobs. Mover availability does not affect these reads; a failed
-cluster read leaves history available and explicitly marks schedules unavailable.
+from saved requests and live sync jobs. Mover availability does not affect these reads. When
+only the read of the sync jobs fails, history stays available and the page explicitly marks schedules
+unavailable. A failed read of the ledger or of the instance list fails the summary.
 
 ### 3.1 Module-Specific Environment Constraints
 
@@ -245,9 +246,9 @@ picked up by a later one.
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-configured-set`
 
-Each tick records which connectors the controller manages, as one complete snapshot. A
-connector present in the newest complete snapshot is configured; one absent from it but
-holding sync history is no longer configured. A snapshot still being written is never read as
+Each tick records which connectors the controller manages, as one complete snapshot.
+The page takes the configured set from the instance list of the connectors service. Section 7.4 of
+the [management spec](../management/SPEC.md) gives the rule. A snapshot still being written is never read as
 a complete one. A tick that cannot read its inputs records nothing rather than recording an
 empty set, because an empty set is indistinguishable from "everything was removed".
 
@@ -257,9 +258,10 @@ empty set, because an empty set is indistinguishable from "everything was remove
 
 - [ ] `p1` - **ID**: `cpt-insightspec-connhealth-fr-summary-row`
 
-Each connector occupies one row carrying: its name, whether it is configured now, when its
+Each connector occupies one row carrying: its title, the name of its instance, whether an admin
+can change it, the connector it is included with, whether it is configured now, when its
 last sync started, how long that sync took, how it ended, and the record count the mover
-reported for it. It also shows the applied schedule of FR-13. Values the ledger does not
+reported for it. One answer carries all of these values. It also shows the applied schedule of FR-13. Values the ledger does not
 hold render as unknown.
 
 #### FR-6 — A row expands to its recent syncs
@@ -287,9 +289,10 @@ unknown; it never substitutes zero, and never lets an unreadable value read as h
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-attention-order`
 
-Rows sort by what needs acting on: failing syncs first, then states the page cannot read,
-then everything quiet, with never-ran and never-configured connectors last. Within a band the
-most recent activity comes first.
+Rows sort by what needs acting on: a failed connection first, then a failed sync, then the other
+syncs. Connectors that never ran and connectors that are no longer configured come last. Bundled
+connectors stay with their main connector. Within a band the most recent activity comes first.
+Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
 
 #### FR-9 — Operator-only, in the caller's tenant
 
@@ -457,13 +460,13 @@ intended schedule.
 
 On a new install the operator configures a subset of connectors. The page lists configured
 connectors with their first recorded syncs, and sorts a connector that has dropped out of
-configuration — one holding sync history but absent from the newest snapshot — to the bottom
+configuration — one holding sync history but absent from the instance list — to the bottom
 rather than reporting it as a failure (FR-4). Before the first controller cadence completes,
 the page says nothing has been read from the mover yet rather than implying anything.
 
-A connector that was never configured and has never synced is not listed at all. FR-11 gives
-the read surface one relation and nothing else, and such a connector has left no record in
-it; listing it would mean reading storage the reader deliberately holds no access to.
+A connector that was never configured and has never synced is not listed at all. A
+configured connector is listed before its first sync, and a removed connector leaves the list.
+Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
 
 ## 9. Acceptance Criteria
 
@@ -473,8 +476,7 @@ it; listing it would mean reading storage the reader deliberately holds no acces
       ends (FR-1).
 - [ ] A connector present in the snapshot with no syncs renders as configured and never ran;
       removed from configuration, it stops rendering configured within one controller cadence;
-      one that has left no record at all is not listed, because the reader holds one relation
-      with live schedule enrichment (FR-4, FR-11).
+      one that was never configured and has left no record is not listed (FR-4, FR-11).
 - [ ] A tick whose inputs are unreadable records nothing rather than recording an empty
       configured set (FR-4).
 - [ ] Deleting a connection in the mover does not remove already-recorded history (FR-2).

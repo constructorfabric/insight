@@ -360,6 +360,14 @@ class ChangedCliTests(unittest.TestCase):
         self.assertEqual([job["name"] for job in matrix["js"]], ["frontend"])
         self.assertEqual(matrix["python"], [])
 
+    def test_shown_states_change_runs_the_service_tests(self) -> None:
+        matrix = self._matrix_for("tests/fixtures/connector-shown-states.json\n")
+
+        self.assertEqual([job["name"] for job in matrix["rust"]], ["connectors"])
+        self.assertTrue(matrix["rust"][0]["test"])
+        self.assertEqual(matrix["js"], [])
+        self.assertEqual(matrix["python"], [])
+
     def test_other_workflow_or_action_change_runs_no_job(self) -> None:
         matrix = self._matrix_for(".github/workflows/security.yml\n.github/actions/install-scanners/action.yml\n")
 

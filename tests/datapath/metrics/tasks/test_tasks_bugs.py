@@ -63,7 +63,7 @@ def test_unified_task_bug_metrics(spec: SpecRun) -> None:
 
     r.row("tasks.bugs_ratio", "period", entity_id=ERIN).equals(value=100)
     r.row("tasks.bugs_ratio", "peer", entity_id=ERIN).equals(
-        target_value=100, p25=None, median=None, p75=None, min=None, max=None, n=4
+        target_value=100, p25=25, median=50, p75=75, min=0, max=100, n=5
     )
     ratio = one(r.series("tasks.bugs_ratio"), entity_id=ERIN)["points"]
     assert float(one(ratio, bucket_start="2026-06-25")["value"]) == approx(100.0)

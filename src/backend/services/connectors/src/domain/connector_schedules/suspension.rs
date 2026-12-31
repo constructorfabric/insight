@@ -319,15 +319,12 @@ mod tests {
     fn unapplied_settings_leave_the_status_to_the_check_and_offer_no_resume() {
         use chrono::Utc;
 
-        use crate::domain::connector_status::{
-            Action, Check, Decision, Failure, Job, Status, decide,
-        };
+        use crate::domain::connector_status::{Action, Check, Job, Status, decide};
 
         let now = Utc::now();
         let refused = "The connection check failed.";
         let failing = Status::Failing {
             reason: refused.to_owned(),
-            of: Failure::Settings,
         };
         for (manual, check, status, actions) in [
             (
@@ -372,9 +369,10 @@ mod tests {
                 suspended: suspension.expected(),
             };
 
+            let decision = decide(check, job, &suspension.causes(), &[], now);
             assert_eq!(
-                decide(check, job, &suspension.causes(), &[], now),
-                Decision { status, actions },
+                (decision.status, decision.actions),
+                (status, actions),
                 "{suspension:?} {check:?}"
             );
         }

@@ -530,6 +530,12 @@ helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
   GRANT SELECT, INSERT ON ingestion_history.connector_removals TO insight_reconcile_rw;
   ```
 
+- With `clickhouse.provisionAccess: false`, also run this grant before the upgrade to this release. Run it even if you ran the two grants above for an earlier upgrade. ClickHouse accepts it before the table exists. Without it, the portal continues to show a removed connector as no longer configured. On a cluster without a replicated user directory, run it on every replica.
+
+  ```sql
+  GRANT SELECT ON ingestion_history.connector_removals TO insight_connectors_ro;
+  ```
+
 - With `clickhouse.createDatabases: false`, no job creates that table before the upgrade. Silver builds fail from the upgrade until the `insight-clickhouse-migrate` hook creates it.
 - If you keep your own copy of the Grafana values, add the alert rule `insight-connector-removal-not-rebuilt` from [`deploy/gitops/system/grafana/values.yaml`](gitops/system/grafana/values.yaml) to it. The upgrade of this chart does not change your copy. This rule is the only alert for a removed connector that analytics still counts because its rebuild fails.
 - Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.

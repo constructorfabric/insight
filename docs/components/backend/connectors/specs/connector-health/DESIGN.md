@@ -47,8 +47,9 @@ metadata-only grant is not a reachable permission state. Widening the read-only 
 role to see bronze is not acceptable for a page that reports on it.
 
 What remains is a ledger: the reconcile loop reads the mover's job history on its own cadence
-and records what it found. The request path then touches one relation and nothing else, and
-the page stays up when everything above it is down.
+and records what it found. The request path then reads the sync history from the ledger alone, and
+the page keeps that history when the mover is down. The page also keeps it when only the read of the
+CronWorkflows fails. A failed read of the ledger or of the instance list fails the summary.
 
 The ledger buys a second thing the mover cannot: **history that outlives its source.** Delete
 a connection in the mover and its job history goes with it; the ledger keeps six months.
@@ -71,7 +72,7 @@ a connection in the mover and its job history goes with it; the ledger keeps six
 
 #### NFR Allocation
 
-- **NFR-1 interactive read** — one relation, a sort key whose leading column every read
+- **NFR-1 interactive read** — sync history from one relation, a sort key whose leading column every read
   filters on, aggregates rather than sorts, and no measurement taken while the operator waits.
   Measured at 42 ms and 5 MiB over two million recorded syncs.
 - **NFR-2 recording never breaks reconciliation** — the sweep's own entry point reports a
@@ -407,14 +408,17 @@ instance of it — which is domain logic that belongs in one tested module, not 
 
 Ledger reads provide sync history and the configured set. Schedule enrichment reads saved requests
 from MariaDB and lists CronWorkflows once per summary request. It verifies instance identity and
-computes status and the row schedule from the live object. A database or list failure sets
-`schedule_read_error` and clears schedule fields while preserving history. A source id rejected
+computes status and the row schedule from the live object. A failed read of the ledger or
+of the instance list fails the summary. The instance list includes the pauses, which are in the same
+database as the saved requests. So a MariaDB outage answers 503. When only the read of the
+CronWorkflows fails, the summary sets `schedule_read_error` and clears schedule fields while
+preserving history. A source id rejected
 by the service, an excessive job-name length, an identity mismatch or an invalid schedule clears
 only that row's schedule and observation and sets `schedule_request.read_error`; the page shows
 Unavailable with its reason while the other rows retain their statuses. A job with `spec.suspend`
 reports `paused` (Paused), regardless of the saved request, and shows no next runs. Pure functions merge them into
-connector summaries, resolve the quiet states from the configured set, order rows by
-attention (FR-8), and mark unknowns explicitly (FR-7). Serves the bounded sync history for
+connector summaries, resolve the quiet states from the instance list, order the rows
+(FR-8; section 7.4 of the [management spec](../management/SPEC.md)), and mark unknowns explicitly (FR-7). Serves the bounded sync history for
 the expansion (FR-6), and measures the interval between the recent sealed ticks so the pane
 can date the picture it is showing (FR-12). The configured-set read identifies the instances; live enrichment supplies the applied schedule,
 timezone, origin and suspension (FR-13).
@@ -422,7 +426,7 @@ timezone, origin and suspension (FR-13).
 ##### Responsibility boundaries
 
 Holds no bronze access; never calls the mover; never classifies freshness; ships no verdict
-enum — the attention order sorts the rows and is not serialised, and neither is the judgement
+enum — the rank that sorts the rows is not serialised, and neither is the judgement
 that recording has stopped. A missing ledger table leaves nothing to serve: the endpoint
 answers an empty list rather than erroring (FR-10).
 
@@ -506,8 +510,12 @@ design.
   "connectors": [
     {
       "connector": "example-tracker",
+      "title": "Example Tracker",
       "tenant_id": "example-tenant",
       "source_id": "example-tracker-main",
+      "display_name": "Example team",
+      "read_only": false,
+      "included_with": null,
       "configured": true,
       "schedule": {
         "crons": ["0 22 * * *"],
@@ -530,8 +538,10 @@ design.
 `GET /v1/connector-health/{connector}/syncs` — one connector's recent syncs, newest first,
 bounded. The window holds only the syncs of the caller's tenant. The service takes the tenant
 from the caller's session. `source_id` is an optional query parameter. It narrows the window to
-one installation in that tenant. The answer echoes the tenant and the source id, so a caller can
-tell a window about one installation from a window about all of them:
+one installation in that tenant. When the ledger read fails, the answer holds the stored runs.
+Without stored runs, it answers 503, or 429 for a spent ClickHouse quota. The answer echoes the
+tenant and the source id, so a caller can tell a window about one installation from a window about
+all of them:
 
 ```json
 {
@@ -579,7 +589,7 @@ Shape rules that the generated contract enforces:
   knows what cadence was intended, and reading one from chart values would assert a schedule
   the surface cannot verify.
 - **No field says recording has stopped.** The service ships the two clocks and the interval;
-  the pane words the conclusion. Same rule as the attention order, which sorts the rows and is
+  the pane words the conclusion. Same rule as the rank that sorts the rows, which is
   never serialised — a verdict on the wire is a verdict some other client will read
   differently (FR-7).
 - `history_available` is false when nothing has been recorded at all, so the page can say so
@@ -723,7 +733,8 @@ sequenceDiagram
     A->>L: gaps between the recent sealed ticks
     A->>L: newest sync per connector instance
     A->>L: configured set at that tick
-    A-->>P: one row per connector instance, ordered by attention
+    A->>L: removal records
+    A-->>P: one row per connector instance, in the order of FR-8
     P->>A: GET /v1/connector-health/{connector}/syncs (optionally scoped to one instance)
     A->>L: that connector's recent syncs, narrowed to the instance when one was named
     A-->>P: bounded window, newest first, echoing the scope it answered for

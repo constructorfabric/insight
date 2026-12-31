@@ -104,6 +104,19 @@ impl ConnectorCatalog {
                 .any(|connector| connector.name == bundled)
         })
     }
+
+    pub(crate) fn title_of(&self, name: &str) -> Option<&str> {
+        self.connectors.iter().find_map(|entry| {
+            if entry.name == name {
+                return Some(entry.title.as_str());
+            }
+            entry
+                .bundled_connectors
+                .iter()
+                .find(|bundled| bundled.name == name)
+                .map(|bundled| bundled.title.as_str())
+        })
+    }
 }
 
 pub(crate) fn load(show_mock: bool) -> serde_json::Result<ConnectorCatalog> {

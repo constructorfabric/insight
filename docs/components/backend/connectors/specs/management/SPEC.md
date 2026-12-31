@@ -402,6 +402,41 @@ The API sends the status as an object. Its field `state` has one of four values:
 | `paused` | `cause` | The check passed, and a pause holds. |
 | `working` | none | The check passed, no pause holds, and no part failed its latest finished sync. |
 
+The instance row and the health row also carry `condition`, the facts behind the status. It has two fields:
+
+| Field | Values |
+|---|---|
+| `connection` | `{"state": "confirmed"}`, `{"state": "checking"}`, or `{"state": "failed", "reason": <text>, "part": <title or null>}` |
+| `pause` | `null`, or the cause: `operator`, `upgrade` or `admin` |
+
+- `connection` follows rules 1 and 2 below. `part` is the catalog title of the bundled connector whose check failed. It is `null` for the main connector and for a check that did not run. `reason` does not repeat the title.
+- `pause` follows rule 3 below. A recorded pause also counts while the connection is not `confirmed`. A sync CronWorkflow that is suspended with no recorded pause counts only while the connection is `confirmed`, because reconcile suspends it after a failed check.
+- The health row of a bundled connector carries the check of its main instance. Only while reconcile did not resume one of the two (rule 3) can their `connection` differ.
+- A failed sync is not part of `condition`.
+
+The service computes `condition` first. The status and the actions come from it.
+
+A health row also names the instance that it shows:
+
+- `title` is the catalog title of the connector. It is the connector key when the catalog does not hold the connector.
+- `display_name` and `read_only` are the values of the instance in the instance list. A bundled connector has the values of its main instance.
+- `included_with` is the key of the main connector for a bundled connector. The row of the main connector has the same `source_id`. For every other row, `included_with` is `null`.
+- `display_name`, `read_only`, `included_with`, `condition`, `status` and `actions` are `null` for a row that the instance list does not hold.
+
+The health answer has one row for each instance in the instance list and for each of its bundled connectors, also before the first sync. `configured` is true for these rows and false for every other row. When the service cannot read the instance list or the sync ledger, the health answer fails as a whole. A row that the instance list holds never has only a part of its values.
+
+A removed connector leaves both answers when reconcile writes its removal record (section 7.2). Until then, the health answer shows it with `configured` false. The record hides only a connector that has no settings: a connector with a Secret that the service can read stays in the answers. A connector without a removal record stays in the health answer until its history expires. The service reads the newest 500 removal records of the tenant. With more records, the health answer shows the connectors of the oldest ones again, with `configured` false.
+
+The service sorts the health rows. A main connector and its bundled connectors with the same `source_id` stay together, the main connector first. The group takes the first of these ranks that one of its rows has:
+
+1. The connection failed.
+2. The last sync failed, in the load or in a later step.
+3. The connector has another sync, also one that is queued, active or cancelled. The newest activity comes first.
+4. The connector is configured and has no sync.
+5. The connector is not configured, and no newer or active run shows.
+
+The last sync is the `latest_run` of the row. Without a run, it is `last_sync`. The portal shows the state of the same sync. The file `tests/fixtures/connector-shown-states.json` holds the cases that both must agree on.
+
 The rules, in this order:
 
 1. **No result.** While no result event has the saved revision, the status is `checking`. After 1 hour, the status is `failing` with the reason "The connection check did not run. Insight keeps trying. If this lasts, ask your operator." The `secret-revision` label with the saved revision counts as a passed check. Reconcile writes this label only after a passed check. So the status stays correct after the TTL of the ledger deletes the result event.

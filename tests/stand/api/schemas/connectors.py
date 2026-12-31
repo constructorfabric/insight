@@ -38,6 +38,45 @@ class ConnectorAction(StrEnum):
     resume = 'resume'
 
 
+class State(StrEnum):
+    confirmed = 'confirmed'
+
+
+class ConnectorConnection1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State
+
+
+class State1(StrEnum):
+    checking = 'checking'
+
+
+class ConnectorConnection2(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State1
+
+
+class State2(StrEnum):
+    failed = 'failed'
+
+
+class ConnectorConnection3(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    part: str | None = None
+    reason: str
+    state: State2
+
+
+class ConnectorConnection(RootModel[ConnectorConnection1 | ConnectorConnection2 | ConnectorConnection3]):
+    root: ConnectorConnection1 | ConnectorConnection2 | ConnectorConnection3
+
+
 class CreateRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -178,7 +217,7 @@ class SecretFieldState(BaseModel):
     set: bool = Field(..., description='Whether the Secret holds a value for the field. The value itself is never served.')
 
 
-class State(StrEnum):
+class State3(StrEnum):
     checking = 'checking'
 
 
@@ -189,10 +228,10 @@ class Status1(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    state: State
+    state: State3
 
 
-class State1(StrEnum):
+class State4(StrEnum):
     working = 'working'
 
 
@@ -200,10 +239,10 @@ class Status2(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    state: State1
+    state: State4
 
 
-class State2(StrEnum):
+class State5(StrEnum):
     failing = 'failing'
 
 
@@ -212,10 +251,10 @@ class Status3(BaseModel):
         extra='forbid',
     )
     reason: str = Field(..., description='A plain sentence for the admin. Never holds a secret value.')
-    state: State2
+    state: State5
 
 
-class State3(StrEnum):
+class State6(StrEnum):
     paused = 'paused'
 
 
@@ -224,7 +263,7 @@ class Status4(BaseModel):
         extra='forbid',
     )
     cause: PauseCause
-    state: State3
+    state: State6
 
 
 class Status(RootModel[Status1 | Status2 | Status3 | Status4]):
@@ -306,12 +345,21 @@ class ConnectionWait(BaseModel):
     started_at: AwareDatetime
 
 
+class ConnectorCondition(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    connection: ConnectorConnection
+    pause: PauseCause | None = None
+
+
 class ConnectorInstance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     actions: list[ConnectorAction] = Field(..., description='The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.')
     bundled: list[str] = Field(..., description='The bundled connectors that come with this instance.')
+    condition: ConnectorCondition
     connector: str
     created_at: str | None = None
     created_by: str | None = None
@@ -505,16 +553,21 @@ class ConnectorHealth(BaseModel):
         extra='forbid',
     )
     actions: list[ConnectorAction] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
-    configured: bool = Field(..., description='Present in the newest sealed snapshot of the set the controller manages.')
+    condition: ConnectorCondition | None = None
+    configured: bool = Field(..., description='The instance list holds the connector.')
     connector: str
+    display_name: str | None = Field(None, description='The name of the instance in the instance list. A bundled connector has the name of its main\ninstance. Absent when the instance list does not hold the instance.')
+    included_with: str | None = Field(None, description='The main connector that this connector comes with. The row of the main connector has the\nsame `source_id`. Absent for a connector that does not come with another one, and when the\ninstance list does not hold the instance.')
     last_successful_run: Run | None = None
     last_sync: SyncFact | None = None
     latest_run: Run | None = None
+    read_only: bool | None = Field(None, description='True for an instance that only an operator can change. A bundled connector has the value of\nits main instance. Absent when the instance list does not hold the instance.')
     schedule: AppliedSchedule | None = None
     schedule_request: HealthScheduleRequest | None = None
     source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent when the ledger row has no source id.")
     status: Status | None = None
     tenant_id: str = Field(..., description="The caller's tenant. The summary holds only the rows of this tenant.")
+    title: str = Field(..., description='The catalog title of the connector. The connector key when the catalog does not hold it.')
 
 
 class ConnectorHealthResponse(BaseModel):

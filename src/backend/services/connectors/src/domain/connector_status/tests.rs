@@ -1,8 +1,7 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{
-    Action, Check, Decision, Failure, Job, Part, PauseCause, Status, actions, decide, resume_gate,
-    status,
+    Action, Check, Condition, Connection, Job, Part, PauseCause, Status, decide, resume_gate,
 };
 use crate::domain::connector_health::{RunOutcome, SyncStatus};
 
@@ -28,11 +27,19 @@ fn bundled(last_finished: Option<SyncStatus>) -> Part<'static> {
     }
 }
 
-fn failing(reason: &str, of: Failure) -> Status {
+fn failing(reason: &str) -> Status {
     Status::Failing {
         reason: reason.to_owned(),
-        of,
     }
+}
+
+fn status(
+    check: Check<'_>,
+    pauses: &[PauseCause],
+    parts: &[Part<'_>],
+    now: DateTime<Utc>,
+) -> Status {
+    decide(check, SCHEDULED, pauses, parts, now).status
 }
 
 #[test]
@@ -48,7 +55,7 @@ fn without_a_result_for_the_saved_settings_the_check_runs_for_one_hour_then_fail
 
     for (check, expected) in [
         (just_before, Status::Checking),
-        (at_the_limit, failing(DID_NOT_RUN, Failure::Settings)),
+        (at_the_limit, failing(DID_NOT_RUN)),
     ] {
         assert_eq!(status(check, &[], &[], now), expected, "{check:?}");
     }
@@ -69,7 +76,7 @@ fn a_failed_check_shows_its_reason_and_hides_every_pause() {
 
         assert_eq!(
             status(check, &pauses, &[main(None)], now),
-            failing(&expected, Failure::Settings),
+            failing(&expected),
             "should show: {expected:?}"
         );
     }
@@ -130,7 +137,7 @@ fn the_first_failed_check_of_a_bundle_gives_the_status_and_names_a_bundled_conne
     ] {
         assert_eq!(
             of_parts(main, &results, None, now, now),
-            failing(expected, Failure::Settings),
+            failing(expected),
             "{main:?} with {results:?}"
         );
     }
@@ -219,21 +226,18 @@ fn after_a_passed_check_the_latest_finished_sync_of_each_part_decides() {
         (vec![main(Some(SyncStatus::Succeeded))], Status::Working),
         (
             vec![main(Some(SyncStatus::Failed))],
-            failing("The last sync failed.", Failure::Sync),
+            failing("The last sync failed."),
         ),
         (
             vec![main(Some(SyncStatus::Incomplete))],
-            failing("The last sync did not finish.", Failure::Sync),
+            failing("The last sync did not finish."),
         ),
         (
             vec![
                 main(Some(SyncStatus::Succeeded)),
                 bundled(Some(SyncStatus::Failed)),
             ],
-            failing(
-                "The last sync of Zoom Joined Meetings failed.",
-                Failure::Sync,
-            ),
+            failing("The last sync of Zoom Joined Meetings failed."),
         ),
     ] {
         assert_eq!(
@@ -275,7 +279,7 @@ fn the_check_takes_the_result_of_the_saved_revision_or_the_applied_label() {
         (None, false, Status::Checking),
         (None, true, Status::Working),
         (Some(&RunOutcome::Configured), false, Status::Working),
-        (Some(&refused), true, failing(REFUSED, Failure::Settings)),
+        (Some(&refused), true, failing(REFUSED)),
     ] {
         let check = Check::of(result, applied, now);
 
@@ -288,12 +292,12 @@ fn the_check_takes_the_result_of_the_saved_revision_or_the_applied_label() {
 }
 
 #[test]
-fn the_api_serialises_the_status_as_a_tagged_union_without_the_failure_kind() {
+fn the_api_serialises_the_status_as_a_tagged_union() {
     for (status, expected) in [
         (Status::Checking, serde_json::json!({"state": "checking"})),
         (Status::Working, serde_json::json!({"state": "working"})),
         (
-            failing(REFUSED, Failure::Settings),
+            failing(REFUSED),
             serde_json::json!({"state": "failing", "reason": REFUSED}),
         ),
         (
@@ -313,35 +317,48 @@ fn the_api_serialises_the_status_as_a_tagged_union_without_the_failure_kind() {
 
 const SCHEDULED: Job = Job::Scheduled { suspended: false };
 
-fn action_cases() -> Vec<(Status, Vec<PauseCause>, Vec<Action>)> {
+type ActionCase = (
+    Check<'static>,
+    Option<SyncStatus>,
+    Vec<PauseCause>,
+    Vec<Action>,
+);
+
+fn action_cases(now: DateTime<Utc>) -> Vec<ActionCase> {
     use Action::{Pause, Resume, SyncNow};
+    use Check::Passed;
     use PauseCause::{Admin, Operator, Upgrade};
 
-    let sync_failed = failing("The last sync failed.", Failure::Sync);
-    let check_failed = failing(REFUSED, Failure::Settings);
-    let paused = |cause| Status::Paused { cause };
+    let waiting = Check::Waiting { saved_at: now };
+    let refused = Check::Failed {
+        part: None,
+        reason: REFUSED,
+    };
+    let failed = Some(SyncStatus::Failed);
     vec![
-        (Status::Working, vec![], vec![SyncNow, Pause]),
-        (sync_failed, vec![], vec![SyncNow, Pause]),
-        (Status::Checking, vec![], vec![Pause]),
-        (Status::Checking, vec![Admin], vec![Resume]),
-        (check_failed.clone(), vec![], vec![Pause]),
-        (check_failed, vec![Admin], vec![Resume]),
-        (paused(Admin), vec![Admin], vec![Resume]),
-        (paused(Operator), vec![Operator], vec![Pause]),
-        (paused(Operator), vec![Operator, Admin], vec![Resume]),
-        (paused(Upgrade), vec![Upgrade], vec![Pause]),
-        (paused(Upgrade), vec![Upgrade, Admin], vec![Resume]),
+        (Passed, None, vec![], vec![SyncNow, Pause]),
+        (Passed, failed, vec![], vec![SyncNow, Pause]),
+        (waiting, None, vec![], vec![Pause]),
+        (waiting, None, vec![Admin], vec![Resume]),
+        (refused, None, vec![], vec![Pause]),
+        (refused, None, vec![Admin], vec![Resume]),
+        (Passed, None, vec![Admin], vec![Resume]),
+        (Passed, None, vec![Operator], vec![Pause]),
+        (Passed, None, vec![Operator, Admin], vec![Resume]),
+        (Passed, None, vec![Upgrade], vec![Pause]),
+        (Passed, None, vec![Upgrade, Admin], vec![Resume]),
     ]
 }
 
 #[test]
-fn sync_now_needs_a_working_status_and_resume_needs_an_admin_pause() {
-    for (status, pauses, expected) in action_cases() {
+fn sync_now_needs_a_confirmed_connection_without_a_pause_and_resume_needs_an_admin_pause() {
+    let now = now();
+
+    for (check, last_sync, pauses, expected) in action_cases(now) {
         assert_eq!(
-            actions(&status, SCHEDULED, &pauses),
+            decide(check, SCHEDULED, &pauses, &[main(last_sync)], now).actions,
             expected,
-            "{status:?} {pauses:?}"
+            "{check:?} {last_sync:?} {pauses:?}"
         );
     }
 }
@@ -424,9 +441,10 @@ fn a_job_suspended_without_a_recorded_pause_is_an_operator_pause() {
     ] {
         let job = Job::Scheduled { suspended };
 
+        let decision = decide(Check::Passed, job, &recorded, &parts, now);
         assert_eq!(
-            decide(Check::Passed, job, &recorded, &parts, now),
-            Decision { status, actions },
+            (decision.status, decision.actions),
+            (status, actions),
             "{job:?} {recorded:?}"
         );
     }
@@ -459,5 +477,105 @@ fn the_served_actions_are_exactly_the_actions_that_the_gates_accept() {
                 );
             }
         }
+    }
+}
+
+fn condition(check: Check<'_>, job: Job, recorded: &[PauseCause]) -> Condition {
+    decide(check, job, recorded, &[], now()).condition
+}
+
+#[test]
+fn a_failed_part_is_named_apart_from_the_reason_and_the_old_status_still_joins_them() {
+    let check = Check::Failed {
+        part: Some("GitHub Directory"),
+        reason: REFUSED,
+    };
+
+    let decision = decide(check, SCHEDULED, &[], &[], now());
+
+    assert_eq!(
+        decision.condition.connection,
+        Connection::Failed {
+            reason: REFUSED.to_owned(),
+            part: Some("GitHub Directory".to_owned()),
+        }
+    );
+    assert_eq!(
+        decision.status,
+        failing(&format!("GitHub Directory: {REFUSED}"))
+    );
+}
+
+#[test]
+fn a_recorded_pause_counts_beside_every_connection_state() {
+    use PauseCause::{Admin, Upgrade};
+
+    for (check, _) in checks(now()) {
+        for (recorded, pause) in [
+            (vec![], None),
+            (vec![Admin], Some(Admin)),
+            (vec![Admin, Upgrade], Some(Upgrade)),
+        ] {
+            assert_eq!(
+                condition(check, SCHEDULED, &recorded).pause,
+                pause,
+                "{check:?} {recorded:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_job_suspended_without_a_record_is_a_pause_only_after_a_passed_check() {
+    for (check, _) in checks(now()) {
+        let passed = matches!(check, Check::Passed);
+
+        assert_eq!(
+            condition(check, Job::Scheduled { suspended: true }, &[]).pause,
+            passed.then_some(PauseCause::Operator),
+            "{check:?}"
+        );
+    }
+}
+
+#[test]
+fn the_api_serialises_the_condition_as_a_connection_beside_a_pause() {
+    let failed = |part| Check::Failed {
+        part,
+        reason: REFUSED,
+    };
+    for (check, recorded, expected) in [
+        (
+            Check::Passed,
+            vec![],
+            serde_json::json!({"connection": {"state": "confirmed"}, "pause": null}),
+        ),
+        (
+            Check::Waiting { saved_at: now() },
+            vec![PauseCause::Upgrade],
+            serde_json::json!({"connection": {"state": "checking"}, "pause": "upgrade"}),
+        ),
+        (
+            failed(None),
+            vec![],
+            serde_json::json!({
+                "connection": {"state": "failed", "reason": REFUSED, "part": null},
+                "pause": null,
+            }),
+        ),
+        (
+            failed(Some("GitHub Directory")),
+            vec![PauseCause::Admin],
+            serde_json::json!({
+                "connection": {"state": "failed", "reason": REFUSED, "part": "GitHub Directory"},
+                "pause": "admin",
+            }),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(condition(check, SCHEDULED, &recorded)).ok(),
+            Some(expected),
+            "{check:?} {recorded:?}"
+        );
     }
 }

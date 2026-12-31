@@ -18,11 +18,28 @@ pub(crate) enum Status {
     Failing {
         /// A plain sentence for the admin. Never holds a secret value.
         reason: String,
-        #[serde(skip)]
-        of: Failure,
     },
     Paused {
         cause: PauseCause,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[schema(as = ConnectorCondition)]
+pub(crate) struct Condition {
+    pub(crate) connection: Connection,
+    pub(crate) pause: Option<PauseCause>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[schema(as = ConnectorConnection)]
+pub(crate) enum Connection {
+    Confirmed,
+    Checking,
+    Failed {
+        reason: String,
+        part: Option<String>,
     },
 }
 
@@ -37,6 +54,7 @@ pub(crate) enum Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Decision {
+    pub(crate) condition: Condition,
     pub(crate) status: Status,
     pub(crate) actions: Vec<Action>,
 }
@@ -54,25 +72,37 @@ pub(crate) fn decide(
     parts: &[Part<'_>],
     now: DateTime<Utc>,
 ) -> Decision {
-    let pauses = pauses(job, recorded);
-    let status = status(check, &pauses, parts, now);
-    let actions = actions(&status, job, &pauses);
-    Decision { status, actions }
-}
-
-fn pauses(job: Job, recorded: &[PauseCause]) -> Vec<PauseCause> {
-    match job {
-        Job::Scheduled { suspended: true } if recorded.is_empty() => vec![PauseCause::Operator],
-        Job::Scheduled { .. } | Job::Missing => recorded.to_vec(),
+    let connection = connection(check, now);
+    let condition = Condition {
+        pause: pause(&connection, job, recorded),
+        connection,
+    };
+    Decision {
+        status: status(&condition, parts),
+        actions: actions(&condition, job, recorded),
+        condition,
     }
 }
 
-fn actions(status: &Status, job: Job, pauses: &[PauseCause]) -> Vec<Action> {
+// INVARIANT: reconcile suspends the sync job after a failed check, and that is not a pause.
+fn pause(connection: &Connection, job: Job, recorded: &[PauseCause]) -> Option<PauseCause> {
+    let by_hand = *connection == Connection::Confirmed && job == Job::Scheduled { suspended: true };
+    recorded
+        .iter()
+        .copied()
+        .min()
+        .or(by_hand.then_some(PauseCause::Operator))
+}
+
+fn actions(condition: &Condition, job: Job, recorded: &[PauseCause]) -> Vec<Action> {
     match job {
         Job::Missing => Vec::new(),
         Job::Scheduled { .. } => {
-            let sync_now = status.allows_sync().then_some(Action::SyncNow);
-            sync_now.into_iter().chain([pause_action(pauses)]).collect()
+            let sync_now = condition.allows_sync().then_some(Action::SyncNow);
+            sync_now
+                .into_iter()
+                .chain([pause_action(recorded)])
+                .collect()
         }
     }
 }
@@ -89,27 +119,10 @@ pub(crate) fn resume_gate(causes: &[PauseCause]) -> bool {
     causes.contains(&PauseCause::Admin)
 }
 
-impl Status {
+impl Condition {
     fn allows_sync(&self) -> bool {
-        match self {
-            Self::Working
-            | Self::Failing {
-                of: Failure::Sync, ..
-            } => true,
-            Self::Checking
-            | Self::Failing {
-                of: Failure::Settings,
-                ..
-            }
-            | Self::Paused { .. } => false,
-        }
+        self.connection == Connection::Confirmed && self.pause.is_none()
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Failure {
-    Settings,
-    Sync,
 }
 
 /// `admin`: an admin paused the schedule and can resume it. `operator`: the operator paused the
@@ -193,34 +206,36 @@ pub(crate) struct Part<'a> {
     pub(crate) last_finished: Option<SyncStatus>,
 }
 
-fn status(
-    check: Check<'_>,
-    pauses: &[PauseCause],
-    parts: &[Part<'_>],
-    now: DateTime<Utc>,
-) -> Status {
+fn connection(check: Check<'_>, now: DateTime<Utc>) -> Connection {
     match check {
-        Check::Waiting { saved_at } if is_recent(saved_at, now) => Status::Checking,
-        Check::Waiting { .. } => settings(CHECK_DID_NOT_RUN.to_owned()),
-        Check::Failed { part, reason } => {
-            let title = part.map_or_else(String::new, |title| format!("{title}: "));
-            settings(title + &reported(reason))
-        }
-        Check::Passed => passed(pauses, parts),
+        Check::Waiting { saved_at } if is_recent(saved_at, now) => Connection::Checking,
+        Check::Waiting { .. } => Connection::Failed {
+            reason: CHECK_DID_NOT_RUN.to_owned(),
+            part: None,
+        },
+        Check::Failed { part, reason } => Connection::Failed {
+            reason: reported(reason),
+            part: part.map(str::to_owned),
+        },
+        Check::Passed => Connection::Confirmed,
     }
 }
 
-fn passed(pauses: &[PauseCause], parts: &[Part<'_>]) -> Status {
-    if let Some(&cause) = pauses.iter().min() {
-        return Status::Paused { cause };
+fn status(condition: &Condition, parts: &[Part<'_>]) -> Status {
+    match (&condition.connection, condition.pause) {
+        (Connection::Checking, _) => Status::Checking,
+        (Connection::Failed { reason, part }, _) => Status::Failing {
+            reason: match part {
+                Some(title) => format!("{title}: {reason}"),
+                None => reason.clone(),
+            },
+        },
+        (Connection::Confirmed, Some(cause)) => Status::Paused { cause },
+        (Connection::Confirmed, None) => parts
+            .iter()
+            .find_map(Part::failure)
+            .map_or(Status::Working, |reason| Status::Failing { reason }),
     }
-    parts
-        .iter()
-        .find_map(Part::failure)
-        .map_or(Status::Working, |reason| Status::Failing {
-            reason,
-            of: Failure::Sync,
-        })
 }
 
 impl Part<'_> {
@@ -238,13 +253,6 @@ impl Part<'_> {
             Some(title) => format!("The last sync of {title} {outcome}."),
             None => format!("The last sync {outcome}."),
         })
-    }
-}
-
-fn settings(reason: String) -> Status {
-    Status::Failing {
-        reason,
-        of: Failure::Settings,
     }
 }
 

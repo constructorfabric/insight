@@ -53,6 +53,7 @@ CI_FILE_PROBES = {
     # The rust and python jobs start their live ClickHouse with this script.
     ".github/workflows/scripts/start-clickhouse.sh": ("insight-clickhouse", "ingestion-scripts"),
     "tests/fixtures/connector-schedule-refusals.json": ("connectors", "frontend"),
+    "tests/fixtures/connector-shown-states.json": ("connectors",),
 }
 
 
