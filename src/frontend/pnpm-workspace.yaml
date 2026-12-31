@@ -10,6 +10,8 @@ minimumReleaseAge: 10080
 # Constructor's own packages; the quarantine only delays our own releases.
 minimumReleaseAgeExclude:
   - '@gears-frontx/*'
+  - 'minimatch@11.0.25'
+  - '@isaacs/nonrecursive-glob-match@1.1.14'
 
 saveExact: true
 
