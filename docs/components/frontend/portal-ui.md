@@ -162,7 +162,7 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
   - Save closes the form. A notice says "Saved. Checking the connection." If the save changed nothing, the notice says "Saved".
   - The State column shows the syncs only. The connection shows below the name of the instance, and only when it is not confirmed: "Checking connection…" or "Connection failed". The open row gives the reason and Edit.
   - While the connection is not confirmed, the state is grey and Sync now is not available. Next sync shows a dash when the connection is not confirmed and no pause holds. A paused connector shows "Suspended". During a check, the list reads itself again each 5 seconds.
-  - A bundled connector has a row of its own below its main connector, with an indent and an arrow. The row says "Included with" and the name of the main connector. A failed connection shows only on the main row.
+  - A bundled connector has a row of its own below its main connector, with an indent and an arrow. The row says "Included with" and the name of the main connector. A connection that is not confirmed shows only on the main row.
   - A connector that the operator manages is read-only.
   - One icon button starts or cancels a sync. When the connection failed, the button opens Edit. Edit and Remove are in the menu of the row.
   - The list comes from one request. When a refresh fails, the rows stay, and a notice offers Retry. The refresh goes on by itself.
