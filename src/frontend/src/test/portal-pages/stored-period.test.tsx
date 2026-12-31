@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rememberChoice } from "@/lib/portal/portal-choices";
 
@@ -24,6 +24,15 @@ vi.mock("@/api/personal-metrics-client");
 vi.mock("@/api/scoring-client");
 
 installPortalPages();
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 5));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("the stored period", () => {
   it("does not change a link with no period, and returns from the menu", async () => {
