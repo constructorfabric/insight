@@ -86,7 +86,7 @@ it("selects running work before waits and finished runs and preserves a manual c
   const table = rows();
   for (const [index, time] of ["11:10", "11:40", "11:50", "11:20"].entries()) {
     expect(table[index]).toHaveTextContent(time);
-    expect(buttons[index]).toHaveAccessibleName(new RegExp(time));
+    expect(buttons[index]).toHaveAccessibleName(expect.stringContaining(time));
   }
   expect(table[0]).toHaveAttribute("data-state", "selected");
   expect(buttons[0]).toHaveAttribute("aria-pressed", "true");
@@ -121,7 +121,9 @@ it.each([
       expect(within(place).getByText(text).className.includes("variant")).toBe(
         badge
       );
-    expect(segments()[0]).toHaveAccessibleName(new RegExp(`${name}$`));
+    expect(segments()[0]).toHaveAccessibleName(
+      `15 Jan 2026 · 11:10:00 · ${name}`
+    );
   }
 );
 

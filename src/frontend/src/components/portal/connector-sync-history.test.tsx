@@ -70,23 +70,19 @@ it("labels every status cell and summarizes only finished outcomes", () => {
     name: "Recorded sync statuses, first table row on the right",
   });
   const cells = within(strip).getAllByRole("listitem");
-  const labels = [
-    "Syncing",
-    "Queued",
-    "Ready",
-    "Sync failed",
-    "Sync incomplete",
-    "Sync cancelled",
-    "State unknown",
-    "State unknown",
+  const names = [
+    "Run 1: Syncing, started 15 Jan 2026 · 11:55:00",
+    "Run 2: Queued, started 15 Jan 2026 · 11:56:00",
+    "Run 3: Ready, started 15 Jan 2026 · 12:00:00",
+    "Run 4: Sync failed, started 15 Jan 2026 · 11:59:00",
+    "Run 5: Sync incomplete, started 15 Jan 2026 · 11:58:00",
+    "Run 6: Sync cancelled, started 15 Jan 2026 · 11:57:00",
+    "Run 7: State unknown, started 15 Jan 2026 · 11:54:00",
+    "Run 8: State unknown, started 15 Jan 2026 · 11:53:00",
   ];
   expect(cells).toHaveLength(statuses.length);
   for (const [index, cell] of cells.entries()) {
-    expect(cell).toHaveAccessibleName(
-      new RegExp(
-        `^Run ${statuses.length - index}: ${labels[statuses.length - index - 1]}, started `
-      )
-    );
+    expect(cell).toHaveAccessibleName(names[statuses.length - index - 1]);
     expect(cell).toHaveAttribute("tabindex", "-1");
     if (index === statuses.length - 1)
       expect(
