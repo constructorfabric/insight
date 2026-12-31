@@ -476,7 +476,7 @@ A resume of the schedule does not read the status. It lifts the pause that an ad
 
 The instance row, the health row and the schedule answer carry `actions` beside the status. It lists the actions that the service accepts now. It holds `sync_now` when sync now is accepted. It holds `resume` when an admin pause holds, and `pause` when none holds. A connector without a sync CronWorkflow has no schedule actions, so its `actions` is empty. The main connector and each bundled connector have their own sync CronWorkflow. The step that decides the status also decides the actions, and both gates use it. The portal offers only the listed actions. While the operator or an upgrade holds the pause, it offers neither `pause` nor `resume`. The schedule stays open to change, because the service accepts the change. The 409 answers stay for a direct call and for a race.
 
-The Connectors page reads `condition` and not the status. It shows nothing for a `confirmed` connection, "Checking connection…" for `checking`, and "Connection failed" for `failed`. When a bundled connector failed its check, the text ends with the title of that connector. The state of the syncs shows apart from the connection.
+The Connectors page reads `condition` and not the status. It shows nothing for a `confirmed` connection, "Checking connection…" for `checking`, and "Connection failed" for `failed`. When a bundled connector failed its check, the text ends with the title of that connector. A connection that is not confirmed shows only on the main row, not on the row of a bundled connector. The state of the syncs shows apart from the connection.
 
 ## 8. First tenant admin on a clean install
 
