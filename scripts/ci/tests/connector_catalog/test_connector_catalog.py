@@ -307,6 +307,7 @@ def test_form_fields_follow_their_order_and_unordered_fields_come_last(tmp_path:
             {},
             id="oneOf in a field",
         ),
+        pytest.param({"example_b": Property(type="string", allOf=[{"minLength": 1}])}, {}, {}, id="allOf in a field"),
         pytest.param({"example_b": Property(type="object")}, {}, {}, id="nested object"),
         pytest.param({"example_b": Property(type="array", items=Items(type="object"))}, {}, {}, id="array of objects"),
         pytest.param({"example_b": Property(type="array")}, {}, {}, id="array without items"),
@@ -421,6 +422,72 @@ def test_a_word_in_the_wrong_place_stops_the_build(tmp_path: Path, example: Prop
 
     with pytest.raises(CatalogError, match=re.escape(message)):
         catalog.build_catalog(tmp_path)
+
+
+RULE_SENTENCE = "On example.com, enter at least one group."
+RULE_SCHEMA = {"if": {"required": ["example_a"]}, "then": {"required": ["example_groups"]}}
+RULE_PROPERTIES = {
+    "example_a": Property(type="string"),
+    "example_groups": Property(type="array", items=Items(type="string")),
+    "example_token": Property(type="string", airbyte_secret=True),
+}
+
+
+@pytest.mark.parametrize(
+    ("words", "message"),
+    [
+        pytest.param({"form_field": "example_groups"}, "needs a description", id="no sentence"),
+        pytest.param({"form_field": "example_groups", "description": ""}, "needs a description", id="empty sentence"),
+        pytest.param({"description": RULE_SENTENCE}, "needs a form_field", id="no field"),
+        pytest.param(
+            {"description": RULE_SENTENCE, "form_field": "example_missing"},
+            "has the form_field example_missing, which the form does not have",
+            id="unknown field",
+        ),
+        pytest.param(
+            {"description": RULE_SENTENCE, "form_field": "insight_source_id"},
+            "has the form_field insight_source_id, which the form does not have",
+            id="field that reconcile injects",
+        ),
+        pytest.param(
+            {"description": RULE_SENTENCE, "form_field": "example_token"},
+            "has the form_field example_token, which is a secret field",
+            id="secret field",
+        ),
+    ],
+)
+def test_a_rule_that_the_form_cannot_show_stops_the_build(tmp_path: Path, words: dict[str, str], message: str) -> None:
+    valid = {"description": RULE_SENTENCE, "form_field": "example_groups", **RULE_SCHEMA}
+    write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES, all_of=[valid, {**words, **RULE_SCHEMA}]))
+
+    with pytest.raises(CatalogError, match=re.escape(f"example: allOf entry 2 {message}")):
+        catalog.build_catalog(tmp_path)
+
+
+def test_a_rule_gives_its_sentence_its_field_and_its_schema_to_the_catalog(tmp_path: Path) -> None:
+    rule = {"description": RULE_SENTENCE, "form_field": "example_groups", **RULE_SCHEMA}
+    write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES, all_of=[rule]))
+
+    served = json.loads(catalog.render(catalog.build_catalog(tmp_path)))["connectors"][0]
+
+    assert served["ui_supported"] is True
+    assert served["rules"] == [{"field": "example_groups", "message": RULE_SENTENCE, "schema": RULE_SCHEMA}]
+
+
+def test_an_entry_without_a_rule_has_no_rules_key(tmp_path: Path) -> None:
+    write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES))
+
+    served = json.loads(catalog.render(catalog.build_catalog(tmp_path)))["connectors"][0]
+
+    assert "rules" not in served
+
+
+def test_one_rule_without_a_sentence_and_a_field_leaves_the_connector_to_the_operator(tmp_path: Path) -> None:
+    rule = {"description": RULE_SENTENCE, "form_field": "example_groups", **RULE_SCHEMA}
+    write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES, all_of=[rule, RULE_SCHEMA]))
+
+    assert catalog.missing_forms(catalog.load_connectors(tmp_path)) == ["example has no form: the spec uses allOf"]
+    assert only_entry(tmp_path).rules is None
 
 
 @pytest.mark.parametrize("args", [[], ["--check"]], ids=["write", "check"])

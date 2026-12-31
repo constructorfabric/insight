@@ -84,6 +84,7 @@ Each connector entry holds:
 
 - `name`, area, title, link to its README, default schedule;
 - `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`, `multiline` (only when the spec sets it to `true`), and the limits `minimum`, `maximum`, `min_length`, `max_length`, `min_items`, `max_items` (each one only when the spec sets it);
+- `rules[]`: `field`, `message` and `schema`, one for each rule across fields (only when the spec has one);
 - `ui_supported`: `false` when the portal cannot draw the form. The generator prints one line with the reason for each such connector. Such a connector is shown, but only an operator can add it.
 
 An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.
@@ -98,6 +99,13 @@ Two words of the spec change how the portal shows a field:
 
 - `format: regex` marks a regular expression, in a text field or in the `items` of a list. A regular expression can contain a comma, so the portal must not split a list of them at commas.
 - `multiline: true` marks a value that can be long. The portal shows a box with many lines. For a list, each line is one item. The word does not change a limit. A list that can hold more than 1000 items also sets `maxItems`.
+
+A **rule across fields** stays in the connector spec, as one entry of the top-level `allOf`. The entry is a draft-07 JSON Schema with two more words:
+
+- `description` is the sentence that the admin reads when the values break the rule.
+- `form_field` is the field that shows the sentence. It must be a field of the form, and it must not be a secret.
+
+The generator fails when an entry has one of the two words without the other, or when `form_field` does not name such a field. An `allOf` entry with neither word is not a rule of the form, so `ui_supported` is `false`. The API applies the rules on a write (section 6). The answer of `GET /v1/connector-catalog` does not contain them, because the portal applies no rule.
 
 `ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. An item needs no `minLength`, because the API refuses an empty item in every list. Keywords that only document a value, for example `examples` or `description`, do not change it.
 
@@ -248,6 +256,8 @@ Rules:
 - A body with a key that the operation does not have answers 400. So a body cannot name a tenant or change the connector or the `source_id`.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
 - A list must not have an empty item, or an item with only white space. A problem in a list names the number of the item.
+- When each field is valid, the API applies the rules across fields of the connector to the values that it will save. An empty text is an absent value. A broken rule gives a violation on the field of the rule, with the sentence of the rule. A rule does not see a secret field.
+- The service compiles the rules when it starts, and a rule that does not compile stops the start. A `pattern` in a rule cannot use look-around or back references, and a `$ref` cannot name another document. `format` in a rule has no effect. The CDK of the connectors gives the same result for the same values.
 - A `format: regex` value must compile. The connectors run Python expressions, and the API checks them with the Rust crate `fancy-regex`. The API accepts look-around, back references and the other common Python constructs. It refuses some rare forms that Python accepts, for example `(?a)`, `\012` and `(?=a)*`. It also refuses `[` inside a character class, for example `[^[]+`. Write `\[` there: `[^\[]+`. It accepts some forms that Python refuses, for example a look-behind of variable length. The connector reports such an expression when it runs.
 - A text has at most 64 KiB. The regular expressions of one field have at most 4 KiB together. A list has at most `maxItems` items, or 1000 when the spec sets no `maxItems`. The values of an instance have at most 1 MiB together, because one Secret holds no more.
 - By default, the gateway answers 413 to a request body of more than 1 MiB. The body also holds the keys, the punctuation and the other fields that the request sends. So one request carries less than 1 MiB of values.

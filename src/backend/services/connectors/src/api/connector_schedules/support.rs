@@ -12,6 +12,7 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::api::AppState;
+use crate::domain::connector_catalog::LoadError;
 use insight_identity::IdentityClient;
 
 pub(super) type R = Result<(), Box<dyn std::error::Error>>;
@@ -136,10 +137,7 @@ pub(super) fn state(
     })
 }
 
-pub(super) fn router(
-    state: Arc<AppState>,
-    ctx: SecurityContext,
-) -> Result<Router, serde_json::Error> {
+pub(super) fn router(state: Arc<AppState>, ctx: SecurityContext) -> Result<Router, LoadError> {
     crate::test_support::with_instance_status(
         crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())
             .layer(Extension(ctx))
@@ -151,7 +149,7 @@ pub(super) fn router_with_store(
     state: Arc<AppState>,
     ctx: SecurityContext,
     store: crate::api::connector_instances::Store,
-) -> Result<Router, serde_json::Error> {
+) -> Result<Router, LoadError> {
     let catalog = crate::domain::connector_catalog::load(true)?;
     Ok(
         crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())

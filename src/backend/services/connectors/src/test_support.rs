@@ -92,7 +92,9 @@ pub(crate) fn drain(
     std::iter::from_fn(|| audit.try_recv().ok()).collect()
 }
 
-pub(crate) fn with_instance_status(router: axum::Router) -> serde_json::Result<axum::Router> {
+pub(crate) fn with_instance_status(
+    router: axum::Router,
+) -> Result<axum::Router, crate::domain::connector_catalog::LoadError> {
     let catalog = crate::domain::connector_catalog::load(true)?;
     Ok(router
         .layer(axum::Extension(std::sync::Arc::new(catalog)))

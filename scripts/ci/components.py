@@ -210,6 +210,7 @@ COMPONENTS = [
             "src/ingestion/scripts/migrations/20260827000000_connector-sync-history.sql",
             "deploy/gitops/system/grafana/values.yaml",
             CONNECTOR_RESOURCE_FIXTURE,
+            "src/ingestion/tests/connectors/meta/testdata/form-rules.json",
         ],
     },
     # git-cli-proxy shells out to the git CLI; its integration tests build

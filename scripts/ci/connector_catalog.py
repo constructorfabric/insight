@@ -47,7 +47,9 @@ CREDENTIAL_WORDS = frozenset(
     }
 )
 KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
-OPTIONAL_KEYS = frozenset({"multiline", "minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
+OPTIONAL_KEYS = frozenset(
+    {"multiline", "minimum", "maximum", "min_length", "max_length", "min_items", "max_items", "rules"}
+)
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
 # https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute
@@ -91,10 +93,9 @@ class _Schema(_Input):
 class _Combinators(_Schema):
     one_of: JsonValue = Field(default=None, alias="oneOf")
     any_of: JsonValue = Field(default=None, alias="anyOf")
-    all_of: JsonValue = Field(default=None, alias="allOf")
 
     def combinator(self) -> str | None:
-        used = (("oneOf", self.one_of), ("anyOf", self.any_of), ("allOf", self.all_of))
+        used = (("oneOf", self.one_of), ("anyOf", self.any_of))
         return next((name for name, value in used if value is not None), None)
 
 
@@ -123,9 +124,20 @@ class Property(_Combinators):
     max_items: int | None = Field(default=None, alias="maxItems", ge=0)
 
 
+class SpecRule(_Schema):
+    __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
+
+    description: str | None = None
+    form_field: str | None = None
+
+    def is_for_the_form(self) -> bool:
+        return self.description is not None or self.form_field is not None
+
+
 class ConnectionSpec(_Combinators):
     properties: dict[str, Property] = {}
     required: tuple[str, ...] = ()
+    all_of: tuple[SpecRule, ...] = Field(default=(), alias="allOf")
 
 
 class NocodeSpec(_Input):
@@ -209,6 +221,13 @@ class BundledConnector:
 
 
 @dataclasses.dataclass(frozen=True)
+class CatalogRule:
+    field: str
+    message: str
+    schema: dict[str, JsonValue]
+
+
+@dataclasses.dataclass(frozen=True)
 class CatalogEntry:
     name: str
     title: str
@@ -218,6 +237,7 @@ class CatalogEntry:
     ui_supported: bool
     bundled_connectors: tuple[BundledConnector, ...]
     fields: tuple[CatalogField, ...]
+    rules: tuple[CatalogRule, ...] | None = None
 
 
 def _parsed[M: BaseModel](path: Path, parse: Callable[[], M]) -> M:
@@ -298,12 +318,35 @@ def _check_words(name: str, field: Property) -> None:
                 raise CatalogError(f"{name}: move {word} from the list to its items")
 
 
+def _catalog_rule(name: str, rule: SpecRule, form: Mapping[str, Property]) -> CatalogRule:
+    if not rule.description:
+        raise CatalogError(f"{name} needs a description, the sentence that the admin reads")
+    if not rule.form_field:
+        raise CatalogError(f"{name} needs a form_field, the field that shows the sentence")
+    field = form.get(rule.form_field)
+    if field is None:
+        raise CatalogError(f"{name} has the form_field {rule.form_field}, which the form does not have")
+    if field.airbyte_secret:
+        raise CatalogError(f"{name} has the form_field {rule.form_field}, which is a secret field")
+    return CatalogRule(field=rule.form_field, message=rule.description, schema=rule.model_extra or {})
+
+
+def _form_rules(connector: Connector) -> tuple[CatalogRule, ...]:
+    form = form_properties(connector)
+    return tuple(
+        _catalog_rule(f"{connector.descriptor.name}: allOf entry {number}", rule, form)
+        for number, rule in enumerate(connector.spec.all_of, start=1)
+        if rule.is_for_the_form()
+    )
+
+
 def check_connector(connector: Connector) -> None:
     descriptor = connector.descriptor
     form = form_properties(connector)
 
     for key, field in form.items():
         _check_words(f"{descriptor.name}.{key}", field)
+    _form_rules(connector)
 
     unlisted = sorted(
         key
@@ -366,6 +409,8 @@ def unsupported_reason(connector: Connector) -> str | None:
     combinator = connector.spec.combinator()
     if combinator:
         return f"the spec uses {combinator}"
+    if not all(rule.is_for_the_form() for rule in connector.spec.all_of):
+        return "the spec uses allOf"
     unknown = connector.spec.unknown_keywords()
     if unknown:
         return f"the spec uses {', '.join(unknown)}"
@@ -419,6 +464,7 @@ def catalog_entry(connector: Connector, bundled: Iterable[BundledConnector]) -> 
         ui_supported=ui_supported,
         bundled_connectors=tuple(sorted(bundled, key=lambda connector: connector.name)),
         fields=_form_fields(connector) if ui_supported else (),
+        rules=(_form_rules(connector) or None) if ui_supported else None,
     )
 
 

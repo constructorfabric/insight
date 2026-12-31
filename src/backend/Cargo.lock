@@ -2073,6 +2073,7 @@ dependencies = [
  "insight-migration",
  "insight-openapi",
  "insight-print-config",
+ "jsonschema",
  "k8s-openapi",
  "kube",
  "regex",

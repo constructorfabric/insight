@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+mod rule;
+
+pub(crate) use rule::{Rule, RuleText};
+
 const EMBEDDED: &str = include_str!("../../connector-catalog.json");
 const MOCK_CONNECTOR: &str = "mock";
 
@@ -20,6 +24,49 @@ pub(crate) struct CatalogEntry {
     pub ui_supported: bool,
     pub bundled_connectors: Vec<BundledConnector>,
     pub fields: Vec<CatalogField>,
+    #[serde(skip)]
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EmbeddedCatalog {
+    connectors: Vec<EmbeddedEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EmbeddedEntry {
+    #[serde(flatten)]
+    entry: CatalogEntry,
+    #[serde(default)]
+    rules: Vec<RuleText>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LoadError {
+    #[error("The connector catalog does not have the expected shape.")]
+    Shape(#[from] serde_json::Error),
+    #[error("A form rule of the connector {connector} does not compile. Its field is {field}.")]
+    Rule {
+        connector: String,
+        field: String,
+        source: Box<jsonschema::ValidationError<'static>>,
+    },
+}
+
+impl EmbeddedEntry {
+    fn compiled(self) -> Result<CatalogEntry, LoadError> {
+        let Self { mut entry, rules } = self;
+        for text in rules {
+            let field = text.field.clone();
+            let rule = Rule::compile(text).map_err(|source| LoadError::Rule {
+                connector: entry.name.clone(),
+                field,
+                source: Box::new(source),
+            })?;
+            entry.rules.push(rule);
+        }
+        Ok(entry)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
@@ -115,14 +162,23 @@ impl ConnectorCatalog {
     }
 }
 
-pub(crate) fn load(show_mock: bool) -> serde_json::Result<ConnectorCatalog> {
-    let mut catalog: ConnectorCatalog = serde_json::from_str(EMBEDDED)?;
+pub(crate) fn load(show_mock: bool) -> Result<ConnectorCatalog, LoadError> {
+    let mut catalog = parse(EMBEDDED)?;
     if !show_mock {
         catalog
             .connectors
             .retain(|entry| entry.name != MOCK_CONNECTOR);
     }
     Ok(catalog)
+}
+
+fn parse(text: &str) -> Result<ConnectorCatalog, LoadError> {
+    let EmbeddedCatalog { connectors } = serde_json::from_str(text)?;
+    let connectors = connectors
+        .into_iter()
+        .map(EmbeddedEntry::compiled)
+        .collect::<Result<_, _>>()?;
+    Ok(ConnectorCatalog { connectors })
 }
 
 #[cfg(test)]

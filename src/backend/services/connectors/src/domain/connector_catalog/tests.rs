@@ -1,4 +1,6 @@
-use super::{ConnectorCatalog, load};
+use serde_json::{Value, json};
+
+use super::{ConnectorCatalog, LoadError, load, parse};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -8,6 +10,43 @@ fn names(catalog: &ConnectorCatalog) -> Vec<&str> {
         .iter()
         .map(|entry| entry.name.as_str())
         .collect()
+}
+
+fn catalog_with_rule(schema: &Value) -> String {
+    json!({"connectors": [{
+        "name": "example", "title": "Example", "area": "task-tracking", "readme": null,
+        "schedule": [], "ui_supported": true, "bundled_connectors": [], "fields": [],
+        "rules": [{
+            "field": "example_groups",
+            "message": "Enter at least one group.",
+            "schema": schema,
+        }],
+    }]})
+    .to_string()
+}
+
+#[test]
+fn a_rule_that_does_not_compile_stops_the_load_and_names_its_connector() {
+    let loaded = parse(&catalog_with_rule(&json!({"required": "example_groups"})));
+
+    assert!(
+        matches!(
+            &loaded,
+            Err(LoadError::Rule { connector, field, .. })
+                if connector == "example" && field == "example_groups"
+        ),
+        "{loaded:?}"
+    );
+}
+
+#[test]
+fn the_catalog_response_does_not_carry_the_rules() -> R {
+    let catalog = parse(&catalog_with_rule(&json!({"required": ["example_groups"]})))?;
+
+    assert_eq!(catalog.connectors[0].rules.len(), 1);
+    let served = serde_json::to_value(&catalog)?;
+    assert!(served["connectors"][0].get("rules").is_none(), "{served}");
+    Ok(())
 }
 
 #[test]
