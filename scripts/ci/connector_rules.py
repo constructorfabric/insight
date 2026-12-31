@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from jsonschema import Draft7Validator, Draft202012Validator, SchemaError
+from jsonschema import Draft7Validator, FormatChecker, SchemaError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Set
@@ -34,7 +34,7 @@ WORDS = frozenset(
 
 ESCAPED = r"\\[.^$*+?()\[\]{}|/\\-]"
 CHARACTER_CLASS = rf"\[\^?(?:{ESCAPED}|[A-Za-z0-9](?:-[A-Za-z0-9])?|[^\\\[\]&~^A-Za-z0-9-])+\]"
-REPEAT = r"(?:(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})\??)?"
+REPEAT = r"(?:(?:[*+?]|\{[0-9]{1,3}(?:,[0-9]{0,3})?\})\??)?"
 # INVARIANT: Python `re` and the Rust crate `regex` match the same text with a pattern of this form.
 PORTABLE_PATTERN = re.compile(
     rf"(?:(?:{ESCAPED}|{CHARACTER_CLASS}|\)|[^\\\[\](){{}}*+?|^$]){REPEAT}|\((?:\?:|(?!\?))|[|^$])*"
@@ -57,7 +57,11 @@ def _schemas(schema: JsonValue, field: str | None = None) -> Iterator[tuple[str 
 
 def _pattern_problem(field: str | None, pattern: str, network: Set[str]) -> str | None:
     if not PORTABLE_PATTERN.fullmatch(pattern):
-        return f"has the pattern {pattern}, which Python and Rust can read differently"
+        return f"has the pattern {pattern}, which Python and Rust can read differently or repeats more than 999 times"
+    try:
+        re.compile(pattern)
+    except re.error as error:
+        return f"has the pattern {pattern}, which does not compile: {error}"
     # INVARIANT: a network field holds no line break. Python also matches `$` before a last line break.
     if "$" in LITERAL.sub("", pattern) and field not in network:
         return f"has $ in the pattern {pattern}. Only the pattern of a field in egress_fields can have it"
@@ -66,8 +70,8 @@ def _pattern_problem(field: str | None, pattern: str, network: Set[str]) -> str 
 
 def _schema_error(rule: dict[str, JsonValue]) -> str | None:
     try:
-        for draft in (Draft7Validator, Draft202012Validator):
-            draft.check_schema(rule)
+        # INVARIANT: draft-07 and draft 2020-12 define each word of `WORDS` in the same way.
+        Draft7Validator.check_schema(rule, format_checker=FormatChecker(formats=()))
     except SchemaError as error:
         return f"{error.json_path}: {error.message}"
     return None

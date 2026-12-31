@@ -109,7 +109,7 @@ The connectors service and the CDK of the connector both apply a rule, and they 
 
 - **Words.** A rule can use only the words in `WORDS` of `scripts/ci/connector_rules.py`. They mean the same in draft-07 and in draft 2020-12. Other words, for example `format`, `$ref` and `dependencies`, stop the build.
 - **Fields.** A rule can name only the fields of the form that are not secret.
-- **Patterns.** A `pattern` can use literal text, escaped punctuation, simple character classes, groups, `|`, `^`, `$` and the usual repeats. It cannot use classes such as `\d` or `\w`, flags or look-around, because Python and Rust can read them differently. `$` is permitted only for a field in `egress_fields`: Python also matches `$` before a last line break, and only those fields never hold one.
+- **Patterns.** A `pattern` can use literal text, escaped punctuation, simple character classes, groups, `|`, `^`, `$` and the usual repeats, with a count of at most 999. It cannot use classes such as `\d` or `\w`, flags or look-around, because Python and Rust can read them differently. `$` is permitted only for a field in `egress_fields`: Python also matches `$` before a last line break, and only those fields never hold one.
 
 The generator also fails when:
 

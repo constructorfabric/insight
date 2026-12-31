@@ -483,7 +483,7 @@ def patterned(pattern: str, key: str = "example_url") -> dict[str, Any]:
         ),
         pytest.param(rule_of(), "has no schema word", id="no schema word"),
         pytest.param(rule_of(required="example_a"), "is not a valid JSON Schema: $.required", id="invalid schema"),
-        pytest.param(patterned("("), "is not a valid JSON Schema", id="pattern that does not compile"),
+        pytest.param(patterned("("), "has the pattern (, which does not compile", id="pattern that does not compile"),
         pytest.param(
             rule_of(dependencies={"example_a": ["example_groups"]}), "uses dependencies", id="word of draft-07 only"
         ),
@@ -540,6 +540,19 @@ def test_a_portable_rule_reaches_the_catalog(tmp_path: Path, rule: dict[str, Any
     write_connector(tmp_path, desc, spec(properties, all_of=[rule]))
 
     assert len(only_entry(tmp_path).rules or ()) == 1
+
+
+@pytest.mark.parametrize(
+    ("pattern", "accepted"), [("a{1,300}", True), ("a{5000000}", False), ("a{99999999999}", False)]
+)
+def test_a_repeat_count_in_a_rule_has_at_most_three_digits(tmp_path: Path, pattern: str, accepted: bool) -> None:
+    write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES, all_of=[patterned(pattern, key="example_a")]))
+
+    if accepted:
+        assert only_entry(tmp_path).rules
+        return
+    with pytest.raises(CatalogError, match=re.escape(f"example: allOf entry 1 has the pattern {pattern},")):
+        catalog.build_catalog(tmp_path)
 
 
 def test_two_rules_on_one_field_stop_the_build(tmp_path: Path) -> None:
