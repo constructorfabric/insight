@@ -23,6 +23,9 @@ The tenant migration kept each original table as `<table>__tenant_backup` or
 endings, because its rows would be read again as live data. Do not give a stream
 such a name.
 
+If `clickhouse.createDatabases` is `false`, the check runs only after the upgrade.
+In that case, you must run the query below before you upgrade.
+
 No release removes these tables. Before you upgrade, list them:
 
 ```sql
