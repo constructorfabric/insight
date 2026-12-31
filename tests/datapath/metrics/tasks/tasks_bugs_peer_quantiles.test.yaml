@@ -17,10 +17,9 @@ description: >
   EXACTLY 5 issues on the same close date (2026-06-25): r bugs + (5-r) Tasks,
   each person's bugs carrying THEIR own type -> bugs_fixed = {1,2,3,4,5} and
   bugs_ratio = {20,40,60,80,100}. heidi closes 2 Tasks and 0 bugs: sumIfOrNull
-  computes NULL over her zero bug rows for bugs_fixed AND for the ratio's
-  numerator, so she carries no observation and stays out of both peer pools -
-  the pool is the 5 observed members, and p25/median/p75/min/max disclose over
-  their distribution.
+  computes NULL over her zero bug rows for bugs_fixed, so she stays out of that
+  pool of 5. Each of her tasks emits a 0 numerator, so her bugs_ratio is 0 and
+  the bugs_ratio pool is the 6 members.
 
 bronze:
   bronze_bamboohr.employees:

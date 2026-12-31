@@ -708,7 +708,7 @@ mod tests {
             .find(|builtin_source| builtin_source.source.key == "task")
             .unwrap_or_else(|| panic!("the task source must be declared"));
 
-        for measure_key in ["bugs_fixed", "tasks_closed"] {
+        for measure_key in ["bugs_fixed", "bugs_ratio_numerator", "tasks_closed"] {
             let keys: Vec<&str> = task
                 .measures
                 .iter()
