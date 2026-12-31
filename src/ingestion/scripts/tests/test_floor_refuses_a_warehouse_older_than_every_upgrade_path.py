@@ -101,6 +101,12 @@ def test_the_probe_states_each_kind_of_fact(fact: str, tmp_path: Path) -> None:
     assert fact in sent, f"the floor probe should carry {fact}"
 
 
+def test_the_copies_probe_reads_every_database_of_the_migration(tmp_path: Path) -> None:
+    _, sent = run("", tmp_path, COPIES_GUARD)
+
+    assert r"t.database LIKE 'bronze\_%' OR t.database IN ('config', 'staging', 'silver', 'insight')" in sent
+
+
 def test_the_probe_refuses_legacy_column_names(tmp_path: Path) -> None:
     _, sent = run("", tmp_path)
 

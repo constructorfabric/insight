@@ -164,10 +164,11 @@ ERROR: this warehouse still holds copies that the tenant migration kept:
 
 $(printf '%s\n' "${copies}" | sed 's/^/         /')
 
-       No release removes them. Check that each live table holds its rows, then
-       drop the copy by hand and deploy again. If the live table is missing, the
-       copy can hold the only rows: keep them before you drop it. Nothing was
-       changed. See docs/operations/CLICKHOUSE-UPGRADE-FLOOR.md.
+       No release removes them. Check that each live table holds its rows under
+       the tenant UUID of this installation, then drop the copy by hand and
+       deploy again. If the live table is missing, the copy can hold the only
+       rows: keep them before you drop it. Nothing was changed.
+       See docs/operations/CLICKHOUSE-UPGRADE-FLOOR.md.
 MSG
   return 1
 }

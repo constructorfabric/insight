@@ -31,9 +31,10 @@ WHERE match(name, '.__tenant_(copy|backup(_[0-9]+)?)$')
   AND (database LIKE 'bronze\_%' OR database IN ('config', 'staging', 'silver', 'insight'));
 ```
 
-Check that each live table holds its rows, then drop the copy. For a Bronze
-table on a cluster, add `ON CLUSTER`. If the live table is missing, the copy can
-hold the only rows, so keep them first.
+Check that each live table holds its rows, and that `insight_tenant_id` in them
+is the tenant UUID of this installation. Then drop the copy. For a Bronze table
+on a cluster, add `ON CLUSTER`. If the live table is missing, the copy can hold
+the only rows, so keep them first.
 
 ## Retired in #4062
 
