@@ -106,7 +106,7 @@
       "glob": "14.0.6",
       "unzipper": "0.12.5",
       "parse5": "8.1.1",
-      "ws": "8.23.0",
+      "ws": "8.23.4",
       "@gears-frontx/ui-kit": "0.7.1"
     },
     "patchedDependencies": {
