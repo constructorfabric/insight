@@ -7,7 +7,7 @@ pub(crate) use rule::{Rule, RuleText};
 const EMBEDDED: &str = include_str!("../../connector-catalog.json");
 const MOCK_CONNECTOR: &str = "mock";
 
-#[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub(crate) struct ConnectorCatalog {
     pub connectors: Vec<CatalogEntry>,
 }
