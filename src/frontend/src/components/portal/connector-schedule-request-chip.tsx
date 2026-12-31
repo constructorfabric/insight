@@ -3,6 +3,7 @@ import type {
   ConnectorHealth,
   ScheduleStatus,
 } from "@/api/connector-health-client";
+import { isPaused } from "@/lib/portal/connector-health";
 import { ConnectorScheduleTooltip } from "@/components/portal/connector-schedule-tooltip";
 import { scheduleTooltip } from "@/lib/portal/connector-schedule-tooltip";
 import { scheduleStatusView } from "@/lib/portal/connector-schedule-status";
@@ -15,24 +16,27 @@ export function ConnectorScheduleRequestChip({
   row: ConnectorHealth;
 }) {
   const status = row.schedule_request?.last_observation?.status;
+  const paused = isPaused(row.condition, row.schedule);
   if (
     !row.configured ||
     (status !== "pending" &&
-      status !== "paused" &&
+      !(status === "paused" && paused) &&
       !row.schedule_request?.read_error)
   ) {
     return null;
   }
 
-  return <RequestStatus row={row} status={status} />;
+  return <RequestStatus row={row} status={status} paused={paused} />;
 }
 
 function RequestStatus({
   row,
   status,
+  paused,
 }: {
   row: ConnectorHealth;
   status: ScheduleStatus | undefined;
+  paused: boolean;
 }) {
   const { t } = useTranslation();
   const { data, isError, isFetching } = useConnectorSchedule(row, false);
@@ -49,7 +53,12 @@ function RequestStatus({
     : row.schedule_request?.read_error
       ? null
       : status;
-  if (currentStatus !== "pending" && currentStatus != null) return null;
+  if (
+    currentStatus !== "pending" &&
+    !(currentStatus === "paused" && paused) &&
+    currentStatus != null
+  )
+    return null;
   const { label, Icon, tone, iconClass } = scheduleStatusView(
     currentStatus,
     schedule?.pending_reason
@@ -65,8 +74,7 @@ function RequestStatus({
             }
           : scheduleTooltip(
               schedule ?? row.schedule_request ?? undefined,
-              person,
-              row.status
+              person
             )
       }
     >

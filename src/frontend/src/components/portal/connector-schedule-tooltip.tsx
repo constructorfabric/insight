@@ -61,7 +61,7 @@ export function ConnectorScheduleTooltip({
                       </span>
                     </span>{" "}
                     <span className="wrap-anywhere">
-                      {row.words}{" "}
+                      <code className="font-mono">{row.crons.join("; ")}</code>{" "}
                       <span className="ms-1 font-normal">
                         {row.zone.split(/(?<=\/)/).map((part, index) => (
                           <Fragment key={index}>

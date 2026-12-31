@@ -5,26 +5,28 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import {
   createConnectorInstance,
   deleteConnectorInstance,
   getConnectorCatalog,
-  listConnectorInstances,
+  getConnectorInstance,
   patchConnectorInstance,
   type CatalogEntry,
   type ConnectorInstance,
   type CreateInstanceBody,
+  type InstanceKey,
   type InstanceRef,
   type PatchInstanceBody,
 } from "@/api/connector-instances-client";
+import { isNotFound } from "@/api/connectors-client";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 
-const CHECKING_POLL_MS = 5_000;
-const SAVE_KEY = ["connector-instance-save"] as const;
-export const INSTANCES_KEY = ["connector-instances"] as const;
 export const HEALTH_KEY = ["connector-health"] as const;
+const SAVE_KEY = ["connector-instance-save"] as const;
+const SUMMARY_KEY = [...HEALTH_KEY, "summary"] as const;
 
 export type InstanceWrite =
   | { kind: "create"; body: CreateInstanceBody }
@@ -35,12 +37,6 @@ function useScope() {
   return sessionAuthorizationScope(session);
 }
 
-const instancesKey = (scope: string | null) =>
-  [...INSTANCES_KEY, scope] as const;
-
-export const sameInstance = (left: InstanceRef, right: InstanceRef) =>
-  left.connector === right.connector && left.source_id === right.source_id;
-
 export function useConnectorCatalog(): UseQueryResult<CatalogEntry[]> {
   const scope = useScope();
   return useQuery({
@@ -50,21 +46,28 @@ export function useConnectorCatalog(): UseQueryResult<CatalogEntry[]> {
   });
 }
 
-export function useConnectorInstances(): UseQueryResult<ConnectorInstance[]> {
+export function useConnectorInstance(
+  { connector, source_id }: InstanceKey,
+  onGone: () => void
+): UseQueryResult<ConnectorInstance> {
   const scope = useScope();
-  return useQuery({
-    queryKey: instancesKey(scope),
-    queryFn: listConnectorInstances,
-    refetchInterval: (query) =>
-      query.state.data?.some((instance) => instance.status.state === "checking")
-        ? CHECKING_POLL_MS
-        : false,
+  const query = useQuery({
+    queryKey: ["connector-instance", scope, connector, source_id],
+    queryFn: () => getConnectorInstance({ connector, source_id }),
+    gcTime: 0,
   });
+  const gone = isNotFound(query.error);
+
+  useEffect(() => {
+    if (gone) onGone();
+  }, [gone, onGone]);
+
+  return query;
 }
 
 export function useSaveConnectorInstance() {
   const client = useQueryClient();
-  const key = instancesKey(useScope());
+  const readList = () => client.invalidateQueries({ queryKey: SUMMARY_KEY });
   return useMutation({
     mutationKey: SAVE_KEY,
     mutationFn: (write: InstanceWrite) =>
@@ -72,17 +75,8 @@ export function useSaveConnectorInstance() {
         ? createConnectorInstance(write.body)
         : patchConnectorInstance(write.instance, write.body),
     gcTime: 0,
-    onSuccess: (saved) =>
-      client.setQueryData<ConnectorInstance[]>(key, (list) =>
-        list?.some((row) => sameInstance(row, saved))
-          ? list.map((row) => (sameInstance(row, saved) ? saved : row))
-          : [...(list ?? []), saved]
-      ),
-    onSettled: () =>
-      void Promise.all([
-        client.invalidateQueries({ queryKey: key }),
-        client.invalidateQueries({ queryKey: [...HEALTH_KEY, "summary"] }),
-      ]),
+    onSuccess: readList,
+    onError: () => void readList(),
   });
 }
 
@@ -92,15 +86,10 @@ export function useConnectorInstanceSaving(): boolean {
 
 export function useRemoveConnectorInstance() {
   const client = useQueryClient();
-  const key = instancesKey(useScope());
+  const readList = () => client.invalidateQueries({ queryKey: HEALTH_KEY });
   return useMutation({
     mutationFn: deleteConnectorInstance,
-    onSuccess: async (_, removed) => {
-      await client.invalidateQueries({ queryKey: HEALTH_KEY });
-      client.setQueryData<ConnectorInstance[]>(key, (list) =>
-        list?.filter((row) => !sameInstance(row, removed))
-      );
-    },
-    onSettled: () => void client.invalidateQueries({ queryKey: key }),
+    onSuccess: readList,
+    onError: () => void readList(),
   });
 }

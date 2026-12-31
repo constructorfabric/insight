@@ -14,15 +14,18 @@ export class ConnectorsApiError extends Error {
   }
 }
 
-export function isScheduleBusy(error: unknown): boolean {
+export const isNotFound = (error: unknown) =>
+  error instanceof ConnectorsApiError && error.status === 404;
+
+function hasReason(error: unknown, reason: string): boolean {
   if (!(error instanceof ConnectorsApiError) || error.status !== 503)
     return false;
   const body = error.body as { context?: { reason?: string } } | null;
-  return body?.context?.reason === "INSTANCE_BUSY";
+  return body?.context?.reason === reason;
 }
 
-export function refusalSentence(error: unknown): string | null {
-  if (!(error instanceof ConnectorsApiError)) return null;
-  const detail = (error.body as { detail?: unknown } | null)?.detail;
-  return typeof detail === "string" && detail !== "" ? detail : null;
-}
+export const isScheduleBusy = (error: unknown) =>
+  hasReason(error, "INSTANCE_BUSY");
+
+export const isClusterRefusal = (error: unknown) =>
+  hasReason(error, "CLUSTER_REFUSED");

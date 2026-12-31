@@ -29,6 +29,9 @@ import {
   ItemTitle,
 } from "@gears-frontx/ui-kit";
 import type { CatalogEntry } from "@/api/connector-instances-client";
+import { useConnectorCatalog } from "@/queries/connector-instances";
+
+import { DialogRead } from "./dialog-read";
 
 const AREA_ICON: Record<string, LucideIcon> = {
   ai: Sparkles,
@@ -67,6 +70,33 @@ function matchesByArea(
 }
 
 export function ConnectorPicker({
+  onPick,
+}: {
+  onPick: (entry: CatalogEntry) => void;
+}) {
+  const { t } = useTranslation();
+  const { data, isError, refetch } = useConnectorCatalog();
+  if (!data)
+    return (
+      <DialogRead
+        title={t("connectors.manage.pick_title")}
+        failed={isError}
+        onRetry={() => refetch()}
+      />
+    );
+
+  const bundled = new Set(
+    data.flatMap((entry) => entry.bundled_connectors.map(({ name }) => name))
+  );
+  return (
+    <CatalogPicker
+      catalog={data.filter((entry) => !bundled.has(entry.name))}
+      onPick={onPick}
+    />
+  );
+}
+
+function CatalogPicker({
   catalog,
   onPick,
 }: {

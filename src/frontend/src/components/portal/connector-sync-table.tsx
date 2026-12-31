@@ -36,6 +36,7 @@ interface HistoryRow {
   id: string;
   status: {
     label: string;
+    badge: string | null;
     tone: ConnectorTone;
     connectionWait?: ConnectionWait;
   };
@@ -48,9 +49,8 @@ interface HistoryRow {
 
 interface HistorySelection {
   selectedId: string;
-  choice: object | null;
   detailsId: string;
-  details: ReactNode;
+  inlineDetails?: ReactNode;
   onSelect: (id: string) => void;
 }
 
@@ -67,10 +67,9 @@ export function ConnectorSyncTable({
   const tableViewport = useRef<HTMLDivElement>(null);
   const fullPageHeight = useRef(0);
   const selectedId = selection?.selectedId;
-  const choice = selection?.choice ?? null;
-  const [page, setPage] = useState({ index: 0, choice });
+  const [page, setPage] = useState({ index: 0, selectedId });
   const lastPage = Math.max(0, Math.ceil(rows.length / RUNS_PER_PAGE) - 1);
-  const selectionChanged = page.choice !== choice;
+  const selectionChanged = page.selectedId !== selectedId;
   const pageIndex = selectionChanged
     ? Math.floor(
         Math.max(
@@ -80,11 +79,12 @@ export function ConnectorSyncTable({
       )
     : Math.min(page.index, lastPage);
   if (selectionChanged || page.index !== pageIndex)
-    setPage({ index: pageIndex, choice });
+    setPage({ index: pageIndex, selectedId });
 
   const start = pageIndex * RUNS_PER_PAGE;
   const end = Math.min(start + RUNS_PER_PAGE, rows.length);
   const pageRows = rows.slice(start, end);
+  const inlineDetails = selection?.inlineDetails;
   const paginated = lastPage > 0;
   const partialPage = paginated && end - start < RUNS_PER_PAGE;
 
@@ -176,13 +176,19 @@ export function ConnectorSyncTable({
                   }
                 >
                   <TableCell className="px-1 py-2 align-top">
-                    <Badge
-                      variant={TONE_BADGE[row.status.tone]}
-                      className="max-w-full whitespace-normal"
-                    >
-                      {row.running && <RunningSyncIndicator />}
-                      {row.status.label}
-                    </Badge>
+                    {row.status.badge === null ? (
+                      <span className="text-xs whitespace-normal text-muted-foreground">
+                        {row.status.label}
+                      </span>
+                    ) : (
+                      <Badge
+                        variant={TONE_BADGE[row.status.tone]}
+                        className="max-w-full whitespace-normal"
+                      >
+                        {row.running && <RunningSyncIndicator />}
+                        {row.status.badge}
+                      </Badge>
+                    )}
                   </TableCell>
                   <TableCell className="px-1 py-2 align-top whitespace-normal text-muted-foreground tabular-nums">
                     {selection ? (
@@ -226,10 +232,10 @@ export function ConnectorSyncTable({
                     )}
                   </TableCell>
                 </TableRow>
-                {selection && row.id === selectedId && (
+                {row.id === selectedId && inlineDetails && (
                   <TableRow data-slot="sync-history-details-row">
                     <TableCell colSpan={4} className="px-1 whitespace-normal">
-                      {selection.details}
+                      {inlineDetails}
                     </TableCell>
                   </TableRow>
                 )}
@@ -257,7 +263,7 @@ export function ConnectorSyncTable({
             aria-label={t("connectors.history.newer_runs")}
             aria-controls={id}
             disabled={pageIndex === 0}
-            onClick={() => setPage({ index: pageIndex - 1, choice })}
+            onClick={() => setPage({ index: pageIndex - 1, selectedId })}
           >
             <ChevronLeft aria-hidden="true" />
           </Button>
@@ -269,12 +275,15 @@ export function ConnectorSyncTable({
             aria-label={t("connectors.history.older_runs")}
             aria-controls={id}
             disabled={pageIndex === lastPage}
-            onClick={() => setPage({ index: pageIndex + 1, choice })}
+            onClick={() => setPage({ index: pageIndex + 1, selectedId })}
           >
             <ChevronRight aria-hidden="true" />
           </Button>
         </div>
       )}
+      {inlineDetails &&
+        !pageRows.some((row) => row.id === selectedId) &&
+        inlineDetails}
     </>
   );
 }

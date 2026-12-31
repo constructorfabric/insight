@@ -24,6 +24,7 @@ import type {
   CatalogField,
   ConnectorInstance,
 } from "@/api/connector-instances-client";
+import { isNotFound } from "@/api/connectors-client";
 import {
   asksSecretsAgain,
   changedByOthers,
@@ -43,10 +44,9 @@ import {
   type FieldDraft,
   type SaveRefusal,
 } from "@/lib/portal/connector-form";
-import { settingsFailure } from "@/lib/portal/connector-health";
-import { bundledTitles } from "@/lib/portal/connector-rows";
+import { connectionFailure } from "@/lib/portal/connector-health";
+import { titleList } from "@/lib/portal/connector-rows";
 import {
-  useConnectorInstances,
   useSaveConnectorInstance,
   type InstanceWrite,
 } from "@/queries/connector-instances";
@@ -56,12 +56,14 @@ import { ChangedMark, ConnectorField } from "./connector-field";
 export function ConnectorForm({
   entry,
   instance,
+  readAgain,
   onSaved,
   onCancel,
   onUnsavedChange,
 }: {
   entry: CatalogEntry;
   instance?: ConnectorInstance;
+  readAgain?: () => Promise<{ data?: ConnectorInstance; error: unknown }>;
   onSaved: (instance: ConnectorInstance) => void;
   onCancel: () => void;
   onUnsavedChange: (unsaved: boolean) => void;
@@ -69,7 +71,6 @@ export function ConnectorForm({
   const { t } = useTranslation();
   const formId = useId();
   const save = useSaveConnectorInstance();
-  const instances = useConnectorInstances();
   const [base, setBase] = useState(() => ({
     instance,
     initial: initialDrafts(entry, instance),
@@ -103,8 +104,10 @@ export function ConnectorForm({
       refusal?.kind === "fields" ? refusal.problems : {}
     ).filter(([key]) => !edited.has(key)),
   ]);
-  const failure = base.instance && settingsFailure(base.instance);
-  const includes = bundledTitles(entry);
+  const failure = connectionFailure(base.instance?.condition);
+  const includes = titleList(
+    entry.bundled_connectors.map(({ title }) => title)
+  );
   const unsaved =
     name !== (base.instance?.display_name ?? "") ||
     holdsUnsavedInput(base.initial, drafts);
@@ -150,19 +153,14 @@ export function ConnectorForm({
       setAdvancedOpen(true);
   }
 
-  async function reload() {
-    const { data, isError } = await instances.refetch();
-    if (isError) {
-      refuse(saveRefusal(t, null, entry));
+  async function reload(read: NonNullable<typeof readAgain>) {
+    const { data: latest, error } = await read();
+    if (isNotFound(error)) {
+      refuse({ kind: "message", text: t("connectors.manage.errors.removed") });
       return;
     }
-    const latest = data?.find(
-      (row) =>
-        row.connector === base.instance?.connector &&
-        row.source_id === base.instance.source_id
-    );
-    if (!latest) {
-      refuse({ kind: "message", text: t("connectors.manage.errors.removed") });
+    if (error || !latest) {
+      refuse(saveRefusal(t, null, entry));
       return;
     }
     const latestDrafts = initialDrafts(entry, latest);
@@ -225,7 +223,7 @@ export function ConnectorForm({
     save.mutate(write, {
       onSuccess: onSaved,
       onError: (error) => {
-        if (write.kind === "change" && changedByOthers(error)) void reload();
+        if (readAgain && changedByOthers(error)) void reload(readAgain);
         else refuse(saveRefusal(t, error, entry));
       },
     });

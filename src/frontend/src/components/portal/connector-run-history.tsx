@@ -1,6 +1,21 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Activity, Ban, Check, Circle, Clock3, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@gears-frontx/ui-kit";
+import {
+  Badge,
+  Card,
+  CardTitle,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@gears-frontx/ui-kit";
 
 import type {
   ConnectorRun,
@@ -11,6 +26,7 @@ import {
   describeDuration,
   describeSync,
   formatDuration,
+  formatRecords,
   formatStarted,
   type ConnectorTone,
 } from "@/lib/portal/connector-health";
@@ -25,20 +41,28 @@ import {
   queueSeverity,
   representedJobs,
   runDuration,
-  stageFailureReason,
+  stageFailureDetails,
+  stepDetail,
   stepLabel,
 } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useHeightTransition } from "@/hooks/use-height-transition";
-import { historySegmentStyle } from "./connector-health-tone";
 import {
-  RunMark,
+  historySegmentStyle,
+  TONE_BADGE,
+  TONE_STYLE,
+} from "./connector-health-tone";
+import { ConnectorRunBands } from "./connector-run-bands";
+import {
+  ConnectorRunState,
   RunningSyncIndicator,
   RunTooltip,
 } from "./connector-run-state";
 import { ConnectorSyncTable } from "./connector-sync-table";
+import { ConnectorRunPeriod, ConnectorTimestamp } from "./connector-timestamp";
 
 function StepEvent({
+  at,
   status,
   tone,
   duration,
@@ -47,6 +71,7 @@ function StepEvent({
   notes,
   children,
 }: {
+  at: number | null;
   status: string;
   tone: ConnectorTone;
   duration: number | null;
@@ -62,23 +87,54 @@ function StepEvent({
       ? "connectors.runs.step_complete"
       : `connectors.runs.${kind}`
   );
+  const Icon =
+    status === "succeeded"
+      ? Check
+      : status === "cancelled"
+        ? Ban
+        : tone === "failing"
+          ? X
+          : status === "queued"
+            ? Clock3
+            : tone === "active"
+              ? Activity
+              : Circle;
+  const stamp = at == null ? undefined : new Date(at).toISOString();
   return (
     <li
       aria-current={current ? "step" : undefined}
-      className="grid grid-cols-[1rem_max-content_1fr] items-center gap-x-1.5 text-xs has-[p]:basis-full"
+      className="grid min-w-min grow basis-[calc((100%-0.375rem)/2)] grid-cols-[1rem_max-content_1fr] content-start items-center gap-x-1 gap-y-0.5 rounded-md border px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 @lg:basis-0"
     >
-      <span className="flex justify-center">
-        <RunMark
-          status={status}
-          tone={tone}
-          label={stateLabel}
-          title={stateLabel}
-          current={current}
-          pending={pending}
-        />
+      <ConnectorTimestamp
+        value={stamp}
+        className="col-span-3 row-start-2 text-xs text-muted-foreground tabular-nums"
+      />
+      <span className="col-start-1 row-start-1 flex justify-center">
+        <span
+          role="img"
+          aria-label={pending ? undefined : stateLabel}
+          aria-hidden={pending || undefined}
+          title={pending ? undefined : stateLabel}
+          className={cn(
+            "grid size-4 place-items-center rounded-full",
+            pending
+              ? "border border-dashed border-muted-foreground/50 bg-card"
+              : TONE_STYLE[tone],
+            current && "inset-ring-1 inset-ring-current/45"
+          )}
+        >
+          {!pending &&
+            (kind === "running" && current ? (
+              <RunningSyncIndicator />
+            ) : (
+              <Icon className="size-3" aria-hidden="true" strokeWidth={2.5} />
+            ))}
+        </span>
       </span>
-      <div className="whitespace-nowrap">{children}</div>
-      <span className="whitespace-nowrap text-muted-foreground tabular-nums">
+      <div className="col-start-2 row-start-1 whitespace-nowrap">
+        {children}
+      </div>
+      <span className="col-start-3 row-start-1 text-right whitespace-nowrap text-muted-foreground tabular-nums">
         {formatDuration(duration)}
       </span>
       {notes}
@@ -98,12 +154,7 @@ function QueuedEvent({
   const { t } = useTranslation();
   const tone = timedOut ? "idle" : queue.tone;
   return (
-    <StepEvent
-      status="queued"
-      tone={tone}
-      duration={queue.duration}
-      current={queue.current}
-    >
+    <StepEvent {...queue} status="queued" tone={tone}>
       <RunTooltip lines={queueDetails(queue.reasons, tone)}>
         {t("connectors.runs.queued")}
       </RunTooltip>
@@ -128,82 +179,111 @@ function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
     : last.currentJob && last.currentJob !== last.withdrawn_job
       ? "resent"
       : "closed";
+  const message = t(`connectors.runs.withdrawn.${outcome}`, {
+    count: loads.length,
+  });
+  const reasons = [...new Set(loads.flatMap(({ reason }) => reason ?? []))];
+  const className = "col-span-3 min-w-0 wrap-anywhere text-muted-foreground";
+  if (!reasons.length) return <p className={className}>{message}</p>;
+
   return (
-    <StepNote>
-      {t(`connectors.runs.withdrawn.${outcome}`, { count: loads.length })}
-    </StepNote>
+    <details className={className}>
+      <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+        {message}
+      </summary>
+      <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+        {reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
-function RunSteps({ run, asOf }: { run: ConnectorRun; asOf: string }) {
+function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
   const { t } = useTranslation();
   const timing = summarizeRun(run, asOf);
   const { connectionWait } = describeRunState(run, asOf, timing);
-  const waited = timing.queued?.current ? undefined : timing.queued;
-  if (timing.steps.length === 0 && !timing.trailingQueue) return <NoSteps />;
-
+  const heading = t("connectors.runs.timeline");
   return (
-    <ol
-      aria-label={t("connectors.runs.steps")}
-      className="flex flex-wrap gap-x-5 gap-y-1.5"
-    >
-      {waited && (
-        <QueuedEvent
-          queue={waited}
-          timedOut={timing.steps.some(
-            ({ failure }) => failure?.status === "wait_timeout"
-          )}
-        />
+    <section className="min-w-0 space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs tabular-nums sm:text-sm">
+        <strong className="min-w-0 font-semibold whitespace-normal">
+          <ConnectorRunPeriod
+            startedAt={run.started_at}
+            finishedAt={run.finished_at}
+          />
+        </strong>
+        <div className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
+          {!(
+            timing.currentQueue && timing.steps.every((step) => step.at == null)
+          ) && <span className="shrink-0">{runDuration(run, asOf)}</span>}
+          <ConnectorRunState
+            run={run}
+            asOf={asOf}
+            timing={timing}
+            inlineReason
+          />
+        </div>
+      </div>
+      <ConnectorRunBands timing={timing} />
+      {timing.steps.length > 0 || timing.trailingQueue ? (
+        <Card size="sm" className="min-w-0 px-2 py-1.5">
+          <CardTitle render={<h5 />} className="text-sm">
+            {heading}
+          </CardTitle>
+          <ol aria-label={heading} className="flex flex-wrap gap-1.5 pt-1.5">
+            {timing.steps.map(({ step, queued, failure, ...event }) => {
+              const state = describeRun(event.status);
+              if (connectionWait && queued?.current && event.at == null)
+                return <QueuedEvent key={step} queue={queued} />;
+              return (
+                <Fragment key={step}>
+                  {queued &&
+                    (queued.current || failure?.status === "wait_timeout") && (
+                      <QueuedEvent
+                        queue={queued}
+                        timedOut={failure?.status === "wait_timeout"}
+                      />
+                    )}
+                  <StepEvent
+                    {...event}
+                    tone={state.tone}
+                    pending={state.kind === "queued"}
+                    notes={
+                      step === "bronze" && (
+                        <WithdrawnLoads
+                          key={run.sync_id}
+                          stages={run.stages.filter(
+                            (stage) => stage.stage === "bronze"
+                          )}
+                        />
+                      )
+                    }
+                  >
+                    <RunTooltip
+                      lines={[
+                        stepDetail(step),
+                        ...(failure ? stageFailureDetails(failure) : []),
+                      ]}
+                    >
+                      <strong className="font-medium">{stepLabel(step)}</strong>
+                    </RunTooltip>
+                  </StepEvent>
+                </Fragment>
+              );
+            })}
+            {timing.trailingQueue && (
+              <QueuedEvent queue={timing.trailingQueue} />
+            )}
+          </ol>
+        </Card>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {t("connectors.runs.no_steps")}
+        </p>
       )}
-      {timing.steps.map(({ step, at, queued, failure, ...event }) => {
-        const state = describeRun(event.status);
-        if (connectionWait && queued?.current && at == null)
-          return <QueuedEvent key={step} queue={queued} />;
-        const reason = failure && stageFailureReason(failure);
-        return (
-          <Fragment key={step}>
-            {queued?.current && <QueuedEvent queue={queued} />}
-            <StepEvent
-              {...event}
-              tone={state.tone}
-              pending={state.kind === "queued"}
-              notes={
-                <>
-                  {step === "bronze" && (
-                    <WithdrawnLoads
-                      stages={run.stages.filter(
-                        (stage) => stage.stage === "bronze"
-                      )}
-                    />
-                  )}
-                  {reason && <StepNote>{reason}</StepNote>}
-                </>
-              }
-            >
-              <strong className="font-medium">{stepLabel(step)}</strong>
-            </StepEvent>
-          </Fragment>
-        );
-      })}
-      {timing.trailingQueue && <QueuedEvent queue={timing.trailingQueue} />}
-    </ol>
-  );
-}
-
-function StepNote({ children }: { children: ReactNode }) {
-  return (
-    <p className="col-span-2 col-start-2 wrap-anywhere text-muted-foreground">
-      {children}
-    </p>
-  );
-}
-
-function NoSteps() {
-  const { t } = useTranslation();
-  return (
-    <p className="text-xs text-muted-foreground">
-      {t("connectors.runs.no_steps")}
-    </p>
+    </section>
   );
 }
 
@@ -230,22 +310,77 @@ function recentHistory(runs: ConnectorRun[], syncs: SyncFact[], limit: number) {
     }));
 }
 
+function HistoricalLoad({ sync, asOf }: { sync: SyncFact; asOf: string }) {
+  const { t } = useTranslation();
+  const status = describeSync(sync);
+  return (
+    <section className="space-y-2">
+      <h5 className="text-sm font-semibold">
+        {t("connectors.history.load_utc", { step: stepLabel("bronze") })}
+      </h5>
+      <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+        <ConnectorTimestamp value={sync.started_at} />
+        {status.badge ? (
+          <Badge variant={TONE_BADGE[status.tone]} data-tone={status.tone}>
+            {status.badge}
+          </Badge>
+        ) : (
+          <span data-tone={status.tone} className="text-muted-foreground">
+            {status.label}
+          </span>
+        )}
+      </div>
+      <dl className="flex flex-wrap gap-4 text-xs">
+        <div>
+          <dt className="text-muted-foreground">{t("connectors.duration")}</dt>
+          <dd>{describeDuration(sync, asOf).text}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">
+            {t("connectors.history.records")}
+          </dt>
+          <dd>{formatRecords(sync.records_reported)}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
 export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
   const { t } = useTranslation();
   const heading = useId();
   const detailsId = `${heading}-detail`;
-  const [choice, setChoice] = useState<{ id: string } | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const [layout, setLayout] = useState<"narrow" | "stacked" | "wide">(
+    "stacked"
+  );
+  const [selectedId, select] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    function updateLayout(width: number) {
+      setLayout(width < 512 ? "narrow" : width >= 1040 ? "wide" : "stacked");
+    }
+    updateLayout(element.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) =>
+      updateLayout(entry.contentRect.width)
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const history = recentHistory(runs, syncs, limit);
-  const selected = history.find((item) => item.id === choice?.id) ?? history[0];
+  const selected = history.find((item) => item.id === selectedId) ?? history[0];
 
   const [detailsRef, captureDetailsHeight] = useHeightTransition<HTMLElement>(
     selected?.id
   );
+  const inlineDetails = layout === "narrow" && selectedId !== null;
 
   function openRun(id: string) {
     if (id !== selected?.id) captureDetailsHeight();
-    setChoice({ id });
+    select(id);
     requestAnimationFrame(() => {
       const details = detailsRef.current;
       details?.focus({ preventScroll: true });
@@ -257,27 +392,33 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
     <section
       ref={detailsRef}
       id={detailsId}
-      aria-label={t("connectors.runs.steps")}
+      aria-labelledby={`${detailsId}-heading`}
       tabIndex={-1}
-      className="min-w-0 scroll-mt-16 py-1 whitespace-normal focus-visible:outline-2 focus-visible:outline-offset-2"
+      className="min-w-0 scroll-mt-16 space-y-1.5 rounded-md border bg-muted/20 p-2 whitespace-normal focus-visible:outline-2 focus-visible:outline-offset-2 @min-[1040px]:col-start-2 @min-[1040px]:row-start-1 @min-[1040px]:p-3"
     >
+      <h4 id={`${detailsId}-heading`} className="text-xs font-semibold">
+        {t("connectors.runs.selected")}
+      </h4>
       {"sync_id" in selected.record ? (
-        <RunSteps run={selected.record} asOf={asOf} />
+        <Timeline run={selected.record} asOf={asOf} />
       ) : (
-        <NoSteps />
+        <HistoricalLoad sync={selected.record} asOf={asOf} />
       )}
     </section>
   );
 
   return (
-    <div className="min-w-0 space-y-1.5 whitespace-normal sm:space-y-2">
+    <div
+      ref={container}
+      className="@container min-w-0 space-y-1.5 whitespace-normal sm:space-y-2"
+    >
       <section aria-labelledby={heading} className="space-y-1.5 sm:space-y-2">
         <div className="flex items-center gap-3">
-          <h3 id={heading} className="shrink-0 text-sm font-medium">
+          <h3 id={heading} className="shrink-0 text-sm font-semibold">
             {t("connectors.history.heading")}
             {history.length > 0 && ` · ${history.length}`}
           </h3>
-          {history.length > 1 && (
+          {history.length > 0 && (
             <ol
               aria-label={t("connectors.history.statuses_label")}
               className="grid max-w-xs min-w-0 flex-1"
@@ -344,40 +485,45 @@ export function ConnectorRunHistory({ runs, syncs, limit, asOf }: Props) {
           )}
         </div>
         {selected ? (
-          <ConnectorSyncTable
-            id={`${heading}-table`}
-            selection={{
-              selectedId: selected.id,
-              choice,
-              detailsId,
-              details,
-              onSelect: openRun,
-            }}
-            rows={history.map(({ id, record }) => {
-              if ("sync_id" in record)
-                return {
-                  id,
-                  status: describeRunState(record, asOf),
-                  started: record.started_at,
-                  duration: runDuration(record, asOf),
-                  inFlight: isActiveRun(record),
-                  running: isRunningSync(record),
-                  records: record.records_reported,
-                };
+          <div className="grid min-w-0 gap-2 @min-[1040px]:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] @min-[1040px]:items-start @min-[1040px]:gap-4">
+            {layout === "stacked" && details}
+            <div className="min-w-0 @min-[1040px]:col-start-1 @min-[1040px]:row-start-1">
+              <ConnectorSyncTable
+                id={`${heading}-table`}
+                selection={{
+                  selectedId: selected.id,
+                  detailsId,
+                  inlineDetails: inlineDetails ? details : undefined,
+                  onSelect: openRun,
+                }}
+                rows={history.map(({ id, record }) => {
+                  if ("sync_id" in record)
+                    return {
+                      id,
+                      status: describeRunState(record, asOf),
+                      started: record.started_at,
+                      duration: runDuration(record, asOf),
+                      inFlight: isActiveRun(record),
+                      running: isRunningSync(record),
+                      records: record.records_reported,
+                    };
 
-              const state = describeSync(record);
-              const duration = describeDuration(record, asOf);
-              return {
-                id,
-                status: state,
-                started: record.started_at,
-                duration: duration.text,
-                inFlight: duration.inFlight,
-                running: isRunningSync(record),
-                records: record.records_reported,
-              };
-            })}
-          />
+                  const state = describeSync(record);
+                  const duration = describeDuration(record, asOf);
+                  return {
+                    id,
+                    status: state,
+                    started: record.started_at,
+                    duration: duration.text,
+                    inFlight: duration.inFlight,
+                    running: isRunningSync(record),
+                    records: record.records_reported,
+                  };
+                })}
+              />
+            </div>
+            {layout !== "stacked" && !inlineDetails && details}
+          </div>
         ) : (
           <p className="text-sm text-muted-foreground">
             {t("connectors.history.empty")}

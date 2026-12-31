@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ value: "scope-a" as string }));
 vi.mock("@/auth/use-auth", () => ({
@@ -68,6 +68,38 @@ describe("useConnectorHealth", () => {
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+});
+
+describe("the refresh while a connection check runs", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("reads the list each 5 seconds, and stops with the check", async () => {
+    vi.useFakeTimers();
+    const rowIn = (state: "checking" | "confirmed") => ({
+      ...SUMMARY,
+      sync_actions_available: true,
+      connectors: [
+        {
+          connector: "example-git",
+          title: "Example Git",
+          configured: true,
+          condition: { connection: { state } },
+        },
+      ],
+    });
+    mockSummary.mockResolvedValue(rowIn("checking"));
+    renderHook(() => useConnectorHealth(), { wrapper: wrapper() });
+
+    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    expect(mockSummary).toHaveBeenCalledTimes(2);
+
+    mockSummary.mockResolvedValue(rowIn("confirmed"));
+    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    expect(mockSummary).toHaveBeenCalledTimes(3);
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(mockSummary).toHaveBeenCalledTimes(3);
   });
 });
 

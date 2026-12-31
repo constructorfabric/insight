@@ -1,7 +1,4 @@
-import type {
-  ConnectorAction,
-  InstanceStatus,
-} from "@/api/connector-health-client";
+import type { ConnectorCondition } from "@/api/connector-health-client";
 import { CONNECTORS_BASE, ConnectorsApiError } from "@/api/connectors-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
@@ -45,14 +42,12 @@ export interface ConnectorInstance {
   connector: string;
   source_id: string;
   display_name: string;
-  managed_by: "connectors-api" | "operator";
   read_only: boolean;
   revision: string | null;
   fields: Record<string, JsonValue>;
   secret_fields: Record<string, { set: boolean }>;
   bundled: string[];
-  status: InstanceStatus;
-  actions: ConnectorAction[];
+  condition: ConnectorCondition;
   created_by: string | null;
   created_at: string | null;
   updated_by: string | null;
@@ -70,14 +65,12 @@ export interface PatchInstanceBody {
   fields?: Record<string, JsonValue | null>;
 }
 
-export type InstanceRef = Pick<
-  ConnectorInstance,
-  "connector" | "source_id" | "revision"
->;
+export type InstanceKey = Pick<ConnectorInstance, "connector" | "source_id">;
+export type InstanceRef = InstanceKey & Pick<ConnectorInstance, "revision">;
 
 const INSTANCES = `${CONNECTORS_BASE}/connectors`;
 
-function instancePath({ connector, source_id }: InstanceRef): string {
+function instancePath({ connector, source_id }: InstanceKey): string {
   return `${INSTANCES}/${encodeURIComponent(connector)}/${encodeURIComponent(source_id)}`;
 }
 
@@ -102,10 +95,8 @@ export async function getConnectorCatalog(): Promise<CatalogEntry[]> {
   return catalog.connectors;
 }
 
-export async function listConnectorInstances(): Promise<ConnectorInstance[]> {
-  const list = await send<{ instances: ConnectorInstance[] }>(INSTANCES);
-  return list.instances;
-}
+export const getConnectorInstance = (instance: InstanceKey) =>
+  send<ConnectorInstance>(instancePath(instance));
 
 export const createConnectorInstance = (body: CreateInstanceBody) =>
   send<ConnectorInstance>(INSTANCES, {

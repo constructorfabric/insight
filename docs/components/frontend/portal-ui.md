@@ -160,9 +160,12 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
   - Add connector opens the catalog, grouped by area. A search box filters the list by connector title and group name. A connector that the portal cannot draw shows "Ask your operator".
   - The form shows the catalog fields in their order. A secret field is a password input. On edit, a saved secret shows dots, and a new value replaces it. An optional saved secret has Clear.
   - Save closes the form. A notice says "Saved. Checking the connection." If the save changed nothing, the notice says "Saved".
-  - A connector has one of four states: Checking, Working, Failing with its reason, or Paused with its cause. While a row shows Checking, the list reads the states again by itself.
-  - A bundled connector has a row of its own below its main connector. The row says "Included with" and the name of the main connector.
+  - The State column shows the syncs only. The connection shows below the name of the instance, and only when it is not confirmed: "Checking connection…" or "Connection failed". The open row gives the reason and Edit.
+  - While the connection is not confirmed, the state is grey and Sync now is not available. Next sync shows a dash when the connection is not confirmed and no pause holds. A paused connector shows "Suspended". During a check, the list reads itself again each 5 seconds.
+  - A bundled connector has a row of its own below its main connector, with an indent and an arrow. The row says "Included with" and the name of the main connector. A connection that is not confirmed shows only on the main row.
   - A connector that the operator manages is read-only.
+  - One icon button starts or cancels a sync. When the connection failed, the button opens Edit. Edit and Remove are in the menu of the row.
+  - The list comes from one request. When a refresh fails, the rows stay, and a notice offers Retry. The refresh goes on by itself.
   - Remove asks for confirmation: "Its syncs stop, and its data no longer shows in analytics." If another person changed the connector, the dialog says so and the next Remove removes it.
 - Identities: two scopes. Review: a table of the accounts that wait for a decision. Each row pairs an account with a person and one action, and a filter by reason narrows the rows. A decision is for one row or for the ticked rows. Details open in a side panel. Find: one search over the people on the roster and all accounts. The people come first, then the accounts in the same table as Review, without ticks. An account row shows the button only when the chosen person is not the current person. The source filter applies to accounts only. A person or an account opens in a side panel. For one person: the accounts, the admin role, and a merge with another person.
 - Platform usage: visits, people, pages opened over the period; who opened what; drill-downs and exports; feedback.

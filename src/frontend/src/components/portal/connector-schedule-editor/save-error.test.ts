@@ -17,21 +17,44 @@ const refusals = JSON.parse(
   )
 ) as Record<"busy" | "not_changed" | "not_in_use" | "no_default", string>;
 
-const answer = (detail: string) => new ConnectorsApiError(503, { detail });
+const answer = (detail: string, reason?: string) =>
+  new ConnectorsApiError(503, { detail, context: { reason } });
 
 it.each([
-  [refusals.busy, "not_changed"],
-  [refusals.not_changed, "not_changed"],
-  [refusals.not_in_use, "request_not_applied"],
-  [refusals.no_default, "reset_error"],
-])("knows the service refusal: %s", (detail, message) => {
-  expect(saveError(answer(detail))).toBe(
+  ["busy", "INSTANCE_BUSY", "not_changed"],
+  ["not_changed", undefined, "not_changed"],
+  ["not_in_use", undefined, "request_not_applied"],
+  ["no_default", undefined, "reset_error"],
+] as const)("knows the service refusal: %s", (refusal, reason, message) => {
+  expect(saveError(answer(refusals[refusal], reason)).summary).toBe(
     i18n.t(`connectors.save_error.${message}`)
   );
 });
 
+it("sends the admin to the operator when the cluster refuses the schedule", () => {
+  expect(saveError(answer(refusals.not_changed, "CLUSTER_REFUSED"))).toEqual({
+    summary: "The schedule did not change. Ask your operator.",
+    details: "",
+  });
+});
+
+it.each([
+  ["busy", "INSTANCE_BUSY", true],
+  ["not_changed", undefined, false],
+  ["not_in_use", undefined, false],
+  ["no_default", undefined, true],
+] as const)(
+  "adds details to %s only when they say more",
+  (refusal, reason, more) => {
+    expect(saveError(answer(refusals[refusal], reason)).details).toBe(
+      more ? refusals[refusal] : ""
+    );
+  }
+);
+
 it("shows any other service sentence as it is", () => {
-  expect(saveError(answer("The connector was not found."))).toBe(
-    "The connector was not found."
-  );
+  expect(saveError(answer("The connector was not found."))).toEqual({
+    summary: "The connector was not found.",
+    details: "",
+  });
 });

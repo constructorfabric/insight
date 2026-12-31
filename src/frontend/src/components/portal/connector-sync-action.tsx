@@ -1,30 +1,43 @@
-import { Button } from "@gears-frontx/ui-kit";
-import { useRef, useState } from "react";
+import {
+  Button,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@gears-frontx/ui-kit";
+import { CircleStop, Pencil, RefreshCw } from "lucide-react";
+import { useRef, useState, type ReactElement, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
+  ConnectorHealth,
   ConnectorRun,
   ConnectorSyncAction as SyncAction,
 } from "@/api/connector-health-client";
-import { refusalSentence } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import {
-  rowId,
-  rowLabel,
-  type ConnectorRow,
-} from "@/lib/portal/connector-rows";
+import { isEditable, rowId, rowLabel } from "@/lib/portal/connector-rows";
 import { isActiveRun } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncAction } from "@/queries/connector-health";
 
+import { RunTooltip } from "./connector-run-state";
+
+function blockedReason({ actions, condition }: ConnectorHealth) {
+  if (actions?.includes("sync_now")) return null;
+  if (condition?.connection.state === "checking")
+    return "connectors.actions.checking" as const;
+  if (condition?.connection.state === "confirmed" && condition.pause)
+    return "connectors.actions.resume_to_start" as const;
+  return "connectors.actions.unavailable" as const;
+}
+
 export function ConnectorSyncAction({
   row,
   run,
-  startable,
+  onEdit,
 }: {
-  row: ConnectorRow;
+  row: ConnectorHealth;
   run?: ConnectorRun | null;
-  startable: boolean;
+  onEdit: () => void;
 }) {
   const { t } = useTranslation();
   const mutation = useConnectorSyncAction(row, run?.sync_id);
@@ -36,16 +49,14 @@ export function ConnectorSyncAction({
     mutation.isPending ||
     mutation.awaitingObservation ||
     activeRun?.status === "cancelling";
+  const reason = activeRun ? null : blockedReason(row);
+  const edits =
+    !activeRun &&
+    isEditable(row) &&
+    row.condition?.connection.state === "failed";
 
-  if (!row.source_id || (!activeRun && !startable)) return null;
+  if (!row.source_id || (!row.actions && !activeRun && !edits)) return null;
 
-  const label = t(
-    mutation.awaitingObservation
-      ? "connectors.actions.starting"
-      : activeRun
-        ? "connectors.actions.cancel"
-        : "connectors.actions.start"
-  );
   const cancel = approval?.kind === "cancel";
   const approvalStale =
     asking &&
@@ -53,35 +64,48 @@ export function ConnectorSyncAction({
       ? activeRun?.sync_id !== approval.runId ||
         (activeRun.execution_started_at ?? activeRun.started_at) !==
           approval.executionStartedAt
-      : activeRun !== null || !startable);
+      : activeRun !== null || reason !== null);
+
+  function ask() {
+    mutation.reset();
+    setAsking(true);
+    setApproval(
+      activeRun
+        ? {
+            kind: "cancel",
+            runId: activeRun.sync_id,
+            executionStartedAt:
+              activeRun.execution_started_at ?? activeRun.started_at,
+          }
+        : { kind: "start", requestId: crypto.randomUUID() }
+    );
+  }
 
   return (
     <>
-      <Button
-        ref={button}
-        type="button"
-        size="sm"
-        variant="outline"
-        className={cn("w-24", activeRun && !waiting && "text-destructive")}
-        aria-busy={waiting}
-        disabled={waiting}
-        onClick={() => {
-          mutation.reset();
-          setAsking(true);
-          setApproval(
-            activeRun
-              ? {
-                  kind: "cancel",
-                  runId: activeRun.sync_id,
-                  executionStartedAt:
-                    activeRun.execution_started_at ?? activeRun.started_at,
-                }
-              : { kind: "start", requestId: crypto.randomUUID() }
-          );
-        }}
-      >
-        {label}
-      </Button>
+      {edits ? (
+        <ActionButton
+          label={t("common.actions.edit")}
+          icon={<Pencil />}
+          onClick={onEdit}
+        />
+      ) : (
+        <ActionButton
+          buttonRef={button}
+          label={t(
+            mutation.awaitingObservation
+              ? "connectors.actions.starting"
+              : activeRun
+                ? "connectors.actions.cancel"
+                : "connectors.actions.start"
+          )}
+          icon={activeRun ? <CircleStop /> : <RefreshCw />}
+          className={cn(activeRun && !waiting && "text-destructive")}
+          waiting={waiting}
+          reason={reason && t(reason)}
+          onClick={ask}
+        />
+      )}
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
@@ -110,12 +134,11 @@ export function ConnectorSyncAction({
         confirmDisabled={approvalStale || waiting}
         error={
           mutation.isError
-            ? (refusalSentence(mutation.error) ??
-              t(
+            ? t(
                 cancel
                   ? "connectors.actions.cancel_failed"
                   : "connectors.actions.start_failed"
-              ))
+              )
             : approvalStale
               ? t("connectors.actions.changed")
               : null
@@ -126,5 +149,48 @@ export function ConnectorSyncAction({
         }}
       />
     </>
+  );
+}
+
+function ActionButton({
+  buttonRef,
+  label,
+  icon,
+  className,
+  waiting = false,
+  reason = null,
+  onClick,
+}: {
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+  label: string;
+  icon: ReactElement;
+  className?: string;
+  waiting?: boolean;
+  reason?: string | null;
+  onClick: () => void;
+}) {
+  const button = (
+    <Button
+      ref={buttonRef}
+      type="button"
+      size="sm"
+      variant="outline"
+      icon={icon}
+      aria-label={label}
+      className={className}
+      loading={waiting}
+      disabled={reason !== null}
+      onClick={onClick}
+    />
+  );
+
+  if (reason !== null)
+    return <RunTooltip lines={[reason]}>{button}</RunTooltip>;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }

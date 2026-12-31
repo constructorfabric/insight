@@ -7,6 +7,7 @@ async function hourly() {
   mocks.query.data!.schedule.requested!.crons = ["22 * * * *"];
   mocks.save.mockResolvedValue(read());
   render(pane());
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const input = screen.getByRole<HTMLInputElement>("spinbutton", {
     name: "Minute",
   });
@@ -28,6 +29,7 @@ it("replaces a full minute and saves the new cron even when selection collapses"
   expect(input).toHaveValue("3");
   await typeAtEnd(input, "0");
   expect(input).toHaveValue("30");
+  expect(screen.getByText("30 * * * *")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(mocks.save).toHaveBeenCalledWith({
@@ -82,6 +84,7 @@ it("accepts non-keyboard digit entry before the browser enforces maxlength", asy
     expect(event.defaultPrevented).toBe(true);
   }
   expect(input).toHaveValue("30");
+  expect(screen.getByText("30 * * * *")).toBeInTheDocument();
 });
 
 it("keeps invalid digit segments visible, disables Save, then replaces them", async () => {

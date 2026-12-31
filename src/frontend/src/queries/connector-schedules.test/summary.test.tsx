@@ -57,6 +57,7 @@ it.each([
     const row = {
       ...instance,
       configured: true,
+      title: "Example Tracker",
       schedule_request: {
         crons: ["0 6 * * *"],
         revision: 1,
@@ -128,6 +129,7 @@ it("keeps a confirmed reset's Next sync through summary refetch until a newer li
       {
         ...instance,
         configured: true,
+        title: "Example Tracker",
         schedule_request: {
           revision: 1,
           crons: ["0 6 * * *"],
@@ -233,6 +235,7 @@ it("shows a newer live manual change even while the warehouse stamp predates an 
       {
         ...instance,
         configured: true,
+        title: "Example Tracker",
         schedule: { crons: ["0 9 * * *"], timezone: "UTC", suspended: false },
         schedule_request: {
           revision: 1,

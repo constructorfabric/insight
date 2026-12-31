@@ -544,13 +544,10 @@ function connectorScheduleScenarioHandlers() {
     scenario = false
   ) => ({
     connector,
+    title: connector,
     tenant_id: "00000000-0000-4000-8000-000000000001",
     source_id: sourceId,
     configured,
-    ...(configured && {
-      status: { state: "working" },
-      actions: ["sync_now", "pause"],
-    }),
     ...connectorScheduleMocks.summary(connector, sourceId, schedule, scenario),
     last_sync: histories[connector]?.[0] ?? null,
   });
@@ -604,14 +601,17 @@ function connectorScheduleScenarioHandlers() {
         ],
       });
     }),
-    http.get(`${CONNECTORS_BASE}/connector-health/:connector/syncs`, ({ params }) => {
-      const connector = String(params.connector);
-      return HttpResponse.json({
-        connector,
-        window: 50,
-        syncs: histories[connector] ?? [],
-      });
-    }),
+    http.get(
+      `${CONNECTORS_BASE}/connector-health/:connector/syncs`,
+      ({ params }) => {
+        const connector = String(params.connector);
+        return HttpResponse.json({
+          connector,
+          window: 50,
+          syncs: histories[connector] ?? [],
+        });
+      }
+    ),
   ];
 }
 
@@ -639,7 +639,9 @@ function usageHandlers() {
     }),
     http.get("/api/analytics/v1/usage/people", ({ request }) => {
       const by_day = syntheticDays(30);
-      const needle = (new URL(request.url).searchParams.get("search") ?? "").toLowerCase();
+      const needle = (
+        new URL(request.url).searchParams.get("search") ?? ""
+      ).toLowerCase();
       const visitors = mockVisitors(by_day).filter(
         (visitor) =>
           visitor.display_name.toLowerCase().includes(needle) ||

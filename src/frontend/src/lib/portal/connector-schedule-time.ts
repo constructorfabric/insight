@@ -76,8 +76,8 @@ export function scheduleTimePhrase(
   });
 }
 
-export function scheduleClockPhrase(
-  value: string | null | undefined,
+export function scheduleTooltipTimePhrase(
+  value: string,
   now = new Date()
 ): string {
   return formatScheduleTime(value, now, {

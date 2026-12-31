@@ -2,6 +2,7 @@ import { Cron } from "croner";
 
 import type {
   AppliedSchedule,
+  ConnectorCondition,
   ConnectorHealth,
   ConnectorHealthSummary,
   ConnectorInstanceRef,
@@ -11,50 +12,61 @@ import type {
 import i18n from "@/i18n";
 import { nextScheduledRun } from "@/lib/portal/connector-schedule";
 
-type Decided = Pick<ConnectorHealth, "status" | "actions">;
-
-export function settingsFailure({ status, actions }: Decided): string | null {
-  return status?.state === "failing" && actions?.includes("sync_now") !== true
-    ? status.reason
-    : null;
+export function isConnectionConfirmed(
+  condition: ConnectorCondition | null | undefined
+): boolean {
+  return condition == null || condition.connection.state === "confirmed";
 }
 
-export function pausedByOthers(status: Decided["status"]): boolean {
-  return status?.state === "paused" && status.cause !== "admin";
+export function connectionFailure(
+  condition: ConnectorCondition | null | undefined
+): string | null {
+  const connection = condition?.connection;
+  if (connection?.state !== "failed") return null;
+  return connection.part
+    ? `${connection.part}: ${connection.reason}`
+    : connection.reason;
 }
 
-export function settingsBlockSync(row: Decided): boolean {
-  return row.status?.state === "checking" || settingsFailure(row) !== null;
-}
-
-export function syncsOnSchedule(
-  row: Decided,
+export function isPaused(
+  condition: ConnectorCondition | null | undefined,
   live: Pick<AppliedSchedule, "suspended"> | null | undefined
 ): boolean {
-  return (
-    row.status?.state !== "paused" &&
-    !settingsBlockSync(row) &&
-    live?.suspended !== true
-  );
+  return condition ? condition.pause != null : live?.suspended === true;
 }
 
-export type NextRunView =
-  { text: string; at: string } | { text: string; reason: string };
+export function describeSchedule(schedule: AppliedSchedule): string {
+  const timezone = schedule.timezone ?? i18n.t("connectors.controller_time");
+  return schedule.suspended
+    ? i18n.t("connectors.schedule_suspended", { timezone })
+    : timezone;
+}
+
+export interface NextRunView {
+  text: string;
+  detail: string | null;
+}
 
 export function describeNextRun(
-  schedule: Pick<AppliedSchedule, "crons" | "timezone">,
+  schedule: AppliedSchedule,
   now: Date
 ): NextRunView {
+  if (schedule.suspended) {
+    return {
+      text: i18n.t("connectors.suspended"),
+      detail: i18n.t("connectors.suspended_detail"),
+    };
+  }
   if (schedule.timezone == null) {
     return {
       text: i18n.t("connectors.unknown"),
-      reason: i18n.t("connectors.unknown_timezone"),
+      detail: i18n.t("connectors.unknown_timezone"),
     };
   }
 
   const unreadable = {
     text: i18n.t("connectors.unknown"),
-    reason: i18n.t("connectors.unknown_expression"),
+    detail: i18n.t("connectors.unknown_expression"),
   };
   try {
     let earliest = Infinity;
@@ -79,15 +91,12 @@ export function describeNextRun(
     if (!Number.isFinite(delay) && schedule.crons.length > 0) {
       return {
         text: i18n.t("connectors.unknown"),
-        reason: i18n.t("connectors.no_next_run"),
+        detail: i18n.t("connectors.no_next_run"),
       };
     }
     if (!Number.isFinite(delay)) return unreadable;
 
-    return {
-      text: describeNextRunDelay(delay),
-      at: `${formatStarted(new Date(earliest).toISOString())} UTC`,
-    };
+    return { text: describeNextRunDelay(delay), detail: null };
   } catch {
     return unreadable;
   }
@@ -108,6 +117,8 @@ function describeNextRunDelay(delay: number): string {
 export type ConnectorTone = "failing" | "unknown" | "active" | "ok" | "idle";
 
 export type ConnectorStateName =
+  | "no_longer_configured"
+  | "never_synced"
   | "queued"
   | "syncing"
   | "sync_failed"
@@ -116,41 +127,66 @@ export type ConnectorStateName =
   | "state_unknown"
   | "sync_ok";
 
-export interface ConnectorStateView {
+interface StateFacts {
   state: ConnectorStateName;
-  label: string;
   tone: ConnectorTone;
 }
 
-const STATE: Record<SyncStatus, ConnectorStateView> = {
-  pending: { state: "queued", label: "queued", tone: "active" },
-  running: { state: "syncing", label: "syncing", tone: "active" },
-  failed: { state: "sync_failed", label: "sync failed", tone: "failing" },
-  incomplete: {
-    state: "sync_incomplete",
-    label: "sync incomplete",
-    tone: "failing",
-  },
-  cancelled: {
-    state: "sync_cancelled",
-    label: "sync cancelled",
-    tone: "idle",
-  },
-  succeeded: { state: "sync_ok", label: "Succeeded", tone: "ok" },
-  unknown: { state: "state_unknown", label: "state unknown", tone: "unknown" },
+export interface ConnectorStateView extends StateFacts {
+  label: string;
+  badge: string | null;
+}
+
+const BADGE = {
+  queued: "connectors.queued",
+  syncing: "connectors.syncing",
+  sync_ok: "connectors.sync_ok",
+  sync_failed: "connectors.runs.failed",
+  sync_incomplete: "connectors.runs.incomplete",
+  sync_cancelled: "connectors.runs.cancelled",
+  state_unknown: null,
+  no_longer_configured: null,
+  never_synced: null,
+} as const satisfies Record<ConnectorStateName, string | null>;
+
+const STATE: Record<SyncStatus, StateFacts> = {
+  pending: { state: "queued", tone: "active" },
+  running: { state: "syncing", tone: "active" },
+  failed: { state: "sync_failed", tone: "failing" },
+  incomplete: { state: "sync_incomplete", tone: "failing" },
+  cancelled: { state: "sync_cancelled", tone: "idle" },
+  succeeded: { state: "sync_ok", tone: "ok" },
+  unknown: { state: "state_unknown", tone: "unknown" },
 };
+
+const NO_LONGER_CONFIGURED: StateFacts = {
+  state: "no_longer_configured",
+  tone: "idle",
+};
+
+const NEVER_SYNCED: StateFacts = { state: "never_synced", tone: "idle" };
 
 function parseSyncStatus(word: string): SyncStatus {
   return Object.hasOwn(STATE, word) ? (word as SyncStatus) : "unknown";
 }
 
-function stateOf(status: string): ConnectorStateView {
-  const view = STATE[parseSyncStatus(status)];
-  return { ...view, label: i18n.t(`connectors.${view.state}`) };
+function stateView(facts: StateFacts): ConnectorStateView {
+  const badge = BADGE[facts.state];
+  return {
+    ...facts,
+    label: i18n.t(`connectors.${facts.state}`),
+    badge: badge && i18n.t(badge),
+  };
+}
+
+export function describeConnector(row: ConnectorHealth): ConnectorStateView {
+  if (!row.configured) return stateView(NO_LONGER_CONFIGURED);
+  if (row.last_sync == null) return stateView(NEVER_SYNCED);
+  return describeSync(row.last_sync);
 }
 
 export function describeSync(sync: SyncFact): ConnectorStateView {
-  return stateOf(sync.status);
+  return stateView(STATE[parseSyncStatus(sync.status)]);
 }
 
 export const STALE_AFTER_INTERVALS = 3;
@@ -174,7 +210,7 @@ export function describeRecording(
     return {
       state: "never_read",
       label: i18n.t("connectors.never_read"),
-      detail: "",
+      detail: i18n.t("connectors.never_read_detail"),
     };
   }
 
@@ -183,7 +219,7 @@ export function describeRecording(
     return {
       state: "unreadable",
       label: i18n.t("connectors.unreadable"),
-      detail: "",
+      detail: i18n.t("connectors.unreadable_detail"),
     };
   }
 
@@ -192,22 +228,24 @@ export function describeRecording(
   if (threshold === null) {
     return {
       state: "unmeasured",
-      label: i18n.t("connectors.updated", { age: describeAge(age) }),
-      detail: "",
+      label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
+      detail: i18n.t("connectors.last_checked_unmeasured"),
     };
   }
 
   if (age > threshold) {
     return {
       state: "stopped",
-      label: i18n.t("connectors.updated", { age: describeAge(age) }),
-      detail: i18n.t("connectors.may_be_old"),
+      label: i18n.t("connectors.last_checked_stopped", {
+        age: describeAge(age),
+      }),
+      detail: i18n.t("connectors.stopped_detail"),
     };
   }
 
   return {
     state: "current",
-    label: i18n.t("connectors.updated", { age: describeAge(age) }),
+    label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
     detail: "",
   };
 }
@@ -297,10 +335,6 @@ const IN_FLIGHT: ReadonlySet<ConnectorStateName> = new Set([
   "syncing",
 ]);
 
-export function isActiveSync({ status }: Pick<SyncFact, "status">): boolean {
-  return IN_FLIGHT.has(stateOf(status).state);
-}
-
 export interface DurationView {
   text: string;
   inFlight: boolean;
@@ -312,17 +346,20 @@ export function describeDuration(
   asOf: string
 ): DurationView {
   if (sync == null) return { text: UNMEASURED, inFlight: false };
-  if (!isActiveSync(sync)) {
+  if (!IN_FLIGHT.has(STATE[parseSyncStatus(sync.status)].state)) {
     return { text: formatDuration(sync.duration_ms), inFlight: false };
   }
-
-  if (sync.status === "pending") return { text: UNMEASURED, inFlight: false };
 
   const running = elapsedMs(asOf, sync.started_at);
   if (running === null) return { text: UNMEASURED, inFlight: false };
 
   return {
-    text: i18n.t("connectors.so_far", { duration: formatDuration(running) }),
+    text: i18n.t(
+      sync.status === "pending"
+        ? "connectors.runs.queued_duration"
+        : "connectors.so_far",
+      { duration: formatDuration(running) }
+    ),
     inFlight: true,
   };
 }

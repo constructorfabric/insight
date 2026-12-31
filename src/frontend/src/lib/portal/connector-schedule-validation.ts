@@ -158,7 +158,9 @@ export function validateScheduleCrons(crons: string[]): Violation[] {
       const previous = normalized.indexOf(parsed);
       normalized[index] = parsed;
       if (previous >= 0)
-        throw new Error(i18n.t("connectors.validation.duplicate"));
+        throw new Error(
+          i18n.t("connectors.validation.duplicate", { index: previous })
+        );
     } catch (error) {
       errors.push({
         field: `crons[${index}]`,

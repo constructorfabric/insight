@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw";
 
 import type {
+  ConnectorHealth,
   ConnectorRun,
   ConnectorRunStage,
 } from "@/api/connector-health-client";
@@ -27,7 +28,6 @@ interface DemoRun {
   records: number;
 }
 
-export type SyncOutcome = "succeeded" | "failed";
 type RunOwner = Pick<MockConnection, "connector" | "sourceId" | "createdAt">;
 
 const SEEDED_FAILURES = new Set([
@@ -110,6 +110,29 @@ function view(run: DemoRun, now: number): ConnectorRun {
   };
 }
 
+function rankOf({ condition, latest_run }: ConnectorHealth): number {
+  if (condition?.connection.state === "failed") return 1;
+  if (latest_run?.status === "failed") return 2;
+  return latest_run ? 3 : 4;
+}
+
+function inServiceOrder(rows: ConnectorHealth[]): ConnectorHealth[] {
+  const groups = Map.groupBy(
+    rows,
+    (row) => `${row.included_with ?? row.connector}/${row.source_id}`
+  );
+  const rank = (group: ConnectorHealth[]) => Math.min(...group.map(rankOf));
+  const newest = (group: ConnectorHealth[]) =>
+    Math.max(
+      ...group.map(
+        ({ latest_run }) => Date.parse(latest_run?.started_at ?? "") || 0
+      )
+    );
+  return [...groups.values()]
+    .sort((a, b) => rank(a) - rank(b) || newest(b) - newest(a))
+    .flat();
+}
+
 const problem = (detail: string, status: number) =>
   HttpResponse.json({ detail }, { status });
 
@@ -155,20 +178,11 @@ export function createConnectorSyncDemo(
     return run;
   }
 
-  function outcome(owner: RunOwner): SyncOutcome | null {
-    const now = Date.now();
-    const last = historyOf(owner)
-      .map((run) => view(run, now).status)
-      .find(
-        (status): status is SyncOutcome =>
-          status === "succeeded" || status === "failed"
-      );
-    return last ?? null;
-  }
-
-  function summaryRow(connection: MockConnection, now: number) {
-    const { connector, sourceId, cron, status, actions, unapplied } =
-      connection;
+  function summaryRow(
+    connection: MockConnection,
+    now: number
+  ): ConnectorHealth {
+    const { connector, sourceId, cron, row, actions, unapplied } = connection;
     const history = historyOf(connection).map((run) => view(run, now));
     const finished = history.find(
       ({ status }) => status === "succeeded" || status === "failed"
@@ -185,7 +199,7 @@ export function createConnectorSyncDemo(
         timezone: "UTC",
         origin: "descriptor",
       }),
-      status,
+      ...row,
       actions,
       last_sync: finished
         ? {
@@ -254,8 +268,8 @@ export function createConnectorSyncDemo(
         typical_read_interval_ms: 15 * 60_000,
         history_available: true,
         sync_actions_available: true,
-        connectors: connections().map((connection) =>
-          summaryRow(connection, +now)
+        connectors: inServiceOrder(
+          connections().map((connection) => summaryRow(connection, +now))
         ),
       });
     }),
@@ -278,5 +292,5 @@ export function createConnectorSyncDemo(
     ),
   ];
 
-  return { handlers, outcome, start };
+  return { handlers, start };
 }

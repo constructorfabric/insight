@@ -9,7 +9,7 @@ export function presetLabel(value: string): string {
   const labels: Record<string, string> = {
     daily: "Every day",
     weekdays: "Every weekday (Mon–Fri)",
-    custom: "Custom",
+    custom: "Custom cron (UTC)",
   };
   const label = labels[value];
   if (!label) throw new Error(`Unknown preset: ${value}`);
