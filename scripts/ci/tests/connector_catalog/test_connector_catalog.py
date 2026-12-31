@@ -464,6 +464,101 @@ def test_a_rule_that_the_form_cannot_show_stops_the_build(tmp_path: Path, words:
         catalog.build_catalog(tmp_path)
 
 
+def rule_of(**schema: Any) -> dict[str, Any]:
+    return {"description": RULE_SENTENCE, "form_field": "example_groups", **schema}
+
+
+def patterned(pattern: str, key: str = "example_url") -> dict[str, Any]:
+    return rule_of(**{"if": {"properties": {key: {"pattern": pattern}}}})
+
+
+@pytest.mark.parametrize(
+    ("rule", "message"),
+    [
+        pytest.param({**rule_of(**RULE_SCHEMA), "description": " \n"}, "needs a description", id="blank sentence"),
+        pytest.param(
+            {**rule_of(**RULE_SCHEMA), "description": "x" * 201},
+            "has a description of more than 200 characters",
+            id="long sentence",
+        ),
+        pytest.param(rule_of(), "has no schema word", id="no schema word"),
+        pytest.param(rule_of(required="example_a"), "is not a valid JSON Schema: $.required", id="invalid schema"),
+        pytest.param(patterned("("), "is not a valid JSON Schema", id="pattern that does not compile"),
+        pytest.param(
+            rule_of(dependencies={"example_a": ["example_groups"]}), "uses dependencies", id="word of draft-07 only"
+        ),
+        pytest.param(
+            rule_of(dependentRequired={"example_a": ["example_groups"]}),
+            "uses dependentRequired",
+            id="word of draft 2020-12 only",
+        ),
+        pytest.param(
+            rule_of(then={"properties": {"example_a": {"format": "date"}}}), "uses format", id="word in a nested schema"
+        ),
+        pytest.param(rule_of(iff={"required": ["example_a"]}), "uses iff", id="misspelt word"),
+        pytest.param(rule_of(anyOf=[{"required": ["example_token"]}]), "names example_token", id="secret in required"),
+        pytest.param(
+            rule_of(**{"not": {"properties": {"example_token": {"const": "x"}}}}),
+            "names example_token",
+            id="secret in properties",
+        ),
+        pytest.param(rule_of(required=["example_group"]), "names example_group.", id="misspelt field"),
+        pytest.param(rule_of(required=["insight_source_id"]), "names insight_source_id", id="injected field"),
+        pytest.param(patterned(r"^\d+"), "has the pattern", id="digit class"),
+        pytest.param(patterned("(?i)example"), "has the pattern", id="inline flag"),
+        pytest.param(patterned(r"example\Z"), "has the pattern", id="end of text in Python"),
+        pytest.param(patterned("(?!x)y"), "has the pattern", id="look-ahead"),
+        pytest.param(patterned("[a&&b]"), "has the pattern", id="set operation in Rust"),
+        pytest.param(patterned("a++"), "has the pattern", id="possessive repeat in Python"),
+        pytest.param(patterned("a{,3}"), "has the pattern", id="repeat without a minimum"),
+        pytest.param(patterned("^a$", key="example_a"), "has $ in the pattern", id="end anchor on a plain text"),
+    ],
+)
+def test_a_rule_that_python_and_the_service_can_read_differently_stops_the_build(
+    tmp_path: Path, rule: dict[str, Any], message: str
+) -> None:
+    properties = {**RULE_PROPERTIES, "example_url": Property(type="string", format="uri")}
+    desc = descriptor(egress_fields={"example_url": "url"})
+    write_connector(tmp_path, desc, spec(properties, all_of=[rule]))
+
+    with pytest.raises(CatalogError, match=re.escape(f"example: allOf entry 1 {message}")):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param(patterned(r"^https?://(?:[Ww]{3}\.)?example\.com\.?(:[0-9]+)?([/?#].*)?$"), id="address"),
+        pytest.param(patterned(r"[^a-z_\-]|\$", key="example_a"), id="escaped dollar on a plain text"),
+        pytest.param(rule_of(properties={"example_a": {"enum": ["format", "$ref"]}}), id="word as a value"),
+        pytest.param(rule_of(properties={"example_a": False}), id="field that must be absent"),
+    ],
+)
+def test_a_portable_rule_reaches_the_catalog(tmp_path: Path, rule: dict[str, Any]) -> None:
+    properties = {**RULE_PROPERTIES, "example_url": Property(type="string", format="uri")}
+    desc = descriptor(egress_fields={"example_url": "url"})
+    write_connector(tmp_path, desc, spec(properties, all_of=[rule]))
+
+    assert len(only_entry(tmp_path).rules or ()) == 1
+
+
+def test_two_rules_on_one_field_stop_the_build(tmp_path: Path) -> None:
+    rule = rule_of(**RULE_SCHEMA)
+    write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES, all_of=[rule, rule]))
+
+    with pytest.raises(CatalogError, match="allOf entry 2 has the form_field example_groups of an earlier rule"):
+        catalog.build_catalog(tmp_path)
+
+
+def test_a_rule_of_a_bundled_connector_stops_the_build(tmp_path: Path) -> None:
+    write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES))
+    bundled = descriptor("example-part", secret=SecretBlock(from_connector="example"))
+    write_connector(tmp_path, bundled, spec(RULE_PROPERTIES, all_of=[rule_of(**RULE_SCHEMA)]))
+
+    with pytest.raises(CatalogError, match="example-part: allOf entry 1 .* Move the rule to example"):
+        catalog.build_catalog(tmp_path)
+
+
 def test_a_rule_gives_its_sentence_its_field_and_its_schema_to_the_catalog(tmp_path: Path) -> None:
     rule = {"description": RULE_SENTENCE, "form_field": "example_groups", **RULE_SCHEMA}
     write_connector(tmp_path, descriptor(), spec(RULE_PROPERTIES, all_of=[rule]))

@@ -18,6 +18,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, V
 sys.path.append(str(Path(__file__).resolve().parents[2] / "src/ingestion/reconcile-connectors/python"))
 
 from compose_source_config import PLATFORM_FIELDS
+from connector_rules import rule_problem
 from git_proxy_injection import GIT_PROXY_FIELDS
 
 if TYPE_CHECKING:
@@ -25,7 +26,9 @@ if TYPE_CHECKING:
 
 CONNECTORS_DIR = Path("src/ingestion/connectors")
 CATALOG_PATH = Path("src/backend/services/connectors/connector-catalog.json")
-REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py"
+REGENERATE = (
+    "uv run --python 3.12 --with pydantic --with pyyaml --with jsonschema python scripts/ci/connector_catalog.py"
+)
 
 NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
 CREDENTIAL_WORDS = frozenset(
@@ -46,6 +49,7 @@ CREDENTIAL_WORDS = frozenset(
         "cookie",
     }
 )
+RULE_SENTENCE_MAX_CHARS = 200
 KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 OPTIONAL_KEYS = frozenset(
     {"multiline", "minimum", "maximum", "min_length", "max_length", "min_items", "max_items", "rules"}
@@ -318,9 +322,12 @@ def _check_words(name: str, field: Property) -> None:
                 raise CatalogError(f"{name}: move {word} from the list to its items")
 
 
-def _catalog_rule(name: str, rule: SpecRule, form: Mapping[str, Property]) -> CatalogRule:
-    if not rule.description:
+def _catalog_rule(name: str, rule: SpecRule, connector: Connector) -> CatalogRule:
+    form = form_properties(connector)
+    if not rule.description or not rule.description.strip():
         raise CatalogError(f"{name} needs a description, the sentence that the admin reads")
+    if len(rule.description) > RULE_SENTENCE_MAX_CHARS:
+        raise CatalogError(f"{name} has a description of more than {RULE_SENTENCE_MAX_CHARS} characters")
     if not rule.form_field:
         raise CatalogError(f"{name} needs a form_field, the field that shows the sentence")
     field = form.get(rule.form_field)
@@ -328,16 +335,30 @@ def _catalog_rule(name: str, rule: SpecRule, form: Mapping[str, Property]) -> Ca
         raise CatalogError(f"{name} has the form_field {rule.form_field}, which the form does not have")
     if field.airbyte_secret:
         raise CatalogError(f"{name} has the form_field {rule.form_field}, which is a secret field")
-    return CatalogRule(field=rule.form_field, message=rule.description, schema=rule.model_extra or {})
+    schema = rule.model_extra or {}
+    plain = {key for key, field in form.items() if not field.airbyte_secret}
+    problem = rule_problem(schema, plain, connector.descriptor.egress_fields.keys())
+    if problem:
+        raise CatalogError(f"{name} {problem}")
+    return CatalogRule(field=rule.form_field, message=rule.description, schema=schema)
 
 
 def _form_rules(connector: Connector) -> tuple[CatalogRule, ...]:
-    form = form_properties(connector)
-    return tuple(
-        _catalog_rule(f"{connector.descriptor.name}: allOf entry {number}", rule, form)
-        for number, rule in enumerate(connector.spec.all_of, start=1)
-        if rule.is_for_the_form()
-    )
+    descriptor = connector.descriptor
+    rules: dict[str, CatalogRule] = {}
+    for number, entry in enumerate(connector.spec.all_of, start=1):
+        if not entry.is_for_the_form():
+            continue
+        name = f"{descriptor.name}: allOf entry {number}"
+        if descriptor.secret.from_connector:
+            raise CatalogError(
+                f"{name} is a rule, but this connector has no form. Move the rule to {descriptor.secret.from_connector}"
+            )
+        rule = _catalog_rule(name, entry, connector)
+        if rule.field in rules:
+            raise CatalogError(f"{name} has the form_field {rule.field} of an earlier rule. A field shows one sentence")
+        rules[rule.field] = rule
+    return tuple(rules.values())
 
 
 def check_connector(connector: Connector) -> None:
