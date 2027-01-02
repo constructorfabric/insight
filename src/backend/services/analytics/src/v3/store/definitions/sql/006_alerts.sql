@@ -1,0 +1,43 @@
+CREATE TABLE IF NOT EXISTS alert_rules (
+    id CHAR(32) NOT NULL PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    metric VARCHAR(128) NOT NULL,
+    column_name VARCHAR(128) NOT NULL,
+    operator VARCHAR(2) NOT NULL,
+    threshold VARCHAR(64) NOT NULL,
+    range_code VARCHAR(32) NULL,
+    interval_secs INT UNSIGNED NOT NULL,
+    destination VARCHAR(128) NOT NULL,
+    enabled TINYINT(1) NOT NULL,
+    revision INT UNSIGNED NOT NULL,
+    last_evaluated_at DATETIME(6) NULL,
+    last_outcome VARCHAR(16) NULL,
+    last_reason VARCHAR(32) NULL,
+    last_value VARCHAR(64) NULL,
+    last_valid_breached TINYINT(1) NULL,
+    breached_since DATETIME(6) NULL,
+    created_by CHAR(32) NULL,
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS alert_notifications (
+    id CHAR(32) NOT NULL PRIMARY KEY,
+    rule_id CHAR(32) NOT NULL,
+    rule_revision INT UNSIGNED NOT NULL,
+    rule_name VARCHAR(200) NOT NULL,
+    metric VARCHAR(128) NOT NULL,
+    column_name VARCHAR(128) NOT NULL,
+    operator VARCHAR(2) NOT NULL,
+    threshold VARCHAR(64) NOT NULL,
+    value VARCHAR(64) NOT NULL,
+    evaluated_at DATETIME(6) NOT NULL,
+    destination VARCHAR(128) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    attempts INT UNSIGNED NOT NULL,
+    last_error VARCHAR(1000) NULL,
+    provider_receipt VARCHAR(256) NULL,
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    INDEX alert_notifications_by_rule (rule_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

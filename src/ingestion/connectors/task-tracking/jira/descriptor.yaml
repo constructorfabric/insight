@@ -1,0 +1,27 @@
+name: jira
+title: "Jira"
+version: "19.2.3"
+# 22:10 and 10:10 UTC: clear of the 02:00-06:00 daily block and of github's
+# 4-hourly ticks, which rebuild the same task chain; :10 misses the */15
+# reconcile and identity-seed ticks.
+schedule: "10 10,22 * * *"
+workflow: sync
+# Silver routing (class_task_*) is delivered by the task-tracking Silver layer
+# package, not by this connector. The pipeline runs
+# dbt(tag:staging,tag:jira) → dbt(<selector below>). The selector is the
+# second step: the silver models that union jira staging (class_task_*)
+# plus the gold task-delivery chain downstream of them (space = union of the
+# two intersections) — not the full silver or gold layers. See DESIGN §1.1
+# and §3.2.
+dbt_select: "tag:silver,tag:jira+ tag:gold,tag:jira+"
+connection:
+  namespace: bronze_jira
+secret:
+  required_fields:
+    - jira_instance_url
+    - jira_email
+    - jira_api_token
+egress_fields:
+  jira_instance_url: url
+credential_route_fields:
+  - jira_email

@@ -1,0 +1,71 @@
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { CenteredSpinner } from "@/components/widgets/centered-spinner";
+import { ComingSoon } from "@/components/widgets/coming-soon";
+import { ConnectorHealthPane } from "@/components/portal/connector-health";
+import { Workbench } from "@/components/portal/identities/workbench";
+import { NoAccessPage } from "@/components/portal/no-access-page";
+import { PlatformUsage } from "@/components/portal/platform-usage";
+import { ApiTokensView } from "@/components/portal/api-tokens-view";
+import { useIsAdmin } from "@/queries/identity-me";
+import { WhatsNewBody } from "@/screens/whats-new";
+
+export function ManageView({
+  item,
+  mode,
+}: {
+  item: string | null;
+  mode?: string;
+}) {
+  if (item === "connector-health")
+    return (
+      <AdminGate>
+        <ConnectorHealthPane />
+      </AdminGate>
+    );
+  if (item === "identities")
+    return (
+      <AdminGate>
+        <Workbench scope={mode} />
+      </AdminGate>
+    );
+  if (item === "platform-usage")
+    return (
+      <AdminGate>
+        <PlatformUsage />
+      </AdminGate>
+    );
+  if (item === "api-tokens")
+    return (
+      <AdminGate>
+        <ApiTokensView />
+      </AdminGate>
+    );
+  if (item === "whats-new") return <WhatsNewBody />;
+  return (
+    <div className="mx-auto w-full max-w-md p-8">
+      <ComingSoon variant="card" state="empty" label="Not built yet" />
+    </div>
+  );
+}
+
+function AdminGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const { isAdmin, isPending, isError, retry } = useIsAdmin();
+  if (isPending) return <CenteredSpinner />;
+  if (isError) {
+    return (
+      <div className="mx-auto w-full max-w-md p-8">
+        <ComingSoon
+          variant="card"
+          state="error"
+          label={t("identities.gate.unverified")}
+          onRetry={retry}
+        />
+      </div>
+    );
+  }
+  if (!isAdmin) return <NoAccessPage />;
+  return children;
+}

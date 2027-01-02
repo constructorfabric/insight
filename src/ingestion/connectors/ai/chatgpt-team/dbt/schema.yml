@@ -1,0 +1,289 @@
+version: 2
+
+sources:
+  - name: bronze_chatgpt_team
+    # Source-level default = _airbyte_extracted_at
+    # (sync-liveness) for the roster table; the windowed daily/snapshot tables
+    # override below to anchor on their business date. This source re-emits a
+    # fixed window every sync, so extracted_at stays fresh while the business
+    # date it carries may not be — a false green. The thresholds allow for the
+    # vendor's publish lag.
+    freshness:
+      warn_after: {count: 36, period: hour}
+      error_after: {count: 72, period: hour}
+    loaded_at_field: _airbyte_extracted_at
+    schema: bronze_chatgpt_team
+    tables:
+      - name: chatgpt_team_seats
+      - name: chatgpt_team_chat_activity
+        loaded_at_field: parseDateTimeBestEffortOrNull(date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: chatgpt_team_codex_user_daily
+        loaded_at_field: parseDateTimeBestEffortOrNull(date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: chatgpt_team_codex_user_daily_org
+        loaded_at_field: parseDateTimeBestEffortOrNull(date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: chatgpt_team_codex_sessions_daily
+        loaded_at_field: parseDateTimeBestEffortOrNull(date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: chatgpt_team_subscription_usage
+        loaded_at_field: parseDateTimeBestEffortOrNull(snapshot_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: chatgpt_team_subscription_balance
+        loaded_at_field: parseDateTimeBestEffortOrNull(snapshot_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: chatgpt_team_account_settings
+
+models:
+  - name: chatgpt_team__ai_dev_usage
+    description: >
+      Bronze → Silver: ChatGPT Team per-user per-day Codex usage →
+      class_ai_dev_usage (tool='codex', source='chatgpt_team'). Sourced from
+      chatgpt_team_codex_user_daily. session_count ← n_threads;
+      conversation_count ← n_threads (a thread is the unit of conversation and
+      no separate counter exists upstream, so ai.dev_conversations reports
+      thread counts here); lines_added ← lines_added;
+      cost_cents NULL (credits ≠ currency).
+      Codex-only counters (credits/n_turns/text_tokens/current_streak) kept in
+      tool_action_breakdown_json. Column contract matches claude_team__ai_dev_usage.
+      Gated on read completeness: a read whose distinct people do not equal the
+      total_users its own envelope reported never becomes the day's state.
+      `credits` is on-demand usage rather than total Codex consumption, so a
+      person-day carrying activity with zero credits is ordinary; the emission
+      filter reads n_threads and lines_added instead.
+    columns:
+      - name: unique_key
+        description: "Composite dedup key: tenant-source-email-day"
+        tests: [not_null, unique]
+      - name: insight_tenant_id
+        description: "Tenant isolation key — required by the class contract."
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        description: "Connector instance that produced the row."
+        tests: [not_null]
+      - name: email
+        description: "Work email (lowercased) — identity key"
+        tests: [not_null]
+      - name: day
+        description: "Usage date (UTC) — toDate(date)"
+        tests: [not_null]
+      - name: tool
+        description: "Always 'codex'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['codex']
+      - name: session_count
+        description: "Codex threads that day. Non-nullable per the class contract."
+        tests: [not_null]
+      - name: lines_added
+        description: "Lines that Codex added. Codex does not report if the person accepted them. Non-nullable per the class contract."
+        tests: [not_null]
+      - name: source
+        description: "Always 'chatgpt_team'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chatgpt_team']
+      - name: data_source
+        description: "Framework discriminator carried from Bronze."
+        tests: [not_null]
+      - name: collected_at
+        description: "Extraction time of the Bronze row this was built from."
+        tests: [not_null]
+      - name: _version
+        description: "RMT version — toUnixTimestamp64Milli(_airbyte_extracted_at) per ADR-0001"
+        tests: [not_null]
+
+  - name: chatgpt_team__ai_credit_usage
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: chatgpt_team__ai_assistant_usage
+    description: >
+      Bronze → Silver: ChatGPT Team per-user per-day chat usage →
+      class_ai_assistant_usage (tool='chatgpt', surface='chat',
+      source='chatgpt_team'). Sourced from chatgpt_team_chat_activity.
+      message_count ← messages; conversation_count NULL (endpoint reports
+      messages, not conversations). Per-bucket splits (gpt/tool/connector/project),
+      credits_used and seat_type kept in surface_metrics_json — seat_type
+      resolved roster-first, falling back to the tier the usage row restates.
+      Column contract matches claude_enterprise__ai_assistant_usage.
+    columns:
+      - name: unique_key
+        description: "Composite dedup key: tenant-source-email-day-chat"
+        tests: [not_null, unique]
+      - name: insight_tenant_id
+        description: "Tenant isolation key — required by the class contract."
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        description: "Connector instance that produced the row."
+        tests: [not_null]
+      - name: email
+        tests: [not_null]
+      - name: day
+        tests: [not_null]
+      - name: tool
+        description: "Always 'chatgpt'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chatgpt']
+      - name: surface
+        description: "Always 'chat'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chat']
+      - name: source
+        description: "Always 'chatgpt_team'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chatgpt_team']
+      - name: message_count
+        description: "Messages that day — the counter that admits the row."
+        tests: [not_null]
+      - name: _version
+        tests: [not_null]
+
+  - name: chatgpt_team__codex_reconciliation
+    description: >
+      Diagnostic view over both Codex readings of a person-day — the usage
+      leaderboard and the session/message aggregate — carrying both key spaces
+      so a person-day only one endpoint returned stays visible. `seen_in` is
+      'both', 'leaderboard_only' or 'sessions_only'; `credits_delta` is NULL
+      where either side is absent, because a missing reading is not a zero
+      difference. Not a class relation: it feeds no metric, defines no contract
+      and is never a source of active_day. Materialised as a view.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector instance identifier"
+        tests:
+          - not_null
+      - name: user_id
+        description: "The vendor account id both endpoints key on"
+      - name: day
+        description: "The usage day"
+      - name: seen_in
+        description: "'both' | 'leaderboard_only' | 'sessions_only'"
+      - name: leaderboard_credits
+        description: "Credits as the authoritative leaderboard reports them"
+      - name: sessions_credit_total
+        description: "credit_total from the sessions aggregate, for comparison only"
+      - name: sessions_on_demand_credits
+        description: "The vendor's own on-demand figure from the sessions aggregate"
+      - name: credits_delta
+        description: "leaderboard_credits - sessions_credit_total; NULL unless both sides are present"
+
+  - name: chatgpt_team__seats_latest
+    description: >
+      Roster projection for the identity chain: one row per seat, deduped with
+      FINAL over the Bronze table. Rows without user_id are dropped;
+      rows without an email are kept so the account stays bindable by hand.
+      Every tracked column is '' rather than NULL, because fields_history diffs
+      consecutive versions and a comparison against NULL yields NULL — a cleared
+      value would otherwise produce no history row at all. email and name are
+      blanked while the seat is deactivated so the departure and the return both
+      arrive as ordinary field changes.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests: [not_null, unique]
+      - name: user_id
+        description: "Vendor seat id — the entity the identity chain keys on."
+        tests: [not_null]
+      - name: deactivated_time
+        description: >
+          The vendor's departure signal, '' while the seat is active. Tracked in
+          the snapshot and the fields history and read by the identity model's
+          deactivation_condition; it is a lifecycle signal, never an identity
+          value of its own.
+        tests: [not_null]
+
+  - name: chatgpt_team__identity_inputs
+    description: >
+      Identity observations from the ChatGPT Team roster under source_type
+      'chatgpt-team' — email and display_name, plus the ADR-0002 id binding
+      row. Observes accounts; it does not assert who exists, so it is not a
+      roster source.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests: [not_null]
+      - name: insight_source_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chatgpt-team']
+
+  - name: chatgpt_team__seats_fields_history
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: chatgpt_team__seats_snapshot
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

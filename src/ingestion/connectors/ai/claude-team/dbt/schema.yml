@@ -1,0 +1,408 @@
+version: 2
+
+sources:
+  - name: bronze_claude_team
+    # Source-level default = _airbyte_extracted_at
+    # (sync-liveness) for the roster table; the WINDOWED daily metrics table
+    # overrides below. Claude Team re-emits a fixed window every sync, so
+    # extracted_at is false-green for code_metrics. Report tier
+    # absorbs the vendor publish lag.
+    freshness:
+      warn_after: {count: 36, period: hour}
+      error_after: {count: 72, period: hour}
+    loaded_at_field: _airbyte_extracted_at
+    schema: bronze_claude_team
+    tables:
+      - name: claude_team_members
+      - name: claude_team_code_metrics
+        loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: claude_team_code_metrics_org
+        loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: claude_team_overage_spend
+      - name: claude_team_member_activity
+        loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: claude_team_member_activity_org
+        loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+
+models:
+  - name: claude_team__ai_dev_usage
+    description: >
+      Bronze → Silver step 1: Claude Team per-user per-day Claude Code usage
+      → class_ai_dev_usage. Sourced from claude_team_code_metrics (daily
+      aggregates pulled via the customer-deployed claude-team-proxy from the
+      claude.ai web API). Filtered to non-empty email AND at least one non-zero
+      activity counter; the vendor `status` is carried in seat_status, not
+      filtered on. One row per (tenant, email, metric_date).
+      session_count ← total_sessions; conversation_count ← total_sessions
+      (the Team plan reports no separate conversation counter);
+      lines_added ← total_lines_accepted;
+      cost_cents ← total_cost (decimal-as-string → cents, first per-user-per-day
+      cost source in Silver); prs_with_cc_count ← prs_with_cc;
+      prs_total_count ← total_prs.
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite dedup key: tenant-source-email-day"
+        tests:
+          - not_null
+          - unique
+      - name: email
+        description: "Work email (lowercased) — identity key"
+        tests:
+          - not_null
+      - name: api_key_id
+        description: "Always NULL — Claude Team uses session-based auth, not API keys"
+      - name: day
+        description: "Usage date (UTC) — toDate(metric_date)"
+        tests:
+          - not_null
+      - name: tool
+        description: "Always 'claude_code'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude_code']
+      - name: session_count
+        description: >
+          total_sessions. DQ note: may be 0 for headless/cc-p invocations
+          even when lines_added > 0 — Anthropic excludes those from the counter.
+        tests:
+          - not_null
+      - name: conversation_count
+        description: >
+          total_sessions again — for Claude Code a session is the unit of
+          conversation and the Team plan exposes no separate counter. This is
+          the column ai.dev_conversations sums, so that metric reports session
+          counts for this source.
+      - name: lines_added
+        description: "total_lines_accepted — lines added or removed in accepted edits. The vendor gives only one total."
+        tests:
+          - not_null
+      - name: lines_removed
+        description: "Always NULL — Claude Team gives no separate count of removed lines (structural, not zero). lines_added contains them."
+      - name: total_lines_added
+        description: "Always NULL — total keystrokes not available from the web API"
+      - name: total_lines_removed
+        description: "Always NULL — total keystrokes not available from the web API"
+      - name: tool_use_offered
+        description: "Always NULL — inline-completion counters not surfaced by the Team plan API"
+      - name: tool_use_accepted
+        description: "Always NULL — inline-completion counters not surfaced by the Team plan API"
+      - name: agent_sessions
+        description: "Always NULL — not exposed by the claude.ai team metrics endpoint"
+      - name: chat_requests
+        description: "Always NULL — not exposed by the claude.ai team metrics endpoint"
+      - name: cost_cents
+        description: >
+          total_cost cast to cents: toUInt32(round(toFloat64(total_cost) * 100)).
+          Claude Team is the first source in Silver with per-user-per-day cost.
+          NULL when total_cost IS NULL or not parseable.
+      - name: commits_count
+        description: "Always NULL — git commit counts not available in the Team plan API"
+      - name: pull_requests_count
+        description: >
+          Always NULL — pull_requests_count is Enterprise-specific
+          (code_pull_request_count). Claude Team PR counts use prs_total_count.
+      - name: prs_with_cc_count
+        description: >
+          prs_with_cc — merged pull requests with at least one line that Claude
+          Code wrote, as Anthropic counts them. Requires the Claude GitHub app;
+          the vendor sends 0 for orgs without it. An absent field stays NULL.
+      - name: prs_total_count
+        description: >
+          total_prs — all merged pull requests that Anthropic saw for the person
+          through the Claude GitHub app; the vendor sends 0 for orgs without it.
+          An absent field stays NULL. Denominator for prs_with_cc_percentage. ⚠️
+          May be period-aggregate (cumulative), not daily — verify against a
+          tenant with the app connected.
+      - name: tool_action_breakdown_json
+        description: "Always NULL — per-tool-type breakdown not exposed by the web API"
+      - name: source
+        description: "Always 'claude_team'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude_team']
+      - name: data_source
+        description: "Passed through from bronze (always 'insight_claude_team')"
+        tests:
+          - not_null
+      - name: collected_at
+        description: "_airbyte_extracted_at"
+        tests:
+          - not_null
+      - name: _version
+        description: "ReplacingMergeTree version — toUnixTimestamp64Milli(_airbyte_extracted_at) per ADR-0001."
+        tests:
+          - not_null
+      - name: seat_status
+        description: >
+          Vendor `status`, lower-cased. Describes the seat as of the read, not
+          as of `day` — the endpoint restates it for every day in the rolling
+          window, so it is not a per-day fact and must not be filtered on.
+
+  - name: claude_team__ai_assistant_usage
+    description: >
+      Bronze → Silver: Claude Team per-member per-day chat and Cowork usage →
+      class_ai_assistant_usage (tool='claude', source='claude_team'). Sourced
+      from claude_team_member_activity. A read reaches staging only when its
+      envelope pages in claude_team_member_activity_org run 1..n ending on
+      has_more false, report one `total`, none is `truncated`, every member row
+      has an identity (account_uuid, else the lowercased email), and its
+      distinct members equal the members its pages returned (macro
+      claude_team_member_activity_reads). Each member is served from the newest
+      admitted read that holds them, so a rejected read changes nothing.
+      chat: conversation_count ← chat_count, message_count ← message_count.
+      cowork: session_count ← cowork_session_count, message_count ←
+      cowork_message_count. A surface row is emitted only when one of those
+      counters is above zero. The whole member row is kept in
+      surface_metrics_json. Column contract matches
+      claude_enterprise__ai_assistant_usage.
+    columns:
+      - name: unique_key
+        description: "Composite dedup key: tenant-source-email-day-surface"
+        tests: [not_null, unique]
+      - name: insight_tenant_id
+        description: "Tenant isolation key — required by the class contract."
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        description: "Connector instance that produced the row."
+        tests: [not_null]
+      - name: email
+        description: "Work email (lowercased) — identity key"
+        tests: [not_null]
+      - name: day
+        description: "Usage date (UTC) — toDate(metric_date)"
+        tests: [not_null]
+      - name: tool
+        description: "Always 'claude'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude']
+      - name: surface
+        description: "'chat' or 'cowork'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chat', 'cowork']
+      - name: session_count
+        description: "cowork → cowork_session_count. NULL for chat."
+      - name: conversation_count
+        description: "chat → chat_count. NULL for cowork."
+      - name: message_count
+        description: "chat → message_count; cowork → cowork_message_count."
+      - name: surface_metrics_json
+        description: "Every field of the member row, as strings."
+      - name: source
+        description: "Always 'claude_team'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude_team']
+      - name: _version
+        tests: [not_null]
+
+  - name: claude_team__ai_overage
+    description: >
+      Bronze → Silver: Claude Team per-seat credit spend vs limit →
+      class_ai_overage. Sourced from claude_team_overage_spend
+      (/api/organizations/{org}/overage_spend_limits via the claude-team-proxy;
+      requires billing:view / Owner on the proxy sessionKey, else empty).
+      First contributor to class_ai_overage — DEFINES its 19-column positional
+      contract. One row per (tenant, seat, billing month): latest snapshot per
+      seat per month. UNITS: used_credits / monthly_credit_limit are already
+      cents (USD) — mapped straight to *_cents with NO ×100 (unlike
+      claude_team__ai_dev_usage.cost_cents).
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite dedup key: tenant-source-account_uuid-YYYY-MM"
+        tests:
+          - not_null
+          - unique
+      - name: email
+        description: "Seat work email (lowercased) — identity key"
+        tests:
+          - not_null
+      - name: account_id
+        description: "claude.ai account_uuid — stable vendor seat id / join anchor"
+        tests:
+          - not_null
+      - name: period_month
+        description: "First day of the billing month the snapshot was observed in (UTC)"
+        tests:
+          - not_null
+      - name: tool
+        description: "Always 'claude'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude']
+      - name: seat_tier
+        description: "Vendor plan tier (team_standard / team_tier_1 / unassigned / …)"
+      - name: currency
+        description: "ISO currency of the *_cents amounts — 'USD' for Claude Team (Anthropic bills Team plans in USD)"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['USD']
+      - name: credit_limit_cents
+        description: >
+          Monthly credit limit in cents (monthly_credit_limit, already minor
+          units). NULL when no limit applies (unassigned seats).
+      - name: used_amount_cents
+        description: "Credits spent this period in cents (used_credits, already minor units)"
+        tests:
+          - not_null
+      - name: overage_cents
+        description: "max(0, used_amount_cents - credit_limit_cents). NULL when limit unknown (honest-NULL)"
+      - name: is_over_limit
+        description: "1 when used > limit (soft overage). NULL when limit unknown"
+      - name: is_enabled
+        description: >
+          Vendor boolean, semantics not confirmed. Anthropic documents extra usage as
+          admin-gated per person, which reads as "overage spending is permitted for this
+          seat"; its published Spend Limits API models the allowance with no equivalent
+          boolean. A false value can also mean "the seat is not assigned". Not used as a
+          state filter — seat state is credit_limit_cents IS NOT NULL.
+      - name: overage_metrics_json
+        description: >
+          Raw vendor extras: limit_type, used_credits_basis, out_of_credits,
+          seat_tier, disabled_reason, disabled_until, account_name.
+      - name: source
+        description: "Always 'claude_team'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude_team']
+      - name: data_source
+        description: "Passed through from bronze (always 'insight_claude_team')"
+        tests:
+          - not_null
+      - name: collected_at
+        description: "_airbyte_extracted_at"
+        tests:
+          - not_null
+      - name: _version
+        description: "ReplacingMergeTree version — toUnixTimestamp64Milli(_airbyte_extracted_at)"
+        tests:
+          - not_null
+
+  - name: claude_team__ai_overage_daily
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: claude_team__members_latest
+    description: >
+      Members stream flattened to one row per account, with the serialized
+      `account` object projected into `account_uuid`, `email_address` and
+      `full_name`. Rows carrying no `account_uuid` are dropped; rows carrying no
+      email are kept, since the account remains bindable by hand.
+      ReplacingMergeTree so the SCD2 snapshot can read it with FINAL.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+      - name: account_uuid
+        description: "Claude account uuid — the entity the identity chain binds"
+        tests:
+          - not_null
+
+  - name: claude_team__members_snapshot
+    description: >
+      SCD2 snapshot of the member roster. Appends a new row when
+      `email_address` or `full_name` changes for a given account.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+
+  - name: claude_team__members_fields_history
+    description: >
+      Field-level change log derived from the members snapshot. One row per
+      changed field per version transition.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: claude_team__identity_inputs
+    description: >
+      Identity Manager input rows emitted from the members fields-history.
+      Contributes `email` and `display_name` value types plus the canonical
+      `id` binding row. Not a roster emitter: the connector observes accounts,
+      it does not assert who exists.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

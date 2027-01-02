@@ -1,0 +1,6 @@
+apiVersion: v2
+name: insight-git-cli-proxy
+description: Insight Git CLI Proxy — clone-based git data extraction for the nocode git connectors
+version: 0.1.0
+appVersion: "2026.12.30.16.04-4cb8ec6"
+type: application

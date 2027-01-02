@@ -1,0 +1,49 @@
+import { Link } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
+
+import type { EditableKind } from "@/api/custom-client";
+import { NewDashboardButton } from "@/components/custom/create-dashboard-dialog";
+import { Button } from "@gears-frontx/ui-kit";
+
+export function EditLink({
+  kind,
+  id,
+  name,
+}: {
+  kind: EditableKind;
+  id: string;
+  name: string;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Edit ${name}`}
+      nativeButton={false}
+      render={
+        <Link
+          to="/dashboards/edit/$kind/$name"
+          params={{ kind, name: id }}
+          search
+        />
+      }
+    >
+      Edit
+    </Button>
+  );
+}
+
+export function NewLink({ kind, noun }: { kind: EditableKind; noun: string }) {
+  if (kind === "dashboards") return <NewDashboardButton />;
+
+  return (
+    <Button
+      size="sm"
+      icon={<Plus />}
+      nativeButton={false}
+      render={<Link to="/dashboards/new/$kind" params={{ kind }} search />}
+    >
+      New {noun}
+    </Button>
+  );
+}

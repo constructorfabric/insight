@@ -1,0 +1,177 @@
+{{- define "insight-authenticator.configmap" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "insight-authenticator.fullname" . }}-gears-config
+  labels:
+    {{- include "insight-authenticator.labels" . | nindent 4 }}
+data:
+  authenticator.yaml: |
+    server:
+      home_dir: "/app/data"
+
+    logging:
+      default:
+        # The install-wide knobs: global.observability.logs.{level,format} —
+        # the same values the platform CM publishes as INSIGHT_LOG_LEVEL /
+        # INSIGHT_LOG_FORMAT.
+        console_level: {{ ((((.Values.global).observability).logs).level) | default "info" }}
+        console_format: {{ ((((.Values.global).observability).logs).format) | default "json" }}
+        file: ""
+
+    opentelemetry:
+      resource:
+        service_name: "insight-authenticator"
+        attributes:
+          # The release the pod runs; the log_ctx span and the OTel resource
+          # both read it (semconv service.version).
+          service.version: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
+      exporter:
+        kind: {{ .Values.opentelemetry.exporter.kind }}
+        {{- with .Values.opentelemetry.exporter.endpoint }}
+        endpoint: {{ . | quote }}
+        {{- end }}
+      tracing:
+        enabled: {{ .Values.opentelemetry.tracing.enabled }}
+      metrics:
+        enabled: {{ .Values.opentelemetry.metrics.enabled }}
+
+    gears:
+      api-gateway:
+        config:
+          # INVARIANT: the service router's insight-http-metrics is the single
+          # writer of http.server.request.duration — the host's copy stays renamed
+          # or two bucket layouts collide in one series.
+          metrics:
+            prefix: "host"
+          bind_addr: "0.0.0.0:{{ .Values.service.port }}"
+          auth_disabled: false
+          cors_enabled: false
+          enable_docs: false
+          openapi:
+            title: "Insight Authenticator"
+            version: "0.1.0"
+            description: "OIDC login, opaque sessions, and the cookie-to-JWT exchange"
+
+      service-discovery:
+        config: {}
+
+      grpc-hub:
+        config:
+          listen_addr: "uds:///tmp/authenticator-grpc"
+
+      authn-resolver:
+        config:
+          vendor: "hyperspot"
+
+      # Gateway-JWT verification for the `.authenticated()` admin surface. The
+      # issuer is the authenticator's own gateway_issuer; with the TLS
+      # discovery front on, discovery resolves in-pod over HTTPS with the
+      # front's CA. Without it there is no HTTPS discovery source, so a
+      # fail-closed placeholder keeps the admin surface dark (public endpoints
+      # are unaffected).
+      oidc-authn-plugin:
+        config:
+          vendor: "hyperspot"
+          priority: 50
+          jwt:
+            supported_algorithms: ["ES256"]
+            clock_skew_leeway: 60s
+            require_audience: true
+            expected_audience:
+              - "internal-services"
+            trusted_issuers:
+{{- if .Values.tlsDiscovery.enabled }}
+              - issuer: {{ include "insight-authenticator.gatewayIssuer" . | quote }}
+{{- else }}
+              - issuer: "https://gateway.invalid"
+{{- end }}
+            claim_mapping:
+              subject_id: "sub"
+              subject_tenant_id: "tenant_id"
+              subject_type: "sub_type"
+              token_scopes: "roles"
+            required_claims: []
+          http_client:
+            request_timeout: 5s
+{{- if .Values.tlsDiscovery.enabled }}
+            custom_ca_certificate_paths: ["/app/authn-ca/ca.crt"]
+{{- end }}
+          # Client-credentials exchange is UNUSED here but the block is
+          # required config; never fetched unless an exchange is performed.
+          s2s_oauth:
+{{- if .Values.tlsDiscovery.enabled }}
+            discovery_url: {{ include "insight-authenticator.gatewayIssuer" . | quote }}
+{{- else }}
+            discovery_url: "https://gateway.invalid"
+{{- end }}
+            default_subject_type: "service"
+            token_cache:
+              ttl: 300s
+              max_entries: 100
+
+      authz-resolver:
+        config:
+          vendor: "hyperspot"
+
+      static-authz-plugin:
+        config:
+          vendor: "hyperspot"
+          priority: 100
+
+      tenant-resolver:
+        config:
+          vendor: "hyperspot"
+
+      single-tenant-tr-plugin:
+        config:
+          vendor: "hyperspot"
+          priority: 20
+
+      # Leaf values (redis_url, identity_url, gateway_issuer, redirect_uri,
+      # idp.*) come from the Secret via envFrom. The signing-keys path is
+      # structural and points at the mounted Secret volume.
+      authenticator:
+        config:
+          signing_keys_path: {{ .Values.signingKeysPath | quote }}
+          mcp_oauth:
+            enabled: {{ .Values.global.mcp.enabled }}
+            public_url: {{ if .Values.global.mcp.enabled }}{{ required "global.mcp.publicUrl is required when MCP is enabled" .Values.global.mcp.publicUrl | quote }}{{ else }}""{{ end }}
+            allow_insecure_private_network: {{ (((.Values.global).mcp).allowInsecurePrivateNetwork) | default false }}
+          # Audit events to the platform Redpanda topic (PRD nfr-auth-audit).
+          audit:
+            brokers: {{ .Values.audit.brokers | quote }}
+            topic: {{ .Values.audit.topic | quote }}
+            retention_ms: {{ .Values.audit.retentionMs | int64 }}
+            replication_factor: {{ .Values.audit.replicationFactor | int }}
+          # CSRF Origin-allowlist fallback for state-changing /auth/* requests;
+          # empty = fail closed (X-CSRF-Token required).
+          {{- with .Values.csrfOrigins }}
+          csrf_origins:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # Service tokens (§10 G1). The registry is gitops-reviewable config
+          # (public keys are not secrets) rendered from .Values.serviceTokens.
+          service_tokens:
+            token_bind_addr: "0.0.0.0:{{ .Values.service.tokenPort }}"
+            assertion_max_lifetime_seconds: {{ .Values.serviceTokens.assertionMaxLifetimeSeconds }}
+            token_ttl_seconds: {{ .Values.serviceTokens.tokenTtlSeconds }}
+            {{- with .Values.serviceTokens.audience }}
+            audience: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.serviceTokens.publicKeyDir }}
+            public_key_dir: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.serviceTokens.services }}
+            services:
+              {{- range $name, $entry := . }}
+              {{- $tenant := ((($.Values.oidc).defaultTenantId) | default "") }}
+              {{- if and (not $entry.tenants) $tenant }}
+              {{- $entry = merge (dict "tenants" (list $tenant)) $entry }}
+              {{- end }}
+              {{ $name }}:
+                {{- toYaml $entry | nindent 16 }}
+              {{- end }}
+            {{- end }}
+{{- end }}
+{{ include "insight-authenticator.configmap" . }}

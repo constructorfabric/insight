@@ -1,0 +1,14 @@
+name: zoom-joined
+title: "Zoom Joined Meetings"
+version: "1.1.2"
+schedule: 0 * * * *
+dbt_select: tag:zoom-joined+
+workflow: sync
+connection:
+  namespace: bronze_zoom
+secret:
+  from_connector: zoom
+  required_fields:
+    - zoom_account_id
+    - zoom_client_id
+    - zoom_client_secret

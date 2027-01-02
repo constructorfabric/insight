@@ -1,0 +1,101 @@
+{{/*
+Weight 10: after the weight-5 `mariadb-init-svcdbs` Job that provisions the
+database, before any application resource. Must stay `pre-*`: on `post-*`
+the new pods' compatibility gate fails against the unmigrated schema and
+`--wait` blocks on CrashLoopBackOff before the hook ever runs.
+
+Config is written inline because a pre-install hook runs before the
+release's ConfigMap exists.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "insight-analytics.fullname" . }}-migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "10"
+    {{- /* Deliberately NOT hook-succeeded: that deletes the Job and its pod
+           the moment it completes, discarding the migration log. */}}
+    helm.sh/hook-delete-policy: before-hook-creation
+  labels:
+    {{- include "insight-analytics.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "insight-analytics.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      {{- with .Values.global }}
+      {{- with .imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: "{{ required "image.repository is required" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - bash
+            - -ec
+            - |
+              {{- if include "insight-analytics.v3Enabled" . }}
+              printf 'server:\n  home_dir: /tmp/gears\ngears:\n  analytics:\n    config: {}\n  insight-v3-core:\n    config:\n      route_prefix: /v3\n' > /tmp/migrate.yaml
+              {{- else }}
+              printf 'server:\n  home_dir: /tmp/gears\ngears:\n  analytics:\n    config: {}\n' > /tmp/migrate.yaml
+              {{- end }}
+              exec /app/analytics -c /tmp/migrate.yaml migrate
+          envFrom:
+            # Provides the APP__gears__analytics__config__* leaf overrides
+            # (database_url, clickhouse_*, …). Optional: on a fresh
+            # install this release resource does not exist yet when the
+            # pre-install hook runs; the migrate-env hook Secret below covers
+            # that case.
+            - secretRef:
+                name: {{ required "existingSecret is required (umbrella provides `insight-analytics-config`; standalone installs supply their own)" .Values.existingSecret | quote }}
+                optional: true
+            {{- with .Values.migrateEnvSecret }}
+            # Hook-rendered twin carrying only the migrate leaves; listed last
+            # so its values win when both Secrets exist.
+            - secretRef:
+                name: {{ . | quote }}
+                optional: true
+            {{- end }}
+            {{- if include "insight-analytics.v3Enabled" . }}
+            - secretRef:
+                name: {{ required "v3.existingSecret is required when insight-v3-core runs in analytics" .Values.v3.existingSecret | quote }}
+                optional: true
+            {{- with .Values.v3.migrateEnvSecret }}
+            - secretRef:
+                name: {{ . | quote }}
+                optional: true
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            # INVARIANT: config load calls create_dir_all on server.home_dir
+            # before the subcommand runs, so home_dir must point here too --
+            # its default is under $HOME, which the read-only root rejects.
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}

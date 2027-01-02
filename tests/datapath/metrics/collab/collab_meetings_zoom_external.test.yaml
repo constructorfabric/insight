@@ -1,0 +1,26 @@
+spec_version: 1
+description: >
+  Metric: collab.meetings_count, collab.meeting_hours — external Zoom meetings.
+  alice, Dec 10:
+    • m555: internal meeting, 30 min.
+    • ext-a: external, joined from two devices (14:00–14:45, 14:05–14:40) → 1 meeting, 45 min.
+    • ext-b: external, 15 min.
+    • m555 is also in her external report → still internal, not counted twice.
+  Expected: 3 meetings (zoom 1, zoom_external 2), 1.5 h.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+
+  bronze_zoom.meetings:
+    - { $ref: ../templates/zoom.yaml#/templates/zoom_meeting, unique_key: zm-555, id: 555, uuid: m555, start_time: "2026-12-10T10:00:00Z", end_time: "2026-12-10T10:30:00Z" }
+
+  bronze_zoom.participants:
+    - { $ref: ../templates/zoom.yaml#/templates/alice_participant, unique_key: zp-alice-555, meeting_uuid: m555, participant_uuid: pa555, join_time: "2026-12-10T10:00:00Z", leave_time: "2026-12-10T10:30:00Z" }
+    - { $ref: ../templates/zoom.yaml#/templates/zoom_participant, unique_key: zp-guest-555, meeting_uuid: m555, participant_uuid: g555, user_name: Guest, join_time: "2026-12-10T10:00:00Z", leave_time: "2026-12-10T10:30:00Z" }
+
+  bronze_zoom.joined_meetings:
+    - { $ref: ../templates/zoom.yaml#/templates/zoom_joined_meeting, unique_key: zj-alice-ext-a-1, uuid: ext-a, id: 901, user_id: zu-alice, user_email: alice@example.com, join_time: "12/10/2026 14:00", leave_time: "12/10/2026 14:45" }
+    - { $ref: ../templates/zoom.yaml#/templates/zoom_joined_meeting, unique_key: zj-alice-ext-a-2, uuid: ext-a, id: 901, user_id: zu-alice, user_email: alice@example.com, join_time: "12/10/2026 14:05", leave_time: "12/10/2026 14:40" }
+    - { $ref: ../templates/zoom.yaml#/templates/zoom_joined_meeting, unique_key: zj-alice-ext-b, uuid: ext-b, id: 902, user_id: zu-alice, user_email: alice@example.com, join_time: "12/10/2026 16:00", leave_time: "12/10/2026 16:15" }
+    - { $ref: ../templates/zoom.yaml#/templates/zoom_joined_meeting, unique_key: zj-alice-m555, uuid: m555, id: 555, user_id: zu-alice, user_email: alice@example.com, join_time: "12/10/2026 10:00", leave_time: "12/10/2026 10:30" }

@@ -1,0 +1,310 @@
+{{- if .Values.ingestion.templates.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: ingestion-pipeline
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingestion-template
+spec:
+  # Loki labels every line of the pods with this tenant.
+  podMetadata:
+    labels:
+      insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
+  entrypoint: pipeline
+  templates:
+    - name: pipeline
+      synchronization:
+        mutexes:
+          - name: {{ `"{{inputs.parameters.connection_name}}"` }}
+      # connection_name (per ADR-0005): pattern {connector}-{source_id}-{tenant}-conn.
+      # The airbyte-sync template's resolve-connection-by-name init-step
+      # resolves the UUID at submit time.
+      inputs:
+        parameters:
+          {{- include "insight.syncResources.input" . | nindent 10 }}
+          - name: dbt_pod_patch
+            default: "{}"
+          - name: identity_pod_patch
+            default: "{}"
+          - name: connection_name
+          - name: sync_dedup
+            default: "false"
+          - name: insight_source_id
+          - name: data_source                # "jira" → enriched path; anything else → legacy single-dbt
+          - name: dbt_select_staging         # e.g. "tag:jira"; empty for non-jira
+            default: ""  # RULE-DEFAULTS-OK: empty-string sentinel — non-jira callers send "" so the `data_source == 'jira'` predicate is the only dispatch.
+          - name: dbt_select                 # e.g. "tag:silver"
+          - name: dbt_full_refresh           # one-shot full-refresh flag; "true" iff bump_kind=major (per ADR-0015)
+            default: "false"
+          - name: toolbox_image
+            default: {{ required "ingestion.toolboxImage is required when ingestion.templates.enabled=true" .Values.ingestion.toolboxImage | quote }}
+          - name: airbyte_url
+            default: {{ include "insight.airbyte.url" . | quote }}
+          - name: clickhouse_host
+            default: {{ include "insight.clickhouse.fqdn" . | quote }}
+          - name: clickhouse_port
+            default: {{ include "insight.clickhouse.port" . | quote }}
+          - name: clickhouse_user
+            default: {{ include "insight.clickhouse.syncUser" . | quote }}
+      dag:
+        tasks:
+          - name: sync
+            templateRef:
+              name: airbyte-sync
+              template: main
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: connection_name
+                  value: {{ `"{{inputs.parameters.connection_name}}"` }}
+                - name: sync_dedup
+                  value: {{ `"{{inputs.parameters.sync_dedup}}"` }}
+                - name: airbyte_url
+                  value: {{ `"{{inputs.parameters.airbyte_url}}"` }}
+
+          - name: transform
+            depends: sync.Succeeded
+            when: {{ `"'{{tasks.sync.outputs.parameters.sync_admission}}' == 'admitted'"` }}
+            template: transform
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: dbt_pod_patch
+                  value: {{ `"{{inputs.parameters.dbt_pod_patch}}"` }}
+                - name: identity_pod_patch
+                  value: {{ `"{{inputs.parameters.identity_pod_patch}}"` }}
+                - name: insight_source_id
+                  value: {{ `"{{inputs.parameters.insight_source_id}}"` }}
+                - name: data_source
+                  value: {{ `"{{inputs.parameters.data_source}}"` }}
+                - name: dbt_select_staging
+                  value: {{ `"{{inputs.parameters.dbt_select_staging}}"` }}
+                - name: dbt_select
+                  value: {{ `"{{inputs.parameters.dbt_select}}"` }}
+                - name: dbt_full_refresh
+                  value: {{ `"{{inputs.parameters.dbt_full_refresh}}"` }}
+                - name: toolbox_image
+                  value: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+                - name: clickhouse_host
+                  value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+                - name: clickhouse_port
+                  value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+                - name: clickhouse_user
+                  value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
+
+    # Everything after the Airbyte sync, as its own entrypoint: a sync started
+    # outside the pipeline (Airbyte UI, ad-hoc) gets the same chain by
+    # submitting `entrypoint: transform` with `data_source`. Every other
+    # parameter defaults.
+    - name: transform
+      inputs:
+        parameters:
+          {{- include "insight.syncResources.input" . | nindent 10 }}
+          - name: dbt_pod_patch
+            default: "{}"
+          - name: identity_pod_patch
+            default: "{}"
+          - name: data_source
+          - name: insight_source_id
+            default: ""  # RULE-DEFAULTS-OK: accepted from the submitter; no step consumes it
+          - name: dbt_select_staging
+            default: ""  # RULE-DEFAULTS-OK: same sentinel as on `pipeline`
+          - name: dbt_select
+            default: ""  # RULE-DEFAULTS-OK: consumed by the jira silver step only
+          - name: dbt_full_refresh
+            default: "false"
+          - name: toolbox_image
+            default: {{ required "ingestion.toolboxImage is required when ingestion.templates.enabled=true" .Values.ingestion.toolboxImage | quote }}
+          - name: clickhouse_host
+            default: {{ include "insight.clickhouse.fqdn" . | quote }}
+          - name: clickhouse_port
+            default: {{ include "insight.clickhouse.port" . | quote }}
+          - name: clickhouse_user
+            default: {{ include "insight.clickhouse.syncUser" . | quote }}
+      dag:
+        tasks:
+          - name: transform-jira-staging
+            when: {{ `"'{{inputs.parameters.data_source}}' == 'jira'"` }}
+            templateRef:
+              name: dbt-run
+              template: run
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: dbt_pod_patch
+                  value: {{ `"{{inputs.parameters.dbt_pod_patch}}"` }}
+                - name: stage_name
+                  value: transform-jira-staging
+                - name: lock_group
+                  value: staging
+                # identity_inputs alongside the connector's own staging
+                # models: the seed step reads it.
+                - name: dbt_select
+                  value: {{ `"{{inputs.parameters.dbt_select_staging}} identity_inputs"` }}
+                - name: dbt_full_refresh
+                  value: {{ `"{{inputs.parameters.dbt_full_refresh}}"` }}
+                - name: toolbox_image
+                  value: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+                - name: clickhouse_host
+                  value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+                - name: clickhouse_port
+                  value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+                - name: clickhouse_user
+                  value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
+
+          - name: transform-staging
+            when: {{ `"'{{inputs.parameters.data_source}}' != 'jira'"` }}
+            templateRef:
+              name: dbt-run
+              template: run
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: dbt_pod_patch
+                  value: {{ `"{{inputs.parameters.dbt_pod_patch}}"` }}
+                - name: stage_name
+                  value: transform-staging
+                - name: lock_group
+                  value: staging
+                - name: dbt_select
+                  value: {{ `"tag:{{inputs.parameters.data_source}} identity_inputs"` }}
+                - name: dbt_full_refresh
+                  value: {{ `"{{inputs.parameters.dbt_full_refresh}}"` }}
+                - name: toolbox_image
+                  value: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+                - name: clickhouse_host
+                  value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+                - name: clickhouse_port
+                  value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+                - name: clickhouse_user
+                  value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
+
+          # INVARIANT: gold must not resolve against a snapshot older than the
+          # data it is building over. `.Succeeded` is load-bearing: a bare task
+          # name also satisfies on Skipped, and the staging task the `when`
+          # dispatch rejects skips at DAG start — the seed would launch beside
+          # the staging build instead of after it.
+          - name: identity-seed
+            depends: transform-jira-staging.Succeeded || transform-staging.Succeeded
+            templateRef:
+              name: identity-seed-run
+              template: run
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: identity_pod_patch
+                  value: {{ `"{{inputs.parameters.identity_pod_patch}}"` }}
+
+          - name: transform-jira-silver
+            depends: transform-jira-staging.Succeeded && identity-seed
+            when: {{ `"'{{inputs.parameters.data_source}}' == 'jira'"` }}
+            templateRef:
+              name: dbt-run
+              template: run
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: dbt_pod_patch
+                  value: {{ `"{{inputs.parameters.dbt_pod_patch}}"` }}
+                - name: stage_name
+                  value: transform-jira-silver
+                - name: lock_group
+                  value: downstream
+                - name: dbt_select
+                  value: {{ `"{{inputs.parameters.dbt_select}}"` }}
+                # The staging step built the identity_inputs union already.
+                - name: dbt_exclude
+                  value: "identity_inputs"
+                - name: dbt_full_refresh
+                  value: {{ `"{{inputs.parameters.dbt_full_refresh}}"` }}
+                - name: toolbox_image
+                  value: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+                - name: clickhouse_host
+                  value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+                - name: clickhouse_port
+                  value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+                - name: clickhouse_user
+                  value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
+
+          # `connector_quality` checks read a connector's bronze/staging, which
+          # exist here precisely because this connector's pipeline is running —
+          # the scheduled `data_quality` catalog cannot host them for that
+          # reason. INTERSECTION, not a list: a space-separated list is a union,
+          # which would run every connector's checks on every connector's sync,
+          # and a check reading another connector's staging fails where that
+          # connector is absent. Each such check therefore carries its own
+          # connector tag alongside `connector_quality`.
+          #
+          # Depends on whichever transform this path took, and on `.Succeeded`
+          # for the same reason `identity-seed` does: a bare task name is also
+          # satisfied by Skipped, and the branch the `when` dispatch rejects
+          # skips at DAG start.
+          #
+          # Never fails the sync — see connector-checks.yaml.
+          - name: connector-checks
+            depends: transform-jira-silver.Succeeded || transform-legacy.Succeeded
+            templateRef:
+              name: connector-checks
+              template: run
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: dbt_pod_patch
+                  value: {{ `"{{inputs.parameters.dbt_pod_patch}}"` }}
+                - name: dbt_select
+                  value: {{ `"tag:connector_quality,tag:{{inputs.parameters.data_source}}"` }}
+                - name: connector
+                  value: {{ `"{{inputs.parameters.data_source}}"` }}
+                - name: toolbox_image
+                  value: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+                - name: clickhouse_host
+                  value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+                - name: clickhouse_port
+                  value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+                - name: clickhouse_user
+                  value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
+
+          # Selector is derived from the connector slug as `tag:<connector>+`:
+          # this connector's staging models plus everything downstream
+          # (silver class_*, fct_*, mtr_*) reachable via dbt-graph edges.
+          # Sister connectors stay sideways in the graph and are skipped, so a
+          # connector whose bronze sources are absent on this tenant cannot fail
+          # the run. The incoming `dbt_select` param is intentionally ignored
+          # here — name-derived scoping does not depend on it being populated.
+          - name: transform-legacy
+            depends: identity-seed && transform-staging
+            when: {{ `"'{{inputs.parameters.data_source}}' != 'jira'"` }}
+            templateRef:
+              name: dbt-run
+              template: run
+            arguments:
+              parameters:
+                {{- include "insight.syncResources.argument" . | nindent 16 }}
+                - name: dbt_pod_patch
+                  value: {{ `"{{inputs.parameters.dbt_pod_patch}}"` }}
+                - name: stage_name
+                  value: transform-legacy
+                - name: lock_group
+                  value: downstream
+                - name: dbt_select
+                  value: {{ `"tag:{{inputs.parameters.data_source}}+"` }}
+                # transform-staging already built these; a `+` walk would
+                # rebuild them a second time in the same pipeline.
+                - name: dbt_exclude
+                  value: {{ `"tag:{{inputs.parameters.data_source}} identity_inputs"` }}
+                - name: dbt_full_refresh
+                  value: {{ `"{{inputs.parameters.dbt_full_refresh}}"` }}
+                - name: toolbox_image
+                  value: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+                - name: clickhouse_host
+                  value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+                - name: clickhouse_port
+                  value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+                - name: clickhouse_user
+                  value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
+{{- end }}

@@ -1,0 +1,169 @@
+import { useMemo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { useViewer } from "@/auth";
+import { DomainLensView, Pending } from "@/components/portal/domain-lens-view";
+import { HomeDashboards } from "@/components/portal/home-dashboards";
+import { MetricGroupsView } from "@/components/portal/metric-groups-view";
+import { CenteredSpinner } from "@/components/widgets/centered-spinner";
+import { resolveText, type DisplayText } from "@/i18n/localized-text";
+import { visibleGroups, type GroupId } from "@/lib/insight/groups";
+import { homeItemShown, useHomeSubject } from "@/lib/portal/home-subject";
+import { zoneById } from "@/lib/portal/nav-model";
+import { usePortalShowPlanned } from "@/lib/portal/portal-store";
+import { useZoneNav } from "@/lib/portal/use-zone-nav";
+import { TEXT_TITLE } from "@/lib/type-scale";
+import {
+  DEFAULT_OVERVIEW_ITEM,
+  OVERVIEW_ITEMS,
+  OWN_OVERVIEW_ITEMS,
+  overviewMetricKeys,
+} from "@/lib/portal/overview-configs";
+
+export function OverviewView({ item }: { item: string | null }) {
+  const { t } = useTranslation();
+  const gridKeys = useMemo(() => overviewMetricKeys(), []);
+  const { subject, isPending } = useHomeSubject();
+  const asked = item ?? DEFAULT_OVERVIEW_ITEM;
+  if (isPending) {
+    return (
+      <CenteredSpinner
+        data-testid={
+          OVERVIEW_ITEMS[asked] && homeItemShown("me", asked)
+            ? `page-overview-${asked}`
+            : undefined
+        }
+        className="min-h-[60vh]"
+      />
+    );
+  }
+  const shown = homeItemShown(subject, asked) ? asked : DEFAULT_OVERVIEW_ITEM;
+
+  if (shown === DEFAULT_OVERVIEW_ITEM) {
+    const rollup = OVERVIEW_ITEMS[DEFAULT_OVERVIEW_ITEM];
+
+    return (
+      <div
+        data-testid="page-overview-at-a-glance"
+        className="@container flex flex-col gap-6 p-4 md:p-6"
+      >
+        <h1 className={TEXT_TITLE}>{t("overview.home")}</h1>
+        <HomeDashboards />
+        {subject === "me" ? <OwnGlance /> : null}
+        {subject === "team" && rollup ? (
+          <DomainLensView config={rollup} fetchOnlyKeys={gridKeys} embedded />
+        ) : null}
+      </div>
+    );
+  }
+  if (subject === "me") return <OwnItem item={shown} />;
+
+  const entry = OVERVIEW_ITEMS[shown];
+  if (!entry) {
+    return <Pending label={t("overview.not_a_view", { item })} />;
+  }
+  return (
+    <DomainLensView
+      config={entry}
+      fetchOnlyKeys={gridKeys}
+      data-testid={`page-overview-${shown}`}
+    />
+  );
+}
+
+function OwnItem({ item }: { item: string }) {
+  const { t } = useTranslation();
+  const { personId } = useViewer();
+  const openSection = useOpenOwnSection();
+  const groupIds = useVisibleGroupIds();
+  const own = OWN_OVERVIEW_ITEMS[item];
+
+  if (!own || own.kind === "home") {
+    return <Pending label={t("overview.not_a_view", { item })} />;
+  }
+  if (!personId) {
+    return <Pending label={t("overview.no_person")} />;
+  }
+
+  switch (own.kind) {
+    case "lens":
+      return (
+        <DomainLensView
+          config={own.config}
+          personId={personId}
+          data-testid={`page-overview-${item}`}
+        />
+      );
+    case "attention":
+      return (
+        <OwnThemePage item={item} title={own.title} tagline={own.tagline}>
+          <MetricGroupsView
+            personId={personId}
+            groupIds={groupIds}
+            content="attention"
+            embedded
+            onSelectGroup={openSection}
+          />
+        </OwnThemePage>
+      );
+  }
+}
+
+function OwnThemePage({
+  item,
+  title,
+  tagline,
+  children,
+}: {
+  item: string;
+  title: DisplayText;
+  tagline: DisplayText;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid={`page-overview-${item}`}
+      className="flex flex-col gap-6 p-4 md:p-6"
+    >
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight">{resolveText(t, title)}</h1>
+        <p className="text-sm text-muted-foreground">{resolveText(t, tagline)}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function OwnGlance() {
+  const { personId } = useViewer();
+  const openSection = useOpenOwnSection();
+  const groupIds = useVisibleGroupIds();
+
+  if (!personId) return null;
+
+  return (
+    <MetricGroupsView
+      personId={personId}
+      groupIds={groupIds}
+      content="glance"
+      embedded
+      onSelectGroup={openSection}
+    />
+  );
+}
+
+function useVisibleGroupIds(): GroupId[] {
+  const showPlanned = usePortalShowPlanned();
+
+  return visibleGroups(showPlanned).map((group) => group.id);
+}
+
+function useOpenOwnSection(): (id: GroupId) => void {
+  const { selectZone } = useZoneNav();
+  const personZone = zoneById("person");
+
+  return (id) => {
+    if (personZone) selectZone(personZone, id);
+  };
+}

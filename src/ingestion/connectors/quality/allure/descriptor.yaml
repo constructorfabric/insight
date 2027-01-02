@@ -1,0 +1,19 @@
+name: allure
+title: "Allure TestOps"
+type: nocode
+# The `allure_url` pattern escapes the slash in its character class, so
+# a browser form can compile it.
+version: "3.2.3"
+schedule: "0 4 * * *"
+workflow: sync
+dbt_select: "tag:allure+"
+
+connection:
+  namespace: "bronze_allure"
+
+secret:
+  required_fields:
+    - allure_url
+    - allure_api_token
+egress_fields:
+  allure_url: url

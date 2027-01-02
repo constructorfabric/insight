@@ -1,0 +1,168 @@
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Extension, Path, Query};
+use axum::response::IntoResponse;
+use serde::{Deserialize, Serialize};
+use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::AppState;
+use super::error::PersonsSeedError;
+use super::gate::Operator;
+use super::listing::PageLimit;
+use crate::infra::db::ops_repo::{self, Operation, OperationStatus, PERSONS_SEED_OP};
+
+const LIST_DEFAULT_LIMIT: u64 = 50;
+const LIST_MAX_LIMIT: u64 = 500;
+
+/// One operation's status. `request` and `summary` are surfaced as parsed
+/// JSON (not double-encoded strings), the tenant/author ids are included,
+/// timestamps are ISO-8601, and null fields are emitted rather than dropped.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PersonsSeedOperationResponse {
+    pub operation_id: Uuid,
+    pub operation_type: String,
+    pub status: String,
+    pub insight_tenant_id: Uuid,
+    pub author_person_id: Uuid,
+    #[schema(value_type = Option<Object>)]
+    pub request: Option<serde_json::Value>,
+    #[schema(value_type = Option<Object>)]
+    pub summary: Option<serde_json::Value>,
+    pub error_message: Option<String>,
+    pub started_at: String,
+    pub completed_at: Option<String>,
+}
+impl toolkit::api::api_dto::ResponseApiDto for PersonsSeedOperationResponse {}
+
+impl From<Operation> for PersonsSeedOperationResponse {
+    fn from(op: Operation) -> Self {
+        Self {
+            operation_id: op.operation_id,
+            operation_type: op.operation_type,
+            status: op.status.as_db().to_owned(),
+            insight_tenant_id: op.insight_tenant_id,
+            author_person_id: op.author_person_id,
+            request: parse_or_null(op.request_json.as_deref()),
+            summary: parse_or_null(op.summary_json.as_deref()),
+            error_message: op.error_message,
+            started_at: super::datetime::fmt_ts(op.started_at),
+            completed_at: op.completed_at.map(super::datetime::fmt_ts),
+        }
+    }
+}
+
+pub(crate) fn parse_or_null(json: Option<&str>) -> Option<serde_json::Value> {
+    let s = json?;
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str(s).ok()
+}
+
+/// List response wrapper (typed for OpenAPI).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PersonsSeedListResponse {
+    pub items: Vec<PersonsSeedOperationResponse>,
+    /// The cursor is declared but pagination is not implemented — always
+    /// `null`; the route returns every row.
+    pub next_cursor: Option<String>,
+}
+impl toolkit::api::api_dto::ResponseApiDto for PersonsSeedListResponse {}
+
+#[derive(Debug, Deserialize)]
+pub struct ListParams {
+    pub status: Option<String>,
+    pub limit: PageLimit,
+}
+
+pub async fn get_persons_seed(
+    Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, CanonicalError> {
+    let op = ops_repo::get_by_id(&state.db, &ctx, id)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "get operation failed");
+            CanonicalError::internal("failed to read operation").create()
+        })?
+        .filter(|o| o.operation_type == PERSONS_SEED_OP)
+        .ok_or_else(|| {
+            PersonsSeedError::not_found("operation not found")
+                .with_resource(id.to_string())
+                .create()
+        })?;
+    Ok(Json(PersonsSeedOperationResponse::from(op)))
+}
+
+pub async fn list_persons_seed(
+    Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
+    Query(params): Query<ListParams>,
+) -> Result<impl IntoResponse, CanonicalError> {
+    let status = status_filter(params.status.as_deref());
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
+    let ops = ops_repo::list(&state.db, &ctx, Some(PERSONS_SEED_OP), status, limit)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "list operations failed");
+            CanonicalError::internal("failed to list operations").create()
+        })?;
+    let items = ops
+        .into_iter()
+        .map(PersonsSeedOperationResponse::from)
+        .collect();
+    Ok(Json(PersonsSeedListResponse {
+        items,
+        next_cursor: None,
+    }))
+}
+
+pub(crate) fn status_filter(raw: Option<&str>) -> Option<OperationStatus> {
+    match raw {
+        Some("queued") => Some(OperationStatus::Queued),
+        Some("running") => Some(OperationStatus::Running),
+        Some("completed") => Some(OperationStatus::Completed),
+        Some("failed") => Some(OperationStatus::Failed),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_filter_maps_known_and_ignores_unknown() {
+        assert_eq!(status_filter(Some("queued")), Some(OperationStatus::Queued));
+        assert_eq!(
+            status_filter(Some("running")),
+            Some(OperationStatus::Running)
+        );
+        assert_eq!(
+            status_filter(Some("completed")),
+            Some(OperationStatus::Completed)
+        );
+        assert_eq!(status_filter(Some("failed")), Some(OperationStatus::Failed));
+        assert_eq!(status_filter(Some("bogus")), None);
+        assert_eq!(status_filter(Some("")), None);
+        assert_eq!(status_filter(None), None);
+    }
+
+    #[test]
+    fn parse_or_null_parses_and_tolerates_garbage() {
+        assert_eq!(
+            parse_or_null(Some(r#"{"mode":"link-by-email"}"#)),
+            Some(serde_json::json!({"mode": "link-by-email"}))
+        );
+        assert_eq!(parse_or_null(Some("")), None);
+        assert_eq!(parse_or_null(Some("not-json")), None);
+        assert_eq!(parse_or_null(None), None);
+    }
+}

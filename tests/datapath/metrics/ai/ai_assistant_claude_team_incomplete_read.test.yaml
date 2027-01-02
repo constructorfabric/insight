@@ -1,0 +1,252 @@
+spec_version: 1
+description: >
+  Regression for #3172 on Claude Team chat and Cowork: a read whose page walk is
+  not proven whole never becomes that day's state, a rejected read never costs a
+  day an earlier read already served, a day no read of which was admitted is
+  reported, and so is a served day short of the vendor's count.
+
+  claude_team_member_activity pages one day sorted by days_active, and on a
+  one-day read every member ties on that sort, so a member can fall between two
+  pages while every request succeeds. claude_team_member_activity_org stores one
+  envelope per page of each read, carrying the page, `has_more`, `total`,
+  `truncated` and the members the page returned. Staging admits a read only when
+  its pages run 1..n ending on has_more false, every page reports one total,
+  none is truncated, every member row has an identity (its account_uuid, else
+  its email), and the distinct members stored equal the members the pages
+  returned. `total` decides nothing:
+  the vendor can count accounts it does not return.
+
+  alice's rows carry chat messages and bob's carry Cowork messages, so both
+  surfaces pass through the gate. Each read is its sync_id:
+
+    Nov 15  complete      read 15: one page, total 2, both arrived.
+                          Admitted.                        alice 1 · bob 1
+    Nov 16  incomplete    read 16: page 1 says has_more and no page 2 was
+                          stored, as when page 2 is refused.        alice 2
+    Nov 17  one-sided     read 17: one page, total 1, alice arrived. Read 18
+                          stored member rows only, as after the two cursors
+                          part. Read 17 stands.             alice 4 · (8)
+    Nov 18  truncated     read 19: the page says truncated.        alice 16
+    Nov 19  shortfall     read 20: total 3, the page returned two and both
+                          arrived. Admitted; a shortfall. alice 32 · bob 4
+    Nov 20  moving        read 21: page 1 counts 2, page 2 counts 3.
+                                                             alice 64 · bob 8
+    Nov 21  repeated      read 22: alice on both pages, bob on neither, so
+                          two returned and one stored.            alice 128
+    Nov 22  empty         read 23: total 2 and the page returned no one.
+                          Admitted with nothing to serve; a shortfall.
+    Nov 23  re-read       read 24 is whole. Read 25 re-read the same two
+                          members and stopped after page 1. Read 24 stands,
+                          after a bronze merge and a full rebuild too.
+                                               alice 256 · bob 16 · (512, 32)
+    Nov 24  unidentified  read 26: one member row has neither account_uuid
+                          nor email.                              alice 1024
+    Nov 25  unreferenced  read 27 stored member rows and no envelope.
+                                                                   alice 2048
+    Nov 26  two admitted  read 28 counts and returns alice alone; read 29
+                          counts and returns both, later and with other
+                          values; read 30 stopped after page 1. Each
+                          member is served from the newest admitted read
+                          that holds them, after a full rebuild too.
+                                  alice (4096) 8192 · bob 128 · (16384, 256)
+    Nov 27  emptied       read 31 counts and returns bob; read 32, later,
+                          counts one and returns no one. Both are admitted,
+                          bob stays served from read 31, and the day is no
+                          shortfall.                                bob 512
+    Nov 28  by email      read 34: neither row carries an account_uuid, so
+                          each member is identified by its email. Admitted.
+                                                       alice 32768 · bob 1024
+
+  alice's window is therefore 1 + 4 + 32 + 256 + 8192 + 32768 = 41253, and bob's
+  1 + 4 + 16 + 128 + 512 + 1024 = 1685.
+
+  claude_team_members holds a roster read for two instances. claude-team-test
+  stored member activity envelopes up to two days before its roster read;
+  claude-team-silent stored none, as a 403 on the activity endpoint leaves it.
+  The silence check reports only claude-team-silent.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+    - $ref: ../templates/people.yaml#/templates/bob
+
+  bronze_claude_team.claude_team_member_activity_org:
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-15", unique_key: ma-org-20261115-p1-r15, total: 2, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-15T23:50:00Z", _airbyte_meta: '{"sync_id":15,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-16", unique_key: ma-org-20261116-p1-r16, total: 3, members_returned: 2, has_more: true,
+        _airbyte_extracted_at: "2026-11-16T23:50:00Z", _airbyte_meta: '{"sync_id":16,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-17", unique_key: ma-org-20261117-p1-r17, total: 1, members_returned: 1,
+        _airbyte_extracted_at: "2026-11-17T23:50:00Z", _airbyte_meta: '{"sync_id":17,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-18", unique_key: ma-org-20261118-p1-r19, total: 1, members_returned: 1, truncated: true,
+        _airbyte_extracted_at: "2026-11-18T23:50:00Z", _airbyte_meta: '{"sync_id":19,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-19", unique_key: ma-org-20261119-p1-r20, total: 3, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-19T23:50:00Z", _airbyte_meta: '{"sync_id":20,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-20", unique_key: ma-org-20261120-p1-r21, total: 2, members_returned: 1, has_more: true,
+        _airbyte_extracted_at: "2026-11-20T23:50:00Z", _airbyte_meta: '{"sync_id":21,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-20", unique_key: ma-org-20261120-p2-r21, page: 2, total: 3, members_returned: 1,
+        _airbyte_extracted_at: "2026-11-20T23:50:01Z", _airbyte_meta: '{"sync_id":21,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-21", unique_key: ma-org-20261121-p1-r22, total: 2, members_returned: 1, has_more: true,
+        _airbyte_extracted_at: "2026-11-21T23:50:00Z", _airbyte_meta: '{"sync_id":22,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-21", unique_key: ma-org-20261121-p2-r22, page: 2, total: 2, members_returned: 1,
+        _airbyte_extracted_at: "2026-11-21T23:50:01Z", _airbyte_meta: '{"sync_id":22,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-22", unique_key: ma-org-20261122-p1-r23, total: 2, members_returned: 0,
+        _airbyte_extracted_at: "2026-11-22T23:50:00Z", _airbyte_meta: '{"sync_id":23,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-23", unique_key: ma-org-20261123-p1-r24, total: 2, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-23T20:00:00Z", _airbyte_meta: '{"sync_id":24,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-23", unique_key: ma-org-20261123-p1-r25, total: 3, members_returned: 2, has_more: true,
+        _airbyte_extracted_at: "2026-11-23T23:50:00Z", _airbyte_meta: '{"sync_id":25,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-24", unique_key: ma-org-20261124-p1-r26, total: 2, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-24T23:50:00Z", _airbyte_meta: '{"sync_id":26,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-26", unique_key: ma-org-20261126-p1-r28, total: 1, members_returned: 1,
+        _airbyte_extracted_at: "2026-11-26T12:00:00Z", _airbyte_meta: '{"sync_id":28,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-26", unique_key: ma-org-20261126-p1-r29, total: 2, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-26T18:00:00Z", _airbyte_meta: '{"sync_id":29,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-26", unique_key: ma-org-20261126-p1-r30, total: 3, members_returned: 2, has_more: true,
+        _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-27", unique_key: ma-org-20261127-p1-r31, total: 1, members_returned: 1,
+        _airbyte_extracted_at: "2026-11-27T12:00:00Z", _airbyte_meta: '{"sync_id":31,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-27", unique_key: ma-org-20261127-p1-r32, total: 1, members_returned: 0,
+        _airbyte_extracted_at: "2026-11-27T23:50:00Z", _airbyte_meta: '{"sync_id":32,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-28", unique_key: ma-org-20261128-p1-r34, total: 2, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
+
+  bronze_claude_team.claude_team_member_activity:
+    # ── Nov 15 · complete ─────────────────────────────────────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-15",
+        unique_key: ma-alice-20261115-r15, chat_count: 1, message_count: 1,
+        _airbyte_extracted_at: "2026-11-15T23:50:00Z", _airbyte_meta: '{"sync_id":15,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-15",
+        unique_key: ma-bob-20261115-r15, cowork_session_count: 1, cowork_message_count: 1,
+        _airbyte_extracted_at: "2026-11-15T23:50:00Z", _airbyte_meta: '{"sync_id":15,"changes":[]}' }
+
+    # ── Nov 16 · incomplete: page 1 says has_more, no page 2 was stored ───────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-16",
+        unique_key: ma-alice-20261116-r16, chat_count: 1, message_count: 2,
+        _airbyte_extracted_at: "2026-11-16T23:50:00Z", _airbyte_meta: '{"sync_id":16,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-16",
+        unique_key: ma-bob-20261116-r16, cowork_session_count: 1, cowork_message_count: 2,
+        _airbyte_extracted_at: "2026-11-16T23:50:00Z", _airbyte_meta: '{"sync_id":16,"changes":[]}' }
+
+    # ── Nov 17 · a sound read, then a one-sided re-read with no envelope ──────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-17",
+        unique_key: ma-alice-20261117-r17, chat_count: 1, message_count: 4,
+        _airbyte_extracted_at: "2026-11-17T23:50:00Z", _airbyte_meta: '{"sync_id":17,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-17",
+        unique_key: ma-alice-20261117-r18, chat_count: 1, message_count: 8,
+        _airbyte_extracted_at: "2026-11-18T23:50:00Z", _airbyte_meta: '{"sync_id":18,"changes":[]}' }
+
+    # ── Nov 18 · truncated ────────────────────────────────────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-18",
+        unique_key: ma-alice-20261118-r19, chat_count: 1, message_count: 16,
+        _airbyte_extracted_at: "2026-11-18T23:50:00Z", _airbyte_meta: '{"sync_id":19,"changes":[]}' }
+
+    # ── Nov 19 · shortfall: total 3, the page returned two ────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-19",
+        unique_key: ma-alice-20261119-r20, chat_count: 1, message_count: 32,
+        _airbyte_extracted_at: "2026-11-19T23:50:00Z", _airbyte_meta: '{"sync_id":20,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-19",
+        unique_key: ma-bob-20261119-r20, cowork_session_count: 1, cowork_message_count: 4,
+        _airbyte_extracted_at: "2026-11-19T23:50:00Z", _airbyte_meta: '{"sync_id":20,"changes":[]}' }
+
+    # ── Nov 20 · moving: the total changed between the pages ──────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-20",
+        unique_key: ma-alice-20261120-r21, chat_count: 1, message_count: 64,
+        _airbyte_extracted_at: "2026-11-20T23:50:00Z", _airbyte_meta: '{"sync_id":21,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-20",
+        unique_key: ma-bob-20261120-r21, cowork_session_count: 1, cowork_message_count: 8,
+        _airbyte_extracted_at: "2026-11-20T23:50:01Z", _airbyte_meta: '{"sync_id":21,"changes":[]}' }
+
+    # ── Nov 21 · repeated: alice on both pages, bob skipped ───────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-21",
+        unique_key: ma-alice-20261121-r22-a, chat_count: 1, message_count: 128,
+        _airbyte_extracted_at: "2026-11-21T23:50:00Z", _airbyte_meta: '{"sync_id":22,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-21",
+        unique_key: ma-alice-20261121-r22-b, chat_count: 1, message_count: 128,
+        _airbyte_extracted_at: "2026-11-21T23:50:01Z", _airbyte_meta: '{"sync_id":22,"changes":[]}' }
+
+    # ── Nov 23 · a whole read, then the same members in a walk cut short ──────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-23",
+        unique_key: ma-alice-20261123-r24, chat_count: 1, message_count: 256,
+        _airbyte_extracted_at: "2026-11-23T20:00:00Z", _airbyte_meta: '{"sync_id":24,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-23",
+        unique_key: ma-bob-20261123-r24, cowork_session_count: 1, cowork_message_count: 16,
+        _airbyte_extracted_at: "2026-11-23T20:00:00Z", _airbyte_meta: '{"sync_id":24,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-23",
+        unique_key: ma-alice-20261123-r25, chat_count: 1, message_count: 512,
+        _airbyte_extracted_at: "2026-11-23T23:50:00Z", _airbyte_meta: '{"sync_id":25,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-23",
+        unique_key: ma-bob-20261123-r25, cowork_session_count: 1, cowork_message_count: 32,
+        _airbyte_extracted_at: "2026-11-23T23:50:00Z", _airbyte_meta: '{"sync_id":25,"changes":[]}' }
+
+    # ── Nov 24 · unidentified: a member row with neither uuid nor email ───────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-24",
+        unique_key: ma-alice-20261124-r26, chat_count: 1, message_count: 1024,
+        _airbyte_extracted_at: "2026-11-24T23:50:00Z", _airbyte_meta: '{"sync_id":26,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/member_activity, metric_date: "2026-11-24",
+        unique_key: ma-unidentified-20261124-r26, name: "Former Member", chat_count: 1, message_count: 1,
+        _airbyte_extracted_at: "2026-11-24T23:50:00Z", _airbyte_meta: '{"sync_id":26,"changes":[]}' }
+
+    # ── Nov 25 · unreferenced: member rows and no envelope ────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-25",
+        unique_key: ma-alice-20261125-r27, chat_count: 1, message_count: 2048,
+        _airbyte_extracted_at: "2026-11-25T23:50:00Z", _airbyte_meta: '{"sync_id":27,"changes":[]}' }
+
+    # ── Nov 26 · two admitted reads, then a rejected one ──────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-26",
+        unique_key: ma-alice-20261126-r28, chat_count: 1, message_count: 4096,
+        _airbyte_extracted_at: "2026-11-26T12:00:00Z", _airbyte_meta: '{"sync_id":28,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-26",
+        unique_key: ma-alice-20261126-r29, chat_count: 1, message_count: 8192,
+        _airbyte_extracted_at: "2026-11-26T18:00:00Z", _airbyte_meta: '{"sync_id":29,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-26",
+        unique_key: ma-bob-20261126-r29, cowork_session_count: 1, cowork_message_count: 128,
+        _airbyte_extracted_at: "2026-11-26T18:00:00Z", _airbyte_meta: '{"sync_id":29,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-26",
+        unique_key: ma-alice-20261126-r30, chat_count: 1, message_count: 16384,
+        _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-26",
+        unique_key: ma-bob-20261126-r30, cowork_session_count: 1, cowork_message_count: 256,
+        _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
+
+    # ── Nov 27 · bob, then a later read that counts one and returns no one ────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-27",
+        unique_key: ma-bob-20261127-r31, cowork_session_count: 1, cowork_message_count: 512,
+        _airbyte_extracted_at: "2026-11-27T12:00:00Z", _airbyte_meta: '{"sync_id":31,"changes":[]}' }
+
+    # ── Nov 28 · members without account_uuid, identified by email ────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-28",
+        unique_key: ma-alice-20261128-r34, account_uuid: null, chat_count: 1, message_count: 32768,
+        _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-28",
+        unique_key: ma-bob-20261128-r34, account_uuid: null, cowork_session_count: 1, cowork_message_count: 1024,
+        _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
+
+  bronze_claude_team.claude_team_members:
+    # claude-team-test: its newest envelope landed two days before this roster read.
+    - { $ref: ../templates/claude_team_member.yaml#/templates/claude_team_member,
+        unique_key: roster-test-alice, account: '{"uuid": "00000000-0000-4000-8000-000000000001", "email_address": "alice@example.com", "full_name": "Alice Example"}',
+        _airbyte_extracted_at: "2026-11-26T23:50:00Z" }
+    # claude-team-silent: a roster every sync fills, and no member activity at all.
+    - { $ref: ../templates/claude_team_member.yaml#/templates/claude_team_member,
+        insight_source_id: claude-team-silent,
+        unique_key: roster-silent-alice, account: '{"uuid": "00000000-0000-4000-8000-000000000001", "email_address": "alice@example.com", "full_name": "Alice Example"}',
+        _airbyte_extracted_at: "2026-11-26T23:50:00Z" }

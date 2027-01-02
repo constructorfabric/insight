@@ -1,0 +1,178 @@
+# One project for the whole deployed-stand test tree.
+#
+#   tests/lib/   — insight_stand, the shared library (importable package)
+#   tests/stand/ — the suite that consumes it (api/, ui/)
+#
+# Both halves share one dependency set and one lockfile, so every runner
+# installs byte-identical versions instead of drifting.
+#
+#   uv sync --project tests                       # create tests/.venv
+#   uv run --project tests playwright install chromium
+#   uv run --project tests pytest tests/stand     # or: ./dev-compose.sh test-stand test
+#
+# Everything is pinned and locked (tests/uv.lock). Adding a dependency means
+# editing this file and re-running `uv lock --project tests`.
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "insight-stand-tests"
+version = "0.1.0"
+description = "Deployed-stand test suite for Insight: shared library plus API and browser journeys."
+# This suite's own floor, not inherited from anywhere: it reads the seeder's
+# manifest as DATA and imports none of its modules, so the seeder's lower 3.12
+# floor (it ships inside the 3.12 toolbox image) does not apply here. uv
+# provisions this interpreter everywhere, so the floor holds in every runner
+# rather than being a host-only aspiration. (Workflows' setup-python still
+# pins 3.12 — that interpreter only runs stdlib helper scripts, never this
+# suite.)
+# The ceiling is dbt's: the data-path lane runs dbt-core in process, and
+# 1.11.14 -- the newest -- fails to import on 3.14 (mashumaro rejects
+# `Optional[str]` fields on that interpreter) while importing cleanly on 3.13.
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "pytest>=8",
+    # insight_datapath: `$ref` resolution and schema validation of the data-path
+    # fixtures are pure YAML + jsonschema work, so they sit in this project.
+    "pyyaml>=6.0",
+    "jsonschema>=4.20",
+    # Sync HTTP with a cookie jar — the session transport LoginSession needs.
+    "httpx>=0.27",
+    # Pinned so every runner installs the same browser build via
+    # `playwright install chromium`.
+    "playwright==1.66.0",
+    "pytest-playwright[base-url]==0.10.0",
+    # Response-schema validation.
+    "pydantic>=2.13",
+    # Signing the RFC 7523 client assertion a service principal presents to the
+    # authenticator's token endpoint (`insight_stand.service_token`). `[crypto]`
+    # pulls `cryptography`, which is what supplies ES256 — PyJWT alone can only
+    # do HMAC, and the authenticator accepts nothing but ES256.
+    #
+    # This is the suite's only cryptography, and it is deliberately not used to
+    # MINT anything: the assertion is a request for a token, exchanged at the
+    # deployed endpoint, exactly as a real service does it.
+    "pyjwt[crypto]>=2.9",
+    # Reads the .xlsx half of every export a journey downloads. Read-only here —
+    # the suite writes no spreadsheets.
+    "openpyxl>=3.1",
+    "clickhouse-connect>=0.7",
+    # Identity state the data-path lane reads and resets lives in MariaDB.
+    "pymysql>=1.1",
+    # The tenant delete removes the insight-v3-core Redis jobs through BullMQ.
+    "bullmq==3.8.0",
+]
+
+[dependency-groups]
+# dbt-core 1.11 requires `pathspec<0.13` and mypy requires `pathspec>=1.0`, so one
+# environment cannot hold both. Run this lane with:
+#
+#   uv run --project tests --group datapath --no-group dev pytest tests/datapath
+datapath = [
+    "dbt-core>=1.11,<1.13",
+    "dbt-clickhouse>=1.10,<1.11",
+]
+dev = [
+    "mypy==2.5.0",
+    "types-PyYAML>=6.0",
+    "types-PyMySQL>=1.1",
+    "types-jsonschema>=4.20",
+    "ruff==0.17.8",
+    # Regenerates tests/stand/api/schemas/analytics.py from the committed
+    # analytics OpenAPI document. Dev-only: the generated module is committed,
+    # so a test run never needs the generator.
+    "datamodel-code-generator>=0.26",
+]
+
+[tool.uv]
+# Do not resolve a version published in the last week: a freshly pushed release is
+# where a compromised maintainer account shows up first.
+exclude-newer = "7 days"
+conflicts = [[{ group = "datapath" }, { group = "dev" }]]
+
+[tool.setuptools.packages.find]
+where = ["lib"]
+
+[tool.pytest.ini_options]
+# `-ra` keeps skips visible with their reason: without it a `-q` run prints a
+# bare `s`, which turns a skipped browser journey into an invisible one.
+addopts = "-ra --strict-markers --strict-config"
+# `base_url` (pytest-base-url, via pytest-playwright) is deliberately NOT set
+# here. A stand's address is only known at run time, so tests/stand/conftest.py
+# fills the option from $INSIGHT_STAND_BASE_URL or the stand's own env file —
+# and only when `--base-url` / $PYTEST_BASE_URL / this key has not set it.
+markers = [
+    "shared_dataset: read-only person metric scenario compatible with a namespaced department dataset",
+    "own_tenant: seed-and-read metric module that seeds and reads under a lead tenant of its own, in one build with its batch",
+    "requires_seed(*names): stand fixtures this test needs, validated against the manifest's fixture catalog at COLLECTION time",
+    "fixture: a data-path spec — it seeds bronze, builds the models above it and asserts what the API serves, so it needs an instance of its own (tests/datapath)",
+    "requires_ingestion: needs a stand whose manifest declares the 'ingestion' capability; skipped with a reason when it does not",
+    "requires_service_principal: needs a stand whose authenticator token listener this runner can reach, so a service principal can be obtained; skipped with a reason when it cannot",
+    "requires_connector_schedules: needs the manifest's connector_schedules capability, which declares the scratch connector instance the schedule tests edit; skipped with a reason when absent",
+    "requires_sql_api: needs the manifest's sql_api capability. Skip when the capability is absent.",
+    "requires_custom_catalogue: needs the manifest's custom_catalogue capability; skipped with a reason when absent",
+    "requires_v3_core: needs the manifest's v3_core capability (the stand runs insight-v3-core); skipped with a reason when absent",
+    "requires_files_sharing: needs the manifest's files_sharing capability; skipped with a reason when absent",
+    "requires_portal_dashboards: needs the manifest's portal_dashboards capability; skipped with a reason when absent",
+    "requires_portal_metrics: needs the manifest's portal_metrics capability; skipped with a reason when absent",
+    "requires_portal_widgets: needs the manifest's portal_widgets capability; skipped with a reason when absent",
+    "requires_portal_datasets: needs the manifest's portal_datasets capability; skipped with a reason when absent",
+    "stand_smoke: the post-deploy gate — API identity and metric checks, explicit portal page tests and navigation, selected with `-m stand_smoke`",
+    "rebuild_lane: the serialized rebuild lane — the test triggers a scoped dbt rebuild of one gold evidence relation through the stand's own seed image, so it needs docker beside the local compose stand and a run nothing else shares. OPT-IN: skipped unless --rebuild-lane is passed (tests/stand/conftest.py)",
+    # Quality vectors — every stand api/ui test carries exactly one: a module-level
+    # pytestmark where the whole module shares a vector, per-test markers throughout
+    # a mixed module (never both — markers are additive, so a default plus an
+    # override would leave two and break `-m` selection). Enforced at collection by
+    # tests/stand/conftest.py. Select a vector's tests with `-m <vector>`.
+    "reliability: quality vector — the data promise: correctness, contracts, fail-clear behaviour, journeys completing",
+    "security: quality vector — access control, tenancy and visibility scope, refusals, credential hygiene",
+    "performance: quality vector — speed at reference scale",
+    "efficiency: quality vector — compute cost to run",
+    "versatility: quality vector — breadth across sources, the metric catalog and its surfaces",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+# GENERATED by tests/generate_schemas.py, which runs its own ruff pass. Excluded
+# from this one because `ruff check --fix` would edit the files and then
+# `generate_schemas.py --check` reports them stale — the two checks would fight
+# every time, and the drift check is the one that matters.
+extend-exclude = [
+    "stand/api/schemas/analytics.py",
+    "stand/api/schemas/connectors.py",
+    "stand/api/schemas/authenticator.py",
+    "stand/api/schemas/identity.py",
+]
+
+[tool.ruff.lint]
+# Same pragmatic strict set as src/ingestion/tools/seed/pyproject.toml.
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # flake8-bugbear
+    "C4",       # flake8-comprehensions
+    "UP",       # pyupgrade
+    "RET",      # flake8-return
+    "SIM",      # flake8-simplify
+    "ANN",      # flake8-annotations
+    "DTZ",      # flake8-datetimez (naive datetime is a bug)
+    "N",        # pep8-naming
+    "RUF",      # ruff-specific
+]
+ignore = [
+    "ANN401",  # Dynamic `Any` is sometimes the right tool
+    "E501",    # Long lines handled by `line-length`
+]
+
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+no_implicit_optional = true

@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "insight-authenticator.fullname" . }}
+  labels:
+    {{- include "insight-authenticator.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+    - port: {{ .Values.service.tokenPort }}
+      targetPort: token
+      protocol: TCP
+      name: token
+    {{- if .Values.tlsDiscovery.enabled }}
+    - port: {{ .Values.tlsDiscovery.port }}
+      targetPort: tls
+      protocol: TCP
+      name: tls
+    {{- end }}
+  selector:
+    {{- include "insight-authenticator.selectorLabels" . | nindent 4 }}

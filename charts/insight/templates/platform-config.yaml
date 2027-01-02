@@ -1,0 +1,85 @@
+{{- /*
+Anchor `insight.validate` in a normal template so it runs under
+`helm lint` (which does not render NOTES.txt). The validator emits
+no output on success — `fail`s on missing required fields. */ -}}
+{{- include "insight.validate" . }}
+{{- /* Canonical location is global.observability (subcharts hash it to roll
+pods); a legacy top-level observability block still overrides the defaults. */ -}}
+{{- $obs := mergeOverwrite (deepCopy (default dict (default dict .Values.global).observability)) (deepCopy (default dict .Values.observability)) -}}
+{{- $obsLogs := default dict $obs.logs -}}
+{{- $obsOtlp := default dict $obs.otlp -}}
+{{- $otlpEndpoint := default "" $obsOtlp.endpoint -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-platform
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+data:
+  CLICKHOUSE_HOST:     {{ include "insight.clickhouse.host" .      | quote }}
+  CLICKHOUSE_PORT:     {{ include "insight.clickhouse.port" .      | quote }}
+  CLICKHOUSE_URL:      {{ include "insight.clickhouse.url" .       | quote }}
+  CLICKHOUSE_DATABASE: {{ include "insight.clickhouse.database" .  | quote }}
+  CLICKHOUSE_USER:     {{ required "clickhouse.username is required" .Values.clickhouse.username | quote }}
+  # Topology of the warehouse: what DDL every toolbox job must
+  # emit. "false" / "" is a standalone single node.
+  CLICKHOUSE_CLUSTER_MODE: {{ include "insight.clickhouse.clusterMode" . | quote }}
+  CLICKHOUSE_CLUSTER_NAME: {{ include "insight.clickhouse.clusterName" . | quote }}
+  SQL_API_ENABLED: {{ .Values.global.sqlApi.enabled | quote }}
+
+  MARIADB_HOST:     {{ include "insight.mariadb.host" .     | quote }}
+  MARIADB_PORT:     {{ include "insight.mariadb.port" .     | quote }}
+  MARIADB_DATABASE: {{ include "insight.mariadb.database" . | quote }}
+  MARIADB_V3_DATABASE: {{ .Values.analytics.v3.databaseName | quote }}
+  {{- if (((.Values.global).insightV3Core).deploy) }}
+  # Not a secret: the analytics pod loads this map, so a chart upgrade sets it.
+  # A suspended tenant gets no nightly run: v3 removes its scheduler, and a tenant delete leaves nothing to re-create.
+  {{- $scored := include "insight.v3.scoringTenants" . | fromJsonArray }}
+  APP__gears__insight_v3_core__config__scoring_nightly__tenants: {{ $scored | join "," | quote }}
+  {{- if not $scored }}
+  APP__gears__insight_v3_core__config__scoring_nightly__enabled: "false"
+  {{- end }}
+  APP__gears__insight_v3_core__config__audit__brokers: {{ .Values.redpanda.brokers | default "" | quote }}
+  APP__gears__insight_v3_core__config__audit__retention_ms: {{ .Values.audit.topicRetentionMs | int64 | quote }}
+  APP__gears__insight_v3_core__config__audit__replication_factor: {{ .Values.audit.topicReplicationFactor | int | quote }}
+  {{- end }}
+  MARIADB_USERNAME: {{ required "mariadb.username is required" .Values.mariadb.username | quote }}
+
+  REDIS_HOST: {{ include "insight.redis.host" . | quote }}
+  REDIS_PORT: {{ include "insight.redis.port" . | quote }}
+
+  REDPANDA_BROKERS: {{ include "insight.redpanda.brokers" . | quote }}
+
+  AIRBYTE_API_URL:          {{ include "insight.airbyte.url" . | quote }}
+  AIRBYTE_JWT_SECRET_NAME:  {{ .Values.airbyte.jwtSecret.name  | quote }}
+  AIRBYTE_JWT_SECRET_KEY:   {{ .Values.airbyte.jwtSecret.key   | quote }}
+
+  INSIGHT_GATEWAY_HOST:       {{ include "insight.gateway.host"       . | quote }}
+  INSIGHT_AUTHENTICATOR_HOST: {{ include "insight.authenticator.host" . | quote }}
+  INSIGHT_ANALYTICS_HOST:   {{ include "insight.analytics.host"  . | quote }}
+  INSIGHT_IDENTITY_HOST:    {{ include "insight.identityResolution.host" . | quote }}
+  INSIGHT_FRONTEND_HOST:    {{ include "insight.frontend.host"   . | quote }}
+
+  # JSON-to-stdout is always on; this is the log level plus, when an OTLP
+  # endpoint is configured, where to export. Standard OTel env var names so
+  # any OTel SDK (.NET, Python) picks them up with zero custom glue. Each
+  # service still sets its OWN OTEL_SERVICE_NAME. No endpoint → no OTEL_*
+  # vars → services log to stdout only and whoever runs the cluster collects.
+  INSIGHT_LOG_LEVEL:  {{ $obsLogs.level | default "info" | quote }}
+  # INVARIANT: format reads global.observability.logs.format ONLY — the gears
+  # subcharts can't see the legacy top-level observability block, so honouring
+  # it here would let the two surfaces render different formats.
+  INSIGHT_LOG_FORMAT: {{ ((((.Values.global).observability).logs).format) | default "json" | quote }}
+  {{- if $otlpEndpoint }}
+  {{- $otlpProtocol := $obsOtlp.protocol | default "grpc" }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ $otlpEndpoint | quote }}
+  OTEL_EXPORTER_OTLP_PROTOCOL: {{ $otlpProtocol | quote }}
+  OTEL_LOGS_EXPORTER:          "otlp"
+  OTEL_TRACES_EXPORTER:        "otlp"
+  # Same contract for the gears-rust toolkit, which reads APP__* config
+  # paths (figment), not the OTEL_* names.
+  APP__opentelemetry__exporter__kind: {{ eq $otlpProtocol "grpc" | ternary "otlp_grpc" "otlp_http" | quote }}
+  APP__opentelemetry__exporter__endpoint: {{ $otlpEndpoint | quote }}
+  APP__opentelemetry__metrics__enabled: "true"
+  APP__opentelemetry__tracing__enabled: "true"
+  {{- end }}

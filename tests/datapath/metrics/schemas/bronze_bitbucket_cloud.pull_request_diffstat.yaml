@@ -1,0 +1,26 @@
+# Derived from the bronze_bitbucket_cloud tables the Airbyte destination creates. Array/object fields
+# land in bronze as JSON strings (the staging models toString() them), so they
+# are typed string here.
+schemas:
+  bronze_bitbucket_cloud.pull_request_diffstat:
+    $schema: http://json-schema.org/draft-07/schema#
+    type: object
+    additionalProperties: false
+    properties:
+      insight_tenant_id: { type: [string, "null"] }
+      insight_source_id: { type: [string, "null"] }
+      unique_key: { type: [string, "null"] }
+      data_source: { type: [string, "null"] }
+      collected_at: { type: [string, "null"] }
+      pr_id: { type: [integer, "null"] }
+      repo_full_name: { type: [string, "null"] }
+      file_path: { type: [string, "null"] }
+      old_path: { type: [string, "null"] }
+      status: { type: [string, "null"] }
+      lines_added: { type: [integer, "null"] }
+      lines_removed: { type: [integer, "null"] }
+      pr_updated_on: { type: [string, "null"] }
+      _airbyte_raw_id: { type: string }
+      _airbyte_extracted_at: { type: string, format: date-time }
+      _airbyte_meta: { type: string }
+      _airbyte_generation_id: { type: integer }

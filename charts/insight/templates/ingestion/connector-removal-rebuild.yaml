@@ -1,0 +1,64 @@
+{{- if .Values.ingestion.templates.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: connector-removal-rebuild
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingestion-template
+spec:
+  podMetadata:
+    labels:
+      insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
+  entrypoint: rebuild
+  # INVARIANT: longer than the two dbt steps (2 h each) and their wait for the dbt mutexes.
+  activeDeadlineSeconds: 21600
+  # INVARIANT: many times the longest wait after a failure (connector_removals.py, 24 h).
+  # A tick marks the removals of a run that succeeded, and counts the runs that failed.
+  ttlStrategy:
+    secondsAfterCompletion: 604800
+  arguments:
+    parameters:
+      - name: dbt_select
+      - name: dbt_exclude
+  templates:
+    - name: rebuild
+      dag:
+        tasks:
+          - name: identity-inputs
+            templateRef:
+              name: dbt-run
+              template: run
+            arguments:
+              parameters:
+                - name: stage_name
+                  value: removal-identity-inputs
+                - name: lock_group
+                  value: staging
+                - name: dbt_select
+                  value: identity_inputs
+                - name: dbt_full_refresh
+                  value: "true"
+
+          - name: downstream
+            depends: identity-inputs.Succeeded
+            templateRef:
+              name: dbt-run
+              template: run
+            arguments:
+              parameters:
+                - name: stage_name
+                  value: removal-downstream
+                - name: lock_group
+                  value: downstream
+                - name: dbt_select
+                  value: {{ `"{{workflow.parameters.dbt_select}}"` }}
+                - name: dbt_exclude
+                  value: {{ `"{{workflow.parameters.dbt_exclude}}"` }}
+                - name: dbt_full_refresh
+                  value: "true"
+{{- end }}

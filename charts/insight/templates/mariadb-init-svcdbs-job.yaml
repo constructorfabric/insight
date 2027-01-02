@@ -1,0 +1,130 @@
+{{/*
+Helm Hook Job that provisions each backend service's owned MariaDB
+database — CREATE DATABASE + GRANT — against whatever `mariadb.host`
+resolves to. MariaDB is external (out-of-chart L2 — layered L2, managed
+RDS / Cloud SQL, …); this Job dials `mariadb.host` directly, waits for
+it to accept connections, then runs the SQL.
+
+Hook timing: `pre-install,pre-upgrade`. The DB must exist BEFORE the
+application pods (identity-resolution, etc.) start — otherwise their
+migration init-containers fail and helm's `--wait` blocks on
+CrashLoopBackOff'd pods until the timeout, never reaching post-*
+hooks. Pre-* fires BEFORE main resources apply, so by the time the
+identity-resolution pod is scheduled, the database already exists.
+
+Prerequisite: `insight-db-creds` must exist in the namespace BEFORE
+helm install/upgrade runs. In gitops mode (`apply-app-secrets` step
+of `make deploy`) and on upgrades in autoGenerate mode (Secret
+persists across releases), this holds. Fresh autoGenerate-mode
+installs on a brand-new namespace need a separate
+fix — likely converting the Secret template into a hook itself with
+hook-weight < 5 — tracked separately.
+
+Idempotent. Re-runs on every upgrade — both `CREATE DATABASE IF NOT
+EXISTS` and `GRANT ALL` are no-ops on the second-and-later runs.
+
+When a future backend service adds its own DB requirement, append a
+gated block below following the identity pattern: read the service's
+`<svc>.databaseName` from values, CREATE + GRANT, leave a log line.
+The list lives HERE; do not mirror it elsewhere.
+*/}}
+{{- $kcdb := .Values.keycloak.deploy }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "insight.fullname" . }}-mariadb-init-svcdbs
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mariadb-init
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "insight.fullname" . }}-mariadb-init
+        app.kubernetes.io/component: mariadb-init
+    spec:
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: db-init
+          # MariaDB client image, pinned independently — bump in lockstep
+          # with the external L2 MariaDB minor so client/server protocols
+          # align. Bitnami legacy image namespace (post-2025 Bitnami
+          # licensing change).
+          image: docker.io/bitnamilegacy/mariadb:11.4.4-debian-12-r0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MARIADB_HOST
+              value: {{ include "insight.mariadb.host" . | quote }}
+            - name: MARIADB_PORT
+              value: {{ include "insight.mariadb.port" . | quote }}
+            - name: MARIADB_USER
+              value: {{ required "mariadb.username is required" .Values.mariadb.username | quote }}
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: insight-db-creds
+                  key: mariadb-root-password
+          {{- /* SQL is built with printf to keep MariaDB identifier
+                 backticks literal (heredoc-with-backticks would trigger
+                 bash command substitution). */}}
+          command:
+            - bash
+            - -ec
+            - |
+              echo "Waiting for MariaDB at ${MARIADB_HOST}:${MARIADB_PORT}..."
+              for i in $(seq 1 60); do
+                if mariadb -h"$MARIADB_HOST" -P"$MARIADB_PORT" -uroot -e 'SELECT 1' >/dev/null 2>&1; then
+                  echo "MariaDB reachable after $i attempt(s)."
+                  break
+                fi
+                if [ "$i" = "60" ]; then
+                  echo "ERROR: MariaDB did not become reachable within 2 minutes" >&2
+                  exit 1
+                fi
+                sleep 2
+              done
+
+              echo "Provisioning per-service databases..."
+              {{- if .Values.identityResolution.deploy }}
+              IDENTITY_DB={{ required "identityResolution.databaseName is required" .Values.identityResolution.databaseName | quote }}
+              SQL=$(printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`%%`; FLUSH PRIVILEGES;' \
+                "$IDENTITY_DB" "$IDENTITY_DB" "$MARIADB_USER")
+              mariadb -h"$MARIADB_HOST" -P"$MARIADB_PORT" -uroot -e "$SQL"
+              echo "Provisioned ${IDENTITY_DB} (granted to ${MARIADB_USER}@%)."
+              {{- end }}
+              {{- if (((.Values.global).insightV3Core).deploy) }}
+              CORE_DB={{ required "analytics.v3.databaseName is required" .Values.analytics.v3.databaseName | quote }}
+              SQL=$(printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`%%`; FLUSH PRIVILEGES;' \
+                "$CORE_DB" "$CORE_DB" "$MARIADB_USER")
+              mariadb -h"$MARIADB_HOST" -P"$MARIADB_PORT" -uroot -e "$SQL"
+              echo "Provisioned ${CORE_DB} (granted to ${MARIADB_USER}@%)."
+              {{- end }}
+              CONNECTORS_DB={{ required "connectors.databaseName is required" .Values.connectors.databaseName | quote }}
+              SQL=$(printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`%%`; FLUSH PRIVILEGES;' \
+                "$CONNECTORS_DB" "$CONNECTORS_DB" "$MARIADB_USER")
+              mariadb -h"$MARIADB_HOST" -P"$MARIADB_PORT" -uroot -e "$SQL"
+              echo "Provisioned ${CONNECTORS_DB} (granted to ${MARIADB_USER}@%)."
+              AUTHENTICATOR_DB={{ required "authenticator.databaseName is required" .Values.authenticator.databaseName | quote }}
+              SQL=$(printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`%%`; FLUSH PRIVILEGES;' \
+                "$AUTHENTICATOR_DB" "$AUTHENTICATOR_DB" "$MARIADB_USER")
+              mariadb -h"$MARIADB_HOST" -P"$MARIADB_PORT" -uroot -e "$SQL"
+              echo "Provisioned ${AUTHENTICATOR_DB} (granted to ${MARIADB_USER}@%)."
+              {{- if $kcdb }}
+              KC_DB={{ .Values.keycloak.database.name | quote }}
+              KC_DB_USER={{ required "keycloak.database.username is required" .Values.keycloak.database.username | quote }}
+              SQL=$(printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`%%`; FLUSH PRIVILEGES;' \
+                "$KC_DB" "$KC_DB" "$KC_DB_USER")
+              mariadb -h"$MARIADB_HOST" -P"$MARIADB_PORT" -uroot -e "$SQL"
+              echo "Provisioned ${KC_DB} (granted to ${KC_DB_USER}@%)."
+              {{- end }}
+              echo "Done."

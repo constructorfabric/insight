@@ -1,0 +1,75 @@
+# insight-keycloak — the stack's Keycloak (identity broker, ADR-0003).
+# Always production shape: `start`, MariaDB-backed, bootstrap admin from a
+# Secret. Realm content is applied by the umbrella's keycloak-config-cli Job
+# — no realm import, no admin-UI channel.
+replicaCount: 1
+
+image:
+  repository: quay.io/keycloak/keycloak
+  tag: "26.8.3"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8085
+
+# Advertised issuer base (browser- AND authenticator-facing). MUST end with
+# /kc — Keycloak 26 hostname-v2 drops --http-relative-path from the
+# advertised issuer.
+hostname: ""
+
+# Admin console base URL. The route never exposes /kc/admin — admin access
+# is `kubectl port-forward svc/<release>-keycloak <service.port>`, and this
+# is the URL the console advertises for that. Empty = derived as
+# http://localhost:<service.port>/kc.
+adminHostname: ""
+
+# Secret with keys `username`/`password` (bootstrap admin).
+admin:
+  existingSecret: ""
+
+# MariaDB connection; password via secretKeyRef.
+database:
+  host: ""
+  port: 3306
+  name: "keycloak"
+  username: ""
+  passwordSecret: {name: "", key: ""}
+
+# Optional HTTPRoute on the shared Gateway exposing only /kc/realms and
+# /kc/resources (Keycloak serves under /kc natively — no rewrite). /kc/admin
+# stays cluster-internal; see adminHostname.
+route:
+  enabled: false
+  parentRef:
+    name: insight
+    namespace: insight-infra
+    # Target listener on the Gateway (e.g. https). Empty = all listeners.
+    sectionName: ""
+  host: ""
+  # More hostnames, e.g. "*.insight.example": each tenant realm serves its
+  # issuer on the tenant host.
+  hosts: []
+  annotations: {}
+
+# The `insight` login theme, mounted at /opt/keycloak/themes/insight. It
+# overrides two pages and inherits the others from `keycloak.v2`:
+# - the login page: the identity provider buttons only, with no password form;
+# - the page Keycloak serves when a request names an execution that no longer
+#   matches the authentication session.
+# Always mounted, but inert until a realm binds it with `loginTheme: insight`.
+# Bind it only on a Keycloak this chart deploys.
+theme:
+  # Where that page hands the browser back to. Relative on purpose: Keycloak
+  # rides /kc on the same Gateway host as the SPA, so "/" is the app. An
+  # install that splits the two hosts must set an absolute URL. The
+  # `auth_error` marker drives the SPA's retry-once-then-stop guard.
+  #
+  # SAFETY: Keycloak resolves ${...} in theme properties against the server's
+  # own environment and serves the result in the page, so such a value is
+  # refused at render time rather than published.
+  returnUrl: "/?auth_error=kc_page_expired"
+
+resources:
+  requests: {cpu: 100m, memory: 384Mi}
+  limits: {cpu: "1", memory: 768Mi}

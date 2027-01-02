@@ -1,0 +1,79 @@
+name: GHCR cleanup
+
+# Retention for the images this repo publishes (see build-images.yml):
+#
+#   • trunk tags (`YYYY.MM.DD.HH.MM-sha7`, suffix-less) — deleted after 4
+#     weeks on a daily schedule, keeping the 15 newest per package as a
+#     backstop. `latest` and the branch-suffixed tags never match the glob.
+#   • branch tags (`…-sha7.<sanitized-branch>`) — swept nightly:
+#     versions all of whose tags point at branches that no longer exist are
+#     deleted. `release-*` suffixes are exempt: their images are kept
+#     forever (customer-release pins).
+#
+# snok/container-retention-policy v3 is multi-arch aware: it protects
+# untagged per-arch digests referenced by tagged manifest lists.
+
+on:
+  schedule:
+    - cron: "5 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Report orphaned branch tags without deleting"
+        type: boolean
+        default: false
+
+permissions:
+  packages: write
+  contents: read
+
+env:
+  SERVICE_IMAGES: "insight-analytics insight-authenticator insight-frontend insight-gateway insight-git-cli-proxy insight-identity-resolution insight-connectors insight-seed insight-toolbox"
+  CONNECTOR_IMAGES: "source-active-directory-insight source-bamboohr-insight source-claude-team-invoices-insight source-hubspot-insight source-slack-insight source-sonarqube-insight"
+
+# Routing: .github/runners/README.md.
+jobs:
+  trunk:
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
+    timeout-minutes: 15
+    steps:
+      - uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
+        with:
+          account: constructorfabric
+          token: ${{ secrets.GITHUB_TOKEN }}
+          image-names: ${{ env.SERVICE_IMAGES }} ${{ env.CONNECTOR_IMAGES }}
+          # Fixed-length trunk format only: branch tags carry a `.suffix`
+          # (longer), `latest` doesn't match either.
+          image-tags: "2???.??.??.??.??-???????"
+          cut-off: 4w
+          keep-n-most-recent: 15
+          dry-run: false
+
+  # Every cache write re-points a buildcache tag and leaves the previous
+  # manifest untagged; nothing references those, so they only cost storage.
+  buildcache:
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
+    timeout-minutes: 15
+    steps:
+      - uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
+        with:
+          account: constructorfabric
+          token: ${{ secrets.GITHUB_TOKEN }}
+          image-names: insight-buildcache
+          tag-selection: untagged
+          cut-off: 1w
+          dry-run: false
+
+  orphan-sweep:
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sweep branch tags whose branch is gone
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGES: ${{ env.SERVICE_IMAGES }} ${{ env.CONNECTOR_IMAGES }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: python3 .github/workflows/scripts/ghcr-orphan-sweep.py

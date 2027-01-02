@@ -1,0 +1,15 @@
+{{ config(
+    materialized='incremental',
+    incremental_strategy='append',
+    engine=insight_engine('MergeTree'),
+    order_by=['unique_key', '_tracked_at'],
+    settings={'allow_nullable_key': 1},
+    schema='staging',
+    tags=['cursor']
+) }}
+
+{{ snapshot(
+    source_ref=source('bronze_cursor', 'cursor_members'),
+    unique_key_col='unique_key',
+    check_cols=['name', 'role', 'isRemoved']
+) }}

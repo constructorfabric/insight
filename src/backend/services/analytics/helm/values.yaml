@@ -1,0 +1,170 @@
+replicaCount: 1
+
+global:
+  sqlApi:
+    enabled: false
+  # deploy runs insight-v3-core in this pod.
+  insightV3Core:
+    deploy: false
+  mcp:
+    enabled: false
+    # The query_sql tool. It reads the rows of every tenant.
+    querySql: true
+    publicUrl: ""
+    jwksUrl: ""
+
+podAnnotations: {}
+# The umbrella renders the Deployment itself to add its own pod annotations.
+renderedByUmbrella: false
+
+image:
+  repository: ghcr.io/constructorfabric/insight-analytics
+  tag: "" # MUST be set by the operator. No `:latest` default.
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8081
+
+aiAssist:
+  enabled: false
+  # Secret with `token-encryption-key` and, optionally, `api-key`. Empty means
+  # the keys come from `existingSecret`.
+  credentialsSecret: ""
+
+mcp:
+  port: 8086
+  maxConcurrentQueries: 16
+  # Pre-create this Secret with the dedicated ClickHouse password.
+  credentialsSecret: insight-mcp-creds
+  clickhouseUser: insight_mcp
+  clickhousePasswordKey: clickhouse-password
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+    ephemeral-storage: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+    ephemeral-storage: 512Mi
+
+metricCatalog:
+  tenantMetricsEnabled: false
+
+reports:
+  tempDir: /app/data/reports
+  storageSizeLimit: 256Mi
+
+# Read only when global.externalSources is empty. Set global.externalSources
+# instead: insight-v3-core reads it too.
+externalSources: []
+
+# OpenTelemetry export. Off by default; the umbrella overrides these via
+# APP__opentelemetry__* env vars when `global.observability.otlp.endpoint` is set.
+opentelemetry:
+  metrics:
+    enabled: false
+  tracing:
+    enabled: false
+  exporter:
+    kind: otlp_grpc # otlp_grpc | otlp_http
+    endpoint: "" # e.g. http://alloy.insight-infra.svc.cluster.local:4317
+
+# Pre-provisioned Secret carrying the gears-rust host's leaf-config overrides
+# (injected via envFrom; they override the mounted config ConfigMap):
+#   APP__gears__analytics__config__database_url
+#   APP__gears__analytics__config__clickhouse_url|_database|_user|_password
+#   APP__gears__analytics__config__identity_url
+#
+# The umbrella populates `insight-analytics-config` automatically; for
+# standalone installs the operator pre-creates an equivalent Secret and
+# sets `existingSecret` to its name.
+existingSecret: ""
+
+# Optional Secret read ONLY by the migrate hook Job, listed after
+# `existingSecret` so its keys win. The umbrella renders it as a pre-install
+# hook so migrations can run before the release's own Secrets exist. Empty
+# disables the extra ref.
+migrateEnvSecret: ""
+
+visibilityPolicy: "org_chart"
+
+# Gateway-JWT verification (cf-gears-oidc-authn-plugin). These
+# render into the plugin's `jwt.trusted_issuers` / `expected_audience` in the
+# ConfigMap (nested/list-shaped, so not env-injectable). The plugin resolves the
+# JWKS via OIDC discovery on the issuer over https ONLY.
+gateway:
+  # `iss` the token carries = the authenticator's gateway_issuer (gateway
+  # origin). The plugin fetches `{issuer}/.well-known/openid-configuration`.
+  issuer: ""
+  # Optional discovery override: where to fetch the discovery document, when the
+  # public `issuer` is not reachable from in-cluster. `{issuer}` is substituted
+  # with the matched `iss`. Leave empty to use the issuer directly.
+  discoveryUrl: ""
+  # Expected `aud`. Fixed by the authenticator's claim contract.
+  audience: "internal-services"
+  # Optional extra TLS trust roots (PEM paths inside the pod) for the discovery/
+  # JWKS fetch — e.g. an internal CA. Empty for a publicly-trusted issuer cert.
+  caCertPaths: []
+  # Secret holding the discovery issuer's CA under key `ca.crt` (the
+  # authenticator's authn-tls cert Secret). When set, it is mounted read-only at
+  # /etc/insight/authn-ca and `caCertPaths` should include
+  # `/etc/insight/authn-ca/ca.crt`. The umbrella wires both automatically.
+  caCertSecret: ""
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5
+
+# The service's ClickHouse login, read by secretKeyRef. The insight chart sets
+# it to the service's own user; empty keeps the login in `existingSecret`.
+clickhouseLogin:
+  user: ""
+  passwordSecret: ""
+  passwordKey: ""
+
+# insight-v3-core as a second gear, served under /v3 on the service port.
+v3:
+  # Pre-created Secret carrying the APP__gears__insight_v3_core__config__*
+  # leaf overrides (ClickHouse, MariaDB, identity and analytics URLs).
+  existingSecret: ""
+  # Optional Secret read only by the migrate hook, after existingSecret.
+  migrateEnvSecret: ""
+  # The gear's own ClickHouse login, read by secretKeyRef. Empty keeps the
+  # login in existingSecret.
+  clickhouseLogin:
+    user: ""
+    passwordSecret: ""
+    passwordKey: ""
+  # Secret with the private key of the `insight-v3` service principal.
+  serviceKey:
+    secret: ""
+    key: key.pem
+  # Metric alerts. The Redis must persist (AOF or RDB on a volume).
+  alerts:
+    enabled: false
+    redis:
+      host: ""
+      port: 6379
+      passwordSecret: insight-db-creds
+      passwordKey: redis-password
+    # Optional Secret carrying
+    # APP__gears__insight_v3_core__config__alerts__destinations__<name>__<field>.
+    existingSecret: ""
+
+# Bounds of each ClickHouse query: timeoutSecs, maxThreads, maxMemoryBytes.
+# A key left out keeps the default of the insight-clickhouse library
+# (30 s, 4 threads, 1.5 GiB). These keys override global.clickhouseQuery.
+clickhouseQuery: {}

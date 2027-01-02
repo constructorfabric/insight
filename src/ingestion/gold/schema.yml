@@ -1,0 +1,1886 @@
+version: 2
+
+models:
+  - name: ai_metric_evidence
+    description: >
+      Materialized MergeTree evidence serving table for AI source measures.
+      AI silver retains daily usage summaries, so rows use source_summary
+      granularity except active-day population rows.
+    columns: &metric_evidence_columns
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source family"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ai_usage', 'ai_cost', 'collab', 'git', 'task', 'wiki']
+      - name: entity_type
+        description: "Measured entity type"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Source identity of the measured entity, normalized by
+          `normalized_email()`. For a person that is the email the source
+          recorded — NOT the canonical person id: the analytics runtime joins
+          `identity.person_map` when it serves, so a correction lands without
+          rebuilding this relation. Rows whose email cannot resolve stay here
+          and start counting the moment it does. Empty only on a row that
+          carries an account key, which resolves account-first instead.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          Source family of the author's account binding, in the identity
+          store's vocabulary (e.g. github, bitbucket). '' when the row carries
+          no account-keyed fact: resolution then stays on the email path.
+        tests:
+          - not_null
+      - name: account_source_id
+        description: >
+          Raw connector source id of the account binding. The read-time join
+          hashes it with sipHash128, in lockstep with how the connectors'
+          identity_inputs mint `insight_source_id`.
+      - name: account_id
+        description: >
+          Source-native account id of the row's author. Rows with an account
+          resolve account-first through `identity.account_assignment` — an
+          account bound to the excluded person attributes to nobody and never
+          falls back to the email map.
+      - name: metric_date
+        description: "Date used by metric period filtering"
+        tests:
+          - not_null
+      - name: observed_at
+        description: "Optional event timestamp"
+      - name: measure_key
+        description: "Source measure key"
+        tests:
+          - not_null
+      - name: record_id
+        description: "Deterministic total-order key within the measure scope"
+        tests:
+          - not_null
+      - name: record_kind
+        description: "Source record classification"
+        tests:
+          - not_null
+      - name: granularity
+        description: "Evidence grain: event, source_summary, or derived_population"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['event', 'source_summary', 'derived_population']
+      - name: record_label
+        description: "Human-readable record label"
+      - name: contribution
+        description: "Nullable numeric contribution to the source measure"
+      - name: subject_key
+        description: "Nullable subject for distinct-count computations"
+      - name: dimensions
+        description: "Typed metric dimensions inherited by filtering and grouping"
+      - name: details
+        description: "Additional display fields keyed by stable field name"
+
+  - name: git_authored_commits
+    description: >
+      One row per authored commit that reaches a git measure: the surviving row
+      of the commit-hash collapse, with branch scope, repository, project and
+      source dimensions already resolved. Branch scope belongs to the commit,
+      not to the copy: a hash held by several repositories lands if any copy
+      did, and a copy whose own repository shows the landing is the one that
+      survives. Materialized so the commit class read and the collapse run
+      once per build in their own query budget.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: commit_hash
+        description: "Commit identifier; one row per tenant, data source and hash"
+        tests:
+          - not_null
+
+  - name: git_commit_file_changes
+    description: >
+      File changes attached to the commit row that survived the hash collapse,
+      one row per commit, path, change type and object id pair. Materialized so
+      the file-change class read runs in its own query budget.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: commit_hash
+        description: "Commit the change is attached to"
+        tests:
+          - not_null
+
+  - name: git_deduplicated_file_changes
+    description: >
+      The collected file changes reduced to one row per change CONTENT within a
+      repository and path, with the earliest carrying commit kept, and the
+      superseded merge-result paths removed. This is the set every git size
+      measure sums: a cherry-pick, a squash and a rebase copy all describe one
+      authored change, and counting each carrier would report those lines more
+      than once. Materialized so the collapse runs once per build in its own
+      query budget rather than once per reference inside the evidence build.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector instance of the surviving carrier"
+        tests:
+          - not_null
+      - name: project_key
+        description: "Project the repository belongs to"
+      - name: repo_slug
+        description: "Repository the content entered"
+      - name: commit_hash
+        description: "Earliest commit that carries the content"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: file_path
+        description: "Path the content was written to"
+        tests:
+          - not_null
+      - name: file_extension
+        description: "Extension of file_path, lowercased, empty when it has none"
+      - name: change_type
+        description: "Vendor change type as reported (added, modified, renamed, ...)"
+      - name: lines_added
+        description: "Added lines of the surviving carrier's diff for the path"
+      - name: lines_removed
+        description: "Removed lines of the surviving carrier's diff for the path"
+
+  - name: git_default_branch_commits
+    description: >
+      Commits that reached a repository's default branch, either through a
+      merged pull request or by carrying content a default-branch commit also
+      carries at the same path, unless the default branch already held that
+      content when the commit was written: one row per
+      tenant/source/project/repo/commit.
+      Materialized so the membership joins run once per build in their own
+      query budget; the commit collapse reads it by tenant, data source and
+      hash alongside the sync-time is_default_branch flag.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: commit_hash
+        description: "Commit identifier within the repository"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+
+  - name: git_merge_results
+    description: >
+      The commit a merged pull request produced on its destination, one row per
+      request whose reported hash names exactly one collected commit and that
+      has at least one linked commit collected. A result that is itself a
+      linked commit (a fast-forward merge) has no row. Materialized so the
+      resolution runs once per build in its own query budget for the two models
+      that read it.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: project_key
+        description: "Project the repository belongs to"
+      - name: repo_slug
+        description: "Repository of the pull request"
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: pr_id
+        description: "Pull request identifier within the repository"
+        tests:
+          - not_null
+      - name: commit_hash
+        description: "The result commit, resolved to its full collected hash"
+        tests:
+          - not_null
+      - name: linked_hashes
+        description: "Distinct hashes of the commits linked to the request, collected or not"
+      - name: is_fully_collected
+        description: "1 when every linked commit was collected, 0 when only some were"
+
+  - name: git_superseded_file_changes
+    description: >
+      Paths on a merge-result commit whose work a collected commit of the same
+      pull request already carries, for the partial-coverage case the content
+      dedup cannot reach: one row per tenant/source/commit/path. The git
+      evidence build subtracts it before deduplicating file changes.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: commit_hash
+        description: "The merge-result commit whose copy of the path is suppressed"
+        tests:
+          - not_null
+      - name: file_path
+        description: "Path a collected commit of the same request already carries"
+        tests:
+          - not_null
+
+  - name: git_review_events
+    description: >
+      One row per pull-request review or comment, with the actor resolved, the
+      request it sits on joined, and its dimension tuple built. Materialized so
+      the identity map and the pull-request join run once per build in their own
+      query budget rather than competing for memory with every other git measure
+      inside the evidence query.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: event_key
+        description: "The silver event's unique key — several events by one person on one request stay distinct"
+        tests:
+          - not_null
+      - name: event_kind
+        description: "'review' for a submitted verdict, 'comment' for a conversation or review-thread comment"
+      - name: entity_id
+        description: "The actor's normalized e-mail; rows without one are dropped here, not downstream"
+        tests:
+          - not_null
+
+  - name: git_derived_commits
+    description: >
+      Commits whose work is already counted on another commit, one row per
+      tenant/data_source/commit_hash/reason. merge_result is the commit a
+      merged pull request produced on its destination (a squash result or the
+      last rebased copy), marked only when every linked branch commit was
+      collected; patch_duplicate is a later carrier of a patch id an earlier
+      commit in the same repository authored (a rebase copy or a cherry-pick).
+      The git
+      evidence build excludes these from both the commit and the line figures,
+      so one authored change counts once and the two figures describe the same
+      set of commits.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: commit_hash
+        description: "Commit identifier within the source"
+        tests:
+          - not_null
+      - name: reason
+        description: "Why the commit is derived"
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['merge_result', 'patch_duplicate']
+
+  - name: git_metric_evidence
+    description: >
+      Materialized MergeTree evidence serving table for Git source measures.
+      Commit and pull-request measures retain event grain; line measures keep
+      one row per commit per file dimension set, so every line traces to its
+      commit. Active commit days keep one row per commit with its date as the
+      subject, so distinct counts stay exact at every supported breakdown.
+    columns: *metric_evidence_columns
+
+  - name: collab_deliberate_activity
+    description: >
+      One row per tenant, collaboration key, account, day and tool on which the
+      key did deliberate work: sent chat messages, sent email, touched or shared
+      files, or attended meetings or calls. Keyed as collab_metric_evidence keys
+      its rows. meeting_reported marks a key that some meeting source reported.
+      Materialized so the evidence build reads the deduplicated days once per
+      read, not the four activity classes again.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: entity_id
+        description: "Normalized email, or the opaque account key of a row without one"
+        tests:
+          - not_null
+      - name: row_account_source_type
+        description: "Account source type of a chat row keyed by its account; '' otherwise"
+      - name: row_account_source_id
+        description: "Account source id of a chat row keyed by its account; '' otherwise"
+      - name: row_account_id
+        description: "Account id of a chat row keyed by its account; '' otherwise"
+      - name: metric_date
+        description: "Activity day"
+        tests:
+          - not_null
+      - name: tool_value
+        description: "Source tool: data_source without the insight_ prefix"
+      - name: meeting_reported
+        description: "1 when a meeting source reported the key on any day, else 0"
+
+  - name: collab_metric_evidence
+    description: >
+      Materialized MergeTree evidence serving table for collaboration source
+      measures. Source summaries retain daily grain or one row per named attended
+      meeting, all marked as source_summary; focus, activity, and meeting-free
+      populations are marked as derived.
+    columns: *metric_evidence_columns
+
+  - name: task_metric_evidence
+    description: >
+      Materialized MergeTree evidence serving table for task source measures.
+      Every row is one issue's share of one measure, carrying the issue's ref
+      and title: closes, reopens and verification results per issue-day, in-progress and worklog
+      seconds per person-day and issue, and a person-day's estimate deviation
+      split equally among the issues estimated that day.
+    columns: *metric_evidence_columns
+
+  - name: wiki_metric_evidence
+    description: >
+      Materialized MergeTree evidence serving table for wiki source measures.
+      Page creation rows retain event grain; edits and engagement expose the
+      established daily summaries retained by the silver contracts.
+    columns: *metric_evidence_columns
+
+  - name: ci_metric_evidence
+    description: >
+      Materialized MergeTree evidence serving table for CI measures — the
+      first TENANT-grain family: entity_id is the tenant id, there is no
+      person and no identity join (issue #2803). One row per decided run per
+      measure it feeds; run_duration_min keeps event grain for query-time
+      percentiles. Deployment rows fold the latest status event in; no event
+      yet reads as the visible 'pending' outcome. Deliberately NOT the shared
+      person-grain column anchor: this family's source_key and entity_type
+      would fail its accepted-values pins.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source family — always ci here"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ci']
+      - name: entity_type
+        description: "Measured entity type — always the tenant for CI"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['tenant']
+      - name: entity_id
+        description: >
+          The tenant id, verbatim — the shape the results compiler expects
+          for tenant-entity reads (entity_id = insight_tenant_id). No identity
+          resolution happens for this family.
+        tests:
+          - not_null
+      - name: source_entity_id
+        description: >
+          Same tenant id — kept so the evidence contract keeps one column
+          set across families; there is no source-native identity to record.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          Always '' — a tenant-grain row carries no account binding. Present
+          because the analytics validator probes one column set across
+          families.
+        tests:
+          - not_null
+      - name: account_source_id
+        description: "Always '' — no account binding to hash."
+        tests:
+          - not_null
+      - name: account_id
+        description: "Always '' — no account binding to resolve."
+        tests:
+          - not_null
+      - name: metric_date
+        description: "Run start date; deployment creation date"
+        tests:
+          - not_null
+      - name: observed_at
+        description: "Run start instant; NULL on deployment rows"
+      - name: measure_key
+        description: "Source measure key"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - runs
+                  - gate_runs
+                  - gate_passed
+                  - gate_first_try_passed
+                  - gate_retried
+                  - run_duration_min
+                  - run_hours
+                  - deployments
+                  - runs_matched_commit
+                  - commits_observed
+      - name: record_id
+        description: >
+          Deterministic total-order key within the measure scope; insight_source_id
+          leads it, so two source instances covering the same repository
+          cannot collide.
+        tests:
+          - not_null
+      - name: record_kind
+        description: "ci_run for run measures, deployment for deployments, commit for commits_observed"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ci_run', 'deployment', 'commit']
+      - name: granularity
+        description: "Always event: one row per run / deployment"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['event']
+      - name: record_label
+        description: "Pipeline name + run number, or environment + outcome"
+      - name: contribution
+        description: "Nullable numeric contribution to the source measure"
+      - name: subject_key
+        description: "Unused by this family (no distinct-count measure); always NULL"
+      - name: dimensions
+        description: >
+          Run rows carry repository / pipeline / trigger / outcome /
+          hour_block; deployment rows carry repository / environment /
+          outcome / env_kind (production, or preview vs static by the
+          vendor's transient flag).
+      - name: details
+        description: "Drilldown display fields keyed by stable field name"
+
+  - name: ai_cost_metric_evidence
+    description: >
+      Materialized MergeTree evidence serving table for AI cost measures, all at
+      source_summary granularity. For Claude Team, a month-grain row is one
+      seat-month, dated at the first day of the month it bills for; a day-grain
+      row is one reading of a seat, dated at the day it was read. For Codex,
+      both are one day of a person's usage: the month-grain row has the date of
+      the first day of the month, the day-grain row has the date of the usage. A
+      Claude Team day-grain row carries covers_days, the span from the previous
+      reading in the same billing month or from the 1st for the first one: a
+      reading attributed to the wrong month at a boundary keeps its money and
+      loses that span. A separate family from ai_metric_evidence because one
+      evidence relation is bound per source.
+    columns: *metric_evidence_columns
+
+  - name: ai_cost_metric_observations
+    description: >
+      Source measure observations for the unified metrics runtime, AI cost
+      family. One row per (tenant, entity, metric date, measure, dimension tuple).
+      seat_cost_usd is the invoiced price of the seat for one billing period
+      (the full year on yearly billing), from the per-seat amount on the
+      invoice's subscription lines, at the tier the seat held when its billing
+      period began. extra_usage_usd is the usage cost on top of the seat fee.
+      For Claude Team, it is the money the vendor billed once that seat exhausted
+      the usage included in its fee. For Codex, it is an estimate from the credits
+      used and the configured price. extra_usage_limit_usd is the admin-set ceiling
+      on the Claude Team spend, and serves only as the utilisation denominator.
+      daily_extra_usage_usd is the same money by day. For Claude Team, it is the
+      increase since the last reading, so it can cover several days. For Codex, it
+      is the cost of that day.
+      The month-grain measures are dated at the first day of the billing month
+      they charge for, so their date never moves with the sync schedule. A
+      reading taken on that month's last calendar day may raise the month but
+      never lower it: the endpoint names no billing period, so a drop there
+      cannot be told apart from its counter having already rolled over. A
+      reading taken before that rollover overstates the month it lands in, and
+      the same rewriting rule erases it once the month's real readings arrive —
+      a month whose only reading is that one keeps it.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ai_cost']
+      - name: entity_type
+        description: "Measured entity type"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Canonical person id, stamped into the evidence relation once per gold
+          build. Source rows whose email identity cannot resolve never reach
+          this relation.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Account-binding source family; '' — no account-keyed facts here"
+      - name: account_source_id
+        description: "Raw connector source id of the account binding; '' here"
+      - name: account_id
+        description: "Source-native account id; '' keeps resolution on the email path"
+      - name: metric_date
+        description: >
+          For a month-grain measure, the first day of the month it bills for, so
+          the date does not move with the sync schedule. For daily_extra_usage_usd,
+          the day of the reading for Claude Team and the day of the usage for Codex.
+        tests:
+          - not_null
+      - name: observed_at
+        description: "NULL here; the read timestamp lives on the evidence row."
+      - name: measure_key
+        description: "Source measure key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - seat_cost_usd
+                  - extra_usage_usd
+                  - extra_usage_limit_usd
+                  - daily_extra_usage_usd
+      - name: value
+        description: >
+          Measure value. Rows are emitted only when the source provides a
+          value, so value is never NULL; the column stays Nullable(Float64)
+          in the published contract.
+        tests:
+          - not_null
+      - name: subject_key
+        description: "Always NULL — no distinct-count measure in this family."
+      - name: dimensions
+        description: >
+          Array(Tuple(key, value, label)) carrying tool and seat_tier. A seat
+          with no tier reports 'unknown' rather than dropping the dimension.
+
+  - name: ai_metric_observations
+    description: >
+      Source measure observations for the unified metrics runtime. One row per
+      (tenant, entity, day, measure, dimension tuple). Emits measures, not
+      metrics: the analytics service metric registry binds input roles to
+      measure keys and compiles result queries against this relation. The
+      column set is a published contract — the analytics service schema validator
+      probes it at runtime (`OBSERVATION_COLUMNS`); changing it requires a
+      coordinated backend change.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ai_usage']
+      - name: entity_type
+        description: "Measured entity type"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Source identity of the measured entity — `entity_type + entity_id`
+          identifies it, and for a person that is the normalized source email.
+          The analytics runtime resolves it to a canonical person through
+          `identity.person_map` at query time; identity_resolution_coverage
+          reports how much of this relation currently resolves.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Account-binding source family; '' — no account-keyed facts here"
+      - name: account_source_id
+        description: "Raw connector source id of the account binding; '' here"
+      - name: account_id
+        description: "Source-native account id; '' keeps resolution on the email path"
+      - name: metric_date
+        description: "Observation date"
+        tests:
+          - not_null
+      - name: observed_at
+        description: >
+          Intra-day observation timestamp for future point-in-time semantics.
+          NULL for day-grain aggregate measures.
+      - name: measure_key
+        description: "Source measure key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - accepted_lines
+                  - removed_lines
+                  - active_day
+                  - cost_usd
+                  - accepted_edit_actions
+                  - tool_use_offered
+                  - dev_conversations
+                  - assistant_messages
+                  - assistant_actions
+                  - chat_assistant_conversations
+                  - prs_with_assistant
+                  - prs_total
+      - name: value
+        description: >
+          Measure value. Rows are emitted only when the source provides a
+          value, so value is never NULL; the column stays Nullable(Float64)
+          in the published contract.
+        tests:
+          - not_null
+      - name: subject_key
+        description: >
+          Distinct-count subject for future distinct-count semantics. NULL for
+          measures without distinct-count support.
+      - name: dimensions
+        description: >
+          Array(Tuple(key, value, label)) of all dimensions the source emits
+          for the measure. Values and labels come straight from class-contract
+          columns, which the silver contract guarantees non-null.
+
+  - name: git_metric_observations
+    description: >
+      Source measure observations for the unified metrics runtime, git
+      family. Day-grain measures emit one row per (tenant, entity, day,
+      measure, dimension tuple); commit_day emits one row per dimensioned
+      active-date subject. Duration and size measures intentionally retain one
+      row per source event, so multiple rows per that key are valid — they
+      feed median metrics, which aggregate over events at query time. The
+      column set is the same published contract the analytics service schema
+      validator probes (`OBSERVATION_COLUMNS`); changing it requires a
+      coordinated backend change.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['git']
+      - name: entity_type
+        description: "Measured entity type"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Source identity of the measured entity — `entity_type + entity_id`
+          identifies it, and for a person that is the normalized source email.
+          The analytics runtime resolves it to a canonical person through
+          `identity.person_map` at query time; identity_resolution_coverage
+          reports how much of this relation currently resolves.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          Source family of the author's account binding, in the identity
+          store's vocabulary. '' when the row carries no account-keyed fact.
+        tests:
+          - not_null
+      - name: account_source_id
+        description: >
+          Raw connector source id of the account binding; the runtime hashes
+          it in lockstep with identity's `insight_source_id` minting.
+      - name: account_id
+        description: >
+          Source-native account id of the row's author. Account-carrying rows
+          resolve account-first through `identity.account_assignment`; an
+          account bound to the excluded person attributes to nobody.
+      - name: metric_date
+        description: >
+          Observation date: commit date for commit-derived measures,
+          created_on for created-PR measures, first review for time to first
+          review, and close date for merged-PR measures.
+        tests:
+          - not_null
+      - name: observed_at
+        description: >
+          Intra-day observation timestamp for future point-in-time
+          semantics. NULL for all git measures.
+      - name: measure_key
+        description: "Source measure key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - commit_count
+                  - commit_day
+                  - commit_change_size
+                  - code_lines_added
+                  - test_lines_added
+                  - test_and_code_lines_added
+                  - lines_added
+                  - lines_removed
+                  - pr_created
+                  - pr_created_merged
+                  - pr_abandoned
+                  - pr_reviewed
+                  - pr_reviewer_count
+                  - pr_multi_reviewed
+                  - pr_merged
+                  - pr_merged_without_approval
+                  - pr_commit_count
+                  - pr_cycle_hours
+                  - pr_change_size
+                  - pr_first_review_hours
+                  - pr_review_wait_share
+                  - pr_review_to_merge_hours
+                  - pr_approval_to_merge_hours
+                  - review_submitted
+                  - pr_comment
+                  - pr_comment_on_others
+                  - default_commit_count
+                  - non_default_commit_count
+                  - default_code_lines_added
+                  - non_default_code_lines_added
+                  - default_lines_added
+                  - non_default_lines_added
+                  - default_lines_removed
+                  - non_default_lines_removed
+                  - default_pr_created
+                  - non_default_pr_created
+                  - default_pr_merged
+                  - non_default_pr_merged
+                  - default_commit_day
+                  - default_pr_created_merged
+      - name: value
+        description: >
+          Measure value. Rows are emitted only when the source provides a
+          value, so value is never NULL; the column stays Nullable(Float64)
+          in the published contract.
+        tests:
+          - not_null
+      - name: subject_key
+        description: >
+          Distinct-count subject for future distinct-count semantics. NULL
+          except on commit_day and default_commit_day, where it contains the
+          active calendar date.
+      - name: dimensions
+        description: >
+          Array(Tuple(key, value, label)). `source` carries the git source
+          discriminator with static product labels; `category` (file-change
+          measures) carries the source-agnostic file classification computed
+          by the shared gold macro.
+
+  - name: collab_metric_observations
+    description: >
+      Source measure observations for the unified metrics runtime,
+      collaboration family. Day-grain sum and presence measures emit one row
+      per (tenant, entity, day, measure, dimension tuple). Distinct-count
+      measures (active_day, chat_active_day) stamp the counted subject on
+      subject_key and emit one row per (entity, day, subject); the runtime
+      aggregates them with uniqExact(subject_key). meetings_attended emits one
+      row per attended meeting where the source names them (Zoom), with the
+      meeting as the subject, so the runtime counts a meeting once for a person
+      who joined it from several addresses. The column set is the same
+      published contract the analytics service schema validator probes
+      (`OBSERVATION_COLUMNS`); changing it requires a coordinated backend
+      change.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['collab']
+      - name: entity_type
+        description: "Measured entity type"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Source identity of the measured entity — `entity_type + entity_id`
+          identifies it. For a person it is the normalized source email, or
+          an opaque `account:` key where the source reported no email. The analytics
+          runtime resolves it to a canonical person through
+          `identity.account_assignment` first and `identity.person_map` second
+          at query time; identity_resolution_coverage
+          reports how much of this relation currently resolves.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          Account-binding source family: 'slack' for a Slack chat row,
+          'zoom-guest' for a Zoom guest, '' on an email-keyed row
+      - name: account_source_id
+        description: "Raw connector source id of the account binding; '' on an email-keyed row"
+      - name: account_id
+        description: "Source-native account id; '' keeps resolution on the email path"
+      - name: metric_date
+        description: "Observation date (activity date per source)."
+        tests:
+          - not_null
+      - name: observed_at
+        description: >
+          Intra-day observation timestamp for future point-in-time
+          semantics. NULL for all collaboration measures.
+      - name: measure_key
+        description: "Source measure key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - total_chat_messages
+                  - channel_posts
+                  - direct_and_group_messages
+                  - split_chat_messages
+                  - emails_sent
+                  - emails_received
+                  - emails_read
+                  - files_engaged
+                  - files_shared_internal
+                  - files_shared_external
+                  - files_shared
+                  - meeting_hours
+                  - calendar_meeting_hours
+                  - meetings_attended
+                  - meetings_organized
+                  - workday_meeting_hours
+                  - working_hours
+                  - chat_active_day
+                  - meeting_free_day
+                  - active_day
+      - name: value
+        description: >
+          Measure value. Rows are emitted only when the source provides a
+          value, so value is never NULL; the column stays Nullable(Float64)
+          in the published contract. Distinct-count measures carry a constant
+          1 here and the counted subject on subject_key.
+        tests:
+          - not_null
+      - name: subject_key
+        description: >
+          Distinct-count subject: the date for active_day and chat_active_day.
+          On meetings_attended, the attended
+          meeting (`<source id>:<logical meeting id>`), or the address itself on
+          a daily report that names no meetings. NULL for the other sum and
+          presence measures.
+      - name: dimensions
+        description: >
+          Array(Tuple(key, value, label)). `tool` carries the collaboration
+          tool discriminator (data_source with the insight_ prefix stripped)
+          with static product labels; `scope` (files_shared only) carries the
+          recipient scope (internal/external); `kind` (meetings_attended only)
+          carries the meeting kind: teams_scheduled, teams_adhoc, teams_other,
+          teams_call, or the tool itself where the source reports no split
+          (zoom), and zoom_external for external Zoom meetings. Empty for whole-person measures (workday_meeting_hours,
+          working_hours, meeting_free_day).
+
+  - name: task_metric_observations
+    description: >
+      Source measure observations for the unified metrics runtime, task-delivery
+      family. Reconstructs per-issue lifecycle (status pivot, spans, close and
+      verification outcomes) from the task class contracts. Day-grain sum measures emit one
+      row per (tenant, entity, day, measure); event measures (resolution_days,
+      pickup_days) emit one row per closed issue for query-time median. No distinct-count measure, so subject_key is NULL on every row. The
+      column set is the same published contract the analytics service schema
+      validator probes (`OBSERVATION_COLUMNS`); changing it requires a
+      coordinated backend change.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['task']
+      - name: entity_type
+        description: "Measured entity type"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Normalized email of the assignee or worklog author, '' when the
+          tracker states none for the account. The analytics runtime resolves
+          the row account-first, falling back to `identity.person_map` on this
+          email; identity_resolution_coverage reports how much of this relation
+          currently resolves.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          Tracker account family in the identity store's vocabulary (jira,
+          youtrack, github); '' for a tracker with no account bindings.
+        tests:
+          - not_null
+      - name: account_source_id
+        description: >
+          Raw connector source id of the tracker account; the runtime hashes it
+          in lockstep with identity's `insight_source_id` minting.
+      - name: account_id
+        description: >
+          Tracker account id of the assignee or worklog author; '' with an
+          empty entity_id on an unassigned issue's rows. Rows resolve
+          account-first through `identity.account_assignment`; an account
+          bound to the excluded person attributes to nobody. A row that
+          resolves to no person otherwise counts in the unattributed share.
+      - name: metric_date
+        description: >
+          Observation date: close date for closed-issue measures, outcome
+          date for close and verification measures, calendar day for worklog measures, and
+          the date of the last status change for stale_in_progress.
+        tests:
+          - not_null
+      - name: observed_at
+        description: "Reserved for point-in-time semantics. NULL for all task measures."
+      - name: measure_key
+        description: "Source measure key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - tasks_closed
+                  - bugs_fixed
+                  - bugs_ratio_numerator
+                  - closed_task
+                  - closed_unknown_type
+                  - closed_fixed
+                  - closed_duplicate
+                  - closed_wontfix
+                  - due_date_on_time
+                  - due_date_with_due
+                  - slip_days_total
+                  - late_count
+                  - estimation_error_pct
+                  - estimation_samples
+                  - flow_dev_seconds
+                  - flow_lead_seconds
+                  - close_events
+                  - reopened_within_14d
+                  - verification_results
+                  - verification_returns
+                  - worklog_seconds
+                  - in_progress_seconds
+                  - logged_hours
+                  - stale_in_progress
+                  - resolution_days
+                  - pickup_days
+      - name: value
+        description: >
+          Measure value. Rows are emitted only when the source provides a value,
+          so value is never NULL; the column stays Nullable(Float64) in the
+          published contract.
+        tests:
+          - not_null
+      - name: subject_key
+        description: "Unused by this family (no distinct-count measure); always NULL."
+      - name: dimensions
+        description: >
+          Array(Tuple(key, value, label)). Per-issue count measures carry `type`
+          — the issue type, keyed on its locale-independent name and labelled
+          with its display name, so the closed-issue total splits into parts that
+          add back up to it. An issue whose type is not reported at all falls in
+          `__unknown__`. Empty for the day-grain and duration measures.
+
+  - name: task_field_roles_current
+    description: >
+      Which vendor field plays which metric role, resolved to one row per
+      (source, field): operator-authored bindings from config.task_field_roles
+      merged over the built-in vendor defaults, with an authored row always
+      winning. Rows whose role is 'ignored' are filtered out. Ephemeral —
+      inlined wherever it is joined, so its tests compile it as a CTE.
+    columns:
+      - name: insight_source_id
+        description: "Source instance identifier"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Source system discriminator (e.g. 'jira')"
+        tests:
+          - not_null
+      - name: field_id
+        description: "Vendor field identifier the role is bound to"
+        tests:
+          - not_null
+      - name: role
+        description: "Metric role the field plays (status, assignee, issuetype, estimate, ...)"
+        tests:
+          - not_null
+      - name: precedence
+        description: "Authored tie-break between fields bound to the same role; 0 for a vendor default"
+      - name: value_unit
+        description: "Unit the field's value is stated in; 'none' when it is not a quantity"
+      - name: unit_multiplier
+        description: "Factor converting the stated unit to the canonical one; 1 for a vendor default"
+
+  - name: task_issue_state
+    description: >
+      Per-issue lifecycle state for the task-delivery observation pipeline:
+      one row per issue with the assignee's tracker account and email, the
+      current status category, the close time, and the scalar fields the
+      observation measures read. Deleted issues have no row. An unassigned
+      issue keeps its row with an empty account and email, so it counts in the
+      unattributed share; an assignee missing from the user directory keeps
+      its issues under the account. Materialized so the
+      field-history pivot runs once per build instead of once per measure
+      branch.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: entity_id
+        description: >
+          Normalized assignee email; '' when the tracker states none for the
+          account (deleted, deactivated or app accounts).
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Assignee account family in the identity store's vocabulary; '' when it has no bindings"
+        tests:
+          - not_null
+      - name: account_source_id
+        description: "Raw connector source id of the assignee account"
+      - name: account_id
+        description: "Tracker account id of the assignee; '' for an unassigned issue"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Source issue identifier; unique per insight_source_id"
+        tests:
+          - not_null
+      - name: issue_kind
+        description: >
+          Issue kind resolved at this build from the operator's
+          config.field_value_map row for (tenant, source, field='issue_type',
+          type id); an unmapped id falls to the tenant's
+          config.field_value_defaults row, then to 'unknown' — never to a name
+          or the raw value, and never an empty string, whichever
+          join_use_nulls regime built the table.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['bug', 'task', 'unknown']
+      - name: resolution_kind
+        description: >
+          Resolution class resolved at this build from the operator's
+          config.field_value_map row for (tenant, source, field='resolution',
+          resolution id); an unmapped id falls to the tenant's
+          config.field_value_defaults row, then to 'unknown'. An issue with no
+          resolution value at all is 'unknown' outright — the default speaks
+          only for unmapped values, not absent ones.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['fixed', 'duplicate', 'wontfix', 'unknown']
+
+  - name: task_status_spans
+    description: >
+      Per-issue status spans for the task-delivery observation pipeline: each
+      status event paired with the next; the last span ends at the close for
+      currently-done issues and stays live to build time otherwise. Feeds dev
+      time and per-day in-progress splitting.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Source issue identifier"
+        tests:
+          - not_null
+      - name: interval_start
+        description: "Span start (status event time)"
+        tests:
+          - not_null
+
+  - name: task_status_entries
+    description: >
+      One row per entry of an issue into a status: the status differs from
+      the status before it in the issue's field history. Each row carries the
+      assignee at the moment of the entry, the issue's current key, project
+      key, type and kind, and the event kind that recorded the entry. A
+      `changelog` entry is an observed transition. A `snapshot_diff` or
+      `synthetic_initial` entry records a state the history did not show
+      changing, for example the state an issue had when it moved into the
+      project. An issue that enters a status again gets a new row, so count
+      distinct issue_id to count issues. Deleted and trashed issues are
+      excluded, as in task_issue_state. When a `snapshot_diff` dates the done
+      status that the creation row carries, only the `snapshot_diff` row stays.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: entity_id
+        description: "Normalized email of the assignee at the entry; '' when the issue had no assignee or the account has no email"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Assignee account family in the identity store's vocabulary"
+      - name: account_source_id
+        description: "Raw connector source id of the assignee account"
+      - name: account_id
+        description: "Tracker account id of the assignee at the entry; '' when the issue had no assignee"
+      - name: worker_entity_id
+        description: "Normalized email of the worker_account_id account; '' when there is none or the account has no email"
+        tests:
+          - not_null
+      - name: worker_account_id
+        description: >
+          Tracker account id of the person whose work the entry ends. It differs
+          from account_id when one instant changes the status and the assignee:
+          then it is the assignee before that instant. It is the new assignee
+          when nobody held the issue before or when that person made the change.
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Tracker family: jira, youtrack or github"
+      - name: issue_id
+        description: "Source issue identifier"
+        tests:
+          - not_null
+      - name: id_readable
+        description: "The issue's current key, for example 'PROJ-7' or 'owner/repo#12'"
+      - name: project_key
+        description: "Key prefix of id_readable: 'PROJ' of 'PROJ-7', 'owner/repo' of 'owner/repo#12'; '' when the key has neither form"
+      - name: title
+        description: "Current issue title"
+      - name: issue_type_name
+        description: "Current issue type name, as in task_issue_state"
+      - name: issue_kind
+        description: "Current issue kind (bug, task or unknown), as in task_issue_state"
+      - name: status_id
+        description: "Status the issue entered"
+        tests:
+          - not_null
+      - name: status_name
+        description: "Display name of the status from class_task_statuses"
+      - name: status_category
+        description: "Category of the status from class_task_statuses"
+      - name: status_kind
+        description: >
+          What the status says beside its category: `cancelled` for work that
+          stops with no result, `verification` for work that is handed over
+          and waits for a check, an approval or a release. Resolved at this build from the operator's
+          config.field_value_map row for (tenant, source, field='status_kind',
+          status id); an unmapped id falls to the tenant's
+          config.field_value_defaults row, then to 'unknown'.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['cancelled', 'verification', 'unknown']
+      - name: resolution_kind
+        description: "Kind of the resolution in force when the issue left the status, or now if it is still there, from the same decisions as task_issue_state.resolution_kind; 'unknown' when the issue had no resolution"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['fixed', 'duplicate', 'wontfix', 'unknown']
+      - name: entered_at
+        description: "Time of the entry"
+        tests:
+          - not_null
+      - name: event_kind
+        description: "Kind of the field-history event that recorded the entry: changelog, snapshot_diff or synthetic_initial"
+        tests:
+          - not_null
+      - name: author_account_id
+        description: "Tracker account id that made the change; '' when the history names no author"
+        tests:
+          - not_null
+      - name: event_order
+        description: "Position of the entry in the issue's field history; unique per (insight_source_id, issue_id)"
+        tests:
+          - not_null
+
+  - name: task_issue_outcomes
+    description: >
+      One row per close of finished work and one row per verification result.
+      Consecutive statuses that all mean work, verification or a close are one
+      stay, and a stay shorter than 5 minutes does not count. A move that no
+      event recorded (`snapshot_diff`) has the date that the history gives it,
+      which can be earlier than the real one. The stay before such a move
+      always counts. A close gives no row when the status kind is `cancelled`
+      or the resolution in force is `duplicate` or `wontfix`. A close that goes
+      on to a verification status within 14 days belongs to that verification
+      and gives no close row. A verification gives a row when the issue closes
+      or when a person sends it back to work. The account is the
+      task_status_entries worker of the entry into the close or into the
+      verification.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: entity_id
+        description: "worker_entity_id of the entry into the close or the verification; '' when there is none"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Worker account family in the identity store's vocabulary"
+      - name: account_source_id
+        description: "Raw connector source id of the worker account"
+      - name: account_id
+        description: "worker_account_id of the entry into the close or the verification; '' when the issue had no assignee"
+      - name: insight_source_id
+        description: "Connector source instance"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Tracker family: jira, youtrack or github"
+      - name: issue_id
+        description: "Source issue identifier"
+        tests:
+          - not_null
+      - name: id_readable
+        description: "The issue's current key"
+      - name: title
+        description: "Current issue title"
+      - name: stage
+        description: "What the row is the outcome of: a close or a verification"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['close', 'verification']
+      - name: outcome_at
+        description: "Time of the close, or time the issue left verification"
+        tests:
+          - not_null
+      - name: is_returned
+        description: >
+          1 when the issue went back to work: within 14 days after a close, or
+          straight out of verification. A return by an account bound to the
+          excluded person at this build does not count, and neither does a
+          return in a bulk move: one account moves at least 5 issues of one
+          project into one status, all within 60 seconds of one of these moves.
+          Only `changelog` moves count, and those with no known author group as
+          one account. An issue that such a move sends back for 5 minutes or
+          longer, and that closes again, has two close rows.
+        tests:
+          - not_null
+
+  - name: task_worklog_flow
+    description: >
+      Per-person per-day time flow for the task-delivery observation pipeline:
+      in-progress seconds split from the status spans by calendar day, beside
+      the worklog seconds logged per author. One row per person-day and issue:
+      per (tenant, email, date) where the tracker states an email, per (tenant,
+      account, date) where it states none; either figure is 0 on an issue the
+      other side has no rows for. The account columns are set only on a day
+      a single account made, so the row resolves account-first; a day several
+      accounts of one email made resolves through the email.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+      - name: entity_id
+        description: "Normalized email of the assignee or worklog author; '' when the account has none"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Tracker account family in the identity store's vocabulary"
+      - name: account_source_id
+        description: "Raw connector source id of the tracker account"
+      - name: account_id
+        description: "Tracker account id of the assignee or worklog author"
+      - name: metric_date
+        description: "Calendar day the seconds fall on"
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source id of the issue"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Tracker id of the issue; '' for a worklog that names none"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Tracker family of the issue (jira, youtrack, github)"
+      - name: id_readable
+        description: "Key the tracker shows for the issue, e.g. PROJ-7"
+      - name: title
+        description: "Issue title; NULL when the issue has no title or no row in task_issue_state"
+      - name: in_progress_seconds
+        description: "Seconds of the day the issue sat in an in-progress status, assigned to the person"
+      - name: worklog_seconds
+        description: "Seconds of work the person logged on the issue that day (deleted worklogs excluded)"
+      - name: person_day_in_progress_seconds
+        description: "In-progress seconds of the whole person-day, across all its issues"
+
+  - name: ci_metric_observations
+    description: >
+      Source measure observations for the unified metrics runtime, CI family —
+      the first TENANT-grain family (issue #2803): entity_id is the tenant id,
+      no identity resolution and no '' filter. Day-grain sums for counts and
+      hours; run_duration_min passes through at event grain for median and
+      percentile metrics. The column set is the same published contract the
+      analytics service schema validator probes (`OBSERVATION_COLUMNS`);
+      changing it requires a coordinated backend change.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ci']
+      - name: entity_type
+        description: "Measured entity type — always the tenant for CI"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['tenant']
+      - name: entity_id
+        description: >
+          The tenant id, verbatim — the shape the results compiler expects
+          for tenant-entity reads (entity_id = insight_tenant_id). No person ever
+          appears in this family (issue #2803, decision 5).
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          Always '' — a tenant-grain row carries no account binding. Present
+          because the analytics validator probes one column set across
+          families.
+        tests:
+          - not_null
+      - name: account_source_id
+        description: "Always '' — no account binding to hash."
+        tests:
+          - not_null
+      - name: account_id
+        description: "Always '' — no account binding to resolve."
+        tests:
+          - not_null
+      - name: metric_date
+        description: >
+          Run start date for run measures, deployment creation date for
+          deployments.
+        tests:
+          - not_null
+      - name: observed_at
+        description: "Reserved for point-in-time semantics. NULL for all CI measures."
+      - name: measure_key
+        description: "Source measure key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - runs
+                  - gate_runs
+                  - gate_passed
+                  - gate_first_try_passed
+                  - gate_retried
+                  - run_duration_min
+                  - run_hours
+                  - deployments
+                  - runs_matched_commit
+                  - commits_observed
+      - name: value
+        description: >
+          Measure value. Rows are emitted only when the run feeds the measure,
+          so value is never NULL; the column stays Nullable(Float64) in the
+          published contract.
+        tests:
+          - not_null
+      - name: subject_key
+        description: "Unused by this family (no distinct-count measure); always NULL."
+      - name: dimensions
+        description: >
+          Array(Tuple(key, value, label)). Run measures carry repository /
+          pipeline / trigger / outcome / hour_block (two-hour start block of
+          the run, UTC); deployments carry repository / environment /
+          outcome / env_kind.
+
+  - name: wiki_metric_observations
+    description: >
+      Source measure observations for the unified metrics runtime, wiki
+      family. Day-grain sums over the wiki class contracts: page creation
+      from the page snapshot, edit sessions and distinct pages edited from
+      the per-author activity rollup, and comments received attributed to
+      the page author. No event or distinct-count measures, so subject_key
+      is NULL on every row and the model is a single value UNION branch.
+      The column set is the same published contract the analytics service
+      schema validator probes (`OBSERVATION_COLUMNS`); changing it requires
+      a coordinated backend change.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: source_key
+        description: "Logical source key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['wiki']
+      - name: entity_type
+        description: "Measured entity type"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Source identity of the measured entity — `entity_type + entity_id`
+          identifies it, and for a person that is the normalized source email.
+          The analytics runtime resolves it to a canonical person through
+          `identity.person_map` at query time; identity_resolution_coverage
+          reports how much of this relation currently resolves.
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Account-binding source family; '' — no account-keyed facts here"
+      - name: account_source_id
+        description: "Raw connector source id of the account binding; '' here"
+      - name: account_id
+        description: "Source-native account id; '' keeps resolution on the email path"
+      - name: metric_date
+        description: >
+          Observation date: page creation date for pages_created, edit day
+          for edits/pages_edited, comment day for comments.
+        tests:
+          - not_null
+      - name: observed_at
+        description: "Reserved for point-in-time semantics. NULL for all wiki measures."
+      - name: measure_key
+        description: "Source measure key registered in the metric registry"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - pages_created
+                  - edits
+                  - pages_edited
+                  - comments
+      - name: value
+        description: >
+          Measure value. Rows are emitted only when the source provides a
+          value, so value is never NULL; the column stays Nullable(Float64)
+          in the published contract.
+        tests:
+          - not_null
+      - name: subject_key
+        description: "Unused by this family (no distinct-count measure); always NULL."
+      - name: dimensions
+        description: >
+          Array(Tuple(key, value, label)). Empty for every wiki measure — the
+          family carries no breakdown dimension.
+
+  - name: account_attribute_values
+    description: >
+      Effective-dated person-attribute values per stable source account, built
+      deterministically from silver.class_person_attribute_claims. Half-open
+      validity [valid_from, valid_to); valid_to IS NULL is the currently
+      effective value; a cleared attribute has no current row. Carries NO
+      canonical person_id by design: account facts stay independent of person
+      assignment, which is joined at query time, so identity corrections never
+      rebuild this relation. Interval disjointness is asserted by
+      tests/hr/assert_account_attribute_values_no_overlap.sql.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+      - name: insight_source_type
+        description: "Source system discriminator (bamboohr, workday, ms-entra, active-directory)"
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Source instance identifier"
+        tests:
+          - not_null
+      - name: source_account_id
+        description: "Stable native source-account identifier"
+        tests:
+          - not_null
+      - name: field_id
+        description: "Source field key exactly as delivered; source-instance scoped"
+        tests:
+          - not_null
+      - name: value_id
+        description: "Immutable source value identifier when available; NULL for all current HR sources"
+      - name: value_label
+        description: "Exact source value effective over the interval"
+        tests:
+          - not_null
+      - name: valid_from
+        description: "Inclusive start of validity"
+        tests:
+          - not_null
+      - name: valid_to
+        description: "Exclusive end of validity; NULL = currently effective"
+      - name: ingested_at
+        description: "Ingestion watermark of the opening claim"
+        tests:
+          - not_null
+
+  - name: metric_entity_cohorts_current
+    description: >
+      Current cohort membership per person for peer comparison. One row per
+      (tenant, entity_type, entity_id, cohort_key) — uniqueness is asserted by
+      tests/gold/assert_metric_entity_cohorts_unique.sql, and since entity_id is
+      the canonical person id that uniqueness is per PERSON: the model resolves
+      a person's several HR emails through `identity.person_map` itself and
+      EXCLUDES anyone whose emails claim different org units, so the peer query
+      reads it straight instead of repairing the grain per request. A view, so
+      it resolves against the same live map the runtime uses for observations —
+      the two sides of a peer comparison can never disagree. The column set is a
+      published contract probed by the analytics service schema validator
+      (`COHORT_COLUMNS`).
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+      - name: entity_type
+        description: "Entity type the cohort row applies to"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['person']
+      - name: entity_id
+        description: >
+          Canonical person id: a cohort is a set of people, not of accounts, so
+          membership is resolved here through `identity.person_map` and a person
+          appears once however many HR emails they have.
+        tests:
+          - not_null
+      - name: cohort_key
+        description: "Cohort basis identifier"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['org_unit']
+      - name: cohort_id
+        description: >
+          Cohort membership value: org unit id when present, department name
+          fallback otherwise. NULL when the person has neither.
+
+  - name: git_commit_file_line_totals
+    description: >
+      Per-commit totals over the file changes AS COLLECTED — before the content
+      dedup removes what an earlier commit already carries. Keyed on the
+      canonical commit grain (tenant, data_source, commit_hash), the one
+      git_authored_commits collapses to. file_change_rows is the membership
+      answer git_authored_commit_sizes reads: a count rather than a sum, because the
+      line columns are Nullable and an all-NULL group sums to NULL, which no
+      join could tell from a commit the file-change stream never reached.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: commit_hash
+        description: "Commit the totals belong to"
+        tests:
+          - not_null
+      - name: file_change_rows
+        description: "Collected file-change rows for the commit, pre-dedup"
+        tests:
+          - not_null
+      - name: lines_added
+        description: "Sum of collected added lines, pre-dedup"
+      - name: lines_removed
+        description: "Sum of collected removed lines, pre-dedup"
+
+  - name: git_authored_commit_sizes
+    description: >
+      One row per row of git_authored_commits, with the size that the commit
+      contributes to the git size measures. The size is the line stats of the
+      commit, less the lines of its file changes that lost the content dedup.
+      git_metric_evidence reads this relation twice. It is a table, so the
+      joins and the file-change aggregate run once in each build.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector instance of the surviving commit row"
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: entity_id
+        description: "Author e-mail of the commit"
+      - name: metric_date
+        description: "Day the commit counts on"
+      - name: observed_at
+        description: "Time the commit counts at"
+      - name: commit_hash
+        description: "Commit the row belongs to"
+        tests:
+          - not_null
+      - name: message
+        description: "Commit message"
+      - name: author_name
+        description: "Author name of the commit"
+      - name: repository_value
+        description: "Repository dimension value"
+      - name: repository_label
+        description: "Repository dimension label"
+      - name: project_value
+        description: "Project dimension value"
+      - name: project_label
+        description: "Project dimension label"
+      - name: source_value
+        description: "Source dimension value"
+      - name: source_label
+        description: "Source dimension label"
+      - name: branch_scope_value
+        description: "Branch scope dimension value (default or non_default)"
+      - name: branch_scope_label
+        description: "Branch scope dimension label"
+      - name: source_dimensions
+        description: "Source dimensions of the commit"
+      - name: has_no_file_changes
+        description: "True when the file-change stream collected no change for the commit"
+      - name: lines_added
+        description: "Added lines the commit contributes; NULL when the source reports no line stats"
+      - name: lines_removed
+        description: "Removed lines the commit contributes; NULL when the source reports no line stats"
+
+  - name: git_file_change_coverage
+    description: >
+      How much of each connector instance's authored work arrived with its file
+      changes — the measuring device for diff collection, since the size
+      metrics report a commit's own total when its changes were never collected
+      and so no longer show the gap themselves. Measured on the class relations
+      and grouped per insight_source_id on purpose: collection is a property of a
+      connector instance, and the gold commit set deliberately collapses one
+      hash across a fork and its upstream, which would let a healthy instance
+      hide a broken one. Merge commits are excluded — every connector skips
+      their diffs by design. Judge a live instance by recent_collected_pct; the
+      all-time share carries history no re-read can reach.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: data_source
+        description: "Git source discriminator (insight_github, insight_gitlab, ...)"
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector instance the commits were collected by"
+        tests:
+          - not_null
+      - name: commits
+        description: "Non-merge commits the instance delivered"
+      - name: commits_requiring_file_changes
+        description: >
+          Of those, the commits whose source reported a non-zero size — the
+          only class coverage is measured over, because a diff must exist.
+      - name: known_zero_size_commits
+        description: >
+          Commits the source reported as 0 added and 0 removed. No file detail
+          was ever due, so counting them would move coverage with the share of
+          empty commits rather than with collection health.
+      - name: unknown_size_commits
+        description: >
+          Commits whose source reported no size at all — neither a collection
+          success nor a failure, and a data-quality signal of its own.
+      - name: commits_with_file_changes
+        description: "Of commits_requiring_file_changes, those the file-change stream reached"
+      - name: collected_pct
+        description: >
+          Share of commits_requiring_file_changes with collected changes, all
+          time, percent (1 decimal). NULL when nothing required a diff.
+      - name: recent_commits_requiring_file_changes
+        description: "Requiring commits inside the git_coverage_recent_days window"
+      - name: recent_collected_pct
+        description: >
+          The same share inside the recent window. This is the number a live
+          collection regression moves, and what the data-quality test reads.
+      - name: uncollected_lines
+        description: >
+          Added plus removed lines reported by commits that required a diff and
+          have none — the prioritisation signal for how much authored volume
+          has no file grain.
+
+  - name: identity_resolution_coverage
+    description: >
+      Identity-resolution match rate measured over ACTIVITY (evidence source
+      rows), one row per tenant and source (git/ai_usage/ai_cost/collab/task/wiki)
+      plus hr_cohorts for the peer-membership relation. A VIEW joining the same
+      live `identity.person_map` the runtime joins, so the rate describes what
+      a dashboard would show right now rather than what a past build stamped.
+      Row-weighted on purpose —
+      unresolved_rows counts what the dashboards actually lose;
+      unresolved_people counts the distinct unknown emails behind the gap
+      (roughly the operator decisions that would close it). The "match rate
+      is reported" surface of the identity epic for the metrics pipeline.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant the rows belong to; rates are never pooled across tenants"
+        tests:
+          - not_null
+      - name: source_key
+        description: "Observation source_key, or 'hr_cohorts' for the cohort membership"
+        tests:
+          - not_null
+      - name: observation_rows
+        description: "Total observation rows for the source"
+      - name: unresolved_rows
+        description: "Source rows whose email identity cannot resolve"
+      - name: unresolved_people
+        description: "Distinct entity_id (emails) behind the unresolved rows"
+      - name: match_rate_pct
+        description: "Share of source rows that resolve to a person, percent (1 decimal)"
+
+  - name: bronze_insert_events
+    description: >
+      Ops/monitoring view over every bronze connector database (one row per
+      physical bronze record) exposing the Airbyte extraction timestamp and
+      its origin. Built for ingestion-intensity charts and ad-hoc sync
+      debugging; aggregate on top with any toStartOfInterval() grain.
+      Documented exception to the layer conventions: reads bronze directly
+      (an ops relation measuring ingestion itself) and intentionally performs
+      no dedup — duplicate physical rows are the signal. extracted_at is
+      stamped by the source at extraction time, not at ClickHouse insert
+      time; destination flushes can land rows up to ~1h later.
+    columns:
+      - name: insight_tenant_id
+        description: >
+          Tenant the bronze row belongs to, read as the connector stamped it.
+          Nullable because the Bronze column is nullable; the tests report a
+          row without a tenant.
+        tests:
+          - not_null
+          - not_empty
+      - name: source_database
+        description: >
+          Bronze database the row lives in (e.g. bronze_bamboohr). Preferred
+          scope filter: conditions on this column map to the merge() virtual
+          column _database and prune non-matching tables before reading.
+      - name: connector
+        description: "Connector slug: source_database without the bronze_ prefix"
+      - name: stream
+        description: >
+          Airbyte stream = table name inside the connector database (merge()
+          virtual column _table, also prunes when filtered).
+      - name: extracted_at
+        description: "Source-side extraction timestamp (_airbyte_extracted_at)"

@@ -1,0 +1,96 @@
+{{/*
+Applies the tenant realms (<release>-keycloak-tenant-realms, one file per
+`tenants` entry) against `keycloakConfig.url` with keycloak-config-cli —
+ADR-0003: realm content is config-as-code only.
+
+Runs as a post-install/post-upgrade hook, i.e. on every sync; with the
+import cache off (below) that reverts server-side drift. A failed import
+fails the helm upgrade. Gated on keycloakConfig.enabled.
+*/}}
+{{- if .Values.keycloakConfig.enabled }}
+{{- $kcUrl := tpl (required "keycloakConfig.url is required when keycloakConfig.enabled" .Values.keycloakConfig.url) . }}
+{{- if and (not (hasPrefix "https://" $kcUrl)) (not .Values.keycloakConfig.allowInsecureUrl) }}
+{{- fail (printf "keycloakConfig.url %q must be https:// — the Job sends the config-cli admin credentials to it. For an in-cluster dev/CI Keycloak reached over plain HTTP on the cluster network, set keycloakConfig.allowInsecureUrl=true explicitly." $kcUrl) }}
+{{- end }}
+{{- $_ := include "insight.tenants" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "insight.fullname" . }}-keycloak-config
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "100"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+    app.kubernetes.io/component: keycloak-config
+spec:
+  # Import errors are deterministic; retries only delay the failure.
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "insight.fullname" . }}-keycloak-config
+        app.kubernetes.io/component: keycloak-config
+    spec:
+      enableServiceLinks: false
+      restartPolicy: Never
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keycloak-config-cli
+          image: "{{ .Values.keycloakConfig.image.repository }}:{{ .Values.keycloakConfig.image.tag }}"
+          imagePullPolicy: {{ .Values.keycloakConfig.image.pullPolicy }}
+          env:
+            - name: KEYCLOAK_URL
+              value: {{ $kcUrl | quote }}
+            - name: IMPORT_FILES_LOCATIONS
+              value: "/tenant-realms/*.yaml"
+            # Resolves $(env:VAR) placeholders — how secrets reach realms.
+            - name: IMPORT_VARSUBSTITUTION_ENABLED
+              value: "true"
+            # Without this, unchanged files are checksum-skipped and drift
+            # survives.
+            - name: IMPORT_CACHE_ENABLED
+              value: "false"
+            - name: KEYCLOAK_AVAILABILITYCHECK_ENABLED
+              value: "true"
+            - name: KEYCLOAK_AVAILABILITYCHECK_TIMEOUT
+              value: "120s"
+            {{- $extraNames := list }}
+            {{- range .Values.keycloakConfig.extraEnv }}
+            {{- $extraNames = append $extraNames .name }}
+            {{- end }}
+            {{- /* SAFETY: a tenant realm lists its user profile component. Without
+                   remote state, full management deletes the realm keys it does not list. */}}
+            {{- range $name := list "IMPORT_MANAGED_COMPONENT" "IMPORT_MANAGED_SUB_COMPONENT" }}
+            {{- if not (has $name $extraNames) }}
+            - name: {{ $name }}
+              value: no-delete
+            {{- end }}
+            {{- end }}
+            {{- with .Values.keycloakConfig.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ tpl (required "keycloakConfig.existingSecret is required when keycloakConfig.enabled" .Values.keycloakConfig.existingSecret) . | quote }}
+          volumeMounts:
+            - name: tenant-realms
+              mountPath: /tenant-realms
+              readOnly: true
+          {{- with .Values.keycloakConfig.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: tenant-realms
+          configMap:
+            name: {{ include "insight.fullname" . }}-keycloak-tenant-realms
+{{- end }}

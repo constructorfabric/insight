@@ -1,0 +1,773 @@
+name: E2E compose stand
+
+# The deployed-stand suite (tests/stand) run against a real compose stack: ghcr
+# images pinned to each component's chart appVersion, a real Keycloak login, and
+# gold data dbt actually built. Distinct from e2e-bronze-to-api.yml, which runs
+# the data-path suite on minimal stands of its own and carries the metric
+# coverage gate.
+#
+# Nothing here builds unless the ref changed it: the stand is raised with
+# --pinned, so `test-stand up` pulls the frontend and the four backend services
+# at their charts' appVersions, which name main's last released build. The
+# `changes` job adds a build flag for each tree the ref touches, or the lane
+# would report on code it never tested. A nightly or manual run has no pull
+# request to diff, so it diffs from the builds the charts pin and builds each
+# tree that changed since that release.
+# Frontend changes build the SPA in this job.
+#
+# INVARIANT: Both lane checks report independently from one stand lifecycle.
+#
+#   api-smoke    tests/stand/api — 267 HTTP contract tests, plus the harness's
+#                own 17 (tests/stand/meta) and the coverage gate. No browser.
+#   ui-journeys  tests/stand/ui  — the browser journeys, run host-side from
+#                the checkout on every event, so the ref's own test code is
+#                what executes.
+#
+# The two lane names are stable required contexts. The workflow starts on every
+# pull request and merge group so those contexts exist there; lane checks are
+# skipped on those events, and a skipped required check counts as passed.
+# The stand runs only for nightly and manual dispatches.
+#
+# Every stand operation goes through ./dev-compose.sh test-stand — never the
+# bare up/down/seed a human developer uses. The pinned frontend, Keycloak auth
+# and the dbt-readiness gate live behind that verb family; the plain
+# subcommands resolve to the developer's defaults and would silently exercise a
+# different stand.
+
+on:
+  pull_request:
+    branches: [main]
+    # Deliberately NO `paths:` filter. This workflow emits the required lane
+    # checks, and GitHub leaves a required check whose workflow never ran
+    # pending forever; a skipped job reports and passes.
+  # Merge-queue builds: the queue's gh-readonly-queue/* branches emit
+  # merge_group, and a required check must report there or every queued PR
+  # times out and is evicted.
+  merge_group:
+  # A scheduled run always evaluates against the default branch, so this is the
+  # main-branch lane whatever ref the file is authored on. Nightly rather than
+  # per-push: the stand is expensive and nothing here is a merge gate.
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which stand to run against. Only 'compose' is implemented."
+        required: false
+        type: choice
+        options: [compose]
+        default: compose
+
+# One run per PR; a rebase or a force-push obsoletes whatever is in flight.
+# Merge-queue builds get a unique group instead — cancelling a batch mid-run
+# is the queue's own call, never this workflow's.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'merge_group' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+permissions:
+  contents: read
+  packages: read # pulls the pinned service images (via compose)
+
+env:
+  UI_TESTS_IMAGE: mcr.microsoft.com/playwright/python@sha256:3bf4f79ee1a783259b966e0b6f5ec2275c50090afdcb08b12bb4cc03d53396d0 # v1.66.0-noble
+  # The compose stand shares the runner with its other services, so its
+  # ClickHouse gets a share rather than the machine. Raise it here if a lane
+  # starts failing with MEMORY_LIMIT_EXCEEDED.
+  CLICKHOUSE_MEM_LIMIT: 8g
+
+# Routing: .github/runners/README.md.
+jobs:
+  # What an `on: paths:` filter would have done, moved into a job because
+  # events such as merge_group support no paths.
+  #
+  # `src/backend/**` is in the list: the endpoint contracts this
+  # suite asserts are implemented there.
+  changes:
+    name: Detect changes
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+      # One per buildable tree; the lanes turn each into its own --build-* flag.
+      backend: ${{ steps.filter.outputs.backend }}
+      # The gateway checks also run for every image build-pr-images builds.
+      gateway_extra: ${{ steps.filter.outputs.gateway_extra }}
+      downstream_extra: ${{ steps.filter.outputs.downstream_extra }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          emit() {
+            printf 'relevant=%s\nbackend=%s\nfrontend=%s\ngateway_extra=%s\ndownstream_extra=%s\n' \
+              "$relevant" "$backend" "$frontend" "$gateway_extra" "$downstream_extra" >> "$GITHUB_OUTPUT"
+            echo "relevant=$relevant backend=$backend frontend=$frontend"
+            echo "gateway_extra=$gateway_extra downstream_extra=$downstream_extra"
+          }
+          # Match pull_request path-filter semantics: compare the branch from
+          # its merge base, not from the current base-branch tip. A two-dot diff
+          # would attribute unrelated commits that landed on main after this
+          # branch forked to the pull request and run the stand unnecessarily.
+          #
+          # No base means a schedule or a dispatch: nothing to filter, so it
+          # runs either way and the comparison only decides what to build.
+          forced=false
+          if [ -n "${BASE:-}" ]; then
+            base_point="$(git merge-base "$BASE" "$HEAD" 2>/dev/null || true)"
+          else
+            forced=true
+            # The stand runs the builds these charts pin, so every change since
+            # those builds must build.
+            pinned_charts="$(./dev-compose.sh test-stand pinned-charts)"
+            pinned_builds=()
+            while read -r chart; do
+              version="$(awk -F'"' '/^appVersion:/ {print $2; exit}' "$chart")"
+              # A build tag is <date>-<sha>, or <date>-<sha>.<branch> from a branch build.
+              if [[ ! "$version" =~ ^[0-9.]+-([0-9a-f]{7,40})(\.|$) ]]; then
+                echo "::warning::$chart appVersion '$version' names no build hash"
+                pinned_builds=()
+                break
+              fi
+              pinned_builds+=("${BASH_REMATCH[1]}")
+            done <<<"$pinned_charts"
+            base_point=""
+            if [ "${#pinned_builds[@]}" -gt 0 ]; then
+              base_point="$(git merge-base --octopus "${pinned_builds[@]}" 2>/dev/null || true)"
+            fi
+            echo "no base sha — running, and comparing against the pinned builds (${pinned_builds[*]}) to decide what to build"
+          fi
+          # No comparison point: build both rather than pin on a comparison that
+          # was never made.
+          if [ -z "$base_point" ]; then
+            echo "no comparison point — running the stand and building the product"
+            relevant=true
+            backend=true
+            frontend=true
+            gateway_extra=false
+            downstream_extra=false
+            emit
+            exit 0
+          fi
+          changed="$(git diff --name-only "$base_point" "$HEAD")"
+          printf '  %s\n' "${changed//$'\n'/$'\n  '}"
+
+          # Ignored because nothing this stand raises or runs reads these paths.
+          # INVARIANT: */helm/Chart.yaml is NOT ignored — dev-compose.sh takes
+          # the image the stand pulls from its appVersion.
+          IGNORED_PATHS='^src/(backend/services/[^/]+|frontend)/helm/|^src/ingestion/tools/seed/tests/|^tests/datapath/|^(src/backend|src/frontend|tests|deploy/compose)/.*\.md$'
+          IMAGE_PIN_PATHS='^src/(backend/services/[^/]+|frontend)/helm/Chart\.yaml$'
+          # `|| true`: a grep selecting nothing exits 1 — set -e fails the step.
+          changes_to_test="$(printf '%s\n' "$changed" | grep -vE "$IGNORED_PATHS" || true)"
+          image_pins="$(printf '%s\n' "$changed" | grep -E "$IMAGE_PIN_PATHS" || true)"
+          # INVARIANT: diffed from the builds the charts pin, a chart's
+          # appVersion change is that release, not a change to build.
+          if [ "$forced" = true ]; then image_pins=""; fi
+          changes_to_test="$(printf '%s\n%s\n' "$changes_to_test" "$image_pins" | grep -v '^$' || true)"
+          if [ -n "$changes_to_test" ]; then
+            printf '%s\n' "$changes_to_test" | sed 's/^/  affects this run: /'
+          else
+            echo "  affects this run: nothing — no changed file can reach this stand"
+          fi
+          relevant="$forced"
+          backend=false
+          frontend=false
+          gateway_extra=false
+          downstream_extra=false
+          if echo "$changes_to_test" | grep -qE '^(tests/|deploy/compose/|src/ingestion/tools/seed/|docker-compose\.yml|dev-compose\.sh|src/backend/|src/frontend/|docs/components/backend/.*/openapi\.json|\.github/workflows/(build-images|e2e-stand)\.yml|\.github/workflows/scripts/redact-playwright-trace\.py|scripts/ci/prebuilt_images\.py)'; then
+            relevant=true
+          elif [ "$forced" = true ]; then
+            echo "nothing the stand covers changed — running anyway, this event has no pull request to filter"
+          else
+            echo "nothing the stand covers changed"
+          fi
+          if echo "$changes_to_test" | grep -q '^src/backend/'; then backend=true; fi
+          if echo "$changes_to_test" | grep -q '^src/frontend/'; then frontend=true; fi
+          # INVARIANT: these paths reach gateway.yml without an image build:
+          # it runs the seed, its own tests and the chart of each service.
+          if echo "$changed" | grep -qE '^(src/ingestion/tools/seed/insight_seed/|scripts/ci/test_prebuilt_images\.py$)'; then
+            gateway_extra=true
+          fi
+          if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution)/helm/|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then
+            downstream_extra=true
+          fi
+          emit
+
+  build-pr-images:
+    name: Build images
+    needs: changes
+    if: github.event_name == 'merge_group'
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/build-images.yml
+
+  # INVARIANT: the image flags come from build-pr-images, so the checks run
+  # on exactly the images the queue built and has artifacts for.
+  gateway-plan:
+    name: Plan gateway checks
+    needs: [changes, build-pr-images]
+    if: github.event_name == 'merge_group' && needs.build-pr-images.result == 'success'
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && 'ubuntu-latest' || 'insight-small' }}
+    permissions: {}
+    timeout-minutes: 5
+    outputs:
+      gateway_checks: ${{ steps.plan.outputs.gateway_checks }}
+      downstream_checks: ${{ steps.plan.outputs.downstream_checks }}
+    steps:
+      - id: plan
+        env:
+          AUTHENTICATOR: ${{ needs.build-pr-images.outputs.authenticator }}
+          GATEWAY: ${{ needs.build-pr-images.outputs.gateway }}
+          ANALYTICS: ${{ needs.build-pr-images.outputs.analytics }}
+          IDENTITY_RESOLUTION: ${{ needs.build-pr-images.outputs.identity_resolution }}
+          GATEWAY_EXTRA: ${{ needs.changes.outputs.gateway_extra }}
+          DOWNSTREAM_EXTRA: ${{ needs.changes.outputs.downstream_extra }}
+        run: |
+          set -euo pipefail
+          gateway_checks=false
+          downstream_checks=false
+          for flag in "$AUTHENTICATOR" "$GATEWAY" "$GATEWAY_EXTRA"; do
+            if [ "$flag" = true ]; then gateway_checks=true; fi
+          done
+          for flag in "$AUTHENTICATOR" "$GATEWAY" "$ANALYTICS" "$IDENTITY_RESOLUTION" "$DOWNSTREAM_EXTRA"; do
+            if [ "$flag" = true ]; then downstream_checks=true; fi
+          done
+          echo "gateway_checks=$gateway_checks downstream_checks=$downstream_checks"
+          printf 'gateway_checks=%s\ndownstream_checks=%s\n' "$gateway_checks" "$downstream_checks" >> "$GITHUB_OUTPUT"
+
+  gateway:
+    name: Gateway checks
+    needs: [build-pr-images, gateway-plan]
+    if: |
+      !cancelled()
+      && github.event_name == 'merge_group'
+      && needs.gateway-plan.result == 'success'
+      && (needs.gateway-plan.outputs.gateway_checks == 'true' || needs.gateway-plan.outputs.downstream_checks == 'true')
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/gateway.yml
+    with:
+      gateway_changed: ${{ needs.build-pr-images.outputs.gateway == 'true' }}
+      authenticator_changed: ${{ needs.build-pr-images.outputs.authenticator == 'true' }}
+      gateway_checks: ${{ needs.gateway-plan.outputs.gateway_checks == 'true' }}
+      downstream_checks: ${{ needs.gateway-plan.outputs.downstream_checks == 'true' }}
+
+  # INVARIANT: Keep the job name stable: a ruleset can name it. It is skipped on
+  # pull requests.
+  queue-gate:
+    name: Queue build and gateway
+    needs: [changes, build-pr-images, gateway-plan, gateway]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require the image build and the gateway checks to have succeeded
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build-pr-images.result }}
+          PLAN: ${{ needs.gateway-plan.result }}
+          GATEWAY: ${{ needs.gateway.result }}
+          GATEWAY_WANTED: ${{ needs.gateway-plan.outputs.gateway_checks == 'true' || needs.gateway-plan.outputs.downstream_checks == 'true' }}
+        run: |
+          echo "changes=$CHANGES build-pr-images=$BUILD gateway-plan=$PLAN gateway=$GATEWAY gateway wanted=$GATEWAY_WANTED"
+          failed=0
+          for job in CHANGES BUILD PLAN; do
+            [ "${!job}" = success ] || { echo "::error::$job finished as ${!job}."; failed=1; }
+          done
+          expected=skipped; [ "$GATEWAY_WANTED" = true ] && expected=success
+          [ "$GATEWAY" = "$expected" ] || { echo "::error::GATEWAY finished as $GATEWAY, expected $expected."; failed=1; }
+          exit "$failed"
+
+  resolve-target:
+    name: Resolve target
+    needs: changes
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.changes.outputs.relevant == 'true' }}
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    outputs:
+      target: ${{ steps.resolve.outputs.target }}
+    steps:
+      - id: resolve
+        # Through the environment, not string interpolation: an input spliced
+        # into a shell body is a script-injection sink even when the input is a
+        # `choice` today and someone widens it to a string tomorrow.
+        env:
+          REQUESTED: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          TARGET="${REQUESTED:-compose}" # RULE-DEFAULTS-OK: compose is the workflow's only declared target.
+          if [ "$TARGET" != "compose" ]; then
+            echo "::error::unsupported target '$TARGET' — only 'compose' is implemented"
+            exit 1
+          fi
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "target: $TARGET"
+
+  # HTTP-only, so it runs from the repo with uv rather than in the browser
+  # image. `--ignore` rather than a path argument: `test-stand test` always
+  # passes `tests/stand` to pytest and forwards this on top, so naming a
+  # subdirectory would ADD to the full collection instead of narrowing it.
+  stand-runner:
+    name: Stand runner
+    needs: [changes, resolve-target]
+    if: |
+      !cancelled()
+      && github.event_name != 'pull_request'
+      && needs.resolve-target.result == 'success'
+      && needs.resolve-target.outputs.target == 'compose'
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
+    outputs:
+      api: ${{ steps.results.outputs.api }}
+      ui: ${{ steps.results.outputs.ui }}
+      api_report: ${{ steps.results.outputs.api_report }}
+      ui_report: ${{ steps.results.outputs.ui_report }}
+      job_url: ${{ steps.results.outputs.job_url }}
+    timeout-minutes: ${{ needs.changes.outputs.backend == 'true' && 120 || 80 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12" # runs the redaction script only — stdlib alone
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-suffix: stand-api
+          save-cache: ${{ github.event_name == 'schedule' }}
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Restore-only warm start for `--build-backend`: the cache is
+      # saved by e2e-bronze-to-api.yml's push-to-main run; nothing here saves.
+      - name: Read the builder toolchain for the cache key
+        id: toolchain
+        if: needs.changes.outputs.backend == 'true'
+        run: |
+          set -euo pipefail
+          image="$(grep -m1 -oE 'image: rust:[^ ]+' docker-compose.yml | cut -d' ' -f2 | tr ':' '-')"
+          [ -n "$image" ] || { echo "::error::no rust builder image found in docker-compose.yml"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.backend == 'true'
+        with:
+          path: |
+            .ci-cargo/target
+            .ci-cargo/registry
+          key: e2e-backend-${{ steps.toolchain.outputs.image }}-${{ hashFiles('src/backend/Cargo.lock') }}
+          restore-keys: |
+            e2e-backend-${{ steps.toolchain.outputs.image }}-
+
+      # dev-compose.sh resolves the host IP with `ip route`; a minimal runner
+      # image need not carry iproute2, and an empty IP aborts bring-up.
+      - name: Prepare the test-stand host
+        run: |
+          set -euo pipefail
+          if ! command -v ip >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends iproute2
+          fi
+
+      # `up --pinned` writes .env.compose.test-stand, pulls every tree the
+      # `changes` job did not flag for a build, forces Keycloak, seeds, and
+      # then blocks until EVERY gold observation table the
+      # seed populates proves dbt rebuilt it for THIS run and left a positive
+      # observation in it. It does not return success before that, so no
+      # separate readiness wait belongs here — and no separate `seed` step
+      # either: re-seeding after the gate would rebuild the data the gate just
+      # vouched for and leave nothing checking the result.
+      #
+      # The gate covers ClickHouse only. A service that failed to start is not
+      # its business and will surface as a test failure instead.
+      - name: Bring the stand up
+        id: stand-up
+        continue-on-error: true
+        env:
+          MCP_ENABLED: "true"
+          BUILD_BACKEND: ${{ needs.changes.outputs.backend }}
+          BUILD_FRONTEND: ${{ needs.changes.outputs.frontend }}
+        run: |
+          set -euo pipefail
+          # `if` blocks, not `[ … ] && flags+=(…)`: under set -e a false test as
+          # the last command of an && list ends the step.
+          flags=(--pinned)
+          if [ "$BUILD_BACKEND" = "true" ]; then
+            flags+=(--build-backend)
+            mkdir -p .ci-cargo/target .ci-cargo/registry
+            export RUST_TARGET_SOURCE="$PWD/.ci-cargo/target"
+            export CARGO_REGISTRY_SOURCE="$PWD/.ci-cargo/registry"
+          fi
+          if [ "$BUILD_FRONTEND" = "true" ]; then flags+=(--build-frontend); fi
+          ./dev-compose.sh test-stand up "${flags[@]}"
+
+      - name: Run the API suite
+        id: api-tests
+        if: steps.stand-up.outcome == 'success'
+        continue-on-error: true
+        run: ./dev-compose.sh test-stand test --ignore=tests/stand/ui --junitxml=.artifacts/api-junit.xml -o junit_family=xunit1
+
+      # `always()`: the ledger a FAILING run wrote is the more useful of the
+      # two — it says which operations were reached before things went wrong —
+      # and a gate that only ran after a green suite would never report on the
+      # runs where coverage actually slipped.
+      #
+      # Plain python3, no uv: the gate is stdlib-only over two JSON files by
+      # design, so it does not need the suite's environment and cannot be
+      # broken by it.
+      - name: API coverage gate
+        id: api-coverage
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          [ -f .artifacts/stand_observed_endpoints.json ] || {
+            echo "::warning::no coverage ledger — the suite did not reach pytest_sessionfinish"
+            exit 0; }
+          python3 tests/lib/insight_stand/coverage.py \
+            --observed .artifacts/stand_observed_endpoints.json \
+            --catalogue .artifacts/stand_operations.json \
+            --spec /api/connectors=docs/components/backend/connectors/openapi.json \
+            --spec /api/analytics=docs/components/backend/analytics/openapi.json | tee coverage.md
+          rc=${PIPESTATUS[0]}
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat coverage.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::API coverage gate failed — a catalogued operation was never called, was only ever refused (anonymous or admin-gate sweep), or a documented operation has no test"
+          fi
+          exit "$rc"
+
+      # `include-hidden-files` is load-bearing, not boilerplate: `.artifacts/`
+      # is a dotted directory, and without it the action silently drops both
+      # JSON files and uploads the rendered table alone. That is the half of
+      # the artifact nobody can act on — re-running the gate over a past run's
+      # ledger, which is how you tell a coverage regression from a reshuffle,
+      # needs the inputs and not the summary.
+      - name: Upload the coverage ledger
+        id: api-coverage-upload
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-smoke-coverage
+          include-hidden-files: true
+          path: |
+            .artifacts/stand_observed_endpoints.json
+            .artifacts/stand_operations.json
+            coverage.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Install the suite's browser
+        id: browser-install
+        if: always() && steps.stand-up.outcome == 'success'
+        continue-on-error: true
+        run: docker pull "$UI_TESTS_IMAGE"
+
+      - name: Run the browser journeys
+        id: ui-tests
+        if: always() && steps.browser-install.outcome == 'success'
+        continue-on-error: true
+        run: |
+          ./dev-compose.sh test-stand test \
+            --image "$UI_TESTS_IMAGE" \
+            --ignore=tests/stand/api --ignore=tests/stand/meta \
+            --junitxml=test-results/ui-junit.xml -o junit_family=xunit1 \
+            --browser chromium \
+            --tracing=retain-on-failure \
+            --screenshot=only-on-failure \
+            --video=retain-on-failure
+
+      - name: Strip credentials from traces
+        id: redact
+        if: always()
+        continue-on-error: true
+        run: python3 .github/workflows/scripts/redact-playwright-trace.py test-results
+
+      - name: Upload traces and screenshots
+        id: ui-traces-upload
+        if: always() && steps.redact.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-journeys-traces
+          path: |
+            test-results/**/*.zip
+            test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload video
+        if: always() && steps.ui-tests.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-journeys-video
+          path: test-results/**/*.webm
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Dump diagnostics on failure
+        if: >-
+          always() && (
+            steps.stand-up.outcome != 'success' ||
+            steps.api-tests.outcome != 'success' ||
+            steps.api-coverage.outcome != 'success' ||
+            steps.browser-install.outcome != 'success' ||
+            steps.ui-tests.outcome != 'success' ||
+            steps.redact.outcome != 'success'
+          )
+        run: |
+          set -uo pipefail
+          mkdir -p compose-logs
+          echo "::group::containers"
+          docker ps -a || true
+          echo "::endgroup::"
+          echo "::group::container logs"
+          for name in $(docker ps -a --filter "name=insight-" --format '{{.Names}}' || true); do
+            docker logs --tail=400 "$name" > "compose-logs/${name}.log" 2>&1 || true
+            echo "----- ${name} -----"
+            tail -n 120 "compose-logs/${name}.log" || true
+          done
+          echo "::endgroup::"
+          echo "::group::stand configuration"
+          # Named keys only — the generated env file also carries the local
+          # database passwords, and this output is world-readable on a public run.
+          grep -E '^(FRONTEND_MODE|FRONTEND_IMAGE|AUTH_MODE|GATEWAY_PORT|AUTHENTICATOR_OIDC_ISSUER)=' \
+            .env.compose.test-stand || true
+          echo "::endgroup::"
+
+      - name: Upload compose logs
+        if: >-
+          always() && (
+            steps.stand-up.outcome != 'success' ||
+            steps.api-tests.outcome != 'success' ||
+            steps.api-coverage.outcome != 'success'
+          )
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-smoke-compose-logs
+          path: compose-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload UI compose logs
+        if: >-
+          always() && (
+            steps.stand-up.outcome != 'success' ||
+            steps.browser-install.outcome != 'success' ||
+            steps.ui-tests.outcome != 'success' ||
+            steps.redact.outcome != 'success'
+          )
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-journeys-compose-logs
+          path: compose-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # always(), not failure(): a cancelled run must still tear its stack down.
+      - name: Tear the stand down
+        id: teardown
+        if: always()
+        run: |
+          [ -f .env.compose.test-stand ] || { echo "no stand env file — nothing to tear down"; exit 0; }
+          ./dev-compose.sh test-stand down
+
+      - name: Install defusedxml
+        if: always()
+        continue-on-error: true
+        run: python3 -m pip install --quiet "defusedxml==0.7.1"
+
+      - name: Record lane results
+        id: results
+        if: always()
+        env:
+          STAND: ${{ steps.stand-up.outcome }}
+          API_TESTS: ${{ steps.api-tests.outcome }}
+          API_COVERAGE: ${{ steps.api-coverage.outcome }}
+          API_COVERAGE_UPLOAD: ${{ steps.api-coverage-upload.outcome }}
+          BROWSER_INSTALL: ${{ steps.browser-install.outcome }}
+          UI_TESTS: ${{ steps.ui-tests.outcome }}
+          REDACTION: ${{ steps.redact.outcome }}
+          UI_TRACES_UPLOAD: ${{ steps.ui-traces-upload.outcome }}
+          TEARDOWN: ${{ steps.teardown.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          JOB_ID: ${{ job.check_run_id }}
+          JOB_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/job/${{ job.check_run_id }}
+        run: |
+          set -euo pipefail
+          api=failure
+          ui=failure
+          if [ "$STAND" = success ] && [ "$API_TESTS" = success ] && [ "$API_COVERAGE" = success ] && [ "$API_COVERAGE_UPLOAD" = success ] && [ "$TEARDOWN" = success ]; then
+            api=success
+          fi
+          if [ "$STAND" = success ] && [ "$BROWSER_INSTALL" = success ] && [ "$UI_TESTS" = success ] && [ "$REDACTION" = success ] && [ "$UI_TRACES_UPLOAD" = success ] && [ "$TEARDOWN" = success ]; then
+            ui=success
+          fi
+          printf 'api=%s\nui=%s\n' "$api" "$ui" >> "$GITHUB_OUTPUT"
+          report_lanes() {
+            job_url="$RUN_URL"
+            if [ -n "$JOB_ID" ]; then job_url="$JOB_URL"; fi
+            printf 'job_url=%s\n' "$job_url" >> "$GITHUB_OUTPUT"
+            for lane in api ui; do
+              lane_name="api-smoke"
+              junit=".artifacts/api-junit.xml"
+              if [ "$lane" = ui ]; then
+                lane_name="ui-journeys"
+                junit="test-results/ui-junit.xml"
+              fi
+              report="$(python3 .github/workflows/scripts/stand-lane-report.py "$lane_name" "$junit" "$job_url")" || return 0
+              delimiter="$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')" || return 0
+              printf '%s_report<<%s\n%s\n%s\n' "$lane" "$delimiter" "$report" "$delimiter" >> "$GITHUB_OUTPUT" || return 0
+              printf '%s\n\n' "$report" >> "$GITHUB_STEP_SUMMARY" || return 0
+            done
+          }
+          report_lanes || true
+
+  # INVARIANT: These job names are stable branch-protection check identities.
+  api-smoke:
+    name: api-smoke
+    needs: [changes, stand-runner]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - name: Report the API lane
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          LANE: ${{ needs.stand-runner.outputs.api }}
+          REPORT: ${{ needs.stand-runner.outputs.api_report }}
+          STAND_RESULT: ${{ needs.stand-runner.result }}
+          STAND_URL: ${{ needs.stand-runner.outputs.job_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES" != success ]; then
+            echo "::error::stand relevance is unknown because the changes job did not pass"
+            exit 1
+          fi
+          if [ "$RELEVANT" = false ]; then
+            echo "API smoke is not relevant to this change"
+            exit 0
+          fi
+          if [ "$LANE" != success ]; then
+            STAND_URL="${STAND_URL:-$RUN_URL}"
+            if [ -z "$LANE" ]; then
+              REPORT="api-smoke: no lane output from stand-runner (needs.stand-runner.result=$STAND_RESULT)."$'\n\n'"[Workflow run]($RUN_URL)"
+            elif [ -z "$REPORT" ]; then
+              REPORT="api-smoke: lane result=$LANE; stage details unavailable (needs.stand-runner.result=$STAND_RESULT)."$'\n\n'"[Stand runner job log]($STAND_URL)"
+            fi
+            token="$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')"
+            printf '::stop-commands::%s\n%s\n::%s::\n' "$token" "$REPORT" "$token"
+            printf '%s\n\n' "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+            detail="${REPORT%%$'\n'*}"
+            detail="${detail//'%'/'%25'}"
+            detail="${detail//$'\r'/'%0D'}"
+            echo "::error::API smoke did not pass — $detail — Stand runner: $STAND_URL"
+            exit 1
+          fi
+          echo "API smoke passed"
+
+  ui-journeys:
+    name: ui-journeys
+    needs: [changes, stand-runner]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - name: Report the UI lane
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          LANE: ${{ needs.stand-runner.outputs.ui }}
+          REPORT: ${{ needs.stand-runner.outputs.ui_report }}
+          STAND_RESULT: ${{ needs.stand-runner.result }}
+          STAND_URL: ${{ needs.stand-runner.outputs.job_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES" != success ]; then
+            echo "::error::stand relevance is unknown because the changes job did not pass"
+            exit 1
+          fi
+          if [ "$RELEVANT" = false ]; then
+            echo "UI journeys are not relevant to this change"
+            exit 0
+          fi
+          if [ "$LANE" != success ]; then
+            STAND_URL="${STAND_URL:-$RUN_URL}"
+            if [ -z "$LANE" ]; then
+              REPORT="ui-journeys: no lane output from stand-runner (needs.stand-runner.result=$STAND_RESULT)."$'\n\n'"[Workflow run]($RUN_URL)"
+            elif [ -z "$REPORT" ]; then
+              REPORT="ui-journeys: lane result=$LANE; stage details unavailable (needs.stand-runner.result=$STAND_RESULT)."$'\n\n'"[Stand runner job log]($STAND_URL)"
+            fi
+            token="$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')"
+            printf '::stop-commands::%s\n%s\n::%s::\n' "$token" "$REPORT" "$token"
+            printf '%s\n\n' "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+            detail="${REPORT%%$'\n'*}"
+            detail="${detail//'%'/'%25'}"
+            detail="${detail//$'\r'/'%0D'}"
+            echo "::error::UI journeys did not pass — $detail — Stand runner: $STAND_URL"
+            exit 1
+          fi
+          echo "UI journeys passed"
+
+  # Scheduled and manual stand runs get one aggregate result in addition to
+  # the stable lane contexts.
+  #
+  # A skipped lane passes only when `changes` reported the diff irrelevant.
+  stand-suite:
+    name: Stand E2E
+    needs: [changes, api-smoke, ui-journeys]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require both lanes to have passed, or to have been skipped as irrelevant
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          API: ${{ needs.api-smoke.result }}
+          UI: ${{ needs.ui-journeys.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=$CHANGES relevant=$RELEVANT api-smoke=$API ui-journeys=$UI"
+
+          if [ "$CHANGES" != "success" ]; then
+            echo "::error::the changes job did not succeed ($CHANGES) — stand relevance is unknown."
+            exit 1
+          fi
+          if [ "$RELEVANT" = "false" ]; then
+            echo "nothing the stand covers changed — nothing to prove."
+            exit 0
+          fi
+          if [ "$RELEVANT" != "true" ]; then
+            echo "::error::the changes job produced an invalid relevance value ('$RELEVANT')."
+            exit 1
+          fi
+          for lane in "api-smoke=$API" "ui-journeys=$UI"; do
+            if [ "${lane#*=}" != "success" ]; then
+              echo "::error::${lane%%=*} did not pass (${lane#*=}) — the deployed-stand"\
+                   "contracts are unproven for this change."
+              exit 1
+            fi
+          done
+          echo "Stand E2E passed: both lanes green."

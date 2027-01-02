@@ -1,0 +1,21 @@
+name: confluence
+title: "Confluence"
+version: "1.5.3"
+schedule: "0 4 * * *"
+workflow: sync
+
+# silver_targets prohibited per Connector Spec §4.10 — Silver determined by dbt_select tags.
+dbt_select: "tag:confluence+"
+
+connection:
+  namespace: bronze_confluence
+secret:
+  required_fields:
+    - confluence_instance_url
+    - confluence_email
+    - confluence_api_token
+    - confluence_start_date
+egress_fields:
+  confluence_instance_url: url
+credential_route_fields:
+  - confluence_email

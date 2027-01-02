@@ -1,0 +1,123 @@
+name: insight-gw-e2e
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -h $$HOSTNAME ping | grep -q PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: root-local
+      MARIADB_DATABASE: authenticator
+      MARIADB_USER: insight
+      MARIADB_PASSWORD: insight-local
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  identity-stub:
+    image: python:3.12-slim
+    volumes:
+      - ../../authenticator/tests/identity-stub.py:/identity-stub.py:ro
+    command: ["python", "/identity-stub.py", "0.0.0.0:8092"]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: "http://keycloak:8085"
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "8085"
+      JAVA_OPTS_APPEND: "-Xms256m -Xmx512m"
+    volumes:
+      - ./keycloak-import:/opt/keycloak/data/import:ro
+    ports:
+      - "${KEYCLOAK_E2E_PORT:-18084}:8085"
+
+  authenticator:
+    image: insight-authenticator:e2e-prebuilt
+    build:
+      context: ../../..
+      dockerfile: Dockerfile
+      target: authenticator
+    depends_on:
+      redis: {condition: service_healthy}
+      mariadb: {condition: service_healthy}
+      keycloak: {condition: service_started}
+      identity-stub: {condition: service_started}
+    ports:
+      - "${AUTHENTICATOR_E2E_PORT:-18083}:8083"
+    environment:
+      APP__gears__authenticator__config__redis_url: "redis://redis:6379"
+      APP__gears__authenticator__config__database_url: "mysql://insight:insight-local@mariadb:3306/authenticator"
+      APP__gears__authenticator__config__signing_keys_path: "/keys"
+      APP__gears__authenticator__config__identity_url: "http://identity-stub:8092"
+      APP__gears__authenticator__config__gateway_issuer: "http://gateway:8080"
+      APP__gears__authenticator__config__redirect_uri: "http://gateway:8080/auth/callback"
+      APP__gears__authenticator__config__idp__issuer_url: "http://keycloak:8085/realms/insight"
+      APP__gears__authenticator__config__idp__client_id: "insight-authenticator"
+      APP__gears__authenticator__config__idp__client_secret: "insight-authenticator-dev-secret"
+      APP__gears__authenticator__config__idp__local_login: '{"00000000-df51-5b42-9538-d2b56b7ee953": {"source_type": "keycloak", "external_id_claim": "sub"}}'
+      APP__gears__authenticator__config__idp__hosts: '{"localhost": {"issuer_url": "http://keycloak:8085/realms/insight", "client_id": "insight-authenticator", "client_secret": "insight-authenticator-dev-secret", "tenant_id": "00000000-df51-5b42-9538-d2b56b7ee953"}, "tenant-b.example": {"issuer_url": "http://keycloak:8085/realms/insight-b", "client_id": "insight-authenticator", "client_secret": "insight-authenticator-dev-secret", "tenant_id": "00000000-0000-4000-8000-00000000000b"}}'
+      APP__gears__authenticator__config__authz_cache_max_age_seconds: "${AUTHZ_CACHE_MAX_AGE:-10}"
+      APP__gears__authenticator__config__service_tokens__public_key_dir: "/keys"
+    volumes:
+      - ./keys:/keys:ro
+
+  echo:
+    image: python:3.12-slim
+    volumes:
+      - ./echo-stub.py:/echo-stub.py:ro
+    command: ["python", "/echo-stub.py", "0.0.0.0:9090"]
+
+  api-token-stub:
+    image: python:3.12-slim
+    volumes:
+      - ./api-token-stub.py:/api-token-stub.py:ro
+    command: ["python", "/api-token-stub.py", "0.0.0.0:9091"]
+    ports:
+      - "${API_TOKEN_STUB_E2E_PORT:-18091}:9091"
+
+  gateway:
+    image: insight-gateway:e2e-prebuilt
+    build:
+      context: ../../..
+      dockerfile: services/gateway/Dockerfile
+    depends_on:
+      authenticator: {condition: service_started}
+      echo: {condition: service_started}
+      api-token-stub: {condition: service_started}
+    environment:
+      GATEWAY_AUTHENTICATOR_URL: "http://authenticator:8083"
+      GATEWAY_API_TOKEN_AUTHZ_URL: "http://api-token-stub:9091/internal/api-token/authz"
+      GATEWAY_FRONT_URL: "http://echo:9090"
+    volumes:
+      - ./routes.e2e.yaml:/etc/gateway/routes.yaml:ro
+    ports:
+      - "${GW_E2E_PORT:-18080}:8080"
+
+  gateway-limited:
+    image: insight-gateway:e2e-prebuilt
+    pull_policy: never
+    depends_on:
+      gateway: {condition: service_started}
+    environment:
+      GATEWAY_AUTHENTICATOR_URL: "http://authenticator:8083"
+      GATEWAY_API_TOKEN_AUTHZ_URL: "http://api-token-stub:9091/internal/api-token/authz"
+      GATEWAY_FRONT_URL: "http://echo:9090"
+      GATEWAY_TENANT_RATE_LIMIT: "1"
+      GATEWAY_TENANT_RATE_BURST: "2"
+    volumes:
+      - ./routes.e2e.yaml:/etc/gateway/routes.yaml:ro
+    ports:
+      - "${GW_LIMITED_E2E_PORT:-18081}:8080"

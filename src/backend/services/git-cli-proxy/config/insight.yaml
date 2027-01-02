@@ -1,0 +1,56 @@
+# Insight Git CLI Proxy — gears-rust host config.
+#
+# Usage: git-cli-proxy --config config/insight.yaml
+#
+# Env overrides (scalar leaves only; prefix `APP__gears__<gear>__config__…`):
+#   APP__gears__git_cli_proxy__config__bind_addr
+#   APP__gears__git_cli_proxy__config__data_dir
+#   APP__gears__git_cli_proxy__config__disk_budget_bytes
+#   APP__gears__git_cli_proxy__config__max_repo_bytes
+#   APP__gears__git_cli_proxy__config__default_max_staleness_seconds
+#   APP__gears__git_cli_proxy__config__heavy_ops_concurrency
+#   APP__gears__git_cli_proxy__config__serve_concurrency
+#   APP__gears__git_cli_proxy__config__proxy_token
+
+server:
+  home_dir: "~/.insight"
+
+logging:
+  default:
+    console_level: info
+    file: ""
+
+gears:
+  service-discovery:
+    config: {}
+
+  grpc-hub:
+    config:
+      listen_addr: "uds:///tmp/git-cli-proxy-grpc"
+
+  git-cli-proxy:
+    config:
+      # Required values are validated at boot — the service refuses to start on
+      # an empty/zero budget, path, concurrency or auth token (no silent
+      # defaults). The deployment (Helm / compose) supplies real
+      # values via the env overrides listed in the header.
+      bind_addr: "0.0.0.0:8084"
+      # Root of the repository cache (a PVC mount in K8s).
+      data_dir: ""
+      # Total cache budget, bytes. Keep 10-15% below the volume size.
+      disk_budget_bytes: 0
+      # Per-repo size cap, bytes. Oversized clones abort permanently (413).
+      max_repo_bytes: 0
+      # Freshness window, seconds (overridable per request: X-Max-Staleness).
+      default_max_staleness_seconds: 0
+      # Concurrency cap for heavy git operations (clone / fetch / repack).
+      heavy_ops_concurrency: 0
+      serve_concurrency: 0
+      # HMAC key that signs the source tokens for /v1. Never committed.
+      proxy_token: ""
+      # PEM bundle for a self-hosted vendor behind a private CA. Empty = the
+      # system trust store, which is correct for the public clouds.
+      ca_cert_path: ""
+      # Accept file:// origins. Test-harness escape hatch: the hermetic suite
+      # clones from local fixture repositories. Never enable in a deployment.
+      allow_file_repos: false

@@ -1,0 +1,22 @@
+{{- include "insight-git-cli-proxy.validateDiskBudget" . }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "insight-git-cli-proxy.fullname" . }}-cache
+  labels:
+    {{- include "insight-git-cli-proxy.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    # ReadWriteOnce only promises one NODE — two pods scheduled together would
+    # both mount it — so ReadWriteOncePod is the accurate mode where the
+    # cluster supports it (Kubernetes 1.27+).
+    - {{ .Values.persistence.accessMode | default "ReadWriteOncePod" }}
+  resources:
+    requests:
+      storage: {{ required "persistence.size is required" .Values.persistence.size }}
+  {{- $storageClass := .Values.persistence.storageClass | default (default dict .Values.global).storageClass }}
+  {{- with $storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}

@@ -1,0 +1,295 @@
+/* The cell fills its Grid item; the body takes the height the header leaves. */
+.cell {
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+/* The grid groups and the frameless cells between them, one under another. The gap is the Grid's own gap at the
+   current width; DashboardGrid sets the variable from the kit's grid config, starting from the smallest step's gap. */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dashboard-group-gap);
+  min-inline-size: 0;
+}
+
+/* A frameless cell: a full-width block between the grid groups, as tall as its content, with no border or background.
+   Its content starts where a small card's content starts (the card's border and its inline spacing), so a section
+   heading lines up with the cards around it. */
+.frameless {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  padding-inline: calc(var(--border-width) + var(--space-3));
+}
+
+/* With card_size default the cards keep the kit's default spacing, so a frameless cell starts where their content
+   starts. */
+.frameless.framelessDefault {
+  padding-inline: calc(var(--border-width) + var(--space-4));
+}
+
+/* The description under the title (description_display line) stays on one line; the full text is in its title
+   attribute. A subtitle uses the same line, cut by the text inside it. Both keep the title's column: in a narrow
+   header the actions leave the column beside the title, and the grid would place the line there. */
+.descriptionLine {
+  grid-column: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A title under title_overflow truncate gives up its width to the header column, so the text inside it is cut. */
+.titleLine {
+  min-inline-size: 0;
+}
+
+/* With a description badge or the host's actions the title keeps at least half of the header's width, and the group
+   of actions takes the rest up to its own width: in a narrow cell the badge narrows (its text cut, the whole text in
+   its popover), the host's actions wrap, and the larger-view button stays inside the card. The kit header's own columns would size the group to its whole width and
+   push the button past the card's edge. The tripled class outranks the kit's header rule (a class and a `:has()` of a
+   class) whatever order the stylesheets load in. */
+.badgeHeader.badgeHeader.badgeHeader {
+  grid-template-columns: minmax(50%, 1fr) minmax(0, max-content);
+}
+
+/* With badge_width whole the title keeps 6 rem, or half of a header narrower than 12 rem, and the group of actions
+   takes the rest up to its own width: the badge stays whole and the title wraps or is cut. Only where the group does
+   not fit beside that floor does the badge narrow, as above, so the badge and the buttons stay inside the card. A
+   title word wider than its column breaks rather than running under the badge. The fourth class outranks the rule
+   above. */
+.badgeHeader.badgeHeader.badgeHeader.wholeBadge {
+  grid-template-columns: minmax(min(50%, 6rem), 1fr) minmax(0, max-content);
+  overflow-wrap: break-word;
+}
+
+/* A badge or the host's actions in a cell without a title: the empty first column keeps no share of the header, so
+   the badge's group takes the header's width up to its own and narrows only when the header is narrower, with the
+   larger-view button inside the card. Set here rather than left to the kit header's own columns, so this cell does not depend on them. Tripled
+   like the titled rule above. */
+.badgeHeaderUntitled.badgeHeaderUntitled.badgeHeaderUntitled {
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+}
+
+/* With description_display badge or the host's actions, the badge, the host's actions and the larger-view button stand
+   in one row on the title's row, at the inline end, as wide as their column. The doubled class outranks the kit's action rule (`justify-self: end`)
+   whatever order the stylesheets load in. */
+.actions.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: stretch;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+/* A header with the host's actions is a size container, so the actions can move under the title in a narrow card. */
+.hostActionsHeader {
+  container-type: inline-size;
+}
+
+/* In a header narrower than 18 rem (a small cell on a phone) the column beside a half-width title holds one button, so
+   the group of actions takes a full-width row of its own under the title (and under a subtitle and a description
+   line), at the inline end, and the body keeps the rest of the cell. The tripled class outranks the kit's action rule
+   (a column and a row span of its own) whatever order the stylesheets load in. */
+@container (max-width: 18rem) {
+  .withHostActions.withHostActions.withHostActions {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+}
+
+/* The host's actions and the larger-view button, in a group after the badge: one row at the inline end. The group never
+   shrinks, so the badge gives way first (its text cut, the whole text in its popover); it is at most as wide as the
+   column, so once the badge has given all its width the buttons wrap onto more rows of the header and stay inside the
+   card. */
+.buttons {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+/* Beside a badge the group leaves the badge its padding and the gap, so a badge narrowed to nothing still sits inside
+   the card. */
+.description ~ .buttons {
+  max-inline-size: calc(100% - var(--space-4) - var(--space-1));
+}
+
+/* A text action is at most as wide as the column or the larger view's header: where it is too narrow for it, its label
+   is cut with an ellipsis and stays whole as the button's accessible name and in its tooltip. */
+.buttons > .textAction,
+.overlayActions > .textAction {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+/* The kit button holds its content in a label element of its own: that element may shrink, so the label inside it is
+   cut rather than spilling out of the button. */
+.textAction > * {
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.textActionLabel {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The host's actions of the open larger view, in one row under its title. */
+.overlayActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+/* The description badge is at most 10 rem wide, so a long text never takes the title's room, and narrower when the
+   cell is: it shrinks (the kit Badge does not) down to nothing but its padding. */
+.actions > .description {
+  flex-shrink: 1;
+  min-inline-size: 0;
+  max-inline-size: 10rem;
+}
+
+/* The text of a badge or header line, cut with an ellipsis at its box's width. A block on one line of its own, so the
+   cut shows as a wider content than box whatever the kit Badge sets. */
+.descriptionText {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A cut badge or header line is a button that opens the whole text: it keeps its look (no border of the browser's
+   button), with the pointer of a control. */
+.descriptionButton {
+  border: none;
+  cursor: pointer;
+}
+
+/* The button drops the browser's button font and alignment, so its text measures as in the plain badge or line.
+   Without specificity: the kit Badge's own font size, weight and tracking still apply, and the font comes from the
+   cell or the title for whatever the kit leaves unset. */
+:where(.descriptionButton) {
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+
+/* A cut subtitle or title is a button as wide as its line, with the line's own look: no background, padding or
+   colour of the browser's button. */
+.lineButton {
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+/* The subtitle in the larger view: a line of its own, before the description. */
+.overlaySubtitle {
+  display: block;
+}
+
+/* The whole description in its popover wraps at the popover's width. */
+.descriptionPopover {
+  overflow-wrap: anywhere;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  /* The kit Card clips its content; the body owns the scrolling, so a tall widget scrolls inside its cell. */
+  overflow: auto;
+}
+
+.widget {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+/* WORKAROUND: the FrontX shadow root sets `all: initial` on its host (createShadowRoot in @gears-frontx/mfes), so the
+   widget container does not inherit the hidden slot's visibility and its last drawing would show under the loader. */
+.placing > * {
+  visibility: hidden;
+}
+
+/* A drawn cell that runs again under the root option keepDrawing: its last drawing stays, dimmed, until the new one. */
+.reloading {
+  opacity: 0.5;
+  transition: opacity 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reloading {
+    transition: none;
+  }
+}
+
+.loading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.skeletonLine {
+  block-size: var(--space-4);
+  inline-size: 40%;
+}
+
+.skeletonBlock {
+  flex: 1;
+  min-block-size: var(--space-8);
+}
+
+.cannot {
+  margin: auto;
+  text-align: center;
+}
+
+/* The cannot-be-shown text with the retry button under it, centred together. */
+.cannotRetry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin: auto;
+}
+
+.cannotRetry > .cannot {
+  margin: 0;
+}
+
+/* The kit caps a large dialog at 36rem through its size attribute; the larger view takes most of the viewport instead.
+   The header keeps its own height and the body takes the rest. The doubled class outranks the kit's
+   class and attribute rule whatever order the stylesheets load in. */
+.overlay.overlay,
+.overlay.overlay[data-size] {
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: min(90vh, 60rem);
+  inline-size: min(95vw, 90rem);
+  max-inline-size: min(95vw, 90rem);
+}
+
+.overlayBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}

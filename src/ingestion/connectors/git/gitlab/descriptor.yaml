@@ -1,0 +1,28 @@
+name: gitlab
+title: "GitLab"
+# Strict semver per ADR-0015.
+version: "4.6.0"
+schedule: "0 2 * * *"
+workflow: sync
+
+# The connector slug is the dbt tag, and the pipeline's silver step hardcodes
+# `tag:<slug>+`.
+dbt_select: "tag:gitlab+"
+
+platform_config:
+  git_proxy: true
+
+secret:
+  # The pre-flight Secret validator reads this list and nothing else, so it
+  # carries every field the operator must supply — the proxy address and token
+  # are not among them, because platform_config.git_proxy injects those.
+  required_fields:
+    - gitlab_url
+    - gitlab_token
+    - gitlab_start_date
+
+connection:
+  namespace: bronze_gitlab
+egress_fields:
+  gitlab_url: url
+  gitlab_commit_email_hostname: host

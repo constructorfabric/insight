@@ -1,0 +1,1038 @@
+## 1. Release name = `insight`. All internal DNS names follow the pattern
+##    `{.Release.Name}-{component}` (insight-clickhouse, insight-mariadb,
+##    insight-api-gateway, ...). If you deploy under a different release
+##    name, override the corresponding `host`/`url` fields in your values.
+##
+## 2. SINGLE-NAMESPACE model: Airbyte, Argo Workflows and the umbrella are
+##    separate Helm releases that all deploy into the release namespace
+##    (default `insight`). Multiple Insight instances on one cluster use
+##    different namespaces — each is self-contained.
+##
+## 3. Resolved infra coordinates (URLs, hosts) live in a single ConfigMap
+##    named `{release}-platform` (see templates/platform-config.yaml).
+##    Any pod in the namespace can read them via `envFrom`.
+
+# Single source of truth for all DB passwords. With autoGenerate=true (the
+# default), the umbrella generates random 24-char passwords on first
+# install and stores them in the Secret `insight-db-creds` (keys:
+# clickhouse-password, mariadb-password, mariadb-root-password,
+# redis-password). Subsequent `helm upgrade` runs reuse the existing
+# values via `lookup` — passwords stay stable.
+#
+# ArgoCD renders charts via `helm template`, where Helm's `lookup`
+# function ALWAYS returns nil — so under a reconcile loop every sync
+# would regenerate `randAlphaNum 24` and rotate every DB password.
+# Set `autoGenerate: false` in any GitOps overlay and pre-create
+# `insight-db-creds` via ExternalSecrets / sealed-secrets / SOPS.
+#
+# For Constructor Platform / BYO (air-gapped, custom secret tooling):
+# same — `autoGenerate: false` + pre-create the Secret. `lookup` finds
+# and uses it; the umbrella's BYO validator refuses any install where
+# a required key is missing, empty, or contains URL-reserved characters.
+credentials:
+  # Imperative `helm install/upgrade` is the default; the umbrella
+  # generates random passwords on first install and reuses them via
+  # `lookup` on every upgrade. Under ArgoCD/Flux (`helm template`) lookup
+  # returns nil, so the GitOps overlay MUST flip `deploymentMode: gitops`
+  # AND `autoGenerate: false` — the validator refuses the combination
+  # `gitops + autoGenerate=true` because it would silently rotate every
+  # DB password on each reconcile.
+  deploymentMode: helm # helm | gitops
+  autoGenerate: true
+# false: the chart renders no cluster-scoped objects. Install them outside the
+# chart (README, "Cluster-scoped objects") or ingestion does not work.
+clusterResources:
+  create: true
+# IMPORTANT: bitnami charts read `global.imageRegistry` and rewrite all
+# their images to use it. Do NOT set `imageRegistry` here — each of our
+# services sets `image.repository` explicitly.
+global:
+  connectorSchedules:
+    database:
+      secretName: insight-schedule-db
+      userKey: username
+      passwordKey: password
+      # Empty derives insight_schedule_<connectors.databaseName>, shortened with a stable hash above 80 characters.
+      username: ""
+  imagePullSecrets: []
+  storageClass: "" # empty = default StorageClass of the cluster
+  sqlApi:
+    enabled: false
+  mcp:
+    enabled: false
+    # The analytics query_sql tool. It reads the rows of every tenant, so an
+    # install with more than one tenant must set it to false.
+    querySql: true
+    # Public origin of this Insight instance, for example https://insight.example.com.
+    publicUrl: ""
+    # Where the MCP servers fetch signing keys: through the in-cluster gateway, because a pod may not reach publicUrl.
+    # Empty derives it from publicUrl.
+    jwksUrl: 'http://{{ .Release.Name }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:8080/.well-known/jwks.json'
+    # Permits an http:// publicUrl on a private address. Both the authenticator,
+    # which issues the tokens, and insight-v3-core, which verifies them, refuse
+    # one otherwise — so a cluster with no TLS at its edge cannot serve MCP
+    # without this.
+    allowInsecurePrivateNetwork: false
+  # Runs insight-v3-core as a second gear in the analytics pod, configured by
+  # analytics.v3. The gateway routes /api/v3 and /mcp/v3 only when it is true.
+  insightV3Core:
+    deploy: false
+  # The source systems that drilldown rows link to. analytics and
+  # insight-v3-core both read this list. Each entry has an `id` (the
+  # `insight_source_id` that the connector writes), a `provider` (github,
+  # gitlab, bitbucket_cloud, jira or youtrack) and a `webBaseUrl`. Example:
+  #   - id: <source id>
+  #     provider: github
+  #     webBaseUrl: https://github.example.com
+  # An entry that is not valid stops both services at startup.
+  externalSources: []
+  # Bounds of each ClickHouse query that analytics, connectors,
+  # identity-resolution and insight-v3-core send: timeoutSecs, maxThreads,
+  # maxMemoryBytes. A key left out keeps the default of the insight-clickhouse
+  # library (30 s, 4 threads, 1.5 GiB). A service's own clickhouseQuery wins.
+  # Example:
+  #   clickhouseQuery:
+  #     maxMemoryBytes: 3221225472
+  clickhouseQuery: {}
+  security:
+    # bitnami charts check that the image belongs to their "secure images"
+    # list. We use bitnamilegacy (see mariadb.image / redis.image) so we
+    # have to allow "insecure" images — otherwise the chart refuses to deploy.
+    allowInsecureImages: true
+  # Insight ALWAYS emits structured JSON to stdout — that is the product
+  # contract and is not toggleable. WHETHER it ALSO exports OTLP, and WHERE,
+  # is driven entirely by `otlp.endpoint`:
+  #
+  #   endpoint: ""   — stdout only. No OTEL_* vars are published; whoever
+  #                    runs the cluster collects stdout (the host's own node
+  #                    agent, or the Loki/Alloy/Grafana stack installed via
+  #                    the deploy pipeline's system layer). SAFE DEFAULT for
+  #                    a drop into an unknown existing cluster.
+  #   endpoint: set  — services additionally export OTLP there: the
+  #                    in-cluster Alloy for a self-hosted stack
+  #                    (http://alloy.insight-infra.svc.cluster.local:4317),
+  #                    or the customer's own collector. Gears services then
+  #                    export OTel metrics and traces too.
+  #
+  # The umbrella NEVER installs the collector stack — like Airbyte and Argo
+  # it is separate releases, driven by the deploy pipeline (inventory
+  # toggles; see deploy/gitops/system/README.md). This block only governs what
+  # services EMIT. The values are published into the `{release}-platform`
+  # ConfigMap as INSIGHT_LOG_LEVEL / INSIGHT_LOG_FORMAT / OTEL_* env vars (plus the gears-rust
+  # dialect, APP__opentelemetry__*), so every pod that does `envFrom` picks
+  # them up uniformly. Lives under `global` so the service subcharts can hash
+  # it into a pod-template annotation and roll on change (a top-level
+  # `observability:` block is still honoured, but cannot roll pods).
+  observability:
+    logs:
+      level: info # debug|info|warn|error — default level for all services
+      format: json # json|text — console line shape for the gears services
+    otlp:
+      endpoint: "" # empty = stdout only; set = services export OTLP here
+      protocol: grpc # grpc | http/protobuf
+airbyte:
+  releaseName: airbyte # Helm release name of the L2 Airbyte system release
+  # Namespace of the Airbyte release. "" = same namespace as this chart.
+  # When Airbyte runs in its own namespace (e.g. insight-infra), set it here:
+  # the sync/reconcile jobs then read `authSecret` from that namespace via
+  # the K8s API (a Role/RoleBinding is rendered there — see
+  # templates/ingestion/airbyte-auth-rbac.yaml), and the computed apiUrl
+  # points at it. No copy of the Secret in the app namespace is needed.
+  namespace: ""
+  # "" = compute from releaseName + airbyte namespace. If you point apiUrl
+  # at an Airbyte in ANOTHER namespace, set `namespace` too — it controls
+  # where the auth Secret is read from. Leaving it empty makes the jobs
+  # read a copy in the app namespace, which goes stale when Airbyte
+  # regenerates its credentials.
+  apiUrl: ""
+  jwtSecret:
+    name: airbyte-auth-secrets # created by the Airbyte chart itself
+    key: jwt-signature-secret
+  authSecret:
+    name: airbyte-auth-secrets # same K8s Secret as jwtSecret; carries OAuth client credentials
+    clientIdKey: instance-admin-client-id # key under .data
+    clientSecretKey: instance-admin-client-secret # key under .data
+# The WorkflowTemplates require the Argo Workflows CRDs to be present in
+# the cluster. If Argo is not installed, set enabled=false or the umbrella
+# will fail with `no matches for kind "WorkflowTemplate"`.
+#
+# `toolboxImage` is baked into the rendered WorkflowTemplate as the
+# input-parameter default. Submitters (api-gateway, CronWorkflow YAML,
+# run-sync.sh) can still override per-call, but in the common case they
+# just submit the workflow without specifying a tag and get the
+# operator-pinned version. NO `:latest` defaults — the validator refuses
+# to render when `templates.enabled=true` and this field is empty.
+#
+# Connector images (CDK sources + enrich sidecars) are NOT in values.yaml —
+# per ADR-0016 each connector's image refs live exclusively in
+# `descriptor.yaml.images.<key>.image` (keys: `cdk`, `enrich`, …) and are
+# propagated to the source-definition / enrich WorkflowTemplate / ingestion-
+# pipeline submission via reconcile reading them on every run.
+ingestion:
+  templates:
+    enabled: true
+  toolboxImage: "ghcr.io/constructorfabric/insight-toolbox:2026.12.30.18.11-9a66934" # e.g. "ghcr.io/constructorfabric/insight-toolbox:2026.04.28.10.34-b08b460"
+  # The sample-data seeder's image, for TEST stands only. Nothing in the chart
+  # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
+  # a one-shot Job. Its own image rather than the toolbox on purpose — the
+  # toolbox runs migrations on real stands and does not carry demo data. Empty
+  # (the default) means the stand cannot be seeded until an operator names an
+  # image, either here or with the script's `--image` flag.
+  seedImage: "ghcr.io/constructorfabric/insight-seed:2026.12.30.18.11-9a66934" # e.g. "ghcr.io/constructorfabric/insight-seed:2026.04.28.10.34-b08b460"
+  syncResourceDefaults: {}
+  airbyteSync:
+    capacityCheck:
+      enabled: true
+      nodeSelector: {}
+      tolerations: []
+      podNamespaces: []
+      pendingMaxAgeSeconds: 1800
+      unschedulableSeconds: 300
+      waitLimitSeconds: 21600
+      requests:
+        orchestrator: {cpu: "1", memory: "2Gi"}
+        source: {cpu: "1", memory: "2Gi"}
+        destination: {cpu: "500m", memory: "1Gi"}
+        init: {cpu: "1", memory: "2Gi"}
+    launchConfirmationSeconds: 600
+    launchUnreadableSeconds: 1800
+    pollIntervalSeconds: 30
+    statusUnreadableThresholdSeconds: 1800
+  # Data-quality checks: a CronWorkflow runs the dbt check catalog (the
+  # `data_quality` selector — tests tagged data_quality, not every dbt test) on
+  # a schedule, independent of the per-connector pipeline. See
+  # templates/ingestion/data-quality-cron.yaml and data-quality-test.yaml.
+  # Each check emits a JSON finding to stdout for the central log store.
+  # Checks are non-blocking (severity=warn) so a finding never freezes
+  # ingestion.
+  dataQuality:
+    enabled: true
+    schedule: "0 6 * * *" # daily 06:00 UTC, after overnight connector syncs
+    successfulJobsHistoryLimit: 3
+    failedJobsHistoryLimit: 3
+    ttlSecondsAfterCompletion: 1800
+    ttlSecondsAfterSuccess: 600
+    ttlSecondsAfterFailure: 3600
+  # Reconcile loop: descriptor-driven Airbyte connector reconciliation,
+  # cron-scheduled inside the cluster (see templates/ingestion/reconcile-cron.yaml).
+  reconcile:
+    schedule: "*/15 * * * *"
+    # Airbyte workspace UUID is auto-discovered at runtime via ab_workspace_id (ADR-0009) — no value to set.
+    destinationId: "" # Optional override: explicit Airbyte destination UUID. Leave empty for fresh installs — reconcile auto-creates the Bronze ClickHouse destination by name (ADR-0012).
+    destinationName: "" # Optional: name of the Bronze destination managed by reconcile. Default `clickhouse-bronze`.
+    destinationDatabase: "" # Optional: the database of the Bronze destination. Default: `default` in cluster mode, clickhouse.database standalone.
+    argoInstanceId: "" # Optional. Set only if the cluster's Argo workflow controller runs with `instanceID:` configured (e.g. "argo-workflows-insight" on dev-vhc). Empty leaves the controller-instanceid label off — controllers without instanceID accept that.
+    # Registry mirrors for connector images (descriptor images.cdk.image),
+    # applied before reconcile registers them in Airbyte. For a cluster that
+    # may only pull from its own registry, e.g.
+    #   imageMirrors: {"ghcr.io": "harbor.example.com/proxy-ghcr.io"}
+    # Airbyte's JOB_KUBE_CONNECTOR_IMAGE_REGISTRY does not cover these: it only
+    # prefixes references that name no registry.
+    imageMirrors: {}
+    # Connector settings: one ConfigMap per instance with non-secret source
+    # config fields that the descriptor lists under `settings.fields`. Reconcile
+    # finds it by the connector and source-id annotations, as it finds the Secret.
+    #   connectorSettings:
+    #     - connector: hubspot
+    #       sourceId: main
+    #       data:
+    #         hubspot_property_selection: '{"deals": {"collect": [], "ignore": []}}'
+    connectorSettings: []
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+# ClickHouse, MariaDB, Redis and Redpanda are NOT bundled by this chart.
+# They run as separate releases in `insight-infra` (gitops `make system-*`).
+# See CONTRIBUTING.md ("Deployment paths" → Kubernetes) and
+# deploy/gitops/README.md for the layered L0/L2/L3 model.
+
+# NO defaults for host / username / database — operator MUST supply.
+# Ports are RFC standards and may stay defaulted.
+clickhouse:
+  host: "" # MUST be set (external L2 ClickHouse host)
+  port: 8123 # RFC standard for CH HTTP
+  protocol: http # http|https for the Bronze airbyte/destination-clickhouse 2.x connection
+  # Topology of the target ClickHouse. The single pair of values
+  # every creator in this release reads to decide the DDL it emits.
+  #   clusterMode: true  -> `Replicated` database engines and `Replicated*`
+  #                         table engines, so DDL and data reach every replica.
+  #   clusterName:       -> the cluster the `ON CLUSTER <name>` clause names,
+  #                         where one is emitted (the CREATE DATABASEs, the
+  #                         bronze heals, the destination); a bare identifier.
+  # The two travel together: clusterMode without a clusterName is refused at
+  # template time, because replicated DDL that reaches one node leaves every
+  # other replica without the relation.
+  # What the cluster must provide, each checked by the deploy before any DDL
+  # (README "ClickHouse topology"): Keeper; the named cluster in every node's
+  # <remote_servers>, with an interserver secret; {shard} / {replica} macros;
+  # SQL-created access stored in Keeper (<user_directories> <replicated>), or
+  # provisionAccess: false below; `host` at a load-balancer endpoint, and the
+  # deploy user holding REMOTE ON *.*. createDatabases: false changes none of
+  # it: with runMigrations on, the post-install Hook creates and checks the
+  # databases either way.
+  # The dbt builds, the hook's heals and the persons sync write with a
+  # quorum: with two replicas, a replica restart stops those until it is
+  # back (the destination's, dataset and usage-event writes carry no quorum
+  # and keep landing); three replicas tolerate one down.
+  # Flipping the pair converts nothing that already stands: move an existing
+  # install's data by hand first (INSERT ... SELECT); the deploy refuses until then.
+  # Defaults are a standalone single node.
+  clusterMode: false
+  clusterName: ""
+  database: "" # MUST be set
+  username: "" # MUST be set
+  passwordSecret:
+    # Fixed Secret name — chart convention (one Insight per namespace).
+    name: "insight-db-creds"
+    key: "clickhouse-password"
+  # When true (default), a pre-install/pre-upgrade Hook Job
+  # (clickhouse-databases-job) runs src/ingestion/scripts/create-databases.sh
+  # against the external ClickHouse: every database the release holds, plus the
+  # roles and grant-less users that read them, before the app pods roll. WHICH
+  # databases is not an operator decision — the script names them, and it is
+  # the only site that creates one. Connector bronze databases
+  # (bronze_jira, bronze_slack, …) are not among them: the Airbyte destination
+  # creates those at sync time.
+  # Set false where the warehouse is provisioned out of band. The deploy hook
+  # still converges them later (clickhouse-migrate -> apply-ch-migrations.sh),
+  # so the service user needs CREATE DATABASE either way.
+  createDatabases: true
+  # When true (default), create-databases.sh also provisions the roles and
+  # grant-less users that read those databases (presentation, grafana, the
+  # MCP explorer and the custom assistant's reader), and one user for each
+  # service (insight_connectors, insight_identity, insight_reconcile,
+  # insight_v3), from both Jobs that run it. Each service logs in as its own
+  # user; only the hooks log in as `username`.
+  # Set false where access is the operator's: a cluster whose ClickHouse
+  # stores access entities locally (no `<replicated>` user directory) cannot
+  # take them from one deploy, so the operator creates them on every replica
+  # and this release creates, grants and revokes nothing. The topology guard
+  # then only notes the missing replicated directory instead of refusing.
+  provisionAccess: true
+  # Per-tenant read quota `insight_tenant`, a backstop on the service
+  # users presentation, insight_v3, insight_identity, insight_connectors and
+  # insight_mcp. A tenant-bound read sends its tenant as `quota_key`, so each
+  # tenant spends one bucket across all these services; a refused read answers HTTP 429 with
+  # Retry-After. A statement without a tenant (writes, DDL, jobs over every
+  # tenant) spends the bucket of its user, so set each limit above the load
+  # of the whole service. Reads of `system.*` tables only are not counted.
+  # Needs provisionAccess. Off (default): the deploy drops the quota.
+  # Set at least one max* limit when enabled; empty = no limit on it.
+  tenantQuota:
+    enabled: false
+    intervalSecs: 60
+    maxQueries: ""
+    maxQuerySelects: ""
+    maxResultRows: ""
+    maxReadRows: ""
+    maxReadBytes: ""
+    maxExecutionTimeSecs: ""
+  syncUser:
+    username: insight_sync
+    passwordSecret:
+      name: insight-db-creds
+      key: clickhouse-sync-password
+  # When true (default), a post-install/post-upgrade Hook Job
+  # (clickhouse-migrate-job) applies the schema migrations
+  # (src/ingestion/scripts/migrations/*.sql) and the guarded heals against
+  # the external ClickHouse, using ingestion.toolboxImage. Set false to own
+  # CH migrations out-of-band (e.g. a managed-warehouse change process).
+  # The Job also no-ops if an overlay explicitly clears ingestion.toolboxImage.
+  runMigrations: true
+  # Operator-authored mapping seed for config.field_value_map (and
+  # config.field_value_defaults from defaults.tsv), applied by a post-install/
+  # post-upgrade Hook Job (weight 300, after clickhouse-migrate) from a TSV
+  # ConfigMap the gitops `field-value-map` target builds out of
+  # environments/<env>/clickhouse/field-value-map/. Insert-only: a key that
+  # already carries a decision is never rewritten, and an empty or absent
+  # bundle is a no-op.
+  fieldValueMap:
+    enabled: false
+    # Pre-created ConfigMap (empty = <insight.fullname>-field-value-map, which
+    # is what the gitops `field-value-map` target creates). Set it explicitly
+    # under a fullnameOverride.
+    configMap: ""
+    # `recorded_by` stamp on the rows this loader writes, so a seeded decision
+    # is distinguishable from a hand-authored one.
+    recordedBy: "gitops"
+    # Per-request ClickHouse timeout, seconds. Bounds the hook: a stalled
+    # endpoint fails the Job instead of holding the release open.
+    timeoutSeconds: 30
+    resources: {}
+mariadb:
+  host: "" # MUST be set (external L2 MariaDB host)
+  port: 3306 # RFC standard for MySQL/MariaDB
+  database: "" # MUST be set
+  username: "" # MUST be set
+  passwordSecret:
+    name: "insight-db-creds"
+    key: "mariadb-password"
+redis:
+  host: "" # MUST be set (external L2 Redis host)
+  port: 6379 # RFC standard for Redis
+  passwordSecret:
+    name: "insight-db-creds"
+    key: "redis-password"
+redpanda:
+  brokers: "" # MUST be set (external L2 Redpanda brokers, comma-separated host:port)
+# Settings of the Redpanda topic `insight.audit.events`. The first audit
+# producer applies them when it creates the topic. A change does not alter a
+# topic that exists: use `rpk topic alter-config` for that.
+audit:
+  topicRetentionMs: 604800000 # 7 days: the topic is the only copy of the events until an audit store exists. 0 = cluster default.
+  topicReplicationFactor: 1
+# App-service subcharts consume their config from a Secret generated by
+# the umbrella (see templates/secrets.yaml). When `existingSecret` is set,
+# the subchart skips its own Secret template; all APP__* / similar
+# env vars come from the umbrella-managed Secret.
+
+# The single entrance: OpenResty runs auth_request -> authenticator, injects the
+# ES256 gateway JWT, and fans out to the app services + SPA. The subchart's own
+# defaults template the upstreams (authenticatorUrl / frontUrl / analytics /
+# identity) off `.Release.Name`, so no per-URL wiring is needed here.
+gateway:
+  replicaCount: 2
+  image:
+    repository: ghcr.io/constructorfabric/insight-gateway
+    tag: "" # MUST be set (e.g. "0.1.0")
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 128Mi}
+  # nginx-prometheus-exporter sidecar; enable per-stand where it is scraped.
+  metrics:
+    enabled: false
+  # The gateway's route attaches to the shared Gateway; it routes "/" internally.
+  route:
+    enabled: true
+    parentRef:
+      name: insight
+      namespace: insight-infra
+      # Target listener on the Gateway (e.g. https). Empty = all listeners.
+      sectionName: ""
+    host: ""
+    # More hostnames, e.g. "*.insight.example" for one host per tenant.
+    hosts: []
+authenticator:
+  replicaCount: 1
+  image:
+    repository: ghcr.io/constructorfabric/insight-authenticator
+    tag: "" # MUST be set (e.g. "0.1.0")
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  # Leaf config (redis/identity/gateway_issuer/idp/redirect) is composed by the
+  # umbrella into `insight-authenticator-config` (templates/secrets.yaml).
+  existingSecret: "insight-authenticator-config"
+  # Host map of `tenants` (templates/authenticator-hosts.yaml).
+  # The chart renders it in GitOps mode too.
+  hostsConfigMap: "insight-authenticator-hosts"
+  # One entry per tenant whose clientSecretEnv is not the default. Read the
+  # value from the Secret that holds that variable for keycloakConfig:
+  #   - name: ACME_AUTHENTICATOR_CLIENT_SECRET
+  #     valueFrom:
+  #       secretKeyRef: {name: insight-keycloak-config, key: ACME_AUTHENTICATOR_CLIENT_SECRET}
+  extraEnv: []
+  databaseName: authenticator
+  migrateEnvSecret: "insight-authenticator-migrate-env"
+  # ES256 signing keys (current.pem PKCS#8). NOT auto-generated — supplied as a
+  # sealed/BYO Secret with key `current.pem` (local: sealed under
+  # environments/local/sealed-secrets/insight/).
+  signingKeysSecret: "insight-authenticator-signing-keys"
+  # authn-tls sidecar so downstream verifiers resolve the JWKS over https. The
+  # cert is issued by cert-manager; `issuerRef.name` is the cluster's CA issuer
+  # (local: the self-signed `local-ca` ClusterIssuer from bootstrap).
+  tlsDiscovery:
+    enabled: true
+    port: 8443
+    issuerRef:
+      name: local-ca
+      kind: ClusterIssuer
+  # The client of the authenticator in each tenant realm. The issuer and the
+  # callback of a tenant come from `tenants` (host, realm) and keycloak.hostname.
+  oidc:
+    clientId: "insight-authenticator"
+    clientSecret: ""
+    # REQUIRED. The install's one tenant, a lowercase UUID. The Keycloak realm
+    # stamps it as the `tenant_id` claim on every token, and data, connectors,
+    # identity and authorization all read this same value; set it once and
+    # never change it.
+    defaultTenantId: ""
+    # How a login finds its person. Two modes, declared — never a fallback
+    # chain, so a token that cannot answer the configured question is refused
+    # rather than quietly answered a different way:
+    #
+    #   external_id (default) — by the IdP's own stable user id under the
+    #     `sourceType` of the identity provider (or localLogin) in `tenants`. Right whenever a connector observes the provider's
+    #     accounts: the id is immutable and belongs to the directory the
+    #     person authenticated against.
+    #   email — by the token's standard `email` claim, matched against the
+    #     addresses the ROSTER states (identityResolution.rosterSourceType).
+    #     For installs whose IdP has no directory connector of its own:
+    #     nothing seeds an id binding for the provider, so external_id matches
+    #     nobody and EVERY sign-in is refused. Needs no claim mapping — the
+    #     `email` claim rides the standard `email` scope — and `tenants` sets
+    #     no `sourceType` or `externalIdClaim`. Requires rosterSourceType to be
+    #     set; identity refuses the lookup without one rather than matching an
+    #     address any source at all happened to state.
+    #
+    # What `email` mode additionally requires, both enforced at render:
+    #   - `provisionOnLogin: false` — minting needs a source-native id, so no
+    #     login provisions in this mode;
+    #   - identityResolution.rosterSourceType set.
+    # NOT enforced: that `scopes` names `email`. The claim need not be
+    # requested to arrive — an IdP may emit it from an always-on client scope,
+    # and Keycloak 26 errors on a scope the client is not assigned, so
+    # demanding it here refuses working installs.
+    # It also refuses a token whose `email_verified` is explicitly false: in
+    # this mode the address IS the credential. An IdP that lets a user edit
+    # their own address unverified must be fixed at the IdP.
+    resolveBy: external_id
+    # Provision a person on first successful login instead of refusing one the
+    # journal has no binding for yet.
+    #
+    # The login-bootstrap row is otherwise written only by the nightly
+    # persons-seed, which links a person by e-mail — so a roster member whose
+    # directory publishes no address (a GitHub member with a hidden e-mail, for
+    # one) cannot enter until an operator binds them by hand.
+    #
+    # Off by default because it widens who may ENTER. It does not widen who
+    # EXISTS: identity mints only for an account a connector has already
+    # observed, refuses one the source has closed, refuses one an operator
+    # excluded, and writes only under the tenant its own journal is keyed by.
+    provisionOnLogin: false
+  # Honor `/auth/login?__override=<email>` (view-as): the session is
+  # minted for that person instead of the authenticated one. Dev/demo
+  # environments ONLY — MUST stay false anywhere real users log in.
+  overrideEnabled: false
+  # Serve `POST /auth/token-login`: a personal API token of an admin buys a
+  # session cookie for the host of its tenant. For stand smoke tests where the
+  # tenant realm has no password form. Off: the route does not exist.
+  tokenLoginEnabled: false
+# The stack's Keycloak (identity broker, ADR-0003): start, MariaDB-backed,
+# admin from a Secret; realm content via keycloakConfig only. REQUIRED: the
+# broker is the only sign-in path, and insight.validate refuses deploy=false.
+keycloak:
+  deploy: false
+  image:
+    repository: quay.io/keycloak/keycloak
+    tag: "26.8.3"
+    pullPolicy: IfNotPresent
+  # Advertised issuer BASE (must end in /kc) — the URL browser AND
+  # authenticator reach, e.g. https://<host>/kc.
+  hostname: ""
+  # Admin console base. The route exposes only /kc/realms + /kc/resources;
+  # the console rides a port-forward (empty = http://localhost:<port>/kc).
+  adminHostname: ""
+  # Bootstrap-admin Secret (keys username/password) and DB connection.
+  admin:
+    existingSecret: ""
+  database:
+    host: ""
+    port: 3306
+    name: "keycloak"
+    username: ""
+    passwordSecret: {name: "", key: ""}
+  route:
+    enabled: false
+  # Login theme, shipped with this Keycloak. Inert until a realm sets
+  # `loginTheme: insight` — never set that when keycloakConfig points at a
+  # Keycloak this chart does not deploy. `returnUrl` is where the overridden
+  # page hands the browser back to (relative to the Gateway host the SPA and
+  # Keycloak share).
+  theme:
+    returnUrl: "/?auth_error=kc_page_expired"
+# Hook Job applying the realm of each `tenants` entry with keycloak-config-cli
+# on every deploy. REQUIRED: the tenant realms stamp the tenant_id claim, and
+# insight.validate refuses enabled=false.
+keycloakConfig:
+  enabled: false
+  image:
+    repository: adorsys/keycloak-config-cli
+    # Release line must match the Keycloak server major.
+    tag: "6.5.1-26.5.5"
+    pullPolicy: IfNotPresent
+  # Keycloak base URL (tpl-rendered). Must be https; plain http only with
+  # allowInsecureUrl=true (in-cluster dev/CI Keycloak only).
+  url: ""
+  allowInsecureUrl: false
+  # envFrom Secret: any $(env:VAR) the realm YAML references; the config-cli
+  # login (KEYCLOAK_USER/KEYCLOAK_PASSWORD) is mapped from the same Secret's
+  # username/password keys via extraEnv. Sealed in gitops — never a value in
+  # realm YAML.
+  existingSecret: "insight-keycloak-config"
+  # Extra env entries for placeholders resolving from OTHER Secrets (single
+  # sealed source of truth; also the only way to reach non-C-identifier keys,
+  # which envFrom drops silently):
+  #   - name: INSIGHT_AUTHENTICATOR_CLIENT_SECRET
+  #     valueFrom:
+  #       secretKeyRef: {name: insight-oidc, key: oidc-client-secret}
+  extraEnv: []
+  # Permits tenants[].localLogin: a realm with a password form and the users of
+  # localLoginUsers. Set it on test stands only. A real install signs in through
+  # the identity providers of its tenants.
+  allowLocalLogin: false
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+# REQUIRED. One entry per tenant. The chart renders one
+# Keycloak realm per tenant: the insight claim scope, the insight-authenticator
+# client and the identity providers below. It is the only sign-in path. Each
+# provider pins tenantId as the tenant_id claim. Keycloak serves the realm on
+# <scheme of keycloak.hostname>://<host><path of keycloak.hostname>, and
+# the login page lists every provider of the tenant. Put each provider secret
+# in `config` as a $(env:VAR) placeholder only.
+# The authenticator gets one host per tenant: the Host of the sign-in
+# selects the realm, and a token of another tenant gets no session. Put each
+# host in gateway.route and keycloak.route (host or hosts).
+# sourceType and externalIdClaim of a provider: the identity-resolution source
+# type and the id_token claim a login through it is looked up by. Set them on
+# every provider with authenticator.oidc.resolveBy external_id, and on none
+# with email.
+# localLogin: a password form and realm users (localLoginUsers) for a test
+# stand. It needs keycloakConfig.allowLocalLogin: true. sourceType and
+# externalIdClaim follow the rule above. passwordEnv names the keycloakConfig
+# Job variable with the password of the users. A tenant without localLogin
+# refuses a login with no provider alias.
+# admins: the first admins of the tenant. idp is a provider alias of this
+# tenant. externalId is the value of the idpSubClaim of that provider for the
+# person (with idpSubClaim: oid, the Entra object ID, not sub): the login is
+# looked up by that value. After each install and upgrade, a hook Job gives
+# each admin a person and the admin role in the tenant. It removes nothing.
+# suspended: true stops the tenant. Its realm is disabled, the
+# authenticator refuses every sign-in and token of the tenant and revokes its
+# sessions and MCP grants when it starts, and its connector schedules pause
+# (manual syncs return Paused). The data stays. The deploy restarts the
+# authenticator and connectors by itself. A gateway JWT or MCP access token
+# issued before it stays valid until it expires (5 and 10 minutes by
+# default). Set false or remove the key to resume; users sign in again.
+# See "Suspend a tenant" in deploy/gitops/README.md.
+# With more than one tenant, the chart refuses global.sqlApi.enabled and
+# global.mcp.querySql with global.mcp.enabled: these features run raw SQL
+# that can read the rows of every tenant (#4590). It also refuses
+# analytics.v3.alerts.enabled: an alert destination belongs to the install,
+# not to a tenant (#4777).
+# settings: overrides of install values for this tenant. A key that is not set
+# keeps the install value. Only the keys in the example are allowed; another
+# key fails the render. A tenant can turn AI assist on while the install keeps
+# it off: then set analytics.aiAssist.tokenEncryptionKey or credentialsSecret.
+# With credentials.autoGenerate, a change of settings does not restart
+# analytics: restart it (kubectl rollout restart deploy/<release>-analytics).
+# The chart refuses keycloakConfig.tenants, keycloakConfig.filesLocations,
+# keycloakConfig.realmsConfigMap, authenticator.oidc.brokeredIdps, issuerUrl,
+# redirectUri, sourceType and externalIdClaim: move them here.
+#   - realm: acme
+#     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+#     host: acme.insight.example
+#     displayName: Acme
+#     suspended: false          # true: no sign-in, no tokens, schedules paused
+#     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET; add it to authenticator.extraEnv
+#     identityProviders:
+#       - alias: entra
+#         displayName: Microsoft Entra ID
+#         providerId: oidc
+#         idpSubClaim: oid          # stamped as idp_sub; default sub, for github the profile id
+#         trustEmail: false         # default false: true links one e-mail across providers
+#         sourceType: ms-entra      # identity-resolution source type of the login
+#         externalIdClaim: idp_sub  # id_token claim with the external ID
+#         config:                   # Keycloak provider settings, as is
+#           issuer: https://login.microsoftonline.com/<tid>/v2.0
+#           # Keycloak does not read the discovery document: copy these from it.
+#           authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+#           tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+#           jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+#           useJwksUrl: "true"
+#           validateSignature: "true"
+#           clientId: $(env:ACME_ENTRA_CLIENT_ID)
+#           clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+#     admins:
+#       - idp: entra
+#         externalId: 3f2a1b4c-0000-4000-8000-000000000000  # the oid of the admin (idpSubClaim: oid)
+#     settings:
+#       metricCatalog:
+#         tenantMetricsEnabled: true  # analytics.metricCatalog.tenantMetricsEnabled
+#       aiAssist:
+#         enabled: true               # analytics.aiAssist.enabled
+#         adminOnly: false            # analytics.aiAssist.adminOnly
+#       frontend:
+#         nav:
+#           hide: ["zone:reports"]    # frontend.nav.hide; [] hides nothing
+#           planned: []               # frontend.nav.planned
+#     localLogin:               # test stands only; needs keycloakConfig.allowLocalLogin
+#       sourceType: keycloak
+#       externalIdClaim: idp_sub
+#       passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
+tenants: []
+# Users of each localLogin realm, keyed by realm. A map, so a generated values
+# file adds users without replacing `tenants`. id is the idp_sub attribute: the
+# login is looked up by it. email is also the username.
+#   acme:
+#     - id: 9b2c0d4e-0000-4000-8000-000000000001
+#       email: lead@example.com
+#       firstName: Lead
+#       lastName: Example
+#       orgUnit: development
+localLoginUsers: {}
+# Delete the ClickHouse and MariaDB data and the insight-v3-core Redis jobs of
+# one tenant. With tenantId set, a hook Job runs after each install and
+# upgrade. Without apply it only
+# counts the rows to delete; the report is in the log of the Job pod. The Job
+# refuses a tenant that is not in `tenants` or not suspended. In an install
+# with more than one tenant, it also refuses when a relation with no tenant
+# column holds rows. Clear tenantId when the delete is done.
+# See "Delete the data of a tenant" in deploy/gitops/README.md.
+tenantDelete:
+  tenantId: ""
+  apply: false
+analytics:
+  renderedByUmbrella: true
+  replicaCount: 2
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: presentation
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-presentation-password
+  image:
+    repository: ghcr.io/constructorfabric/insight-analytics
+    tag: "" # MUST be set (e.g. "0.1.0")
+    pullPolicy: IfNotPresent
+  # The pod also runs insight-v3-core when global.insightV3Core.deploy is true:
+  # the limits are the sum of the two services.
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  metricCatalog:
+    # Tenant-grain metrics (the ci.* family) are opt-in per
+    # installation; when off, the catalog omits them and the CI lens renders
+    # its honest not-enabled state.
+    tenantMetricsEnabled: false
+  mcp:
+    port: 8086
+    maxConcurrentQueries: 16
+    # Operator-managed Secret carrying the dedicated ClickHouse user's password.
+    credentialsSecret: insight-mcp-creds
+    clickhouseUser: insight_mcp
+    clickhousePasswordKey: clickhouse-password
+  # Explaining a metric with an LLM, and the v3 chat. Off everywhere until an
+  # operator turns it on, and turning it on without `tokenEncryptionKey` stops
+  # the service at boot rather than accepting keys it cannot seal. The chat
+  # needs `enabled` and the deployment key `apiKey` (or `api-key` in
+  # `credentialsSecret`): without the key, the chat answers 500.
+  aiAssist:
+    enabled: false
+    # Base64 of 32 random bytes: `openssl rand -base64 32`. Seals the Anthropic
+    # keys people store. Rotating it makes every stored key unreadable, and
+    # each person has to paste theirs again.
+    tokenEncryptionKey: ""
+    # One Anthropic key for the whole stand. Set it and nobody stores their
+    # own: every explanation and every chat call is paid for by this key, and
+    # the SPA offers no place to paste a personal one.
+    apiKey: ""
+    # A Secret with `token-encryption-key` and, optionally, `api-key`. When set,
+    # the pod reads both keys from it, and the two values above are ignored.
+    # The GitOps path requires it. To move an install to it, seal the current
+    # `tokenEncryptionKey`: a new key makes every stored key unreadable.
+    credentialsSecret: ""
+    # Restrict asking for an explanation to admins. On by default, because
+    # the common setup is a stand key and then every call spends the
+    # deployment's own money. Off for a stand where people bring their own.
+    adminOnly: true
+    model: "claude-sonnet-5"
+  # The umbrella generates `insight-analytics-config` with every
+  # APP__gears__analytics__config__* env var filled in from the
+  # auto-generated credentials (see templates/secrets.yaml). The subchart
+  # consumes it via envFrom (overriding its mounted config ConfigMap).
+  existingSecret: "insight-analytics-config"
+  # Hook-rendered twin the pre-install migrate Job reads (templates/
+  # secrets.yaml): `existingSecret` is a release resource a pre-install hook
+  # cannot see on a fresh install. Composed only when
+  # `credentials.autoGenerate: true`; on the gitops path the config Secret
+  # pre-exists and this ref stays an inert optional.
+  migrateEnvSecret: "insight-analytics-migrate-env"
+  # insight-v3-core as a second gear in this pod, read when
+  # global.insightV3Core.deploy is true.
+  v3:
+    databaseName: insight_v3
+    clickhouseReaderUsername: insight_v3_reader
+    existingSecret: "insight-v3-core-config"
+    # Hook-rendered twin for fresh imperative installs. GitOps pre-creates the
+    # main config Secret, so this reference is optional there.
+    migrateEnvSecret: "insight-v3-core-migrate-env"
+    # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+    # The pod reads the password by secretKeyRef, so a change rolls the pods.
+    clickhouseLogin:
+      user: insight_v3
+      passwordSecret: insight-db-creds
+      passwordKey: clickhouse-v3-password
+    # Secret with the private key of the `insight-v3` service principal, which
+    # scoring uses to get a service token of each tenant it scores. Operator-supplied.
+    # Register the public key under `authenticator.serviceTokens.services.insight-v3`.
+    # Its `tenants` must list every tenant of the install, or stay empty in an
+    # install with one tenant.
+    serviceKey:
+      secret: ""
+      key: "key.pem"
+    # Metric alerts. Checks are scheduled through Redis, so the Redis named
+    # here must persist (AOF or RDB on a volume): one run as a plain cache
+    # loses every scheduled check and queued notification on restart. This
+    # chart bundles no Redis; the system-layer release the gitops overlays
+    # deploy keeps its data on a PersistentVolumeClaim. A subchart sees none
+    # of `redis.host` above, so name the same host again here. The pod reads
+    # the password from `alerts.redis.passwordSecret` as its own setting and
+    # joins it to the URL itself, so it may hold any character.
+    # Destinations are named and referenced by rules. Each names its provider
+    # and carries what that provider needs. Discord: webhook_url. Telegram:
+    # bot_token, chat_id. Slack: bot_token, channel. Zulip: site_url,
+    # bot_email, api_key, stream, topic.
+    # Names are lowercase (a-z, 0-9, _ and -): the service lowercases every
+    # environment key before it reads it, and the render refuses a name that
+    # would come out different.
+    # Either list them under `destinations` (rendered into the config Secret
+    # when credentials.autoGenerate is on), or seal a Secret carrying
+    # APP__gears__insight_v3_core__config__alerts__destinations__<name>__<field>
+    # keys and name it in `existingSecret` (the gitops path). Listing them
+    # here with credentials.autoGenerate off and no `existingSecret` refuses
+    # to render rather than start the service with nowhere to notify.
+    alerts:
+      # The SPA does not read this flag: with it off, list
+      # "zone:custom/item:alerts" under frontend.nav.planned (or
+      # frontend.nav.hide).
+      enabled: false
+      redis:
+        host: ""
+        port: 6379
+        passwordSecret: insight-db-creds
+        passwordKey: redis-password
+      existingSecret: ""
+      destinations: {}
+  # Gateway-JWT verification. The oidc-authn-plugin resolves the
+  # authenticator's JWKS via OIDC discovery over https on `issuer` (the authn-tls
+  # FQDN, rendered with `tpl`). It trusts the issuer's CA (ca.crt) from the
+  # authn-tls cert Secret, mounted via `caCertSecret`. `issuer` here MUST equal
+  # the authenticator's gateway_issuer and the identity issuer.
+  gateway:
+    issuer: 'https://{{ .Release.Name }}-authenticator.{{ .Release.Namespace }}.svc.cluster.local:8443'
+    audience: "internal-services"
+    caCertSecret: "insight-authenticator-authn-tls-cert"
+    caCertPaths:
+      - /etc/insight/authn-ca/ca.crt
+# The persons-store API. Reads from MariaDB `persons`, written by the seed
+# CronJob (the service's own `seed` subcommand) fed off ClickHouse
+# `identity.identity_inputs`. NOT an OIDC provider.
+# Consumers reach it at `http://<release>-identity-resolution:8082`.
+# `deploy: true` is mandatory: the authenticator's login-bootstrap resolve
+# (GET /internal/persons/by-external-id / by-email-override) lives here,
+# and the authenticator is always installed
+# (its "no deploy flag" app-service contract); `insight.validate` fails the
+# render otherwise.
+# SCHEMA OWNER: identity-resolution's pre-install/pre-upgrade migrate hook
+# Job applies the migrations against `databaseName`
+# (service-owned migrations).
+# Git CLI Proxy — clone-based commit extraction for the nocode git connectors.
+# Airbyte-only consumer: no gateway route, no platform-config entry (other
+# services must not discover it), ingress restricted by its own NetworkPolicy.
+# Deployed by default: every nocode git connector reads its commits, file
+# changes and commit authors through this service, so an instance without it can
+# sync no git source at all. The cost is one PVC (`persistence.size`) on an
+# instance that syncs none — set deploy=false there.
+# Two prerequisites an environment must meet before this renders for it:
+#   * under `credentials.deploymentMode: gitops`, set `proxyToken` (or
+#     pre-create insight-git-cli-proxy-config) — a template-time token would
+#     differ on every sync, so secrets.yaml refuses to generate one;
+#   * the deploy credential must hold a persistentvolumeclaims rule for the
+#     cache claim (test-stand: ci-deployer-rbac.yaml).
+gitCliProxy:
+  deploy: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/constructorfabric/insight-git-cli-proxy
+    tag: ""
+    pullPolicy: IfNotPresent
+  # The git subprocesses run in this pod's cgroup and dominate its memory,
+  # and page serves over blob-heavy windows legitimately run for minutes of
+  # CPU each — the CPU limit paces how long their buffers coexist, so it is
+  # sized to drain rather than to average load. Memory is the serve cap times
+  # the heaviest window plus headroom, and it must also fit the node's budget
+  # beside the warehouse and the platform pods — limits do not reserve, so a
+  # limit the node cannot honour under load takes the container runtime down
+  # with it. Lower cache.serveConcurrency before raising it.
+  resources:
+    requests: {cpu: 200m, memory: 1Gi}
+    limits: {cpu: "4", memory: 8Gi}
+  persistence:
+    size: 50Gi
+    storageClass: ""
+  cache:
+    # Budget defaults to 85% of persistence.size (subchart-computed); the
+    # headroom absorbs transient packs and git temp files. Override with
+    # diskBudgetBytes (must stay within 50-90% of the volume).
+    maxRepoBytes: 10737418240
+    # Under a daily sync cadence so every sync reads fresh refs, above any
+    # steady-state run length so no walk refetches mid-flight.
+    defaultMaxStalenessSeconds: 43200
+    # A fetch holds its entry's write lock while queued for a slot, so one
+    # slow clone must not convoy every other repository's refresh. Cache
+    # headroom is reserved only once a slot is held, so queued requests wait
+    # in-connection rather than being refused.
+    heavyOpsConcurrency: 2
+    # Concurrent page serves; the pod's peak memory is roughly this times the
+    # heaviest window's blob bytes, so this is the cap that bounds proxy
+    # memory. Serves are CPU-bound — extra slots past ~2x the CPU limit only
+    # add memory risk.
+    serveConcurrency: 4
+    caCertPath: ""
+  caCertSecret: ""
+  # HMAC key of the proxy. Empty = generated on first install and reused on
+  # every upgrade. Reconcile signs one source token for each connector with this
+  # key. The key itself never goes to a connector. Set it only to pin a value.
+  #
+  # Under `credentials.autoGenerate: false` — which every gitops overlay runs —
+  # the chart emits no Secret at all and this value is unused: pre-create
+  # `existingSecret` below with the key
+  # APP__gears__git_cli_proxy__config__proxy_token, the same contract as
+  # `insight-db-creds`. Never inline the token here in a committed overlay.
+  proxyToken: ""
+  # Composed by templates/secrets.yaml (carries the bearer token).
+  existingSecret: "insight-git-cli-proxy-config"
+  networkPolicy:
+    # Off by default, as on the authenticator: the /v1 bearer token is the
+    # control, and requiring every deployment to declare where Airbyte runs
+    # before the chart will install is friction the token already covers.
+    # Enable it per deployment — the clone cache serves private source, so
+    # hiding it from the rest of the cluster is worth the one value.
+    enabled: false
+    # Namespaces whose pods may call the proxy: the one running Airbyte
+    # connector jobs, which is `airbyte.namespace` above when that is set.
+    # Required whenever enabled=true — the subchart refuses to render an
+    # allow-list that would deny every caller.
+    allowedNamespaceLabels:
+      - key: kubernetes.io/metadata.name
+        values: []
+identityResolution:
+  deploy: true
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: insight_identity
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-identity-password
+  replicaCount: 1
+  visibilityPolicy: "org_chart"
+  image:
+    repository: ghcr.io/constructorfabric/insight-identity-resolution
+    tag: "" # MUST be set (e.g. "0.1.0")
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  # MariaDB database the service owns.
+  databaseName: "identity"
+  # The ONE source trusted to say who exists: the persons-seed mints a person for
+  # its accounts even with no address to match on, and the identities console
+  # asks an operator to confirm each one. Empty (the default) mints from an
+  # address only, and enabling it is not undone by disabling it — `persons` is
+  # append-only. A `source_type` as the connectors emit it, and it must be a
+  # source that can report deactivation, or leavers stay minted and queued. See
+  # the identity DESIGN §4.1.
+  rosterSourceType: ""
+  # The umbrella generates `insight-identity-resolution-config` with every
+  # APP__gears__identity_resolution__config__* env var filled in from the
+  # auto-generated credentials (see templates/secrets.yaml). The subchart
+  # consumes it via envFrom (overriding its mounted config ConfigMap).
+  existingSecret: "insight-identity-resolution-config"
+  # Same hook-twin arrangement as analytics.migrateEnvSecret above.
+  migrateEnvSecret: "insight-identity-resolution-migrate-env"
+  # Scheduled persons-seed: a CronJob runs `identity-resolution seed`
+  # daily to rebuild the identity org projection (persons / org_chart) from
+  # ClickHouse identity_inputs — without it the projection
+  # freezes at the last manual run and Team-view rosters go stale. Runs
+  # serialize on a per-tenant MariaDB advisory lock; input guards abort on an
+  # empty identity_inputs read or a tenant mismatch (`--force` overrides).
+  # Manual run: kubectl create job --from=cronjob/<release>-identity-resolution-seed ...
+  seed:
+    enabled: true
+    schedule: "*/15 * * * *" # freshness backstop; the pipeline + corrections publish on their own
+  # Gateway-JWT verification — same wiring as analytics: the
+  # oidc-authn-plugin resolves the authenticator's JWKS via OIDC discovery
+  # over https on `issuer` and trusts its CA from the authn-tls cert Secret.
+  gateway:
+    issuer: 'https://{{ .Release.Name }}-authenticator.{{ .Release.Namespace }}.svc.cluster.local:8443'
+    audience: "internal-services"
+    caCertSecret: "insight-authenticator-authn-tls-cert"
+    caCertPaths:
+      - /etc/insight/authn-ca/ca.crt
+frontend:
+  # Served through the gateway edge at "/". Set deploy=false for a backend-only
+  # bring-up (the gateway resolves its front upstream lazily, so /api/* still
+  # works without a frontend pod).
+  deploy: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/constructorfabric/insight-frontend
+    tag: "" # MUST be set (e.g. "0.1.0")
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+  # Standalone installs only — the SPA is served through the gateway's "/"
+  # route; enabling both on one Gateway/host makes the routes collide.
+  route:
+    enabled: false
+  sentry:
+    # Sentry origin the SPA posts to, e.g. "https://sentry.example.com".
+    # Empty leaves it out of the CSP, which blocks every event.
+    connectSrc: ""
+    # DSN the SPA reads from /config.js at load. Empty disables reporting.
+    dsn: ""
+  nav:
+    # Navigation entries hidden on this install, read by the SPA from
+    # /config.js. Typed paths, one per entry:
+    #   - "zone:reports"                            (a zone)
+    #   - "zone:aicost/item:idle-seats"             (a pane item)
+    #   - "zone:directions/dir:sales"               (a whole direction)
+    #   - "zone:directions/dir:dev/lens:git-output" (one lens, by URL slug)
+    #   - "zone:person/section:git_output"          (a Person-zone section)
+    #   - "zone:custom/item:alerts"                 (a Dashboards catalogue)
+    #   - "metric:tasks.resolution_time"            (one metric, everywhere)
+    #   - "metric:ai.*"                             (a whole metric family)
+    # A metric path is not a menu entry: it gates the key itself, so the metric
+    # reaches no tile, attention row, heatmap column, drilldown block or report
+    # column, and no request asks for it.
+    # Unknown paths are ignored (the browser console warns). Presentation
+    # only — the API authorizes independently of what the menu shows.
+    hide: []
+    # Navigation entries this install marks as still in development — same
+    # path forms as `hide`. This is the only source of planned navigation:
+    # entries absent from this list are treated as live. Planned entries are
+    # toggled by the viewer's "Show planned sections" switch. A path in both
+    # lists is hidden.
+    planned:
+      - "zone:people/item:roster"
+      - "zone:people/item:scoring"
+  metricsView:
+    # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.
+    defaultMetrics: []
+connectors:
+  runHistory:
+    runsPerInstance: 100
+  infraFromUmbrella: true
+  replicaCount: 1
+  databaseName: connectors
+  image:
+    repository: ghcr.io/constructorfabric/insight-connectors
+    tag: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  gateway:
+    issuer: 'https://{{ .Release.Name }}-authenticator.{{ .Release.Namespace }}.svc.cluster.local:8443'
+    audience: internal-services
+    caCertSecret: insight-authenticator-authn-tls-cert
+    caCertPaths: ["/etc/insight/authn-ca/ca.crt"]

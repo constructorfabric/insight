@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from theme_harness import (
+    MOUNT_PATH,
+    SUBCHART,
+    SUBCHART_BASE,
+    TENANT_VALUES,
+    THEME_NAME,
+    THEME_ROOT,
+    THEME_SOURCE,
+    UMBRELLA_BASE,
+    assert_theme_payload,
+    keycloak_pod,
+    render,
+    render_error,
+    tenant_realms,
+    theme_configmap,
+    theme_properties,
+)
+
+
+def test_theme_source_is_where_the_chart_looks_for_it() -> None:
+    assert THEME_SOURCE.is_file(), f"missing {THEME_SOURCE}"
+
+
+def test_subchart_renders_a_usable_theme() -> None:
+    assert_theme_payload(render(SUBCHART, *SUBCHART_BASE))
+
+
+def test_return_url_is_configurable() -> None:
+    docs = render(SUBCHART, *SUBCHART_BASE, "--set", "theme.returnUrl=https://app.test/")
+    assert theme_properties(docs)["insightReturnUrl"] == "https://app.test/"
+
+
+def test_shipped_default_carries_the_marker_the_spa_retries_on() -> None:
+    default = theme_properties(render(SUBCHART, *SUBCHART_BASE))["insightReturnUrl"]
+    assert parse_qs(urlsplit(default).query)["auth_error"] == ["kc_page_expired"]
+
+
+def test_return_url_cannot_smuggle_a_theme_property_expression() -> None:
+    for hostile in ("${env.KC_BOOTSTRAP_ADMIN_PASSWORD}", "/?next=${env.KC_DB_PASSWORD}", "/?a=b\nparent=base"):
+        message = render_error(SUBCHART, *SUBCHART_BASE, "--set-string", f"theme.returnUrl={hostile}")
+        assert "must be a literal URL" in message, hostile
+
+
+def test_theme_mounts_where_keycloak_discovers_it() -> None:
+    docs = render(SUBCHART, *SUBCHART_BASE)
+    pod = keycloak_pod(docs)
+    (container,) = pod["spec"]["containers"]
+
+    mounts = {m["mountPath"]: m for m in container["volumeMounts"]}
+    assert MOUNT_PATH in mounts, f"theme must mount at {MOUNT_PATH}, got {list(mounts)}"
+    assert mounts[MOUNT_PATH]["readOnly"] is True
+
+    shadowing = [path for path in mounts if path != MOUNT_PATH and MOUNT_PATH.startswith(path)]
+    assert not shadowing, f"{shadowing} would shadow {THEME_ROOT}"
+
+    volume = next(v for v in pod["spec"]["volumes"] if v["name"] == mounts[MOUNT_PATH]["name"])
+    assert volume["configMap"]["name"] == theme_configmap(docs)["metadata"]["name"]
+
+
+def test_theme_change_rolls_the_pods() -> None:
+    def checksum(*extra: str) -> str:
+        return keycloak_pod(render(SUBCHART, *SUBCHART_BASE, *extra))["metadata"]["annotations"]["checksum/theme"]
+
+    assert checksum() == checksum()
+    assert checksum() != checksum("--set", "theme.returnUrl=https://other.test/")
+
+
+def test_tenant_realms_bind_what_the_chart_ships(umbrella_deps: Path) -> None:
+    realms = tenant_realms(render(umbrella_deps, *UMBRELLA_BASE, "--values", str(TENANT_VALUES)))
+    assert realms, "the chart rendered no tenant realm to check"
+
+    for realm in realms:
+        # error.ftl — the page the timeout path actually renders — offers a way
+        # out only when the client names one.
+        clients = [c for c in realm.get("clients", []) if c["clientId"] == "insight-authenticator"]
+        assert clients, f"insight-authenticator missing from {realm['realm']}"
+        assert clients[0].get("baseUrl") == "/", realm["realm"]
+        assert realm.get("loginTheme") == THEME_NAME, realm["realm"]
+
+
+def test_umbrella_ships_a_usable_theme(umbrella_deps: Path) -> None:
+    # The umbrella is the unit of distribution, and the only render where
+    # `.Files.Get` resolves against the PACKAGED subchart.
+    assert_theme_payload(render(umbrella_deps, *UMBRELLA_BASE))
+
+    docs = render(umbrella_deps, *UMBRELLA_BASE, "--set", "keycloak.theme.returnUrl=https://app.test/")
+    assert theme_properties(docs)["insightReturnUrl"] == "https://app.test/"
+
+
+def test_subchart_and_umbrella_defaults_agree(umbrella_deps: Path) -> None:
+    subchart = theme_properties(render(SUBCHART, *SUBCHART_BASE))["insightReturnUrl"]
+    umbrella = theme_properties(render(umbrella_deps, *UMBRELLA_BASE))["insightReturnUrl"]
+    assert subchart == umbrella

@@ -1,0 +1,22 @@
+name: slack
+title: "Slack"
+version: "2029.19.0"
+type: cdk
+schedule: 0 4 * * *
+# images.cdk.image stays empty until the first main build of build-images.yml,
+# whose bump-descriptors job pins it; reconcile skips the connector until then.
+images:
+  cdk:
+    name: source-slack-insight
+    dockerfile: ./Dockerfile
+    context: .
+    image: "ghcr.io/constructorfabric/source-slack-insight:2026.12.28.23.02-d9b3b42"
+dbt_select: tag:slack+
+workflow: sync
+connection:
+  namespace: bronze_slack
+# INVARIANT: the token key is not listed. A Secret can name it slack_user_token
+# or slack_bot_token, and the connection check reports a missing token.
+secret:
+  required_fields:
+    - slack_start_date

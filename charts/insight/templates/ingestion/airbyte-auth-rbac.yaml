@@ -1,0 +1,54 @@
+{{- /*
+Read access to Airbyte's auth Secret via the K8s API.
+
+The Airbyte chart creates `airbyte-auth-secrets` in its own namespace
+(`airbyte.namespace`; defaults to the app's). The reconcile loop and the
+airbyte-sync workflow steps read the Secret from there via the K8s API —
+a pod's secretKeyRef cannot cross namespaces, and mirroring the Secret
+invites silent credential drift (Airbyte regenerates it on reinstall
+while a copy stays frozen).
+
+Rendered in BOTH modes: in a same-namespace install the API read still
+needs an RBAC grant. In split installs the Airbyte namespace must already
+exist at install time; the deploy order (L2 systems before the umbrella)
+guarantees that.
+*/}}
+{{- if .Values.ingestion.templates.enabled }}
+{{- $airbyteNs := include "insight.airbyte.namespace" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "insight.fullname" . }}-airbyte-auth-reader
+  namespace: {{ $airbyteNs }}
+  labels:
+    app.kubernetes.io/component: reconcile-loop
+    {{- include "insight.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ required "airbyte.authSecret.name is required" .Values.airbyte.authSecret.name | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "insight.fullname" . }}-airbyte-auth-reader
+  namespace: {{ $airbyteNs }}
+  labels:
+    app.kubernetes.io/component: reconcile-loop
+    {{- include "insight.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "insight.fullname" . }}-reconcile
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: {{ include "insight.fullname" . }}-airbyte-trigger
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: {{ include "insight.fullname" . }}-sync-admission
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "insight.fullname" . }}-airbyte-auth-reader
+{{- end }}

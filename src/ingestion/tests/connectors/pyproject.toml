@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "insight-connector-tests"
+version = "0.1.0"
+description = "Mock-server test harness for Insight nocode (declarative-YAML) connectors"
+readme = "README.md"
+# CI runs 3.12.
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    # INVARIANT: equals the major-7 `source-declarative-manifest` image in
+    # deploy/gitops/environments/local/airbyte-manifest-versions.sql.
+    # meta/test_cdk_pin.py fails when the two differ.
+    "airbyte-cdk==7.51.3",
+    "pytest>=8.0",
+    "freezegun>=1.5",
+    # HttpMocker's transport backend — an optional extra of the CDK, required here.
+    "requests-mock>=1.11",
+    # Inside the CDK's own jsonschema range.
+    "jsonschema>=4.17.3,<5.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest-cov>=5.0",
+]
+
+[tool.uv]
+# Do not resolve a version published in the last week: a freshly pushed release is
+# where a compromised maintainer account shows up first.
+exclude-newer = "7 days"
+override-dependencies = [
+    # airbyte-cdk's cryptography floor (44.0.0) admits a Bleichenbacher timing
+    # oracle in PKCS#1 v1.5 decryption (CVE-2026-26007) and GHSA-537c-gmf6-5ccf.
+    # The harness never handles a key or a TLS handshake of its own -- requests-mock
+    # intercepts every call before the transport -- but the CDK's connector-builder
+    # secret handling imports it, so the version still ships.
+    "cryptography>=48.0.1",
+]
+
+[tool.pytest.ini_options]
+# Collection is owned by harness_plugin (root-level module, loaded early via
+# -p): a bare `pytest` run collects the harness's `meta/` tests plus every
+# NOCODE connector's mock suite (connector.yaml present, no pyproject.toml).
+# CDK (Python) connectors are excluded — they have their own coverage
+# components and airbyte-cdk pins. Fixtures/hooks live in connector_tests.plugin
+# (loaded from conftest files, measured by coverage).
+addopts = "-p harness_plugin --import-mode=importlib"
+filterwarnings = [
+    "ignore:This class is experimental*",
+]
+
+[tool.setuptools.packages.find]
+include = ["connector_tests*"]

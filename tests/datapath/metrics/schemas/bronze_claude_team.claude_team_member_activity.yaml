@@ -1,0 +1,41 @@
+# JSON schema for bronze_claude_team.claude_team_member_activity (all real columns).
+# Mirrors the connector InlineSchemaLoader (connectors/ai/claude-team/connector.yaml
+# — stream claude_team_member_activity, GET /api/organizations/{org}/analytics/activity/users)
+# plus the 4 _airbyte_* CDK columns. metric_date is a date STRING ("2026-01-05").
+schemas:
+  bronze_claude_team.claude_team_member_activity:
+    $schema: http://json-schema.org/draft-07/schema#
+    type: object
+    additionalProperties: false
+    properties:
+      _airbyte_raw_id: { type: string }
+      _airbyte_extracted_at: { type: string, format: date-time }
+      _airbyte_meta: { type: string }
+      _airbyte_generation_id: { type: integer }
+      insight_tenant_id: { type: [string, "null"] }
+      insight_source_id: { type: [string, "null"] }
+      unique_key: { type: string }
+      collected_at: { type: [string, "null"] }
+      data_source: { type: [string, "null"] }
+      metric_date: { type: [string, "null"] }
+      account_uuid: { type: [string, "null"] }
+      name: { type: [string, "null"] }
+      email: { type: [string, "null"] }
+      role: { type: [string, "null"] }
+      seat_tier: { type: [string, "null"] }
+      chat_count: { type: [number, "null"] }
+      message_count: { type: [number, "null"] }
+      projects_created_count: { type: [number, "null"] }
+      projects_used_count: { type: [number, "null"] }
+      pull_request_count: { type: [number, "null"] }
+      code_session_count: { type: [number, "null"] }
+      file_edit_count: { type: [number, "null"] }
+      cowork_session_count: { type: [number, "null"] }
+      cowork_message_count: { type: [number, "null"] }
+      artifacts_created_count: { type: [number, "null"] }
+      code_artifacts_created_count: { type: [number, "null"] }
+      cowork_artifacts_created_count: { type: [number, "null"] }
+      days_active: { type: [number, "null"] }
+      estimated_spend_us_dollars: { type: [number, "null"] }
+      last_active: { type: [string, "null"] }
+      marble_heron_message_count: { type: [number, "null"] }

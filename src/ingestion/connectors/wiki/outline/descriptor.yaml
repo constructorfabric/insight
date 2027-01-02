@@ -1,0 +1,18 @@
+name: outline
+title: "Outline"
+version: "1.4.2"
+schedule: "0 4 * * *"
+workflow: sync
+
+# silver_targets prohibited per Connector Spec §4.10 — Silver determined by dbt_select tags.
+dbt_select: "tag:outline+"
+
+connection:
+  namespace: bronze_outline
+secret:
+  required_fields:
+    - outline_instance_url
+    - outline_api_token
+    - outline_start_date
+egress_fields:
+  outline_instance_url: url

@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setPortalShowPlanned, usePortalShowPlanned } from "./portal-store";
+
+beforeEach(() => {
+  act(() => {
+    setPortalShowPlanned(true);
+  });
+  window.localStorage.clear();
+});
+
+describe("portal preferences", () => {
+  it("show-planned defaults OFF when the key is absent", async () => {
+    window.localStorage.removeItem("insight.portal.showPlanned");
+    vi.resetModules();
+    const fresh = await import("./portal-store");
+    const { result } = renderHook(() => fresh.usePortalShowPlanned());
+    expect(result.current).toBe(false);
+  });
+
+  it("an explicit opt-in is what a fresh load reads back", async () => {
+    window.localStorage.setItem("insight.portal.showPlanned", "true");
+    vi.resetModules();
+    const fresh = await import("./portal-store");
+    const { result } = renderHook(() => fresh.usePortalShowPlanned());
+    expect(result.current).toBe(true);
+  });
+
+  it("show-planned round-trips and persists", () => {
+    const { result } = renderHook(() => usePortalShowPlanned());
+    act(() => setPortalShowPlanned(false));
+    expect(result.current).toBe(false);
+    expect(window.localStorage.getItem("insight.portal.showPlanned")).toBe("false");
+  });
+
+  it("keeps no navigation state — that lives in the URL", async () => {
+    const store = await import("./portal-store");
+    for (const gone of [
+      "setPortalZone",
+      "setPortalItem",
+      "setPortalDir",
+      "setPortalLens",
+      "setPortalSlice",
+      "setPortalScope",
+    ]) {
+      expect(store, gone).not.toHaveProperty(gone);
+    }
+  });
+});
+
+describe("the retired opt-out", () => {
+  it("is deleted from storage rather than read", async () => {
+    window.localStorage.setItem("insight.portal", "false");
+    vi.resetModules();
+    const store = await import("./portal-store");
+
+    expect(window.localStorage.getItem("insight.portal")).toBeNull();
+    for (const gone of ["readPortalEnabled", "usePortalEnabled", "setPortalEnabled"]) {
+      expect(store, gone).not.toHaveProperty(gone);
+    }
+  });
+
+  it("keeps no door back to the shell the portal replaced", async () => {
+    window.localStorage.setItem("insight.legacyShell", "true");
+    vi.resetModules();
+    const store = await import("./portal-store");
+
+    expect(store).not.toHaveProperty("readLegacyShell");
+  });
+
+  it("survives a throwing localStorage", async () => {
+    const getItem = vi
+      .spyOn(window.localStorage, "getItem")
+      .mockImplementation(() => {
+        throw new DOMException("blocked", "SecurityError");
+      });
+    const removeItem = vi
+      .spyOn(window.localStorage, "removeItem")
+      .mockImplementation(() => {
+        throw new DOMException("blocked", "SecurityError");
+      });
+    try {
+      vi.resetModules();
+      const store = await import("./portal-store");
+      expect(store).toHaveProperty("usePortalShowPlanned");
+    } finally {
+      getItem.mockRestore();
+      removeItem.mockRestore();
+    }
+  });
+});

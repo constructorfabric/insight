@@ -1,0 +1,99 @@
+{{- if and .Values.ingestion.templates.enabled .Values.clusterResources.create }}
+{{- $account := printf "%s-airbyte-trigger" (include "insight.fullname" .) }}
+{{- $resolver := printf "%s-sync-admission" (include "insight.fullname" .) }}
+{{- $policy := printf "%s.%s" $account .Release.Namespace }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $policy }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [UPDATE]
+        resources: [workflows]
+  matchConditions:
+    - name: airbyte-workflow-accounts
+      expression: >-
+        request.namespace == {{ .Release.Namespace | quote }} &&
+        (request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $account | quote }} ||
+         request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $resolver | quote }})
+  variables:
+    - name: podNames
+      expression: 'request.userInfo.extra[?"authentication.kubernetes.io/pod-name"].orValue([])'
+    - name: prefix
+      expression: 'oldObject.metadata.name + "-"'
+    - name: resolver
+      expression: >-
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $resolver | quote }}
+    - name: allowed
+      expression: >-
+        variables.resolver ? ["insight.cyberfabric.com/sync-admission"] :
+        ["insight.cyberfabric.com/airbyte-launch", "insight.cyberfabric.com/airbyte-capacity-wait"]
+    - name: before
+      expression: 'oldObject.metadata.?annotations.orValue({})'
+    - name: after
+      expression: 'object.metadata.?annotations.orValue({})'
+  validations:
+    - expression: >-
+        size(variables.podNames) == 1 &&
+        variables.podNames[0].startsWith(variables.prefix) &&
+        variables.podNames[0].substring(size(variables.prefix)).matches(
+          variables.resolver ? "^resolve-connection-by-name-[0-9]{1,10}$" : "^(trigger-sync|poll-job)-[0-9]{1,10}$"
+        )
+      message: The Airbyte pod may update only its own Workflow.
+    - expression: >-
+        object.spec == oldObject.spec &&
+        object.?status == oldObject.?status &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.metadata.?generateName == oldObject.metadata.?generateName &&
+        object.metadata.?deletionGracePeriodSeconds == oldObject.metadata.?deletionGracePeriodSeconds &&
+        variables.before.all(key, key in variables.allowed || variables.before[?key] == variables.after[?key]) &&
+        variables.after.all(key, key in variables.allowed || variables.before[?key] == variables.after[?key])
+      message: The Airbyte pod may update only the annotations assigned to its step.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $policy }}
+spec:
+  policyName: {{ $policy }}
+  validationActions: [Deny]
+{{- if .Values.ingestion.airbyteSync.capacityCheck.enabled }}
+{{- $leasePolicy := printf "%s-lease.%s" $account .Release.Namespace }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $leasePolicy }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [leases]
+  matchConditions:
+    - name: trigger-account
+      expression: >-
+        request.namespace == {{ .Release.Namespace | quote }} &&
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $account | quote }}
+  validations:
+    - expression: >-
+        object.metadata.name == {{ printf "%s-airbyte-capacity" (include "insight.fullname" .) | quote }}
+      message: The Airbyte pod may create only the capacity Lease.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $leasePolicy }}
+spec:
+  policyName: {{ $leasePolicy }}
+  validationActions: [Deny]
+{{- end }}
+{{- end }}

@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "clickhouseQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeoutSecs":    { "type": "integer", "minimum": 1 },
+        "maxThreads":     { "type": "integer", "minimum": 1 },
+        "maxMemoryBytes": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

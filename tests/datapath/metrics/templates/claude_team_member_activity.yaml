@@ -1,0 +1,84 @@
+# Reusable Claude Team member-activity records
+# (bronze_claude_team.claude_team_member_activity) and their per-page envelopes
+# (bronze_claude_team.claude_team_member_activity_org). The completeness gate in
+# claude_team__ai_assistant_usage judges each read, keyed by
+# (tenant, source, metric_date, _airbyte_meta.sync_id), so a fixture that wants a
+# day admitted sets metric_date and a matching sync_id on both sides, envelope pages
+# 1..n with `has_more: false` on the last, one `total` on every page, and
+# `members_returned` summing to the distinct accounts the read stored.
+# Every counter defaults to 0; the fields under test are set in each spec.
+templates:
+  member_activity:
+    _airbyte_raw_id: "00000000-0000-0000-0000-000000000000"
+    _airbyte_extracted_at: "2026-01-05T00:00:00Z"
+    _airbyte_meta: "{}"
+    _airbyte_generation_id: 0
+    insight_tenant_id: "{{ tenant }}"
+    insight_source_id: "claude-team-test"
+    unique_key: null
+    collected_at: null
+    data_source: "insight_claude_team"
+    metric_date: null
+    account_uuid: null
+    name: null
+    email: null
+    role: "user"
+    seat_tier: "team_standard"
+    chat_count: 0
+    message_count: 0
+    projects_created_count: 0
+    projects_used_count: 0
+    pull_request_count: 0
+    code_session_count: 0
+    file_edit_count: 0
+    cowork_session_count: 0
+    cowork_message_count: 0
+    artifacts_created_count: 0
+    code_artifacts_created_count: 0
+    cowork_artifacts_created_count: 0
+    days_active: 1
+    estimated_spend_us_dollars: 0
+    last_active: null
+    marble_heron_message_count: 0
+
+  alice:
+    $ref: "#/templates/member_activity"
+    account_uuid: "00000000-0000-4000-8000-000000000001"
+    name: "Alice Example"
+    email: alice@example.com
+
+  bob:
+    $ref: "#/templates/member_activity"
+    account_uuid: "00000000-0000-4000-8000-000000000002"
+    name: "Bob Example"
+    email: bob@example.com
+
+  carol:
+    $ref: "#/templates/member_activity"
+    account_uuid: "00000000-0000-4000-8000-000000000003"
+    name: "Carol Example"
+    email: carol@example.com
+
+  envelope:
+    _airbyte_raw_id: "00000000-0000-0000-0000-000000000000"
+    _airbyte_extracted_at: "2026-01-05T00:00:00Z"
+    _airbyte_meta: "{}"
+    _airbyte_generation_id: 0
+    insight_tenant_id: "{{ tenant }}"
+    insight_source_id: "claude-team-test"
+    unique_key: null
+    collected_at: null
+    data_source: "insight_claude_team"
+    metric_date: null
+    total: null
+    total_basis: "active"
+    page: 1
+    page_size: 100
+    has_more: false
+    sort: "days_active"
+    order: "desc"
+    artifact_type: null
+    truncated: false
+    data_as_of: null
+    median_spend_us_dollars: 0
+    members_returned: 0

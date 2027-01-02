@@ -1,0 +1,2898 @@
+sources:
+  - source:
+      key: ai_usage
+      kind: managed_observation
+      source_ref: ai_metric_observations
+      evidence_ref: ai_metric_evidence
+      revision: !rolling_days 3
+    measures:
+      - key: accepted_lines
+        evidence_granularity: source_summary
+      - key: removed_lines
+        evidence_granularity: source_summary
+      - key: active_day
+        evidence_granularity: derived_population
+        alias_collapse: max
+      - key: cost_usd
+        evidence_granularity: source_summary
+      - key: accepted_edit_actions
+        evidence_granularity: source_summary
+      - key: tool_use_offered
+        evidence_granularity: source_summary
+      - key: assistant_messages
+        evidence_granularity: source_summary
+      - key: assistant_actions
+        evidence_granularity: source_summary
+      - key: dev_conversations
+        evidence_granularity: source_summary
+      - key: chat_assistant_conversations
+        evidence_granularity: source_summary
+      - key: prs_with_assistant
+        evidence_granularity: source_summary
+      - key: prs_total
+        evidence_granularity: source_summary
+    dimensions:
+      - tool
+      - surface
+      - seat_status
+  - source:
+      key: git
+      kind: managed_observation
+      source_ref: git_metric_observations
+      evidence_ref: git_metric_evidence
+    measures:
+      - key: commit_count
+        evidence_granularity: event
+        evidence_presentation: &commit_row
+          show_value: false
+          detail_columns:
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+            - { key: repository, label: Repository }
+            - { key: author, label: Author }
+            - { key: branch_scope, label: Branch scope }
+            - { key: lines_added, label: Lines added, type: number }
+            - { key: lines_removed, label: Lines removed, type: number }
+      - key: commit_day
+        evidence_granularity: event
+        alias_collapse: max
+        evidence_presentation: *commit_row
+      - key: default_commit_day
+        evidence_granularity: event
+        alias_collapse: max
+        evidence_presentation: *commit_row
+      - key: commit_change_size
+        evidence_granularity: event
+        evidence_presentation:
+          show_value: true
+          detail_columns:
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+            - { key: repository, label: Repository }
+            - { key: author, label: Author }
+            - { key: branch_scope, label: Branch scope }
+            - { key: lines_added, label: Lines added, type: number }
+            - { key: lines_removed, label: Lines removed, type: number }
+      - key: code_lines_added
+        evidence_granularity: event
+        evidence_presentation: &commit_lines_row
+          show_value: true
+          record_parts: file_extension
+          detail_columns:
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+            - { key: repository, label: Repository }
+            - { key: author, label: Author }
+            - { key: branch_scope, label: Branch scope }
+      - key: test_lines_added
+        evidence_granularity: event
+        evidence_presentation: &commit_line_share_row
+          show_value: true
+          detail_columns:
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+            - { key: repository, label: Repository }
+            - { key: author, label: Author }
+            - { key: branch_scope, label: Branch scope }
+      - key: test_and_code_lines_added
+        evidence_granularity: event
+        evidence_presentation: *commit_line_share_row
+      - key: lines_added
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: lines_removed
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: pr_created
+        evidence_granularity: event
+        evidence_presentation: &pull_request_counted
+          show_value: false
+          detail_columns: &pull_request_columns
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+            - { key: repository, label: Repository }
+            - { key: author, label: Author }
+            - { key: branch_scope, label: Branch scope }
+            - { key: destination_branch, label: Target branch }
+      - key: pr_created_merged
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: default_pr_created_merged
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: pr_abandoned
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: pr_reviewed
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: pr_reviewer_count
+        evidence_granularity: event
+        evidence_presentation: &pull_request_measured
+          show_value: true
+          detail_columns: *pull_request_columns
+      - key: pr_multi_reviewed
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: pr_merged
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: pr_merged_without_approval
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: pr_commit_count
+        evidence_granularity: event
+        evidence_presentation: *pull_request_measured
+      - key: pr_cycle_hours
+        evidence_granularity: event
+        evidence_presentation: *pull_request_measured
+      - key: pr_change_size
+        evidence_granularity: event
+        evidence_presentation: *pull_request_measured
+      - key: pr_first_review_hours
+        evidence_granularity: event
+        evidence_presentation: *pull_request_measured
+      - key: pr_review_wait_share
+        evidence_granularity: event
+        evidence_presentation: *pull_request_measured
+      - key: pr_review_to_merge_hours
+        evidence_granularity: event
+        evidence_presentation: *pull_request_measured
+      - key: pr_approval_to_merge_hours
+        evidence_granularity: event
+        evidence_presentation: *pull_request_measured
+      - key: review_submitted
+        evidence_granularity: event
+        evidence_presentation: &review_row
+          show_value: false
+          detail_columns:
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+            - { key: repository, label: Repository }
+            - { key: author, label: Author }
+            - { key: destination_branch, label: Target branch }
+      - key: pr_comment
+        evidence_granularity: event
+        evidence_presentation: *review_row
+      - key: pr_comment_on_others
+        evidence_granularity: event
+        evidence_presentation: *review_row
+      - key: default_commit_count
+        evidence_granularity: event
+        evidence_presentation: *commit_row
+      - key: non_default_commit_count
+        evidence_granularity: event
+        evidence_presentation: *commit_row
+      - key: default_code_lines_added
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: non_default_code_lines_added
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: default_lines_added
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: non_default_lines_added
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: default_lines_removed
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: non_default_lines_removed
+        evidence_granularity: event
+        evidence_presentation: *commit_lines_row
+      - key: default_pr_created
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: non_default_pr_created
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: default_pr_merged
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+      - key: non_default_pr_merged
+        evidence_granularity: event
+        evidence_presentation: *pull_request_counted
+    dimensions:
+      - branch_scope
+      - category
+      - change_type
+      - comment_target
+      - destination_branch
+      - file_extension
+      - hour_block
+      - project
+      - repository
+      - source
+  - source:
+      key: collab
+      kind: managed_observation
+      source_ref: collab_metric_observations
+      evidence_ref: collab_metric_evidence
+    measures:
+      - key: total_chat_messages
+        evidence_granularity: source_summary
+      - key: channel_posts
+        evidence_granularity: source_summary
+      - key: direct_and_group_messages
+        evidence_granularity: source_summary
+      - key: split_chat_messages
+        evidence_granularity: source_summary
+      - key: meeting_hours
+        evidence_granularity: source_summary
+      - key: calendar_meeting_hours
+        # INVARIANT: a day changes until the read round that covers it ends:
+        # calendar_days (at most 30) before the round start plus 30 days after it.
+        revision: !rolling_days 60
+        evidence_granularity: source_summary
+      - key: meetings_attended
+        evidence_granularity: source_summary
+        alias_collapse: max
+      - key: meetings_organized
+        evidence_granularity: source_summary
+      - key: emails_sent
+        evidence_granularity: source_summary
+      - key: emails_received
+        evidence_granularity: source_summary
+      - key: emails_read
+        evidence_granularity: source_summary
+      - key: files_engaged
+        evidence_granularity: source_summary
+      - key: files_shared_internal
+        evidence_granularity: source_summary
+      - key: files_shared_external
+        evidence_granularity: source_summary
+      - key: files_shared
+        evidence_granularity: source_summary
+      - key: active_day
+        evidence_granularity: derived_population
+      - key: chat_active_day
+        evidence_granularity: derived_population
+      - key: meeting_free_day
+        evidence_granularity: derived_population
+        alias_collapse: min
+      - key: workday_meeting_hours
+        evidence_granularity: derived_population
+      - key: working_hours
+        evidence_granularity: derived_population
+        alias_collapse: max
+    dimensions:
+      - tool
+      - scope
+      - kind
+  - source:
+      key: task
+      kind: managed_observation
+      source_ref: task_metric_observations
+      evidence_ref: task_metric_evidence
+    measures:
+      - key: tasks_closed
+        evidence_granularity: event
+        evidence_presentation:
+          show_value: false
+          value_label: Issues closed
+          detail_columns: &issue_typed_columns
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+            - { key: type, label: Type }
+      - key: bugs_fixed
+        evidence_granularity: event
+        evidence_presentation:
+          show_value: false
+          detail_columns: *issue_typed_columns
+      - key: bugs_ratio_numerator
+        evidence_granularity: event
+        evidence_presentation:
+          show_value: false
+          value_label: Bugs closed
+          detail_columns: *issue_typed_columns
+      - key: closed_task
+        evidence_granularity: event
+        evidence_presentation: &issue_counted
+          show_value: false
+          detail_columns: &issue_columns
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+      - key: closed_unknown_type
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: closed_fixed
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: closed_duplicate
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: closed_wontfix
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: due_date_on_time
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: due_date_with_due
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: slip_days_total
+        evidence_granularity: event
+        evidence_presentation: &issue_measured
+          show_value: true
+          detail_columns: *issue_columns
+      - key: late_count
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: estimation_error_pct
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+      - key: estimation_samples
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+      - key: flow_dev_seconds
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+      - key: flow_lead_seconds
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+      - key: close_events
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: reopened_within_14d
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: verification_results
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: verification_returns
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: worklog_seconds
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+      - key: in_progress_seconds
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+      - key: logged_hours
+        evidence_granularity: derived_population
+      - key: stale_in_progress
+        evidence_granularity: event
+        evidence_presentation: *issue_counted
+      - key: resolution_days
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+      - key: pickup_days
+        evidence_granularity: event
+        evidence_presentation: *issue_measured
+    dimensions:
+      - type
+      - source
+      - resolution
+  - source:
+      key: wiki
+      kind: managed_observation
+      source_ref: wiki_metric_observations
+      evidence_ref: wiki_metric_evidence
+    measures:
+      - key: pages_created
+        evidence_granularity: event
+        evidence_presentation:
+          show_value: false
+          detail_columns:
+            - { key: ref, label: Ref }
+            - { key: title, label: Title }
+      - key: edits
+        evidence_granularity: source_summary
+      - key: pages_edited
+        evidence_granularity: source_summary
+      - key: comments
+        evidence_granularity: source_summary
+    dimensions: []
+  - source:
+      key: ai_cost
+      kind: managed_observation
+      source_ref: ai_cost_metric_observations
+      evidence_ref: ai_cost_metric_evidence
+      revision: billing_month
+    measures:
+      - key: extra_usage_usd
+        evidence_granularity: source_summary
+        evidence_presentation: &seat_month_row
+          show_value: true
+          detail_columns:
+            - { key: billing_month, label: Billing month }
+            - { key: ceiling_usd, label: Ceiling, type: number }
+      - key: extra_usage_limit_usd
+        evidence_granularity: source_summary
+        evidence_presentation: *seat_month_row
+      - key: seat_cost_usd
+        evidence_granularity: source_summary
+        evidence_presentation: *seat_month_row
+      - key: daily_extra_usage_usd
+        revision: !rolling_days 0
+        evidence_granularity: source_summary
+        evidence_presentation:
+          show_value: true
+          detail_columns:
+            - { key: billing_month, label: Billing month }
+            - { key: month_to_date_usd, label: Month to date, type: number }
+            - { key: covers_days, label: Days covered, type: number }
+    dimensions:
+      - tool
+      - seat_tier
+  - source:
+      key: ci
+      kind: managed_observation
+      source_ref: ci_metric_observations
+      evidence_ref: ci_metric_evidence
+    measures:
+      - key: runs
+        evidence_granularity: event
+        evidence_presentation: &ci_run_counted
+          show_value: false
+          detail_columns: &ci_run_columns
+            - { key: repository, label: Repository }
+            - { key: pipeline, label: Pipeline }
+            - { key: branch, label: Branch }
+            - { key: outcome, label: Outcome }
+      - key: gate_runs
+        evidence_granularity: event
+        evidence_presentation: *ci_run_counted
+      - key: gate_passed
+        evidence_granularity: event
+        evidence_presentation: *ci_run_counted
+      - key: gate_first_try_passed
+        evidence_granularity: event
+        evidence_presentation: *ci_run_counted
+      - key: gate_retried
+        evidence_granularity: event
+        evidence_presentation: *ci_run_counted
+      - key: run_duration_min
+        evidence_granularity: event
+        evidence_presentation: &ci_run_measured
+          show_value: true
+          detail_columns: *ci_run_columns
+      - key: run_hours
+        evidence_granularity: event
+        evidence_presentation: *ci_run_measured
+      - key: deployments
+        evidence_granularity: event
+        evidence_presentation:
+          show_value: false
+          detail_columns:
+            - { key: repository, label: Repository }
+            - { key: environment, label: Environment }
+            - { key: outcome, label: Outcome }
+            - { key: env_kind, label: Environment type }
+      - key: runs_matched_commit
+        evidence_granularity: event
+        evidence_presentation: *ci_run_counted
+      - key: commits_observed
+        evidence_granularity: event
+        evidence_presentation:
+          show_value: false
+          detail_columns:
+            - { key: repository, label: Repository }
+    dimensions:
+      - repository
+      - pipeline
+      - trigger
+      - outcome
+      - environment
+      - env_kind
+      - hour_block
+metrics:
+  - metric_key: ci.runs
+    source_key: ci
+    subject: pipelines
+    tags:
+      - ci
+      - volume
+    label: CI runs
+    short_label: Runs
+    description: Finished pipeline runs, cancelled and skipped runs included
+    explanation: CI pipeline runs that finished, with any trigger and any result, dated by the day on which the run started. A retried run counts once. A GitHub run that waits for approval to start also counts, and so does a Bitbucket run that is paused at a manual step. On GitLab, a run does not count while a manual job blocks it, or if it ended before any job started. On GitLab, a child pipeline does not count as a separate run. The history starts at the start date in the connector configuration, and the first read of GitHub runs goes back at most 90 days.
+    format: integer
+    direction: higher_is_better
+    entity_type: tenant
+    computation: sum
+    inputs:
+      - input_role: value
+        measure_key: runs
+    dimensions:
+      - repository
+      - pipeline
+      - trigger
+      - outcome
+      - hour_block
+  - metric_key: ci.gate_pass_rate
+    source_key: ci
+    subject: reliability
+    tags:
+      - ci
+      - quality
+    label: Gate pass rate
+    short_label: Pass rate
+    description: Share of commit-triggered runs that passed
+    explanation: CI runs that passed, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. Cancelled and skipped runs, and GitHub runs that wait for an approval, do not count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run does not count while a manual job blocks it, or if it failed before any job started.
+    format: percent
+    direction: higher_is_better
+    entity_type: tenant
+    computation: !ratio
+      scale: 100.0
+    inputs:
+      - input_role: numerator
+        measure_key: gate_passed
+      - input_role: denominator
+        measure_key: gate_runs
+    dimensions:
+      - repository
+      - pipeline
+      - hour_block
+  - metric_key: ci.gate_first_try_pass_rate
+    source_key: ci
+    subject: reliability
+    tags:
+      - ci
+      - quality
+    label: First-try pass rate
+    short_label: First try
+    description: Share of CI runs that passed without a retry
+    explanation: CI runs that passed without a retry, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so a GitLab run that passed after a retry also counts.
+    format: percent
+    direction: higher_is_better
+    entity_type: tenant
+    computation: !ratio
+      scale: 100.0
+    inputs:
+      - input_role: numerator
+        measure_key: gate_first_try_passed
+      - input_role: denominator
+        measure_key: gate_runs
+    dimensions:
+      - repository
+      - pipeline
+  - metric_key: ci.gate_retry_share
+    source_key: ci
+    subject: reliability
+    tags:
+      - ci
+      - quality
+    label: Retried gate runs
+    short_label: Retried
+    description: Share of CI runs that had more than one attempt
+    explanation: CI runs that had more than one attempt, divided by all CI runs that passed, failed or timed out. Only runs that a push, a pull request or the merge queue started count. A retried run counts once, at the last attempt that Insight read. On Bitbucket, a run that is paused at a manual step counts as passed. On GitLab, a run that failed before any job started does not count. This metric does not read GitLab retries, so GitLab runs never count as retried.
+    format: percent
+    direction: lower_is_better
+    entity_type: tenant
+    computation: !ratio
+      scale: 100.0
+    inputs:
+      - input_role: numerator
+        measure_key: gate_retried
+      - input_role: denominator
+        measure_key: gate_runs
+    dimensions:
+      - repository
+      - pipeline
+  - metric_key: ci.run_duration_min
+    source_key: ci
+    subject: duration
+    tags:
+      - ci
+      - duration
+      - distribution
+    label: Gate run duration
+    short_label: Duration
+    description: Median minutes that a CI run takes
+    explanation: Median time that a CI run takes, in minutes, by the day on which the run started. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. Parallel jobs count as the elapsed time of the run, not as their sum. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
+    unit: min
+    format: decimal
+    direction: lower_is_better
+    entity_type: tenant
+    computation: median
+    inputs:
+      - input_role: value
+        measure_key: run_duration_min
+    dimensions:
+      - repository
+      - pipeline
+      - outcome
+  - metric_key: ci.run_duration_min_p90
+    source_key: ci
+    subject: duration
+    tags:
+      - ci
+      - duration
+      - distribution
+    label: Gate run duration p90
+    short_label: Duration p90
+    description: Nine in ten CI runs finish within this time
+    explanation: Nine in ten CI runs finish within this time. It is the 90th percentile of the run time, in minutes. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
+    unit: min
+    format: decimal
+    direction: lower_is_better
+    entity_type: tenant
+    computation: !percentile
+      q: 0.9
+    inputs:
+      - input_role: value
+        measure_key: run_duration_min
+    dimensions:
+      - repository
+      - pipeline
+  - metric_key: ci.run_duration_min_stddev
+    source_key: ci
+    subject: duration
+    tags:
+      - ci
+      - duration
+      - distribution
+    label: Gate run duration spread
+    short_label: Duration spread
+    description: How much the CI run time varies, in minutes
+    explanation: How much the CI run time changes from run to run, in minutes, as a sample standard deviation. A small value means that the runs take almost the same time. Only runs that a push, a pull request or the merge queue started, and that passed, failed or timed out, count. A run that took 0 seconds does not count. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause.
+    unit: min
+    format: decimal
+    direction: lower_is_better
+    entity_type: tenant
+    computation: !stddev
+    inputs:
+      - input_role: value
+        measure_key: run_duration_min
+    dimensions:
+      - repository
+      - pipeline
+  - metric_key: ci.run_hours
+    source_key: ci
+    subject: compute
+    tags:
+      - ci
+      - volume
+    label: CI hours
+    short_label: CI hours
+    description: Hours that finished pipeline runs took
+    explanation: Hours that finished runs took, with any trigger, cancelled runs included. Parallel jobs count as the elapsed time of the run, not as their sum, so this is not the billed compute time. A retried run counts with the last attempt that Insight read. On GitHub, the time also includes the wait for a runner or an approval. On Bitbucket, a run that is paused at a manual step also counts, without the time of the pause. Filter by outcome to see the hours of failed runs.
+    unit: h
+    format: decimal
+    direction: lower_is_better
+    entity_type: tenant
+    computation: sum
+    inputs:
+      - input_role: value
+        measure_key: run_hours
+    dimensions:
+      - repository
+      - pipeline
+      - outcome
+  - metric_key: ci.runs_matched_commit
+    source_key: ci
+    subject: data_trust
+    tags:
+      - ci
+      - coverage
+    label: Runs matching a collected commit
+    short_label: Runs matched
+    description: CI runs that Insight can link to a git commit
+    explanation: Finished CI runs that Insight can link to a git commit. Each CI run is for one commit, but Insight does not have all commits, for example the commits of a fork.
+    format: integer
+    direction: higher_is_better
+    entity_type: tenant
+    computation: sum
+    inputs:
+      - input_role: value
+        measure_key: runs_matched_commit
+    dimensions: []
+  - metric_key: ci.commits_observed
+    source_key: ci
+    subject: data_trust
+    tags:
+      - ci
+      - coverage
+    label: Commits collected
+    short_label: Commits
+    description: Git commits that Insight collected, by commit date
+    explanation: All git commits that Insight collected, merge commits included, by the date of the commit.
+    format: integer
+    direction: neutral
+    entity_type: tenant
+    computation: sum
+    inputs:
+      - input_role: value
+        measure_key: commits_observed
+    dimensions: []
+  - metric_key: ci.deployments
+    source_key: ci
+    subject: deployments
+    tags:
+      - ci
+      - delivery
+    label: Deployments
+    short_label: Deploys
+    description: All deployments, failed and unfinished ones included
+    explanation: Deployments created in the period, finished or not, with any result. On Bitbucket, a deployment that waits for a manual step does not count until that step runs. The outcome is the latest status of the deployment, and a deployment without a status is pending.
+    format: integer
+    direction: higher_is_better
+    entity_type: tenant
+    computation: sum
+    inputs:
+      - input_role: value
+        measure_key: deployments
+    dimensions:
+      - repository
+      - environment
+      - outcome
+      - env_kind
+  - metric_key: ai.accepted_lines
+    source_key: ai_usage
+    subject: code
+    label: AI-added lines
+    short_label: AI lines +
+    description: Lines that AI tools added and the person accepted
+    explanation: Lines that Cursor, Claude Code and Codex added and the person accepted, as each vendor counts them. Codex does not report if the person accepted the lines, so all lines that it added count. On the Claude Team plan, lines that Claude Code removed count here too, because the vendor gives only one total.
+    unit: lines
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: accepted_lines
+    dimensions:
+      - tool
+  - metric_key: ai.removed_lines
+    source_key: ai_usage
+    subject: code
+    label: AI-removed lines
+    short_label: AI lines −
+    description: Lines that Cursor or Claude Code removed and the person accepted
+    explanation: Lines that Cursor and Claude Code removed and the person accepted. For Claude Code, Insight gets this number only from the Enterprise plan.
+    unit: lines
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: removed_lines
+    dimensions:
+      - tool
+  - metric_key: ai.active_days
+    source_key: ai_usage
+    subject: activity
+    label: AI active days
+    short_label: AI days
+    description: Days with any AI activity across dev and assistant tools
+    explanation: Distinct days with person-attributed AI activity across dev and assistant tools.
+    unit: days
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: active_day
+    dimensions: []
+  - metric_key: ai.cost
+    source_key: ai_usage
+    subject: cost
+    label: AI potential cost
+    short_label: Potential cost
+    description: Cost of Cursor and Claude Code usage at vendor rates, not the invoice
+    explanation: The cost of all Cursor and Claude Code usage at vendor rates, as if the vendor billed each use. It includes the usage that the seat covers and the extra usage, but not the seat fee, so it is not the invoiced amount. For Claude Code, Insight gets this cost only from the Team plan. Do not add it to AI extra cost, because the extra usage of Claude Code is already in this number.
+    format: currency
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: cost_usd
+    dimensions:
+      - tool
+  - metric_key: ai.seat_cost
+    source_key: ai_cost
+    subject: cost
+    label: AI seat cost
+    short_label: Seat cost
+    description: Price of the person's Claude Team seat, from the invoice
+    explanation: The price of the person's Claude Team seat for one billing period, before any extra usage. Insight reads the price from the invoice. The cost has the date of the first day of the month, so a period without that day shows no value. If the plan has yearly billing, the first month of the billing year shows the price of the full year. The other months of that year show no value. A seat also shows no value without a spending ceiling, or when the invoice has several prices and Insight cannot match one to it.
+    format: currency
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: seat_cost_usd
+    dimensions:
+      - tool
+      - seat_tier
+  - metric_key: ai.extra_usage_cost
+    source_key: ai_cost
+    subject: cost
+    label: AI extra cost
+    short_label: Actual cost
+    description: Monthly usage cost on top of the seat fee
+    explanation: The usage cost of Claude Team and Codex for one month, on top of the seat fee. For Claude, it is the amount that the vendor billed after the included usage ran out, at the last reading of the month. For Codex, it is an estimate from the credits used and the price in the Insight configuration. Without that price, or without credits used, Codex shows no value. The cost has the date of the first day of the month, so a period without that day shows no value. Do not add it to AI potential cost.
+    format: currency
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: extra_usage_usd
+    dimensions:
+      - tool
+      - seat_tier
+  - metric_key: ai.daily_approximate_extra_usage_cost
+    source_key: ai_cost
+    subject: cost
+    label: AI extra cost, spread by day
+    short_label: Actual cost / day
+    description: Usage cost on top of the seat fee, by day
+    explanation: The usage cost of Claude Team and Codex on top of the seat fee, for each day. Claude reports only the total of the month up to now. The cost of a day is the increase since the last reading, so it can cover several days. Codex reports each day, and its cost is an estimate from the credits used. The days of a month add up to AI extra cost for that month. A day without a reading shows no value.
+    format: currency
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: daily_extra_usage_usd
+    dimensions:
+      - tool
+      - seat_tier
+  - metric_key: ai.extra_usage_utilisation
+    source_key: ai_cost
+    subject: cost
+    label: Extra-usage ceiling used
+    short_label: Ceiling used
+    description: Extra usage as a share of the seat's spending ceiling
+    explanation: The extra usage cost of the month, as a percentage of the spending ceiling of the Claude Team seat. At 100% the vendor stops the extra usage. The value can go above 100% when one charge crosses the ceiling, or when the ceiling was lowered. A person without any ceiling shows no value, not zero. When a person has a ceiling on one seat, the extra usage of the other seats counts too, Codex included. The value has the date of the first day of the month, so a period without that day shows no value.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: extra_usage_usd
+      - input_role: denominator
+        measure_key: extra_usage_limit_usd
+    dimensions:
+      - tool
+      - seat_tier
+  - metric_key: ai.accepted_edit_actions
+    source_key: ai_usage
+    subject: code
+    label: Accepted AI edits
+    short_label: AI edits
+    description: AI suggestions that the person accepted in Cursor and Claude Code
+    explanation: AI suggestions that the person accepted in Cursor and Claude Code. For Cursor, these are Tab completions. For Claude Code, these are changes to files, and Insight gets them only from the Enterprise plan.
+    unit: actions
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: accepted_edit_actions
+    dimensions:
+      - tool
+  - metric_key: ai.tool_acceptance_rate
+    source_key: ai_usage
+    subject: code
+    tags:
+      - rate
+    label: AI tool acceptance
+    short_label: AI accept %
+    description: Share of AI suggestions that the person accepted in Cursor and Claude Code
+    explanation: AI suggestions that the person accepted in Cursor and Claude Code, divided by all suggestions offered. For Cursor, these are Tab completions. For Claude Code, these are changes to files, and Insight gets them only from the Enterprise plan.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: accepted_edit_actions
+      - input_role: denominator
+        measure_key: tool_use_offered
+    dimensions:
+      - tool
+  - metric_key: ai.assistant_messages
+    source_key: ai_usage
+    subject: assistant
+    label: AI assistant messages
+    short_label: AI msgs
+    description: Messages in AI chat assistants
+    explanation: Messages in ChatGPT and in Claude chat, Cowork, Excel and PowerPoint, as each vendor counts them. Insight gets the Excel and PowerPoint messages only from the Claude Enterprise plan. Most messages in the combined Chat and Cowork mode do not count. Messages in coding tools do not count.
+    unit: messages
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: assistant_messages
+    dimensions:
+      - tool
+      - surface
+  - metric_key: ai.assistant_actions
+    source_key: ai_usage
+    subject: assistant
+    label: AI assistant actions
+    short_label: AI actions
+    description: Actions that Claude Cowork did for the person
+    explanation: Actions that Claude Cowork did for the person. Insight gets this number only from the Enterprise plan. Most actions in the combined Chat and Cowork mode do not count.
+    unit: actions
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: assistant_actions
+    dimensions:
+      - tool
+      - surface
+  - metric_key: ai.dev_conversations
+    source_key: ai_usage
+    subject: assistant
+    label: AI dev conversations
+    short_label: AI dev chats
+    description: Claude Code sessions and Codex threads
+    explanation: Claude Code sessions and Codex threads, as each vendor counts them. Insight gets no sessions from Cursor, so Cursor gives no value.
+    unit: conversations
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: dev_conversations
+    dimensions:
+      - tool
+  - metric_key: ai.chat_assistant_conversations
+    source_key: ai_usage
+    subject: assistant
+    label: AI chat conversations
+    short_label: AI chats
+    description: Conversations in Claude chat
+    explanation: Conversations in Claude chat, as the vendor counts them. A conversation that continues on another day can count again. Most conversations in the combined Chat and Cowork mode do not count. ChatGPT reports messages but not conversations, so it gives no value.
+    unit: conversations
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: chat_assistant_conversations
+    dimensions:
+      - tool
+      - surface
+  - metric_key: ai.prs_with_assistant
+    source_key: ai_usage
+    subject: pull_requests
+    label: PRs with AI assistance
+    short_label: PRs with AI
+    description: Merged pull requests with code from Claude Code
+    explanation: Merged pull requests with at least one line that Claude Code wrote, as Anthropic counts them. The number does not show how much of the change Claude Code wrote. Insight gets it only from the Claude Team plan, and it needs the Claude GitHub app. Without that app, the value is 0.
+    unit: PRs
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: prs_with_assistant
+    dimensions:
+      - tool
+      - seat_status
+  - metric_key: ai.prs_total
+    source_key: ai_usage
+    subject: pull_requests
+    label: PRs seen by the AI vendor
+    short_label: PRs seen
+    description: All merged pull requests that Anthropic saw for the person
+    explanation: All merged pull requests that Anthropic saw for the person through the Claude GitHub app. Insight gets this number only from the Claude Team plan. Use it only as the total for PRs with AI assistance. It can differ from the git metrics, because Anthropic sees only repositories on github.com that use the app. Without that app, the value is 0.
+    unit: PRs
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: prs_total
+    dimensions:
+      - tool
+      - seat_status
+  - metric_key: git.commits
+    source_key: git
+    subject: commits
+    label: Commits, any branch
+    short_label: Commits (all)
+    description: Authored commits on any branch
+    explanation: Commits that the person authored, on any branch. A commit that is in a repository and also in its fork (same hash) counts once. Merge commits, rebased copies and cherry-picks do not count. When a squash merge makes one squash commit from the 5 commits of a pull request, Insight counts 5. If Insight did not read these 5 commits, because the branch was deleted or is in a fork, it counts 1. If it read only some of them, or if the branch contains a merge commit, it counts the squash commit too.
+    unit: commits
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: commit_count
+    dimensions:
+      - branch_scope
+      - hour_block
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_commits
+    source_key: git
+    subject: commits
+    label: Commits
+    description: Authored commits that reached the default branch
+    explanation: Commits that the person authored and that reached the default branch. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. Merge commits, rebased copies and cherry-picks do not count. When a squash merge makes one squash commit from the 5 commits of a pull request, Insight counts 5. If Insight did not read these 5 commits, because the branch was deleted or is in a fork, it counts 1. If it read only some of them, or if the branch contains a merge commit, it counts the squash commit too.
+    unit: commits
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: default_commit_count
+    dimensions:
+      - hour_block
+      - project
+      - repository
+      - source
+  - metric_key: git.non_default_branch_commits
+    source_key: git
+    subject: commits
+    label: Commits, other branches
+    short_label: Commits in flight
+    description: Authored commits that have not reached the default branch
+    explanation: Commits that the person authored and that did not reach the default branch. This is usually work in progress, abandoned work, or work that merged into another branch. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. A commit also counts here when its source does not report the branch. Merge commits, rebased copies and cherry-picks do not count.
+    unit: commits
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: non_default_commit_count
+    dimensions:
+      - hour_block
+      - project
+      - repository
+      - source
+  - metric_key: git.code_lines
+    source_key: git
+    subject: code_changes
+    label: Code lines, any branch
+    short_label: Code lines (all)
+    description: Lines added to code files on any branch
+    explanation: >-
+      Lines added to files classified as code — tests, configuration, and
+      documentation excluded. A commit whose diff was never collected has no
+      classification, so its commit-level size stays out. Each change counts
+      once: when the same change content appears in more than one commit, the
+      lines belong to the first such commit.
+    unit: lines
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: code_lines_added
+    dimensions:
+      - branch_scope
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_code_lines
+    source_key: git
+    subject: code_changes
+    label: Code lines
+    short_label: Code lines
+    description: Lines added to code files that reached the default branch
+    explanation: >-
+      Code lines whose commit is reachable from the repository's default
+      branch, or was carried onto it by a merged pull request. Lines follow
+      their commit, so this rises as work merges. Dated by the commit, not by
+      the merge. Tests, configuration and documentation excluded.
+    unit: lines
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: default_code_lines_added
+    dimensions:
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.non_default_branch_code_lines
+    source_key: git
+    subject: code_changes
+    label: Code lines, other branches
+    short_label: Code lines in flight
+    description: Lines added to code files that have not reached the default branch
+    explanation: >-
+      Code lines whose commit has not reached the repository's default branch —
+      work in flight, or abandoned. Lines follow their commit, so this falls as
+      work merges. Dated by the commit, not by the merge. Tests, configuration
+      and documentation excluded.
+    unit: lines
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: non_default_code_lines_added
+    dimensions:
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.lines_added
+    source_key: git
+    subject: code_changes
+    label: Lines added, any branch
+    short_label: Lines + (all)
+    description: Lines added to all files on any branch, not only code
+    explanation: Lines that the person added to all files, on any branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines, any branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
+    unit: lines
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: lines_added
+    dimensions:
+      - branch_scope
+      - category
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_lines_added
+    source_key: git
+    subject: code_changes
+    label: Lines added
+    short_label: Lines +
+    description: Lines added to all files that reached the default branch, not only code
+    explanation: Lines that the person added to all files and that reached the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
+    unit: lines
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: default_lines_added
+    dimensions:
+      - category
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.non_default_branch_lines_added
+    source_key: git
+    subject: code_changes
+    label: Lines added, other branches
+    short_label: Lines added in flight
+    description: Lines added to all files, not yet on the default branch
+    explanation: Lines that the person added to all files and that did not reach the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. For code only, use Code lines, other branches. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
+    unit: lines
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: non_default_lines_added
+    dimensions:
+      - category
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.test_change_share
+    source_key: git
+    subject: code_changes
+    tags:
+      - rate
+    label: Test change share
+    short_label: Test share
+    description: Share of implementation and test additions made in test files
+    explanation: Lines added to test files divided by lines added to code and test files. Documentation, configuration, and generated files do not affect the percentage. A result near zero can identify changes where tests are not evolving with implementation, but expected levels vary by repository and change type.
+    format: percent
+    direction: neutral
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: test_lines_added
+      - input_role: denominator
+        measure_key: test_and_code_lines_added
+    dimensions:
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.lines_removed
+    source_key: git
+    subject: code_changes
+    label: Lines removed, any branch
+    short_label: Lines − (all)
+    description: Lines removed from all files on any branch, not only code
+    explanation: Lines that the person removed from all files, on any branch. Tests, data files, documentation, configuration, third-party code and generated code count too. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
+    unit: lines
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: lines_removed
+    dimensions:
+      - branch_scope
+      - category
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_lines_removed
+    source_key: git
+    subject: code_changes
+    label: Lines removed
+    short_label: Lines −
+    description: Lines removed from all files that reached the default branch, not only code
+    explanation: Lines that the person removed from all files, when the change reached the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. The date is the date of the commit, not of the merge, so the number for a past period can rise after a merge. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
+    unit: lines
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: default_lines_removed
+    dimensions:
+      - category
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.non_default_branch_lines_removed
+    source_key: git
+    subject: code_changes
+    label: Lines removed, other branches
+    short_label: Lines removed in flight
+    description: Lines removed from all files, not yet on the default branch
+    explanation: Lines that the person removed from all files, when the change did not reach the default branch. Tests, data files, documentation, configuration, third-party code and generated code count too. The date is the date of the commit, so the number for a past period can fall when the branch merges into the default branch. When more than one commit holds the same change, its lines count once, for the first commit. When Insight could not read the diff of a commit, all its lines count in the category Unknown.
+    unit: lines
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: non_default_lines_removed
+    dimensions:
+      - category
+      - change_type
+      - file_extension
+      - project
+      - repository
+      - source
+  - metric_key: git.prs_created
+    source_key: git
+    subject: pull_requests
+    label: PRs opened, any branch
+    short_label: PRs opened (all)
+    description: Authored pull requests into any branch
+    explanation: Pull requests opened into any branch, dated by creation.
+    unit: PRs
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_created
+    dimensions:
+      - branch_scope
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_prs_created
+    source_key: git
+    subject: pull_requests
+    label: PRs opened
+    short_label: PRs opened
+    description: Authored pull requests targeting the default branch
+    explanation: Pull requests that the person opened against the default branch. A request that was closed and reopened counts once, on the day on which it was first opened.
+    unit: PRs
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: default_pr_created
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.non_default_branch_prs_created
+    source_key: git
+    subject: pull_requests
+    label: PRs opened, other branches
+    short_label: PRs into other branches
+    description: Authored pull requests targeting a branch other than the default
+    explanation: Pull requests that the person opened against a branch other than the default branch, for example a release branch or a feature branch. A request that was closed and reopened counts once, on the day on which it was first opened. A request also counts here when its source does not report the target branch or the default branch.
+    unit: PRs
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: non_default_pr_created
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.prs_merged
+    source_key: git
+    subject: pull_requests
+    label: PRs merged, any branch
+    short_label: PRs merged (all)
+    description: Authored pull requests merged into any branch
+    explanation: Pull requests that the person opened and that merged into any branch. The date is the day of the merge, so the commits of a request can be older.
+    unit: PRs
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_merged
+    dimensions:
+      - branch_scope
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_prs_merged
+    source_key: git
+    subject: pull_requests
+    label: PRs merged
+    short_label: PRs merged
+    description: Authored pull requests merged into the default branch
+    explanation: Pull requests that the person opened and that merged into the default branch. The date is the day of the merge, so the commits of a request can be older. After the merge, the commits and lines of the request count in the default-branch metrics.
+    unit: PRs
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: default_pr_merged
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.non_default_branch_prs_merged
+    source_key: git
+    subject: pull_requests
+    label: PRs merged, other branches
+    short_label: PRs merged into other branches
+    description: Authored pull requests merged into a branch other than the default
+    explanation: Pull requests that the person opened and that merged into a branch other than the default branch, for example a release branch. The date is the day of the merge, so the commits of a request can be older. A request also counts here when its source does not report the target branch or the default branch.
+    unit: PRs
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: non_default_pr_merged
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.merge_rate
+    source_key: git
+    subject: pull_requests
+    tags:
+      - rate
+    label: PR merge rate, any branch
+    short_label: Merge % (all)
+    description: Share of pull requests created into any branch that merged
+    explanation: Of the pull requests created into any branch in the period, the share that have merged. Requests opened near the end of the period may not have merged yet, which lowers the rate at period edges.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: pr_created_merged
+      - input_role: denominator
+        measure_key: pr_created
+    dimensions:
+      - branch_scope
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_merge_rate
+    source_key: git
+    subject: pull_requests
+    tags:
+      - rate
+    label: PR merge rate
+    short_label: Merge %
+    description: Share of pull requests created into the default branch that merged
+    explanation: Of the pull requests created into the default branch in the period, the share that have merged. Requests opened near the end of the period may not have merged yet, which lowers the rate at period edges.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: default_pr_created_merged
+      - input_role: denominator
+        measure_key: default_pr_created
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.pr_abandonment_rate
+    source_key: git
+    subject: pull_requests
+    tags:
+      - rate
+    label: PR abandonment rate
+    short_label: Abandoned
+    description: Share of created pull requests closed without merging
+    explanation: Of pull requests created in the period, the share now closed without merging. Open requests are not abandoned. Requests created near the period end can still change outcome later.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: pr_abandoned
+      - input_role: denominator
+        measure_key: pr_created
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.review_coverage
+    source_key: git
+    subject: pull_requests
+    tags:
+      - rate
+      - review
+    label: Review coverage
+    short_label: Reviewed
+    description: Share of opened pull requests with at least one review
+    explanation: Pull requests with at least one review, divided by all pull requests that the person opened in the period. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: pr_reviewed
+      - input_role: denominator
+        measure_key: pr_created
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.reviewers_per_pr
+    source_key: git
+    subject: pull_requests
+    tags:
+      - rate
+      - review
+    label: Reviewers per PR
+    description: Average number of people who reviewed each opened pull request
+    explanation: The number of different reviewers of a pull request, as an average over the pull requests that the person opened in the period. A pull request without a review counts as zero, so read this together with Review coverage. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+    format: decimal
+    direction: neutral
+    entity_type: person
+    computation: !ratio
+      scale: 1.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: pr_reviewer_count
+      - input_role: denominator
+        measure_key: pr_created
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.multi_reviewer_rate
+    source_key: git
+    subject: pull_requests
+    tags:
+      - rate
+      - review
+    label: Multi-reviewer rate
+    short_label: Multi-review
+    description: Share of reviewed pull requests with two or more reviewers
+    explanation: Pull requests with two or more reviewers, divided by pull requests with at least one review. Only pull requests that the person opened in the period count. It is a review when someone approves the pull request or requests changes. On GitHub, it is also a review when someone leaves comments on the code but does not approve or request changes. On Bitbucket, any comment of an assigned reviewer is also a review. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+    format: percent
+    direction: neutral
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: pr_multi_reviewed
+      - input_role: denominator
+        measure_key: pr_reviewed
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.merges_without_approval_rate
+    source_key: git
+    subject: pull_requests
+    tags:
+      - rate
+      - review
+    label: Merges without approval
+    short_label: No approval
+    description: Share of merged pull requests with no reported approval
+    explanation: Of pull requests merged in the period, the share with no approval reported by the connected source. This can reveal missing approval gates, but source configuration and incomplete review history can also affect it.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: pr_merged_without_approval
+      - input_role: denominator
+        measure_key: pr_merged
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.active_days
+    source_key: git
+    subject: commits
+    label: Active commit days, any branch
+    short_label: Active days (all)
+    description: Days with at least one authored commit on any branch
+    explanation: Days with at least one commit that the person authored, on any branch. Only commits count, not reviews, comments or other actions on pull requests. A day with only merge commits, rebased copies or cherry-picks does not count.
+    unit: days
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: commit_day
+    dimensions:
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_active_days
+    source_key: git
+    subject: commits
+    label: Active commit days
+    short_label: Active days
+    description: Days with at least one commit that reached the default branch
+    explanation: Days with at least one commit that the person authored and that reached the default branch. Only commits count, not reviews, comments or other actions on pull requests. The number for a past period can rise after a merge. A day with only merge commits, rebased copies or cherry-picks does not count.
+    unit: days
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: default_commit_day
+    dimensions:
+      - project
+      - repository
+      - source
+  - metric_key: git.commits_per_active_day
+    source_key: git
+    subject: commits
+    tags:
+      - rate
+    label: Commits per active day, any branch
+    short_label: Commits/day (all)
+    description: Average commits per day, on days with a commit on any branch
+    explanation: Commits on any branch divided by the number of days with at least one commit.
+    format: decimal
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 1.0
+      denominator_aggregation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: commit_count
+      - input_role: denominator
+        measure_key: commit_day
+    dimensions:
+      - project
+      - repository
+      - source
+  - metric_key: git.default_branch_commits_per_active_day
+    source_key: git
+    subject: commits
+    tags:
+      - rate
+    label: Commits per active day
+    short_label: Commits/day
+    description: Commits that reached the default branch, per day with at least one
+    explanation: Commits that reached the default branch, divided by the number of days with at least one such commit. A commit joins when its branch lands, so a past period's figure rises as work merges.
+    format: decimal
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 1.0
+      denominator_aggregation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: default_commit_count
+      - input_role: denominator
+        measure_key: default_commit_day
+    dimensions:
+      - project
+      - repository
+      - source
+  - metric_key: git.commit_size
+    source_key: git
+    subject: commits
+    tags:
+      - distribution
+    label: Commit size
+    description: Typical diff size per commit
+    explanation: >-
+      Median diff size of authored commits (lines added plus removed),
+      counting only content a commit is the first to introduce — a commit
+      that repeats content already in the repository has a size of zero.
+      Smaller commits are easier to review.
+    unit: lines
+    format: integer
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: commit_change_size
+    dimensions:
+      - branch_scope
+      - project
+      - repository
+      - source
+  - metric_key: git.pr_size
+    source_key: git
+    subject: pull_requests
+    tags:
+      - distribution
+    label: PR size
+    description: Median lines added and removed per pull request, in all files
+    explanation: Median of lines added plus lines removed in all files, for the pull requests that the person opened in the period, merged or not. Tests, data files, documentation, configuration, third-party code and generated code count too. A changed line counts as two, one removed and one added. A request that only renames files counts as zero lines.
+    unit: lines
+    format: integer
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_change_size
+    dimensions:
+      - branch_scope
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.pr_commits
+    source_key: git
+    subject: pull_requests
+    tags:
+      - distribution
+    label: Commits per PR
+    short_label: Commits/PR
+    description: Typical number of commits per merged pull request
+    explanation: Median count of commits linked to authored pull requests, over requests merged in the period. A merged request whose commits the source does not link contributes no value.
+    unit: commits
+    format: decimal
+    direction: neutral
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_commit_count
+    dimensions:
+      - branch_scope
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.pr_cycle_time_h
+    source_key: git
+    subject: pull_requests
+    tags:
+      - duration
+      - distribution
+    label: PR cycle time
+    short_label: PR cycle
+    description: Median hours from open to merge
+    explanation: Median hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. The time includes the wait for a review, for a build and for the merge. A pull request does not count when its source does not report the time of the merge.
+    unit: h
+    format: decimal
+    direction: neutral
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_cycle_hours
+    dimensions:
+      - branch_scope
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.pr_cycle_time_p75_h
+    source_key: git
+    subject: pull_requests
+    tags:
+      - duration
+      - distribution
+    label: PR cycle time (p75)
+    short_label: Cycle p75
+    description: Three in four merged pull requests took this time or less
+    explanation: Three in four merged pull requests took this time or less from open to merge. It is the 75th percentile of the hours from open to merge, for pull requests that the person opened and that merged in the period. Nights and weekends count. A pull request does not count when its source does not report the time of the merge.
+    unit: h
+    format: decimal
+    direction: neutral
+    entity_type: person
+    computation: !percentile
+      q: 0.75
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_cycle_hours
+    dimensions:
+      - branch_scope
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.first_review_time_h
+    source_key: git
+    subject: pull_requests
+    tags:
+      - duration
+      - distribution
+      - review
+    label: Time to first review
+    short_label: First review
+    description: Median hours from open to the first review
+    explanation: Median hours from open to the first review, for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+    unit: h
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_first_review_hours
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.first_review_time_p75_h
+    source_key: git
+    subject: pull_requests
+    tags:
+      - duration
+      - distribution
+      - review
+    label: Time to first review (p75)
+    short_label: First review p75
+    description: Three in four reviewed pull requests get the first review within this time
+    explanation: Three in four reviewed pull requests get their first review within this time after the opening. It is the 75th percentile for pull requests that the person opened and that got their first review in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+    unit: h
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: !percentile
+      q: 0.75
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_first_review_hours
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.review_wait_share
+    source_key: git
+    subject: pull_requests
+    tags:
+      - duration
+      - distribution
+      - review
+    label: Review wait share
+    short_label: Review wait
+    description: How much of the time from open to merge is the wait for the first review
+    explanation: How much of its open time a pull request waits for the first review, for example 60% when it waits 6 of 10 hours. The metric is the median for reviewed pull requests that the person opened and that merged in the period. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_review_wait_share
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.review_to_merge_time_h
+    source_key: git
+    subject: pull_requests
+    tags:
+      - duration
+      - distribution
+      - review
+    label: Review-to-merge time
+    short_label: Review to merge
+    description: Median hours from the first review to merge
+    explanation: Median hours from the first review to the merge, for pull requests that the person opened and that merged in the period. Compare it with Time to first review to see if the delay is before or after the first review. It is a review when someone approves the pull request or requests changes, and on GitHub also when someone only leaves comments on the code. On Bitbucket, any comment of an assigned reviewer is also a review. On Bitbucket, the time of a review is the time of the approval, or of the last comment if the reviewer did not approve. Reviews by the author or by a bot count too, but on Bitbucket only assigned reviewers count.
+    unit: h
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_review_to_merge_hours
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.approval_to_merge_time_h
+    source_key: git
+    subject: pull_requests
+    tags:
+      - duration
+      - distribution
+      - review
+    label: Approval-to-merge time
+    short_label: Approval to merge
+    description: Median hours from the last approval to merge
+    explanation: Median hours from the last approval to the merge, for pull requests that the person opened and that merged in the period. A high value means that approved pull requests wait for the merge.
+    unit: h
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_approval_to_merge_hours
+    dimensions:
+      - destination_branch
+      - project
+      - repository
+      - source
+  - metric_key: git.reviews_performed
+    source_key: git
+    subject: pull_requests
+    tags:
+      - review
+    label: Reviews performed
+    short_label: Reviews
+    description: Reviews that the person submitted on pull requests
+    explanation: Reviews that the person submitted, by the day of the review. It is a review when the person approves a pull request or requests changes. On GitHub, it is also a review when the person leaves comments on the code but does not approve or request changes. On GitLab, a withdrawn approval counts as one more review. Reviews on the person's own pull requests count too.
+    unit: reviews
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: review_submitted
+    dimensions:
+      - project
+      - repository
+      - source
+  - metric_key: git.pr_comments
+    source_key: git
+    subject: pull_requests
+    tags:
+      - review
+    label: PR comments
+    short_label: PR comments
+    description: Comments written on pull requests
+    explanation: Comments the person wrote on pull requests — conversation and inline review comments alike — dated by posting. The comment target dimension splits comments on the person's own requests from comments on other people's; a comment whose request author cannot be determined counts under others, so the two halves always add up to the total.
+    unit: comments
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_comment
+    dimensions:
+      - comment_target
+      - project
+      - repository
+      - source
+  - metric_key: git.pr_comments_on_others
+    source_key: git
+    subject: pull_requests
+    tags:
+      - review
+    label: PR comments on others' PRs
+    short_label: Comments on others
+    description: Comments written on other people's pull requests
+    explanation: Comments the person wrote on pull requests that other people opened — conversation and inline review comments alike — dated by posting. A comment whose request author cannot be determined counts here, so the value equals the others half of PR comments.
+    unit: comments
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_comment_on_others
+    dimensions:
+      - project
+      - repository
+      - source
+  - metric_key: collab.messages_sent
+    source_key: collab
+    subject: messaging
+    label: Chat messages sent
+    short_label: Chat msgs
+    description: Chat messages sent
+    explanation: 'Chat messages a person sent across messaging tools. Counts are not directly comparable between tools: Slack includes thread replies, and Microsoft Teams combines private-chat and channel messages.'
+    unit: messages
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: total_chat_messages
+    dimensions:
+      - tool
+  - metric_key: collab.channel_posts
+    source_key: collab
+    subject: messaging
+    label: Channel messages
+    short_label: Channel msgs
+    description: Messages in channels in Slack and Microsoft Teams
+    explanation: Posts and thread replies that the person sent in channels of Slack and Microsoft Teams.
+    unit: messages
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: channel_posts
+    dimensions:
+      - tool
+  - metric_key: collab.dm_ratio
+    source_key: collab
+    subject: messaging
+    tags:
+      - rate
+    label: Private chat share
+    short_label: Private %
+    description: Share of chat messages sent outside shared channels
+    explanation: Private-chat messages divided by all chat messages. Private chat is one-to-one and group chats in Microsoft Teams, and everything outside channels in Slack, so it is not limited to one-to-one conversations. Counted only in tools that tell private chat and channels apart; messages from tools without that split, such as Zulip, are left out, and a person with only those tools has no value. A lower share means more communication happens in open channels.
+    format: percent
+    direction: neutral
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: direct_and_group_messages
+      - input_role: denominator
+        measure_key: split_chat_messages
+    dimensions:
+      - tool
+  - metric_key: collab.msgs_per_active_day
+    source_key: collab
+    subject: messaging
+    tags:
+      - rate
+    label: Chat messages per active day
+    short_label: Msgs/day
+    description: Chat messages divided by chat-active days
+    explanation: Chat messages sent divided by the distinct days with chat messages in any tool, so a day spent in two tools counts once.
+    unit: messages/day
+    format: decimal
+    direction: neutral
+    entity_type: person
+    computation: !ratio
+      scale: 1.0
+      denominator_aggregation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: total_chat_messages
+      - input_role: denominator
+        measure_key: chat_active_day
+    dimensions:
+      - tool
+  - metric_key: collab.chat_active_days
+    source_key: collab
+    subject: messaging
+    label: Chat active days
+    short_label: Chat days
+    description: Days with chat messages
+    explanation: Distinct days on which a person sent at least one chat message in any tool, so a day spent in two tools counts once. Email, meetings and files do not count; Active days counts those too.
+    unit: days
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: chat_active_day
+    dimensions:
+      - tool
+  - metric_key: collab.active_days
+    source_key: collab
+    subject: activity
+    label: Active days
+    description: Days the person sent a message or an email, opened or shared a file, or joined a meeting or a call
+    explanation: 'Days on which the person did at least one of these: sent a chat message, sent an email, opened, edited, uploaded, downloaded or shared a file in OneDrive or SharePoint, or joined a meeting or a call in Microsoft Teams, or a meeting in Zoom. Received and read emails do not count.'
+    unit: days
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: active_day
+    dimensions:
+      - tool
+  - metric_key: collab.emails_sent
+    source_key: collab
+    subject: email
+    label: Emails sent
+    short_label: Emails sent
+    description: Emails sent
+    explanation: Emails a person sent. Replies and forwards count; a message to several recipients counts once.
+    unit: emails
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: emails_sent
+    dimensions:
+      - tool
+  - metric_key: collab.emails_received
+    source_key: collab
+    subject: email
+    label: Emails received
+    short_label: Emails rcvd
+    description: Emails received
+    explanation: Emails received, including mailing lists and automated notifications.
+    unit: emails
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: emails_received
+    dimensions:
+      - tool
+  - metric_key: collab.emails_read
+    source_key: collab
+    subject: email
+    label: Email read events
+    short_label: Mail read events
+    description: Email read events
+    explanation: 'Counts every time a message is marked read, as Exchange reports it: reopening a message or marking a whole folder read counts each message again. Not the number of distinct emails read, so it can exceed emails received.'
+    unit: events
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: emails_read
+    dimensions:
+      - tool
+  - metric_key: collab.files_engaged
+    source_key: collab
+    subject: documents
+    label: Files viewed or edited
+    short_label: Files used
+    description: Files viewed or edited
+    explanation: Files a person viewed, edited, uploaded or downloaded in OneDrive and SharePoint, counted once per file per day and summed over the period. A bulk upload or download counts every file, so one such day can outweigh weeks of ordinary work. Files the OneDrive sync client syncs are reported separately and do not count.
+    unit: files
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: files_engaged
+    dimensions:
+      - tool
+  - metric_key: collab.files_shared_internal
+    source_key: collab
+    subject: documents
+    label: Files shared, internal
+    short_label: Files (int)
+    description: Files shared inside the organization
+    explanation: Files a person shared with people inside the organization, counted once per file per day and summed over the period, so a file shared on several days counts once for each of those days. A share with a group counts as inside even when the group has outside members.
+    unit: files
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: files_shared_internal
+    dimensions:
+      - tool
+  - metric_key: collab.files_shared_external
+    source_key: collab
+    subject: documents
+    label: Files shared, external
+    short_label: Files (ext)
+    description: Files shared outside the organization
+    explanation: Files a person shared with people outside the organization, counted once per file per day and summed over the period, so a file shared on several days counts once for each of those days.
+    unit: files
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: files_shared_external
+    dimensions:
+      - tool
+  - metric_key: collab.files_shared
+    source_key: collab
+    subject: documents
+    label: Files shared
+    short_label: Files shared
+    description: Files shared with any recipient
+    explanation: Files a person shared with recipients inside or outside the organization, counted once per file per day in each scope and summed over the period, so a file shared on several days counts once for each of those days. A file shared both inside and outside on the same day counts twice, once in each scope, and a share with a group counts as inside even when the group has outside members.
+    unit: files
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: files_shared
+    dimensions:
+      - scope
+  - metric_key: collab.meeting_hours
+    source_key: collab
+    subject: meetings
+    tags:
+      - duration
+    label: Meeting hours
+    short_label: Mtg hrs
+    description: Hours in meetings and calls, estimated from daily totals
+    explanation: Hours spent in meetings and calls; Microsoft Teams includes one-to-one calls. Microsoft Teams reports audio, video and screen-share time only as daily totals, so a Teams day counts the longest of the three, an estimate rather than exact meeting time. Zoom time counts only while someone else was in the meeting, so a room left open or a pause with nobody else adds nothing.
+    unit: h
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: meeting_hours
+    dimensions:
+      - tool
+  - metric_key: collab.calendar_meeting_hours
+    source_key: collab
+    subject: meetings
+    tags:
+      - duration
+    label: Calendar Meeting Hours
+    short_label: Cal mtg hrs
+    description: Hours booked by accepted or organized calendar meetings
+    explanation: Hours a person's calendar is taken up by meetings, whether or not they joined, counted on UTC days. A meeting is one they accepted, or organized with someone else invited, and that shows them as busy; tentative and unanswered invitations, cancelled and all-day events, and events longer than eight hours are left out, and overlapping meetings count once. Ad-hoc calls that were never on the calendar do not appear here; Meeting Hours counts time actually spent in calls. Stays empty until reading calendars is switched on for Microsoft 365.
+    unit: h
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: calendar_meeting_hours
+    dimensions:
+      - tool
+  - metric_key: collab.meetings_count
+    source_key: collab
+    subject: meetings
+    label: Meetings
+    short_label: Mtgs
+    description: Distinct meetings and one-to-one calls attended
+    explanation: Distinct meetings a person attended across meeting tools. Microsoft Teams one-to-one calls count as meetings, as two-person Zoom meetings do. The kind breakdown tells Teams scheduled meetings, Teams ad hoc meetings (Meet Now from a chat) and Teams calls apart; Zoom reports no such split, so Zoom meetings are one kind.
+    unit: meetings
+    format: integer
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: meetings_attended
+    dimensions:
+      - tool
+      - kind
+  - metric_key: collab.meeting_free_days
+    source_key: collab
+    subject: meetings
+    label: Meeting-free days
+    short_label: Mtg-free days
+    description: Active days without a meeting or a call
+    explanation: Active days without a meeting or a call in Microsoft Teams, and without a meeting in Zoom. Weekend days count. A person without data from a meeting tool has no value.
+    unit: days
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: meeting_free_day
+    dimensions: []
+  - metric_key: collab.focus_time_pct
+    source_key: collab
+    subject: focus
+    tags:
+      - rate
+    label: Time outside meetings
+    short_label: Non-mtg %
+    description: Share of the workday outside meetings and calls
+    explanation: 'Share of the workday not spent in meetings or calls, over the days a person was active: 100 minus meeting hours as a share of scheduled working hours. Meeting time counts up to the working hours of the day and address it was recorded under. Scheduled hours default to a nominal eight-hour day where an HR source does not provide them. Only addresses some meeting source reports on count, so a person no meeting tool knows has no value.'
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    transform:
+      multiplier: -1.0
+      offset: 100.0
+      clamp_min: 0.0
+      clamp_max: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: workday_meeting_hours
+      - input_role: denominator
+        measure_key: working_hours
+    dimensions: []
+  - metric_key: collab.meetings_organized
+    source_key: collab
+    subject: meetings
+    label: Meetings organized
+    short_label: Mtgs organized
+    description: Meetings organized
+    explanation: Meetings a person organized in Microsoft Teams or Zoom. A Zoom meeting counts for its host on the day it started, and only if someone besides the host attended.
+    unit: meetings
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: meetings_organized
+    dimensions:
+      - tool
+  - metric_key: tasks.closed
+    source_key: task
+    subject: throughput
+    label: Issues closed
+    short_label: Issues
+    description: Closed issues assigned to the person
+    explanation: Issues closed during the period. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. Bugs are included. Duplicates and won't-fix issues also count when their status is configured as done. An issue without an assignee counts for no person.
+    unit: issues
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: tasks_closed
+    dimensions:
+      - type
+      - source
+      - resolution
+  - metric_key: tasks.bugs_fixed
+    source_key: task
+    subject: quality
+    label: Bugs closed
+    short_label: Bugs
+    description: Closed bugs assigned to the person
+    explanation: Bugs closed during the period. A reopened issue does not count until it is closed again, and then it counts once. The configuration decides which issue types are bugs. Each issue counts for its current assignee, whoever closed it. Duplicates and won't-fix bugs also count when their status is configured as done.
+    unit: issues
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: bugs_fixed
+    dimensions:
+      - resolution
+  - metric_key: tasks.closed_task
+    source_key: task
+    subject: throughput
+    label: Tasks closed
+    short_label: Tasks
+    description: Closed tasks assigned to the person, without bugs
+    explanation: Tasks closed during the period. A reopened issue does not count until it is closed again, and then it counts once. The configuration decides which issue types are tasks. Each issue counts for its current assignee, whoever closed it.
+    unit: issues
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: closed_task
+    dimensions: []
+  - metric_key: tasks.closed_unknown
+    source_key: task
+    subject: throughput
+    label: Unclassified issues closed
+    short_label: Unclassified
+    description: Closed issues whose type is not yet mapped in Insight
+    explanation: Insight does not know yet if these issues are bugs or tasks. An administrator can map the issue type in the Insight configuration. Until then, these issues count in Issues closed, but not in Bugs closed or Tasks closed. Each issue counts for its current assignee, whoever closed it. A reopened issue does not count until it is closed again, and then it counts once.
+    unit: issues
+    format: integer
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: closed_unknown_type
+    dimensions: []
+  - metric_key: tasks.closed_fixed
+    source_key: task
+    subject: quality
+    label: Closed fixed
+    short_label: Fixed
+    description: Issues closed as fixed
+    explanation: Issues closed during the period with a resolution that is configured as fixed. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
+    unit: issues
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: closed_fixed
+    dimensions: []
+  - metric_key: tasks.closed_duplicate
+    source_key: task
+    subject: quality
+    label: Closed duplicates
+    short_label: Duplicates
+    description: Issues closed as duplicates
+    explanation: Issues closed during the period with a resolution that is configured as duplicate. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
+    unit: issues
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: closed_duplicate
+    dimensions: []
+  - metric_key: tasks.closed_wontfix
+    source_key: task
+    subject: quality
+    label: Closed won't-fix
+    short_label: Won't fix
+    description: Issues closed as won't-fix
+    explanation: Issues closed during the period with a resolution that is configured as won't-fix. A reopened issue does not count until it is closed again, and then it counts once. Each issue counts for its current assignee, whoever closed it. These issues also count in Issues closed.
+    unit: issues
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: closed_wontfix
+    dimensions: []
+  - metric_key: tasks.resolution_time
+    source_key: task
+    subject: cycle_time
+    tags:
+      - duration
+      - distribution
+    label: Time to resolution
+    short_label: Resolution
+    description: Median time from the creation of an issue to its close
+    explanation: Time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed does not count.
+    unit: d
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: resolution_days
+    dimensions:
+      - type
+      - source
+  - metric_key: tasks.pickup_time
+    source_key: task
+    subject: cycle_time
+    tags:
+      - duration
+      - distribution
+    label: Pickup time
+    short_label: Pickup
+    description: How long closed issues waited before work started
+    explanation: Median time from creation to the first in-progress status, for issues closed during the period. An issue that was reopened later counts too. An issue that never closed, or never had an in-progress status, does not count.
+    unit: d
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: median
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pickup_days
+    dimensions:
+      - type
+      - source
+  - metric_key: tasks.flow_efficiency
+    source_key: task
+    subject: cycle_time
+    tags:
+      - rate
+    label: Flow efficiency
+    short_label: Flow %
+    description: Share of issue lifetime spent in in-progress statuses
+    explanation: Time in in-progress statuses, divided by the time from creation to the last close, for issues closed during the period. An issue that was reopened later counts too. A review or test status counts when it is configured as in progress. Nights and weekends count. An issue that never had an in-progress status does not count. The maximum value is 100%.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    transform:
+      clamp_max: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: flow_dev_seconds
+      - input_role: denominator
+        measure_key: flow_lead_seconds
+    dimensions: []
+  - metric_key: tasks.reopen_rate
+    source_key: task
+    subject: quality
+    tags:
+      - rate
+    label: Reopen rate
+    short_label: Reopen %
+    description: Closed issues reopened shortly after
+    explanation: Share of closes of finished work that a person sent back to work within 14 days. A close as cancelled, duplicate or won't fix does not count, and neither does a close undone in less than 5 minutes. A return by an excluded account or in a bulk move does not count. A close that moves on to verification within 14 days does not count here. The verification return rate counts its result. The field value map names the cancelled and the verification statuses.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+      missing_numerator: zero
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: reopened_within_14d
+      - input_role: denominator
+        measure_key: close_events
+    dimensions: []
+  - metric_key: tasks.verification_return_rate
+    source_key: task
+    subject: quality
+    tags:
+      - rate
+    label: Verification return rate
+    short_label: Returned %
+    description: Issues that verification sent back to work
+    explanation: Share of verification results where a person sent the issue back to work instead of closing it. Verification is each status where the work waits for a check, an approval or a release. The field value map names these statuses. A verification shorter than 5 minutes does not count. With no such status the metric has no value.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+      missing_numerator: zero
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: verification_returns
+      - input_role: denominator
+        measure_key: verification_results
+    dimensions: []
+  - metric_key: tasks.due_date_compliance
+    source_key: task
+    subject: predictability
+    tags:
+      - rate
+    label: Due date compliance
+    short_label: Due date %
+    description: On-time share of issues with a due date
+    explanation: Share of issues that had a due date and were closed on or before it.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: due_date_on_time
+      - input_role: denominator
+        measure_key: due_date_with_due
+    dimensions: []
+  - metric_key: tasks.on_time_delivery
+    source_key: task
+    subject: predictability
+    tags:
+      - rate
+    label: On-time delivery
+    short_label: On-time %
+    description: Share of all closed issues that met a due date
+    explanation: Issues closed on or before their due date, divided by all closed issues. Issues with no due date make the value lower. With no dated close the metric has no value. A reopened issue does not count until it is closed again, and then it counts once.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: due_date_on_time
+      - input_role: denominator
+        measure_key: tasks_closed
+    dimensions: []
+  - metric_key: tasks.avg_slip
+    source_key: task
+    subject: predictability
+    tags:
+      - rate
+      - duration
+    label: Average slip
+    short_label: Avg slip
+    description: Average days late, for issues closed after their due date
+    explanation: Average days past the due date, for issues closed late. Issues closed on time and issues without a due date do not count.
+    unit: d
+    format: decimal
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 1.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: slip_days_total
+      - input_role: denominator
+        measure_key: late_count
+    dimensions: []
+  - metric_key: tasks.estimation_accuracy
+    source_key: task
+    subject: predictability
+    tags:
+      - rate
+    label: Estimation accuracy
+    short_label: Estimate %
+    description: How close estimates land to time spent
+    explanation: 100 minus the average deviation between original estimates and time spent, over days whose estimated work stayed within twice the estimate. 100 means estimates matched reality; over- and under-estimation count equally.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 1.0
+    transform:
+      multiplier: -1.0
+      offset: 100.0
+      clamp_min: 0.0
+      clamp_max: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: estimation_error_pct
+      - input_role: denominator
+        measure_key: estimation_samples
+    dimensions: []
+  - metric_key: tasks.logged_hours
+    source_key: task
+    subject: predictability
+    tags:
+      - duration
+    label: Logged time
+    short_label: Logged hrs
+    description: Hours logged against issues
+    explanation: All work time logged in the tracker during the period, whatever the issue's status on the day it was logged.
+    unit: h
+    format: decimal
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: logged_hours
+    dimensions: []
+  - metric_key: tasks.worklog_accuracy
+    source_key: task
+    subject: predictability
+    tags:
+      - rate
+    label: Worklog accuracy
+    short_label: Worklog %
+    description: Logged hours as a share of the time that issues were in progress
+    explanation: Logged hours divided by the clock hours that the person's issues were in progress. Nights, weekends and parallel issues count in the clock hours, so a low value is normal. Time logged on a day without an issue in progress does not count. The maximum value is 100%.
+    format: percent
+    direction: higher_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    transform:
+      clamp_max: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: worklog_seconds
+      - input_role: denominator
+        measure_key: in_progress_seconds
+    dimensions: []
+  - metric_key: tasks.bugs_ratio
+    source_key: task
+    subject: quality
+    tags:
+      - rate
+    label: Bug share
+    short_label: Bug share
+    description: Bugs as a share of all closed issues
+    explanation: >-
+      Bug-type issues as a share of all closed issues, issues of an undetermined type included in the denominator. A share, so it cannot exceed 100%. With no classified close the metric has no value.
+    format: percent
+    direction: lower_is_better
+    entity_type: person
+    computation: !ratio
+      scale: 100.0
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: numerator
+        measure_key: bugs_ratio_numerator
+      - input_role: denominator
+        measure_key: tasks_closed
+    dimensions: []
+  - metric_key: tasks.stale_in_progress
+    source_key: task
+    subject: throughput
+    label: Stale in progress
+    short_label: Stale WIP
+    description: Issues in progress that last changed status in this period, over 14 days ago
+    explanation: Issues that are in progress now and had no status change for more than 14 days. Each issue is dated by its last status change, so an issue that last changed before the period does not show. Comments and other edits do not count as a change.
+    unit: issues
+    format: integer
+    direction: lower_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: stale_in_progress
+    dimensions: []
+  - metric_key: wiki.pages_created
+    source_key: wiki
+    subject: authoring
+    label: Pages created
+    short_label: New pages
+    description: Wiki pages authored
+    explanation: Wiki pages the person created during the period, counted on the page's creation date.
+    unit: pages
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pages_created
+    dimensions: []
+  - metric_key: wiki.edits
+    source_key: wiki
+    subject: authoring
+    label: Page edits
+    short_label: Edits
+    description: Times the person edited a wiki page
+    explanation: The number of times that the person edited a wiki page. Saves of the same page at most 30 minutes apart count as one edit, so autosaves do not raise the number. An edit that continues after midnight counts on both days. The first save of a new page counts too. If several people edit a page together, each save counts for only one of them.
+    unit: edits
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: edits
+    dimensions: []
+  - metric_key: wiki.pages_edited
+    source_key: wiki
+    subject: authoring
+    label: Pages edited
+    short_label: Pages edited
+    description: Wiki pages edited, each counted once per day
+    explanation: Wiki pages that the person edited, each counted once per day. A page edited on five days counts five times. A new page counts too. If several people edit a page together, it sometimes counts for only one of them.
+    unit: pages
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pages_edited
+    dimensions: []
+  - metric_key: wiki.comments
+    source_key: wiki
+    subject: engagement
+    label: Comments received
+    short_label: Comments
+    description: Comments on wiki pages the person created
+    explanation: Comments and replies on the wiki pages that the person created, by the day of the comment. The person's own comments count too. On Confluence, a reply to a reply does not count. An edited Confluence comment counts on the day of its last edit, and sometimes also on the earlier day.
+    unit: comments
+    format: integer
+    direction: higher_is_better
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: comments
+    dimensions: []

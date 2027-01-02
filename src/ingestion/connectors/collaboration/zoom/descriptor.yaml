@@ -1,0 +1,16 @@
+name: zoom
+title: "Zoom"
+version: "7.4.1"
+schedule: 0 3 * * *
+dbt_select: tag:zoom+
+workflow: sync
+connection:
+  namespace: bronze_zoom
+secret:
+  required_fields:
+    - zoom_account_id
+    - zoom_client_id
+    - zoom_client_secret
+credential_route_fields:
+  - zoom_account_id
+  - zoom_client_id

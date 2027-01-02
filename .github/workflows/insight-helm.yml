@@ -1,0 +1,79 @@
+name: Insight — Helm contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "charts/insight/**"
+      - "deploy/compose/keycloak/tests/two-tenants.values.yaml"
+      - "deploy/gitops/scripts/compose-app-secrets.sh"
+      - "deploy/gitops/Makefile"
+      - "deploy/gitops/environments/test-stand/ci-deployer-rbac.yaml"
+      - "src/backend/services/**/helm/**"
+      - "src/frontend/helm/**"
+      - "src/frontend/Dockerfile"
+      - "src/backend/services/gateway/Dockerfile"
+      - "src/ingestion/reconcile-connectors/tests/live/clickhouse.yaml"
+      - "docker-compose.yml"
+      - "dev-compose.sh"
+      - "deploy/compose/front-ghcr-patch-conf.sh"
+      - "scripts/ci/test_high_uid.py"
+      - "tests/fixtures/connector-resource-parameters.json"
+      - ".github/workflows/insight-helm.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Routing: .github/runners/README.md.
+jobs:
+  helm-contract:
+    name: render contract
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: '4.3.2'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: pip install --quiet pytest pyyaml
+      - name: High uid contract
+        run: python3 -m unittest scripts/ci/test_high_uid.py
+      - name: Helm lint
+        run: |
+          helm lint src/backend/services/connectors/helm
+          helm lint src/backend/services/identity-resolution/helm
+          helm dependency update charts/insight
+          helm lint charts/insight
+          helm lint charts/insight --values charts/insight/tests/values.yaml
+      - name: Ensure yq for the gitops script contract
+        # INVARIANT: version and digest are one pin; bump both from the release checksums file.
+        env:
+          YQ_VERSION: 4.54.1
+          YQ_SHA256: 8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f
+        run: |
+          set -euo pipefail
+          if command -v yq >/dev/null; then yq --version; exit 0; fi
+          bin="${RUNNER_TEMP}/yq-bin"
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$bin/yq" \
+            "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64"
+          printf '%s  %s\n' "$YQ_SHA256" "$bin/yq" | sha256sum -c -
+          chmod 0755 "$bin/yq"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Render-contract tests
+        run: >-
+          python -m pytest
+          charts/insight/tests/
+          src/backend/services/identity-resolution/helm/tests/
+          src/backend/services/connectors/helm/tests/
+          -q

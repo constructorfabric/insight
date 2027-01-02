@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "source-bamboohr"
+version = "0.1.1"
+description = "Airbyte source connector for BambooHR (CDK)"
+requires-python = ">=3.12"
+dependencies = [
+    "airbyte-cdk>=7.51.3",
+    "pydantic>=2,<3",
+    "requests>=2.31.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+source-bamboohr = "source_bamboohr.source:main"
+
+[tool.uv]
+# Do not resolve a version published in the last week: a freshly pushed release is
+# where a compromised maintainer account shows up first.
+exclude-newer = "7 days"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["source_bamboohr*"]
+
+[tool.setuptools.package-data]
+"source_bamboohr" = ["spec.json"]

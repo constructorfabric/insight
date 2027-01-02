@@ -1,0 +1,399 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Insight umbrella values",
+  "description": "Minimal schema. Validates the unified per-dependency shape (deploy + flat host/port/passwordSecret) and enforces image.tag is set on every app service.",
+  "type": "object",
+  "properties": {
+    "credentials": {
+      "type": "object",
+      "properties": {
+        "deploymentMode": { "enum": ["helm", "gitops"] },
+        "autoGenerate":   { "type": "boolean" }
+      }
+    },
+    "clusterResources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": { "type": "boolean" }
+      }
+    },
+
+    "connectors": {
+      "type": "object",
+      "properties": {
+        "runHistory": {
+          "type": "object",
+          "properties": { "runsPerInstance": { "type": "integer", "minimum": 1, "maximum": 4294967295 } }
+        }
+      }
+    },
+    "ingestion": {
+      "type": "object",
+      "properties": {
+        "managePlatformAccess": false,
+        "templates": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        },
+        "syncResourceDefaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "airbyte_cpu_millis": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+            "airbyte_memory_bytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+            "dbt_cpu_millis": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+            "dbt_memory_bytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+            "identity_cpu_millis": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+            "identity_memory_bytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+            "dbt_query_memory_bytes": {"type": "integer", "minimum": 2, "maximum": 9007199254740991}
+          }
+        },
+        "airbyteSync": {
+          "type": "object",
+          "properties": {
+            "allowWorkflowPatchWithoutPolicy": false,
+            "launchConfirmationSeconds": {},
+            "launchUnreadableSeconds": {},
+            "pollIntervalSeconds": {},
+            "statusUnreadableThresholdSeconds": {},
+            "capacityCheck": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "podNamespaces": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
+                },
+                "pendingMaxAgeSeconds": { "type": "integer", "minimum": 1 },
+                "unschedulableSeconds": { "type": "integer", "minimum": 1 },
+                "waitLimitSeconds": { "type": "integer", "minimum": 1 },
+                "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
+                "tolerations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": { "type": "string" },
+                      "effect": { "enum": ["", "NoSchedule", "PreferNoSchedule", "NoExecute"] },
+                      "operator": { "enum": ["", "Equal", "Exists"] },
+                      "value": { "type": "string" },
+                      "tolerationSeconds": { "type": "integer" }
+                    }
+                  }
+                },
+                "requests": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^(orchestrator|source|destination|init)$": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "cpu": { "type": "string", "minLength": 1 },
+                        "memory": { "type": "string", "minLength": 1 }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "toolboxImage":    { "type": "string" },
+        "seedImage":       { "type": "string" },
+        "dataQuality":     { "type": "object" },
+        "reconcile": {
+          "type": "object",
+          "properties": {
+            "schedule": { "type": "string", "default": "*/15 * * * *" },
+            "destinationId": { "type": "string" },
+            "destinationName": { "type": "string" },
+            "argoInstanceId": { "type": "string" },
+            "imageMirrors": { "type": "object", "additionalProperties": { "type": "string" } },
+            "resources": {
+              "type": "object",
+              "properties": {
+                "requests": {
+                  "type": "object",
+                  "properties": {
+                    "cpu":    { "type": "string", "default": "100m" },
+                    "memory": { "type": "string", "default": "128Mi" }
+                  }
+                },
+                "limits": {
+                  "type": "object",
+                  "properties": {
+                    "cpu":    { "type": "string", "default": "500m" },
+                    "memory": { "type": "string", "default": "512Mi" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "airbyte": {
+      "type": "object",
+      "properties": {
+        "releaseName": { "type": "string", "default": "airbyte" },
+        "namespace": { "type": "string", "default": "" },
+        "apiUrl": { "type": "string" },
+        "jwtSecret": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "key":  { "type": "string" }
+          },
+          "required": ["name", "key"]
+        },
+        "authSecret": {
+          "type": "object",
+          "properties": {
+            "name":            { "type": "string" },
+            "clientIdKey":     { "type": "string" },
+            "clientSecretKey": { "type": "string" }
+          },
+          "required": ["name"]
+        }
+      }
+    },
+
+    "global": {
+      "type": "object",
+      "properties": {
+        "imageRegistry":    { "type": "string" },
+        "imagePullPolicy":  { "enum": ["Always", "IfNotPresent", "Never"] },
+        "imagePullSecrets": { "type": "array", "items": { "type": "object" } },
+        "storageClass":     { "type": "string" },
+        "observability":    { "$ref": "#/definitions/observability" },
+        "clickhouseQuery":  { "$ref": "#/definitions/clickhouseQuery" },
+        "sqlApi": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        },
+        "insightV3Core": {
+          "type": "object",
+          "properties": {
+            "deploy":      { "type": "boolean" },
+            "inAnalytics": { "type": "boolean" }
+          }
+        },
+        "mcp": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "publicUrl": {
+              "anyOf": [
+                { "const": "" },
+                { "type": "string", "format": "uri" }
+              ]
+            }
+          }
+        }
+      }
+    },
+
+    "clickhouse": {
+      "allOf": [
+        { "$ref": "#/definitions/infraDep" },
+        {
+          "properties": {
+            "protocol":    { "enum": ["http", "https"] },
+            "clusterMode": { "type": "boolean" },
+            "clusterName": { "type": "string" },
+            "createDatabases": { "type": "boolean" },
+            "provisionAccess": { "type": "boolean" },
+            "syncUser": {
+              "type": "object",
+              "properties": {
+                "username": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+                "passwordSecret": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string", "minLength": 1 },
+                    "key": { "type": "string", "minLength": 1 }
+                  }
+                },
+                "totalMemoryBytes": { "type": "integer", "minimum": 2 },
+                "queryMemoryBytes": { "type": "integer", "minimum": 2 }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "mariadb":    { "$ref": "#/definitions/infraDep" },
+    "redis":      { "$ref": "#/definitions/infraDep" },
+    "redpanda":   { "$ref": "#/definitions/infraDep" },
+    "tenantDelete": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenantId": { "type": "string", "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$" },
+        "apply":    { "type": "boolean" }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topicRetentionMs":       { "type": "integer", "minimum": 0 },
+        "topicReplicationFactor": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "apiGateway": {
+      "allOf": [
+        { "$ref": "#/definitions/appService" },
+        {
+          "properties": {
+            "authDisabled": { "type": "boolean" },
+            "oidc": {
+              "type": "object",
+              "properties": {
+                "existingSecret": { "type": "string" },
+                "issuer":         { "type": "string" },
+                "audience":       { "type": "string" },
+                "clientId":       { "type": "string" },
+                "redirectUri":    { "type": "string" }
+              }
+            }
+          }
+        }
+      ]
+    },
+
+    "analytics":          { "$ref": "#/definitions/appService" },
+    "identity":           { "$ref": "#/definitions/appService" },
+    "frontend":           { "$ref": "#/definitions/appService" },
+
+    "observability": { "$ref": "#/definitions/observability" },
+
+    "tenants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "realm":             {},
+          "tenantId":          {},
+          "host":              {},
+          "displayName":       { "type": "string" },
+          "clientSecretEnv":   {},
+          "identityProviders": {},
+          "admins":            {},
+          "suspended":         {},
+          "localLogin":        {},
+          "settings":          { "$ref": "#/definitions/tenantSettings" }
+        }
+      }
+    }
+  },
+
+  "definitions": {
+    "tenantSettings": {
+      "description": "Per-tenant overrides of install values. A key that is not set keeps the install value.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "metricCatalog": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "tenantMetricsEnabled": { "type": "boolean" } }
+        },
+        "aiAssist": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled":   { "type": "boolean" },
+            "adminOnly": { "type": "boolean" }
+          }
+        },
+        "frontend": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nav": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "hide":    { "type": "array", "items": { "type": "string" } },
+                "planned": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "clickhouseQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeoutSecs":    { "type": "integer", "minimum": 1 },
+        "maxThreads":     { "type": "integer", "minimum": 1 },
+        "maxMemoryBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "observability": {
+      "type": "object",
+      "properties": {
+        "logs": {
+          "type": "object",
+          "properties": {
+            "level": { "enum": ["debug", "info", "warn", "error"] }
+          }
+        },
+        "otlp": {
+          "type": "object",
+          "properties": {
+            "endpoint": { "type": "string" },
+            "protocol": { "enum": ["grpc", "http/protobuf"] }
+          }
+        }
+      }
+    },
+    "infraDep": {
+      "type": "object",
+      "properties": {
+        "deploy":   { "type": "boolean" },
+        "host":     { "type": "string" },
+        "port":     { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "database": { "type": "string" },
+        "username": { "type": "string" },
+        "passwordSecret": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "key":  { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "appService": {
+      "type": "object",
+      "properties": {
+        "replicaCount":  { "type": "integer", "minimum": 0 },
+        "image": {
+          "type": "object",
+          "required": ["repository", "tag"],
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag":        { "type": "string" },
+            "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+          }
+        },
+        "resources": { "type": "object" }
+      }
+    }
+  }
+}

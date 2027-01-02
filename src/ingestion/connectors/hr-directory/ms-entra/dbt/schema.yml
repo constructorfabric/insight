@@ -1,0 +1,154 @@
+version: 2
+
+sources:
+  - name: bronze_ms_entra
+    freshness:
+      warn_after: {count: 36, period: hour}
+      error_after: {count: 72, period: hour}
+    loaded_at_field: _airbyte_extracted_at
+    schema: bronze_ms_entra
+    tables:
+      - name: users
+
+models:
+  - name: ms_entra__users_snapshot
+    description: >
+      SCD2 append-only snapshot of MS Entra users. Captures changes in tracked fields (UPN, mail, displayName, employeeId, accountEnabled, onPremisesSamAccountName, etc.) so the Identity Manager can observe identity changes over time.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        description: Composite (tenant, source, oid, _row_hash) snapshot key.
+        tests:
+          - not_null
+
+  - name: ms_entra__users_fields_history
+    description: >
+      Field-level change log for MS Entra users. One row per (entity, field, change). Drives `ms_entra__identity_inputs`.
+    columns:
+      - name: entity_id
+        description: Entra Object ID (oid). Equals JWT `oid` claim.
+        tests:
+          - not_null
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: field_name
+        tests:
+          - not_null
+      - name: updated_at
+        tests:
+          - not_null
+
+  - name: ms_entra__identity_inputs
+    description: >
+      Identity signals emitted to Identity Manager. Each row is one observation (UPSERT or DELETE) of an identity field for a user. Identity Manager consumes these to resolve `oid → person_id`.
+    columns:
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: insight_tenant_id
+        tests:
+          - not_null
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: insight_source_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ms-entra']
+      - name: source_account_id
+        description: Entra Object ID (oid).
+        tests:
+          - not_null
+      - name: value_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['id', 'email', 'employee_id', 'display_name', 'sam_account']
+      - name: operation_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['UPSERT', 'DELETE']
+
+  - name: ms_entra__to_class_people
+    description: >
+      MS Entra users → class_people (Silver Step 1). Identity key: `email` (mail with UPN fallback). `source_person_id` is the Entra Object ID (oid) — stable, reusable across services via JWT `oid` claim. Maps accountEnabled to status (active/terminated); a NULL accountEnabled is `unknown`, never `active`, so it cannot silently inflate headcount. Current-state snapshot: entity-level `unique_key` (one row per user) and `valid_from` = createdDateTime. No `valid_to` — this model holds no version history; that lives in ms_entra__users_snapshot / ms_entra__users_fields_history. Reads bronze with FINAL because bronze is append-only RMT (see ADR-0001).
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+      - name: source_person_id
+        description: Entra Object ID (oid).
+        tests:
+          - not_null
+      - name: source
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ms-entra']
+      - name: workspace_id
+        tests:
+          - not_null
+          - not_empty
+      - name: status
+        description: >
+          Normalised from accountEnabled: active / terminated, or unknown when accountEnabled is NULL. Never defaults to active — that silently inflates headcount.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['active', 'on_leave', 'terminated', 'unknown']
+
+  - name: ms_entra__person_attribute_claims
+    description: >
+      Typed person-attribute claims from the ms_entra__users_snapshot SCD2 history via the
+      attribute_claims macro. Emits the class_person_attribute_claims contract;
+      unioned into silver by the silver:class_person_attribute_claims tag.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+      - name: source_account_id
+        description: "Entra Object ID (oid)"
+        tests:
+          - not_null
+      - name: field_id
+        tests:
+          - not_null
+      - name: claim_action
+        tests:
+          - not_null

@@ -1,0 +1,190 @@
+version: 2
+
+sources:
+  - name: bronze_m365
+    # WINDOWED connector — the Graph getReport endpoint re-emits the whole `reportPeriod` window
+    # every sync, so `_airbyte_extracted_at` is re-stamped each run and tracks
+    # sync liveness, NOT data freshness. Anchor on the report's own business date
+    # and use the report tier to absorb Graph's 24–48h publish lag.
+    freshness:
+      warn_after: {count: 72, period: hour}
+      error_after: {count: 120, period: hour}
+    # reportRefreshDate is Nullable(String) 'YYYY-MM-DD'; dbt freshness needs a
+    # timestamp expression, so parse it.
+    loaded_at_field: parseDateTimeBestEffortOrNull(reportRefreshDate)
+    schema: bronze_m365
+    tables:
+      - name: email_activity
+      - name: teams_activity
+      - name: onedrive_activity
+      - name: sharepoint_activity
+      - name: calendar_events
+        description: "Written by the outlook-calendar connector: event, removed and read rows per mailbox round."
+        # INVARIANT: absent or empty until the app holds a calendar role, so it carries
+        # no freshness check and never leaves its readers out of a run.
+        freshness: null
+        config:
+          meta:
+            optional_bronze: true
+
+models:
+  - name: m365__collab_calendar_activity
+    description: >
+      Calendar meeting time per person per UTC day from M365 calendar events →
+      staging, feeds class_collab_calendar_activity. A meeting is an accepted
+      invitation, or one the person organized with at least one other person
+      invited, shown as busy, not cancelled, not all-day and at most eight hours.
+      Tentative and unanswered invitations do not count. Overlapping meetings
+      count once, and a meeting across midnight is split between the two days.
+      Each finished mailbox-day takes the newest completed read round that
+      covers it, so a deleted or moved event leaves the day, and a covered day
+      with no meetings is zero. Keyed by mailbox id and day; rebuilt in full.
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+      - name: meetings
+        description: "Distinct meetings that took up part of this day"
+        tests:
+          - not_null
+      - name: meeting_seconds
+        description: "Seconds of this day covered by at least one meeting"
+        tests:
+          - not_null
+
+  - name: m365__collab_chat_activity
+    description: "M365 Teams chat activity → staging, feeds class_collab_chat_activity"
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Always 'email': person_key is the address and the account columns are empty"
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['email']
+
+  - name: m365__collab_meeting_activity
+    description: "M365 Teams meeting activity → staging, feeds class_collab_meeting_activity"
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+      - name: attended_meeting_keys
+        description: "Always empty: the daily report names no meetings."
+
+  - name: m365__collab_email_activity
+    description: "M365 Outlook email activity → staging, feeds class_collab_email_activity"
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+
+  - name: m365__collab_document_activity_onedrive
+    description: "M365 OneDrive document activity → staging, unioned into class_collab_document_activity"
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+      - name: product
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['onedrive']
+
+  - name: m365__collab_document_activity_sharepoint
+    description: "M365 SharePoint document activity → staging, unioned into class_collab_document_activity"
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+      - name: product
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['sharepoint']

@@ -1,0 +1,60 @@
+{
+  "documentationUrl": "https://docs.slack.dev/reference/methods/admin.analytics.getFile",
+  "connectionSpecification": {
+    "type": "object",
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "required": [
+      "insight_tenant_id",
+      "insight_source_id",
+      "slack_start_date"
+    ],
+    "anyOf": [
+      {
+        "required": [
+          "slack_user_token"
+        ]
+      },
+      {
+        "required": [
+          "slack_bot_token"
+        ]
+      }
+    ],
+    "properties": {
+      "insight_tenant_id": {
+        "type": "string",
+        "title": "Insight Tenant ID",
+        "description": "Tenant isolation identifier stamped onto every emitted record.",
+        "order": 0
+      },
+      "insight_source_id": {
+        "type": "string",
+        "title": "Insight Source ID",
+        "description": "Unique identifier for this connector instance (e.g., slack-main). Disambiguates workspaces in multi-workspace setups.",
+        "order": 1
+      },
+      "slack_user_token": {
+        "type": "string",
+        "title": "User OAuth token",
+        "description": "Needs an organization owner or admin to install it, with the permissions team.billing:read, users:read and users:read.email. Needs admin.analytics:read on Business+ and Enterprise, or read and history for channels, groups, im and mpim on Free and Pro.",
+        "airbyte_secret": true,
+        "order": 2
+      },
+      "slack_bot_token": {
+        "type": "string",
+        "title": "Previous user token",
+        "airbyte_secret": true,
+        "airbyte_hidden": true,
+        "order": 4
+      },
+      "slack_start_date": {
+        "type": "string",
+        "title": "Start date",
+        "format": "date",
+        "order": 3
+      }
+    },
+    "additionalProperties": true,
+    "title": "Slack Analytics Spec"
+  }
+}

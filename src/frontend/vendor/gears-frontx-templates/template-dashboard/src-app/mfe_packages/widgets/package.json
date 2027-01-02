@@ -1,0 +1,26 @@
+{
+  "name": "@gears-frontx/frontx-dashboard-widgets",
+  "private": true,
+  "version": "0.1.0-alpha.0",
+  "type": "module",
+  "description": "The widgets package of template-dashboard: the catalog widget renderers, built from ui-kit components only.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./lifecycle": "./src/lifecycle.tsx",
+    "./testing": "./src/testing.tsx"
+  },
+  "dependencies": {
+    "@gears-frontx/frontx-dashboard-root": "0.1.0-alpha.0",
+    "@gears-frontx/mfes": "0.7.1",
+    "@gears-frontx/ui-kit": "0.7.1",
+    "lucide-react": "1.33.0",
+    "markdown-it": "15.0.3",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "recharts": "3.10.1"
+  },
+  "devDependencies": {
+    "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.4",
+    "@module-federation/vite": "1.20.5"
+  }
+}

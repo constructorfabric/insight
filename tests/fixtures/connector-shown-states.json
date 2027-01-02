@@ -1,0 +1,1045 @@
+[
+  {
+    "name": "no sync yet",
+    "shown": "never_synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": null
+    }
+  },
+  {
+    "name": "a load that is failed, without a run",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a load that is incomplete, without a run",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "incomplete",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a load that is pending, without a run",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "pending",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a load that is running, without a run",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "running",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a load that is succeeded, without a run",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "succeeded",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a load that is cancelled, without a run",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "cancelled",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a load that is unknown, without a run",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "unknown",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a run that failed in Silver after a good load",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-staging",
+            "attempt": 1,
+            "status": "failed",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": {
+        "job_id": "1",
+        "status": "succeeded",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a run that failed in Gold after a good load",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-staging",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "identity-seed",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-legacy",
+            "attempt": 1,
+            "status": "failed",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": {
+        "job_id": "1",
+        "status": "succeeded",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a run that failed outside its steps",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": {
+        "job_id": "1",
+        "status": "succeeded",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a good run after a failed load",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "succeeded",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-staging",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "identity-seed",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-legacy",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": {
+        "job_id": "1",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a cancelled run hides the failure before it",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "cancelled",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "cancelled",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": {
+        "job_id": "1",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "a run that another run replaced",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "coalesced",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "a first run in the queue",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "queued",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": null,
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "queued",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": null,
+            "finished_at": null,
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "an open run whose load did not start",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "starting",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": null,
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "not_started",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": null,
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "an open run whose load waited too long",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "wait_timeout",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": null,
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "wait_timeout",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": null,
+            "finished_at": null,
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "a cancelled run whose load did not start",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "cancelled",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "not_started",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": null,
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "a cancelled run with a step that failed",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "cancelled",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-staging",
+            "attempt": 1,
+            "status": "failed",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "a second attempt that is good",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "succeeded",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "not_started",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": null,
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "bronze",
+            "attempt": 2,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-staging",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "identity-seed",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-legacy",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "a failure of an earlier execution",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:03:00Z",
+        "status": "starting",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": null,
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "not_started",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": null,
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "a good run whose closing check failed",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": true,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "succeeded",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-staging",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "identity-seed",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "transform-legacy",
+            "attempt": 1,
+            "status": "succeeded",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          },
+          {
+            "stage": "connector-checks",
+            "attempt": 1,
+            "status": "not_started",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": null,
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "not configured, with an old load",
+    "shown": "not_configured",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": false,
+      "latest_run": null,
+      "last_sync": {
+        "job_id": "1",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00.000Z",
+        "duration_ms": null,
+        "records_reported": null
+      }
+    }
+  },
+  {
+    "name": "not configured, with an open run",
+    "shown": "synced",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": false,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "loading",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": null,
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "loading",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": null,
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "not configured, with a failed run before the last check",
+    "shown": "not_configured",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": false,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "failed",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "not configured, with a failed run after the last check",
+    "shown": "failed",
+    "checked_at": "2026-01-15T12:00:00Z",
+    "row": {
+      "configured": false,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T12:30:00Z",
+        "status": "failed",
+        "started_at": "2026-01-15T12:30:00Z",
+        "finished_at": "2026-01-15T12:35:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "failed",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  },
+  {
+    "name": "not configured and never checked, with a failed run",
+    "shown": "failed",
+    "checked_at": null,
+    "row": {
+      "configured": false,
+      "latest_run": {
+        "sync_id": "example",
+        "execution_started_at": "2026-01-15T10:00:00Z",
+        "status": "failed",
+        "started_at": "2026-01-15T10:00:00Z",
+        "finished_at": "2026-01-15T10:05:00Z",
+        "stages": [
+          {
+            "stage": "bronze",
+            "attempt": 1,
+            "status": "failed",
+            "queued_at": "2026-01-15T10:00:05Z",
+            "started_at": "2026-01-15T10:00:10Z",
+            "finished_at": "2026-01-15T10:01:00Z",
+            "waits": [],
+            "airbyte_job_id": null,
+            "duration_ms": null,
+            "reason": null,
+            "resources": null,
+            "peak_query_memory_bytes": null
+          }
+        ],
+        "duration_ms": null,
+        "wait_ms": null,
+        "load_ms": null,
+        "transform_ms": null,
+        "records_reported": null
+      },
+      "last_sync": null
+    }
+  }
+]

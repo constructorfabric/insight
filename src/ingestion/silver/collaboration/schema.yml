@@ -1,0 +1,375 @@
+version: 2
+
+models:
+  - name: class_collab_chat_activity
+    description: >
+      Unified daily chat activity per user from all collaboration sources
+      (M365 Teams, Slack, Zulip). Zulip reports only `total_chat_messages`.
+
+      ## Aggregation guidance for Gold / analytics consumers
+
+      The chat-count columns are NOT independent — several of them are
+      subsets or supersets of others. Summing the wrong pair will
+      double-count. Pick ONE of the following families per metric and
+      stick with it:
+
+      **Family A — "total engagement" (recommended for headline KPIs):**
+      `total_chat_messages` only.
+      • This is the broadest signal each vendor exposes. Treat as
+        "chat engagement", not as a precise message count — semantics
+        differ across vendors (see the column description). Do NOT add
+        any other chat-* column on top — that double-counts.
+
+      **Family B — "non-channel chat" (DM-style activity):**
+      `direct_and_group_messages` only.
+      • The vendor-honest residual: everything posted outside channels.
+        Use when you want to isolate "personal/conversational" activity
+        from broadcast/channel posting. Do NOT also add
+        `direct_messages` or `group_chat_messages` — they are subsets
+        of this column (for the vendor that populates them).
+
+      **Family C — "channel-only activity":**
+      `channel_posts` (+ `channel_replies` for m365 only).
+      • Use when you specifically want channel/broadcast activity.
+        m365 separates posts from replies; Slack folds both into
+        `channel_posts`. Cross-vendor sums of `channel_posts` are
+        defensible but not identical (Slack value is broader by
+        replies).
+
+      **Identity:**
+        `total_chat_messages = direct_and_group_messages + channel_posts (+ channel_replies for m365)`
+      for m365, whose report defines the channel message count as original
+      posts plus replies; for Slack the direct half is a residual clipped at
+      zero, so the total can fall short of the sum.
+
+      **Do not mix families.**
+      • `total_chat_messages + direct_and_group_messages` — double-counts the DM half.
+      • `total_chat_messages + channel_posts` — double-counts the channel half.
+      • `direct_and_group_messages + direct_messages` — double-counts (for Slack `direct_messages` is NULL anyway; for m365 `direct_messages = direct_and_group_messages`).
+      • `direct_messages + group_chat_messages` — both are NULL (m365) or one is NULL (Slack). Use `direct_and_group_messages`.
+
+      **Cross-vendor note:** Microsoft counts private-chat messages without
+      telling one-to-one from group chats, and Slack's residual mixes DMs
+      and MPIMs, so `direct_and_group_messages` is comparable across the
+      two; Zulip leaves it NULL.
+
+      **Population:** only accounts the source counts as members. Each
+      feeder drops the accounts its source's account-status signal proves
+      are out of scope (M365: unlicensed, `isLicensed`; Slack: guests,
+      `is_guest`), so the class carries no status column and gold needs no
+      status filter. Guest or offboarded activity belongs in a separate
+      model over bronze.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Source instance identifier"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite deduplication key"
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        description: >
+          lower(email) — the cross-source identity join key. A Slack row
+          resolves by its account first (see account_id); its person_key is
+          lower(user_id) for a member without an email.
+        tests:
+          - not_null
+      - name: date
+        description: "Activity date (UTC)"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Source discriminator: insight_m365 | insight_slack | insight_zulip_proxy"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          How the row resolves: 'email' (by person_key only, the other two
+          columns are empty) or the identity source type of the account that
+          resolves it first ('slack')
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['email', 'slack']
+      - name: account_source_id
+        description: "Raw connector source id of that account; '' on an email-keyed row"
+        tests:
+          - not_null
+      - name: account_id
+        description: "The account's id as the source states it (the Slack user_id); '' on an email-keyed row"
+        tests:
+          - not_null
+      - name: direct_messages
+        description: >
+          Private chat message count.
+          • insight_m365  → `privateChatMessageCount` from
+            `getTeamsUserActivityUserDetail`: messages in private chats,
+            which the report does not split into one-to-one and group.
+          • insight_slack → NULL. The `admin.analytics.getFile?type=member`
+            endpoint reports `messages_posted_count` (total) and
+            `channel_messages_posted_count` (channel slice) but does NOT
+            break out DMs from MPIMs. Use `direct_and_group_messages` for
+            the non-channel residual when needed.
+      - name: group_chat_messages
+        description: >
+          Multi-party (group) DM message count. **#431: unavailable from
+          both vendors' report-grade endpoints.**
+          • insight_m365  → NULL. Microsoft's
+            `getTeamsUserActivityUserDetail` counts group-chat messages
+            inside `privateChatMessageCount` without a separate counter;
+            `teamChatMessageCount` is channel messages, not group DMs.
+          • insight_slack → NULL. Same gap — `admin.analytics.getFile`
+            does not separate MPIM from DM.
+          Until a content-stream connector lands on either side, group-chat
+          counts are honestly NULL. See `direct_and_group_messages` for
+          the partial substitute on the Slack side.
+      - name: direct_and_group_messages
+        description: >
+          Non-channel chat message count (DMs + group DMs). Introduced in
+          #266 to give a meaningful chat-engagement signal in the absence
+          of a clean DM/MPIM breakdown.
+          • insight_slack → `messages_posted_count` minus
+            `channel_messages_posted_count` (clipped at 0). Includes
+            DMs + MPIMs together; no further split available.
+          • insight_m365  → `privateChatMessageCount`: private-chat
+            messages, which Microsoft does not split into one-to-one and group.
+          • insight_zulip_proxy → NULL: the source reports one daily total.
+      - name: total_chat_messages
+        description: >
+          Messages the user sent on any chat surface that day.
+          • insight_m365  → `privateChatMessageCount + teamChatMessageCount`
+            (private-chat messages plus channel posts and replies).
+          • insight_slack → `messages_posted_count` (everything the user
+            posted: DMs + MPIMs + channel posts + channel replies).
+          • insight_zulip_proxy → messages the user sent that day.
+          Comparable as "messages sent" across the three, though each
+          vendor counts its own surfaces.
+      - name: channel_posts
+        description: >
+          Channel-level message count (thread starts, not replies).
+          • insight_m365  → `postMessages`.
+          • insight_slack → `channel_messages_posted_count`. Note: Slack
+            does not distinguish thread starts from replies in the
+            analytics export, so this includes both — `channel_replies`
+            is correspondingly NULL.
+      - name: channel_replies
+        description: >
+          In-thread reply count.
+          • insight_m365  → `replyMessages` (channel thread replies).
+          • insight_slack → NULL — not separated from channel posts by
+            the analytics endpoint. Per-user reply attribution would
+            need the `conversations.replies` API.
+      - name: urgent_messages
+        description: >
+          Urgent-flagged message count.
+          • insight_m365  → `urgentMessages`.
+          • insight_slack → NULL — Slack has no urgent flag concept in
+            the analytics export.
+
+  - name: class_collab_calendar_activity
+    description: >
+      Unified daily calendar meeting time per user from all calendar sources
+      (M365). Time booked by accepted meetings, not time attended; see
+      m365__collab_calendar_activity for the meeting rule.
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Source instance identifier"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite deduplication key"
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        description: "lower(email) — cross-source identity join key"
+        tests:
+          - not_null
+      - name: date
+        description: "Calendar date (UTC)"
+        tests:
+          - not_null
+      - name: meetings
+        description: "Distinct meetings that took up part of this day"
+      - name: meeting_seconds
+        description: "Seconds of this day covered by at least one meeting, overlaps counted once"
+      - name: data_source
+        description: "Source discriminator: insight_m365"
+        tests:
+          - not_null
+
+  - name: class_collab_meeting_activity
+    description: "Unified daily meeting activity per user from all collaboration sources (M365 Teams, Zoom)"
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Source instance identifier"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite deduplication key"
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        description: >
+          lower(email) — the cross-source identity join key; `zoom-guest:<name>`
+          on a Zoom row kept as an account (see account_id)
+        tests:
+          - not_null
+      - name: date
+        description: "Activity date (UTC)"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Source discriminator: insight_m365 | insight_zoom"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          How the row is keyed: 'email' (person_key is the address, the other two
+          columns are empty) or the identity source type of the account it is
+          keyed on ('zoom-guest')
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['email', 'zoom-guest']
+      - name: account_source_id
+        description: "Raw connector source id of that account; '' on an email-keyed row"
+        tests:
+          - not_null
+      - name: account_id
+        description: "The account's id as identity states it (a normalized display name for zoom-guest); '' on an email-keyed row"
+        tests:
+          - not_null
+      - name: attended_meeting_keys
+        description: >
+          The meetings behind meetings_attended, one key per distinct logical
+          meeting attended with company (`logical_meeting_id`, or the session
+          uuid until the meeting is stitched). Empty when the source reports
+          only a daily count (M365). Gold emits one meetings_attended row per
+          key, so a person who joined a meeting from two addresses counts it once.
+      - name: external_meeting_keys
+        description: "External meetings from attended_meeting_keys (Zoom only). Empty on M365 rows."
+      - name: audio_duration_seconds
+        description: >
+          Seconds the participant spent with audio active.
+          • insight_m365  → Microsoft Graph reports `audioDuration` per
+            user per day. Exact minute-of-audio.
+          • insight_zoom  → session length (join → leave). Zoom does not
+            distinguish "mic on" vs "joined": joining implies an audio
+            connection. Equivalent to "time in meeting".
+      - name: video_duration_seconds
+        description: >
+          Seconds the participant spent with video active. **Different
+          precision per source — see #263.**
+          • insight_m365  → Microsoft Graph reports `videoDuration` per
+            user per day. Exact minute-of-video.
+          • insight_zoom  → session length, gated by the per-participant
+            `camera` device name being populated in the Zoom participants
+            payload (NULL/'' means no camera was used in the session).
+            This is binary "did the user turn the camera on at any point
+            during the session" — it does NOT track minute-of-video. A
+            participant who turned on the camera for 1 minute of a
+            60-minute session contributes video_duration_seconds = 3600
+            (OVER-ESTIMATE). Note that `participants.video_connection_type`
+            is the network transport (Reliable UDP / P2P / ...) and is
+            NOT a camera-on indicator. True
+            minute-of-video parity with Teams would require the Zoom
+            Dashboard QoS endpoint (paid tier, separate stream).
+            Cross-vendor aggregates (sum across both data_sources) are
+            NOT directly comparable.
+      - name: screen_share_duration_seconds
+        description: >
+          Seconds the participant spent screen-sharing. **Same per-source
+          tradeoff as video_duration_seconds — see #263.**
+          • insight_m365  → Microsoft Graph reports `screenShareDuration`
+            per user per day. Exact minute-of-share.
+          • insight_zoom  → session length, gated by ANY of the
+            per-participant `share_desktop` / `share_application` /
+            `share_whiteboard` flags being true. Binary "did the user
+            share at any point" — same over-estimate caveat as
+            video_duration_seconds.
+
+  - name: class_collab_email_activity
+    description: "Unified daily email activity per user (M365 Outlook)"
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Source instance identifier"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite deduplication key"
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        description: "lower(email) with lower(user_name) fallback — cross-source identity join key"
+        tests:
+          - not_null
+      - name: date
+        description: "Activity date (UTC)"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Source discriminator: insight_m365"
+        tests:
+          - not_null
+
+  - name: class_collab_document_activity
+    description: "Unified daily document activity per user (M365 OneDrive + SharePoint)"
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Source instance identifier"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite deduplication key"
+        tests:
+          - not_null
+          - unique
+      - name: person_key
+        description: "lower(email) with lower(user_name) fallback — cross-source identity join key"
+        tests:
+          - not_null
+      - name: date
+        description: "Activity date (UTC)"
+        tests:
+          - not_null
+      - name: product
+        description: "onedrive | sharepoint"
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['onedrive', 'sharepoint']
+      - name: data_source
+        description: "Source discriminator: insight_m365"
+        tests:
+          - not_null

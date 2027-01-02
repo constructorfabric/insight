@@ -1,0 +1,16 @@
+{
+  "uuid": "ext-uuid-1==",
+  "id": 77011122233,
+  "host_name": "Host Example",
+  "topic": "",
+  "user_name": "Alice Example",
+  "user_email": "alice@example.com",
+  "schedule_time": "06/15/2026 10:00",
+  "join_time": "06/15/2026 10:01",
+  "leave_time": "06/15/2026 10:46",
+  "participants_count_my_account": 1,
+  "has_screen_share": false,
+  "has_recording": false,
+  "has_chat": true,
+  "meeting_encryption_status": 2
+}

@@ -1,0 +1,15 @@
+name: mock
+title: "Mock"
+type: nocode
+version: "1.2.1"
+schedule: "0 4 * * *"
+workflow: sync
+dbt_select: "tag:mock+"
+connection:
+  namespace: bronze_mock
+secret:
+  required_fields:
+    - base_url
+    - api_token
+egress_fields:
+  base_url: url

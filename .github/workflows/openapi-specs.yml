@@ -1,0 +1,64 @@
+name: OpenAPI specs
+
+# Generated stand models drift gate — checks that the pydantic response models
+# under tests/stand/api/schemas/ still correspond to the committed OpenAPI
+# documents under docs/components/backend/<service>/openapi.json.
+#
+# The documents themselves are pinned to the services' code by a unit test in
+# each service crate (`committed_openapi_document_is_current`, run by ci.yml),
+# so this workflow needs no Rust: it reads the committed documents only.
+
+on:
+  # Not a required status check, so a `paths:` filter is safe: a PR outside it
+  # gets no run and no pending check.
+  pull_request:
+    branches: [main]
+    paths:
+      - "docs/components/backend/*/openapi.json"
+      - "tests/generate_schemas.py"
+      - "tests/stand/api/schemas/**"
+      - "tests/pyproject.toml"
+      - "tests/uv.lock"
+      - ".github/workflows/openapi-specs.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/components/backend/*/openapi.json"
+      - "tests/generate_schemas.py"
+      - "tests/stand/api/schemas/**"
+      - "tests/pyproject.toml"
+      - "tests/uv.lock"
+      - ".github/workflows/openapi-specs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Routing: .github/runners/README.md.
+jobs:
+  generated-models:
+    name: Generated schema models drift gate
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-suffix: generated-models
+          save-cache: ${{ github.event_name == 'push' }}
+      - name: Regenerate the models and diff them against the committed copy
+        run: |
+          set +e
+          # 2>&1: the per-target verdicts go to stdout, the findings to stderr —
+          # the step summary wants both.
+          uv run --project tests --frozen python tests/generate_schemas.py --check 2>&1 | tee generated_models.txt
+          rc=${PIPESTATUS[0]}
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then { echo '```'; cat generated_models.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::Generated schema models are stale, or a service that was listed as publishing no bodies now does. Regenerate: uv run --project tests --frozen python tests/generate_schemas.py"; fi
+          exit "$rc"

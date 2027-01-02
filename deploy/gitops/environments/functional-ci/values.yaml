@@ -1,0 +1,123 @@
+credentials:
+  deploymentMode: gitops
+  autoGenerate: false
+
+# No git connector runs here, and gitops mode cannot self-generate the proxy's
+# bearer token (secrets.yaml refuses: a template-time token would differ on
+# every sync). Enabling git syncing on this environment means setting
+# gitCliProxy.proxyToken as well.
+gitCliProxy:
+  deploy: false
+
+global:
+  storageClass: local-path
+  # functional-k3s.yml drives v3's raw-data flow end to end, so this
+  # environment opts in.
+  insightV3Core:
+    deploy: true
+
+clickhouse:
+  host: clickhouse.insight-infra.svc.cluster.local
+  port: 8123
+  database: insight
+  username: insight
+
+mariadb:
+  host: mariadb.insight-infra.svc.cluster.local
+  port: 3306
+  database: insight
+  username: insight
+
+redis:
+  host: redis-master.insight-infra.svc.cluster.local
+  port: 6379
+
+redpanda:
+  brokers: "redpanda-disabled:9093"
+
+ingestion:
+  templates:
+    enabled: false
+  dataQuality:
+    enabled: false
+
+gateway:
+  replicaCount: 1
+  # Attaches to the `insight` Gateway from bootstrap/functional-ci/gateway.yaml
+  # (the chart's default parentRef). No hostname: the smoke reaches the edge by
+  # IP through the k3d load balancer, so the route matches whatever Host it is
+  # asked for.
+  route:
+    enabled: true
+
+authenticator:
+  replicaCount: 1
+  tlsDiscovery:
+    enabled: true
+    issuerRef:
+      name: local-ca
+      kind: ClusterIssuer
+  # IdP = the in-stack Keycloak (below). The issuer comes from `tenants`.
+  # clientSecret is the CI secret that `make keycloak-realm` gives the realm;
+  # it is not sensitive.
+  oidc:
+    clientId: "insight-authenticator"
+    clientSecret: "insight-authenticator-dev-secret"
+    # The install's one tenant; every consumer reads it from here.
+    defaultTenantId: "00000000-df51-5b42-9538-d2b56b7ee953"
+
+# `hostname` is the advertised issuer base. No browser signs in to this
+# smoke, so the tenant host is the Keycloak Service FQDN and its port.
+keycloak:
+  deploy: true
+  hostname: 'http://insight-keycloak.insight.svc.cluster.local:8085/kc'
+  admin:
+    existingSecret: insight-keycloak-config # CI admin/admin (keycloak-realm target)
+  database:
+    host: mariadb.insight-infra.svc.cluster.local
+    username: insight
+    passwordSecret: {name: insight-db-creds, key: mariadb-password}
+
+keycloakConfig:
+  enabled: true
+  # The roster personas sign in with the realm password form. CI only.
+  allowLocalLogin: true
+  # In-cluster hop over plain http — ephemeral CI cluster only.
+  url: 'http://{{ .Release.Name }}-keycloak:8085/kc'
+  allowInsecureUrl: true
+  extraEnv:
+    - name: KEYCLOAK_USER
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: username}
+    - name: KEYCLOAK_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: password}
+    - name: INSIGHT_SEED_PERSONA_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: INSIGHT_SEED_PERSONA_PASSWORD}
+
+# The one tenant of the install. Its realm keeps the name `insight`.
+# localLoginUsers.insight comes from keycloak/local-login-users.generated.yaml.
+tenants:
+  - realm: insight
+    tenantId: "00000000-df51-5b42-9538-d2b56b7ee953"
+    host: "insight-keycloak.insight.svc.cluster.local:8085"
+    identityProviders: []
+    localLogin:
+      sourceType: keycloak
+      externalIdClaim: idp_sub
+      passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
+
+# compose-app-secrets.sh composes the v3 config Secret only when the active
+# v3 settings name it.
+analytics:
+  replicaCount: 1
+  v3:
+    existingSecret: insight-v3-core-config
+
+# The authenticator's login-bootstrap resolve (GET /internal/persons/
+# by-external-id / by-email-override) lives on identity-resolution, so it
+# must be deployed here — the authenticator talks to it unconditionally
+# (deploy/gitops/scripts/compose-app-secrets.sh enforces this at apply time).
+identityResolution:
+  deploy: true

@@ -1,0 +1,330 @@
+# Constructor Studio artifacts registry
+
+[[systems]]
+name = "InsightSpec"
+slug = "insightspec"
+kit = "sdlc"
+codebase = ["docs"]
+children = ["identity-svc", "ir"]
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/domain/insight-v3/specs/alerts/PRD.md"
+name = "Insight v3 Metric Alerts PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/domain/insight-v3/specs/alerts/DESIGN.md"
+name = "Insight v3 Metric Alerts Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0009-bullmq-schedules-alert-checks.md"
+name = "ADR-0009: BullMQ Schedules the Alert Checks"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/domain/insight-v3/specs/sharing/PRD.md"
+name = "Insight v3 Dashboard Ownership and Sharing PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/domain/insight-v3/specs/sharing/DESIGN.md"
+name = "Insight v3 Dashboard Ownership and Sharing Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0010-definitions-are-addressed-by-generated-identity.md"
+name = "ADR-0010: Definitions Are Addressed by Generated Identity, Names Are Labels"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/components/backend/authenticator/PRD.md"
+name = "Authenticator Service PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/components/backend/authenticator/DESIGN.md"
+name = "Authenticator Service Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/authenticator/specs/ADR/0001-per-environment-idp-selection.md"
+name = "ADR-0001: Per-Environment IdP Selection (fakeidp for CI/compose, Dex for local k8s) (superseded by ADR-0002)"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/authenticator/specs/ADR/0002-real-idp-on-deployed-stands.md"
+name = "ADR-0002: Real IdP on Deployed Stands (Pre-Provisioned Keycloak)"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/authenticator/specs/ADR/0003-keycloak-identity-broker.md"
+name = "ADR-0003: Keycloak as the Identity Broker (Configured as Code)"
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/domain/insight-v3/specs/PRD.md"
+name = "Insight v3 Core PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/domain/insight-v3/specs/DESIGN.md"
+name = "Insight v3 Core Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DECOMPOSITION"
+path = "docs/domain/insight-v3/specs/DECOMPOSITION.md"
+name = "Insight v3 Core Decomposition"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0001-separate-service.md"
+name = "ADR-0001: A Separate Service Instead of Extending Analytics"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0003-frontend-left-untouched.md"
+name = "ADR-0003: Leave the Existing Frontend Untouched"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0004-schema-driven-widgets.md"
+name = "ADR-0004: Widgets Are Described by a Schema, Not Written as Code"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/components/backend/gateway/DESIGN.md"
+name = "Gateway (nginx edge) Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/gateway/specs/ADR/0001-access-by-lua-over-auth-request.md"
+name = "ADR-0001: Pure access_by_lua Exchange Instead of the auth_request Directive"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/shared/glossary/ADR/0001-uuidv7-primary-key.md"
+name = "ADR-0001: UUIDv7 as Universal Primary Key"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/shared/glossary/ADR/0002-database-field-conventions.md"
+name = "ADR-0002: Database Field Naming and Type Conventions"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/shared/glossary/ADR/0003-insight-prefixed-tenant-id.md"
+name = "ADR-0003: Use insight_tenant_id Instead of tenant_id"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/components/backend/analytics/DESIGN.md"
+name = "Analytics API Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/domain/insight-v3/specs/PRD.md"
+name = "Insight v3 Core PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/domain/insight-v3/specs/DESIGN.md"
+name = "Insight v3 Core Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DECOMPOSITION"
+path = "docs/domain/insight-v3/specs/DECOMPOSITION.md"
+name = "Insight v3 Core Decomposition"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0001-separate-service.md"
+name = "ADR-0001: A Separate Service Instead of Extending Analytics"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0003-frontend-left-untouched.md"
+name = "ADR-0003: Leave the Existing Frontend Untouched"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/insight-v3/specs/ADR/0004-schema-driven-widgets.md"
+name = "ADR-0004: Widgets Are Described by a Schema, Not Written as Code"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/analytics/specs/ADR/0003-price-card-per-person-token-cost.md"
+name = "ADR-0003: Price Card as the Source of Per-Person Token Cost"
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/components/backend/analytics/specs/ai-cost/PRD.md"
+name = "AI Development Cost PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/components/backend/analytics/specs/ai-cost/DESIGN.md"
+name = "AI Development Cost Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DECOMPOSITION"
+path = "docs/components/backend/analytics/specs/ai-cost/DECOMPOSITION.md"
+name = "AI Development Cost Decomposition"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/components/backend/connectors/specs/connector-health/PRD.md"
+name = "Connector Health PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/components/backend/connectors/specs/connector-health/DESIGN.md"
+name = "Connector Health Design"
+traceability = "DOCS-ONLY"
+
+[[systems]]
+name = "Identity Service"
+slug = "identity-svc"
+kit = "sdlc"
+codebase = ["docs/components/backend/identity-resolution/identity"]
+children = []
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/components/backend/identity-resolution/identity/specs/PRD.md"
+name = "Identity Service PRD"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/components/backend/identity-resolution/identity/specs/DESIGN.md"
+name = "Identity Service Design"
+traceability = "DOCS-ONLY"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0002-read-from-mariadb-persons.md"
+name = "ADR-0002: Read From the MariaDB persons Table"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0003-latest-per-source-semantics.md"
+name = "ADR-0003: Latest-Per-Source Lookup Semantics"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0004-lowercase-email-lookup.md"
+name = "ADR-0004: Lowercase Emails on Storage and Lookup"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0005-tenant-context-strategy.md"
+name = "ADR-0005: Composite Tenant Context With JWT Stub"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0006-display-name-split-fallback.md"
+name = "ADR-0006: Display-Name Split Fallback for First/Last Name"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0007-value-type-routing.md"
+name = "ADR-0007: value_type Routing for Identity Reads"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0008-bamboohr-identity-inputs-extension.md"
+name = "ADR-0008: Extend BambooHR identity_inputs With Person Attributes"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0009-post-profile-with-uniqueness-invariant.md"
+name = "ADR-0009: POST /v1/profiles with Single-Result Invariant"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0010-org-chart-cache.md"
+name = "ADR-0010: Materialized SCD2 Cache for Person Parent/Child Edges (org_chart)"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0011-persons-relax-uniqueness-and-collation.md"
+name = "ADR-0011: Persons Relax UNIQUE and Switch value_id Collation"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0012-admin-only-orgchart-visibility-reads.md"
+name = "ADR-0012: Admin-Only Reads on OrgChart Visibility Tables"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0013-roles-hard-delete-with-in-use-guard.md"
+name = "ADR-0013: roles Table Hard DELETE Guarded by Active-Assignment Count"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0014-last-admin-protection.md"
+name = "ADR-0014: Last-Admin Protection on person_roles Revoke"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0016-tenant-from-gateway-jwt.md"
+name = "ADR-0016: Tenant Only From the Verified Gateway JWT"
+
+[[systems]]
+name = "Identity Resolution"
+slug = "ir"
+kit = "sdlc"
+codebase = ["docs/domain/identity-resolution"]
+children = []
+
+[[systems.artifacts]]
+kind = "DESIGN"
+path = "docs/domain/identity-resolution/specs/DESIGN.md"
+name = "Identity Resolution Design"
+
+[[systems.artifacts]]
+kind = "PRD"
+path = "docs/domain/identity-resolution/specs/PRD.md"
+name = "Identity Resolution PRD"
+
+[[systems.artifacts]]
+kind = "DECOMPOSITION"
+path = "docs/domain/identity-resolution/specs/DECOMPOSITION.md"
+name = "Identity Resolution Decomposition"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/identity-resolution/specs/ADR/0002-stable-person-id-via-persons-observations.md"
+name = "ADR-0002: Stable person_id via append-only persons observations"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/domain/identity-resolution/specs/ADR/0003-operator-decisions-as-persons-observations.md"
+name = "ADR-0003: Operator identity corrections as append-only persons observations"
+
+[[systems.artifacts]]
+kind = "FEATURE"
+path = "docs/domain/identity-resolution/specs/feature-manual-resolution/FEATURE.md"
+name = "Feature: Manual Identity Resolution"

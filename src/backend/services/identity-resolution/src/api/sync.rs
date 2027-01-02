@@ -1,0 +1,114 @@
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Extension, Path, Query};
+use axum::response::IntoResponse;
+use serde::Serialize;
+use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::AppState;
+use super::error::PersonsSyncError;
+use super::gate::Operator;
+use super::seed::ListParams;
+use crate::infra::db::ops_repo::{self, Operation, PERSONS_SYNC_OP};
+
+const LIST_DEFAULT_LIMIT: u64 = 50;
+const LIST_MAX_LIMIT: u64 = 500;
+
+/// One operation's status. Wire shape matches the seed journal's:
+/// `request` and `summary` surfaced as parsed JSON, ISO-8601 timestamps,
+/// null fields emitted.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PersonsSyncOperationResponse {
+    pub operation_id: Uuid,
+    pub operation_type: String,
+    pub status: String,
+    pub insight_tenant_id: Uuid,
+    pub author_person_id: Uuid,
+    #[schema(value_type = Option<Object>)]
+    pub request: Option<serde_json::Value>,
+    /// On completion: the [`SyncSummary`] — rows copied, `max_id` /
+    /// `max_created_at` watermarks, `synced_at`.
+    ///
+    /// [`SyncSummary`]: crate::domain::sync_service::SyncSummary
+    #[schema(value_type = Option<Object>)]
+    pub summary: Option<serde_json::Value>,
+    pub error_message: Option<String>,
+    pub started_at: String,
+    pub completed_at: Option<String>,
+}
+impl toolkit::api::api_dto::ResponseApiDto for PersonsSyncOperationResponse {}
+
+impl From<Operation> for PersonsSyncOperationResponse {
+    fn from(op: Operation) -> Self {
+        Self {
+            operation_id: op.operation_id,
+            operation_type: op.operation_type,
+            status: op.status.as_db().to_owned(),
+            insight_tenant_id: op.insight_tenant_id,
+            author_person_id: op.author_person_id,
+            request: super::seed::parse_or_null(op.request_json.as_deref()),
+            summary: super::seed::parse_or_null(op.summary_json.as_deref()),
+            error_message: op.error_message,
+            started_at: super::datetime::fmt_ts(op.started_at),
+            completed_at: op.completed_at.map(super::datetime::fmt_ts),
+        }
+    }
+}
+
+/// List response wrapper (typed for OpenAPI). `next_cursor` is declared but
+/// always `null` — same non-paginating contract as the seed journal.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PersonsSyncListResponse {
+    pub items: Vec<PersonsSyncOperationResponse>,
+    pub next_cursor: Option<String>,
+}
+impl toolkit::api::api_dto::ResponseApiDto for PersonsSyncListResponse {}
+
+pub async fn get_persons_sync(
+    Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, CanonicalError> {
+    let op = ops_repo::get_by_id(&state.db, &ctx, id)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "get operation failed");
+            CanonicalError::internal("failed to read operation").create()
+        })?
+        .filter(|o| o.operation_type == PERSONS_SYNC_OP)
+        .ok_or_else(|| {
+            PersonsSyncError::not_found("operation not found")
+                .with_resource(id.to_string())
+                .create()
+        })?;
+    Ok(Json(PersonsSyncOperationResponse::from(op)))
+}
+
+pub async fn list_persons_sync(
+    Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
+    Query(params): Query<ListParams>,
+) -> Result<impl IntoResponse, CanonicalError> {
+    let status = super::seed::status_filter(params.status.as_deref());
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
+    let ops = ops_repo::list(&state.db, &ctx, Some(PERSONS_SYNC_OP), status, limit)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "list operations failed");
+            CanonicalError::internal("failed to list operations").create()
+        })?;
+    let items = ops
+        .into_iter()
+        .map(PersonsSyncOperationResponse::from)
+        .collect();
+    Ok(Json(PersonsSyncListResponse {
+        items,
+        next_cursor: None,
+    }))
+}

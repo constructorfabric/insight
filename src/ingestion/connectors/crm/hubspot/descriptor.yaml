@@ -1,0 +1,30 @@
+name: hubspot
+title: "HubSpot"
+# Property selection: the connector requests only its curated properties and
+#   the `collect` list of hubspot_property_selection, and never a property that
+#   holds money (source_hubspot/selection.py). The money columns stay in the
+#   schema and are NULL.
+version: "3.31.0"
+type: cdk
+schedule: "0 6 * * *"
+workflow: sync
+# CI build metadata + runtime image refs (ADR-0016). CI scans `images:`
+# via dynamic discovery on every run; reconcile reads images.cdk.image
+# when registering the Airbyte CDK source definition.
+images:
+  cdk:
+    name: source-hubspot-insight
+    dockerfile: ./Dockerfile
+    context: .
+    image: "ghcr.io/constructorfabric/source-hubspot-insight:2026.12.30.09.45-57f9f06"
+dbt_select: "tag:hubspot+"
+connection:
+  namespace: "bronze_hubspot"
+secret:
+  required_fields:
+    - hubspot_access_token
+# Non-secret source config fields that the reconciler reads from the settings
+# ConfigMap of the instance (same annotations as the Secret).
+settings:
+  fields:
+    - hubspot_property_selection

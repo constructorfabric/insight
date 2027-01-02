@@ -1,0 +1,21 @@
+name: compass
+title: "Compass"
+type: nocode
+version: "1.3.1"
+# Daily is a floor, not a preference: the Compass event feed is a rolling
+# window with no backfill, so a skipped run loses deployment events for good.
+schedule: "0 2 * * *"
+workflow: sync
+dbt_select: "tag:compass+"
+
+connection:
+  namespace: "bronze_compass"
+
+secret:
+  required_fields:
+    - atlassian_email
+    - atlassian_api_token
+    - atlassian_cloud_id
+credential_route_fields:
+  - atlassian_cloud_id
+  - atlassian_email

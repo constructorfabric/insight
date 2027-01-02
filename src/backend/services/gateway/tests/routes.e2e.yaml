@@ -1,0 +1,29 @@
+version: 1
+defaults:
+  strip_request_headers:
+    - X-Real-IP
+    - Forwarded
+routes:
+  - prefix: /api/sql/query
+    upstream: http://echo:9090
+    auth: api_token
+  - prefix: /api/analytics
+    upstream: http://echo:9090
+  - prefix: /api/identity
+    upstream: http://echo:9090
+    strip_prefix: true
+  - prefix: /api/authenticator
+    upstream: http://echo:9090
+    strip_prefix: true
+  - prefix: /api/v3
+    upstream: http://echo:9090
+    rewrite_prefix: /v3
+    api_tokens: true
+    body_limits:
+      - path: /v1/raw-data/batch
+        max_bytes: 9437184
+  - prefix: /mcp/v3
+    upstream: http://echo:9090
+    auth: bearer
+    mcp_scope: "mcp:author"
+    api_tokens: true

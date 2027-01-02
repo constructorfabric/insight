@@ -1,0 +1,58 @@
+name: Keycloak — Helm contract
+
+# Render-contract gate for the login theme. The theme's whole job is
+# to stop a rebuilt login dead-ending on Keycloak's "page expired" screen, and
+# every way it can break — a moved template file, a mount path that no longer
+# matches the theme name, a realm binding a theme that is not shipped — fails
+# silently: Keycloak starts, falls back to the built-in theme, and the dead
+# end simply returns. Pure `helm template` + assertions, no cluster.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/backend/services/keycloak/helm/**"
+      - "deploy/gitops/environments/*/keycloak/realms/**"
+      - "charts/insight/**"
+      - "deploy/compose/keycloak/tests/two-tenants.values.yaml"
+      - ".github/workflows/keycloak-helm.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Routing: .github/runners/README.md.
+jobs:
+  helm-contract:
+    name: render contract
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: '4.3.2'
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install test deps
+        run: pip install --quiet pytest pyyaml
+
+      - name: helm lint
+        run: |
+          helm lint src/backend/services/keycloak/helm
+          helm dependency update charts/insight
+          helm lint charts/insight
+
+      - name: Render-contract tests (login theme, realm binding)
+        run: python -m pytest src/backend/services/keycloak/helm/tests/ -q

@@ -1,0 +1,25 @@
+name: bamboohr
+title: "BambooHR"
+type: cdk
+# The `bamboohr_domain` pattern escapes the hyphen in its character
+# class, so a browser form can compile it.
+version: "2.37.0"
+schedule: 0 * * * *
+dbt_select: tag:bamboohr+
+workflow: sync
+# bump-descriptors keeps images.cdk.image pinned to the tag built by each
+# main run; reconcile WARN+skips this connector whenever the ref is empty.
+images:
+  cdk:
+    name: source-bamboohr-insight
+    dockerfile: ./Dockerfile
+    context: .
+    image: "ghcr.io/constructorfabric/source-bamboohr-insight:2026.12.28.23.02-d9b3b42"
+connection:
+  namespace: bronze_bamboohr
+secret:
+  required_fields:
+    - bamboohr_api_key
+    - bamboohr_domain
+credential_route_fields:
+  - bamboohr_domain

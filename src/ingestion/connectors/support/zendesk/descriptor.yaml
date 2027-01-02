@@ -1,0 +1,25 @@
+name: zendesk
+title: "Zendesk"
+# `zendesk_subdomain` accepts one DNS label only, so a value cannot name
+# another host. The pattern escapes the hyphen in its character class, so a
+# browser form can compile it.
+version: "3.2.2"
+type: nocode
+schedule: "0 5 * * *"
+workflow: sync
+dbt_select: "tag:zendesk+"
+
+connection:
+  namespace: "bronze_zendesk"
+
+secret:
+  required_fields:
+    - zendesk_subdomain
+    - zendesk_client_id
+    - zendesk_secret
+  optional_fields:
+    - zendesk_start_date
+    - zendesk_jira_external_id
+credential_route_fields:
+  - zendesk_subdomain
+  - zendesk_client_id

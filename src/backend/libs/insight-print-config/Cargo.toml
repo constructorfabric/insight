@@ -1,0 +1,18 @@
+[package]
+name = "insight-print-config"
+version = "0.1.0"
+description = "A service's effective configuration rendered for --print-config, with every secret redacted"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+thiserror = { workspace = true }

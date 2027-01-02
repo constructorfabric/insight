@@ -1,0 +1,477 @@
+version: 2
+
+sources:
+  - name: bronze_github
+    # Source freshness: the newest Airbyte row must be recent,
+    # else the sync silently stopped and dashboards go stale with no error.
+    freshness:
+      warn_after: {count: 36, period: hour}
+      error_after: {count: 72, period: hour}
+    loaded_at_field: _airbyte_extracted_at
+    schema: bronze_github
+    tables:
+      - name: repositories
+      - name: branches
+      - name: commits
+      - name: file_changes
+      - name: pull_requests
+      - name: pull_request_reviews
+      - name: pull_request_comments
+      - name: pull_request_review_comments
+      - name: pull_request_commits
+      - name: pull_request_diff_stats
+      - name: issues
+      - name: projects_v2
+      - name: issue_fields
+      - name: issue_links
+      - name: project_fields
+      - name: project_items
+      - name: issue_types
+      - name: workflow_runs
+      - name: deployments
+      - name: deployment_statuses
+      - name: pull_request_timeline_events
+      - name: issue_timeline_events
+      - name: commit_authors
+
+models:
+
+  - name: github__item_events
+    description: "GitHub issue and pull-request lifecycle events -> staging, feeds class_git_item_events"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__repositories
+    description: "GitHub repositories -> staging, feeds class_git_repositories"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__ci_runs
+    description: "GitHub Actions workflow runs -> staging, feeds class_git_ci_runs (one row per run attempt; gate + duration semantics live here)"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__deployments
+    description: "GitHub deployments -> staging, feeds class_git_deployments (no outcome — that is the events class)"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__deployment_events
+    description: "GitHub deployment statuses -> staging, feeds class_git_deployment_events"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+
+  - name: github__repository_branches
+    description: "GitHub branches -> staging, feeds class_git_repository_branches"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__commits
+    description: "GitHub commits -> staging, feeds class_git_commits"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__file_changes
+    description: "GitHub file changes (PR + direct push) -> staging, feeds class_git_file_changes"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__pull_requests
+    description: "GitHub pull requests -> staging, feeds class_git_pull_requests"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__pull_requests_reviewers
+    description: "GitHub PR reviews -> staging, feeds class_git_pull_requests_reviewers"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__pull_requests_comments
+    description: "GitHub PR comments -> staging, feeds class_git_pull_requests_comments"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__pull_requests_commits
+    description: "GitHub PR commits -> staging, feeds class_git_pull_requests_commits"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__pr_review_events
+    description: "GitHub review verdicts and PR comments as one event stream -> staging, feeds class_git_pr_review_events"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__account_emails
+    description: "Every (GitHub account, e-mail) pair the connector observed, one row per pair"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: account_id
+        description: "GitHub's immutable numeric account id the e-mail was observed under, stringified (ADR-0002 binding key)"
+        data_tests:
+          - not_null
+      - name: email
+        description: "Lowercased e-mail address the account committed under or published"
+        data_tests:
+          - not_null
+      - name: observed_in
+        description: "Bronze field that first named this pair, carried onto the claim as provenance"
+      - name: observed_at
+        description: "Earliest time the pair was observed"
+
+  - name: github__unowned_commit_emails
+    description: "Commit author e-mails no GitHub account claims, with the name their commits carry"
+    columns:
+      - name: email
+        description: "Lowercased commit author e-mail, and the account id it is published under. Unique per tenant, not globally — the grain is (email, insight_tenant_id)"
+        data_tests:
+          - not_null
+      - name: author_name
+        description: "Name from the author's most recent commit, so an operator can recognise them"
+      - name: last_committed_at
+        description: "Most recent commit authored under this address"
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: github__identity_inputs
+    description: "E-mail claims against GitHub accounts -> staging, feeds silver.identity_inputs"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        data_tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: unique_key
+        description: "One claim per (tenant, source, account, value_type, operation, value)"
+        data_tests:
+          - not_null
+          - unique
+      - name: insight_source_type
+        description: "`github` for an id-keyed account, `github-commit-email` for an unowned e-mail"
+        data_tests:
+          - accepted_values:
+              values: ["github", "github-commit-email"]
+      - name: source_account_id
+        description: "The account's numeric GitHub id as a string, or the e-mail itself when no account claims it"
+      - name: value
+        description: "The claimed e-mail address, or the git author name for a display_name row"
+  - name: github__task_field_history
+    description: "Per-source staging projection unioned into silver.class_task_field_history."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__task_history_issues
+    description: "The issue columns that github__task_field_history reads, one row per bronze issue row with a creation time."
+    columns:
+      - name: unique_key
+        description: "One row per (tenant, source, issue, repository name): bronze keeps a row per name of a renamed repository"
+        data_tests:
+          - not_null
+          - unique
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: issue_id
+        description: "The issue's numeric id as text"
+      - name: id_readable
+        description: "`owner/repo#number`; renameable, never a key part"
+      - name: title
+        description: "The issue title in the snapshot"
+      - name: repo_full_name
+        description: "Repository the issue belongs to, for the join to timeline events"
+      - name: number
+        description: "Issue number in its repository, for the join to timeline events"
+      - name: created_at
+        description: "Creation time of the issue"
+      - name: author_login
+        description: "Login of the issue author"
+      - name: author_id
+        description: "Numeric account id of the issue author as text"
+      - name: issue_type_id
+        description: "Issue type node id in the snapshot, or empty"
+      - name: field_values_json
+        description: "Native issue-field values in the snapshot, as a JSON array"
+      - name: assignee_ids
+        description: "Assignee account ids in the snapshot"
+      - name: _airbyte_extracted_at
+        description: "Extraction time of the bronze row"
+  - name: github__task_history_events
+    description: "Timeline events of the issues in github__task_history_issues, each mapped onto (field_id, value). One row per (issue row, event)."
+    columns:
+      - name: unique_key
+        description: "One row per (tenant, source, issue, event, readable issue key)"
+        data_tests:
+          - not_null
+          - unique
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: issue_id
+        description: "The issue's numeric id as text"
+      - name: id_readable
+        description: "`owner/repo#number` of the issue"
+      - name: event_id
+        description: "Timeline event node id"
+      - name: event_at
+        description: "Time of the event, to the second"
+      - name: actor_id
+        description: "Numeric account id of the actor as text"
+      - name: field_id
+        description: "Vendor field the event changed; never empty"
+      - name: value_id
+        description: "Value after the event"
+      - name: value_display
+        description: "Display text of the value after the event"
+      - name: prev_value_id
+        description: "Value before the event"
+      - name: _airbyte_extracted_at
+        description: "Extraction time of the bronze row"
+  - name: github__task_links
+    description: "Per-source staging projection unioned into silver.class_task_links."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__task_field_metadata
+    description: "Per-source staging projection unioned into silver.class_task_field_metadata."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__task_issuetypes
+    description: "Per-source staging projection unioned into silver.class_task_issuetypes."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__task_projects
+    description: "Per-source staging projection unioned into silver.class_task_projects."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__task_statuses
+    description: "Per-source staging projection unioned into silver.class_task_statuses."
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__issue_link_events
+    description: "Every link between work items that appeared or disappeared, as a delta."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__issue_links_snapshot
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__project_fields_history
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__project_fields_snapshot
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__project_items_snapshot
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+  - name: github__task_users
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null

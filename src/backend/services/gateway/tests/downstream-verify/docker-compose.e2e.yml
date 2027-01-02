@@ -1,0 +1,189 @@
+name: insight-gw-e2e-downstream-verify
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -h $$HOSTNAME ping | grep -q PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: root-local
+      MARIADB_DATABASE: identity
+      MARIADB_USER: insight
+      MARIADB_PASSWORD: insight-local
+    volumes:
+      - ../../../../../../deploy/compose/mariadb-init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: "http://keycloak:8085"
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "8085"
+      JAVA_OPTS_APPEND: "-Xms256m -Xmx512m"
+    volumes:
+      - ./keycloak-import:/opt/keycloak/data/import:ro
+    ports:
+      - "${KEYCLOAK_E2E_PORT:-18084}:8085"
+
+  identity-stub:
+    image: python:3.12-slim
+    volumes:
+      - ../../../authenticator/tests/identity-stub.py:/identity-stub.py:ro
+    command: ["python", "/identity-stub.py", "0.0.0.0:8092"]
+
+  authenticator:
+    build:
+      context: ../../../..
+      dockerfile: Dockerfile
+      target: authenticator
+    depends_on:
+      redis: {condition: service_healthy}
+      mariadb: {condition: service_healthy}
+      keycloak: {condition: service_started}
+      identity-stub: {condition: service_started}
+    ports:
+      - "${AUTHENTICATOR_E2E_PORT:-18083}:8083"
+      - "${AUTHENTICATOR_TOKEN_E2E_PORT:-18093}:8093"
+    environment:
+      APP__gears__authenticator__config__redis_url: "redis://redis:6379"
+      APP__gears__authenticator__config__database_url: "mysql://insight:insight-local@mariadb:3306/authenticator"
+      APP__gears__authenticator__config__signing_keys_path: "/keys"
+      APP__gears__authenticator__config__identity_url: "http://identity-stub:8092"
+      APP__gears__authenticator__config__gateway_issuer: "https://authn-tls:8443"
+      APP__gears__authenticator__config__redirect_uri: "http://gateway:8080/auth/callback"
+      APP__gears__authenticator__config__idp__issuer_url: "http://keycloak:8085/realms/insight"
+      APP__gears__authenticator__config__idp__client_id: "insight-authenticator"
+      APP__gears__authenticator__config__idp__client_secret: "insight-authenticator-dev-secret"
+      APP__gears__authenticator__config__idp__local_login: '{"00000000-df51-5b42-9538-d2b56b7ee953": {"source_type": "keycloak", "external_id_claim": "sub"}}'
+      APP__gears__authenticator__config__authz_cache_max_age_seconds: "${AUTHZ_CACHE_MAX_AGE:-3}"
+      APP__gears__authenticator__config__service_tokens__public_key_dir: "/keys"
+      APP__gears__authenticator__config__service_tokens__audience: "${SERVICE_TOKEN_AUDIENCE:-http://localhost:8093/internal/token}"
+    volumes:
+      - ./keys:/keys:ro
+
+  authn-tls:
+    image: nginx:1.27-alpine
+    depends_on:
+      authenticator: {condition: service_started}
+    volumes:
+      - ./authn-tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/certs:ro
+
+  analytics-migrate:
+    build:
+      context: ../../../..
+      dockerfile: Dockerfile
+      target: analytics
+    restart: "no"
+    depends_on:
+      mariadb: {condition: service_healthy}
+    environment:
+      APP__gears__analytics__config__database_url: "mysql://insight:insight-local@mariadb:3306/analytics"
+      APP__gears__analytics__config__clickhouse_url: "http://clickhouse.invalid:8123"
+    volumes:
+      - ./analytics.e2e.yaml:/app/config/insight.yaml:ro
+      - ./certs:/certs:ro
+    command: ["/app/analytics", "--", "/app/analytics", "-c", "/app/config/insight.yaml", "migrate"]
+    healthcheck:
+      # INVARIANT: this one-shot uses the analytics image, whose HEALTHCHECK
+      # probes HTTP. The migrate process never listens.
+      disable: true
+
+  analytics:
+    build:
+      context: ../../../..
+      dockerfile: Dockerfile
+      target: analytics
+    depends_on:
+      mariadb: {condition: service_healthy}
+      authenticator: {condition: service_started}
+      authn-tls: {condition: service_started}
+      analytics-migrate: {condition: service_completed_successfully}
+    environment:
+      APP__gears__analytics__config__database_url: "mysql://insight:insight-local@mariadb:3306/analytics"
+      APP__gears__analytics__config__clickhouse_url: "http://clickhouse.invalid:8123"
+      APP__gears__analytics__config__clickhouse_database: "insight"
+      APP__gears__analytics__config__identity_url: "http://identity-resolution:8082"
+    volumes:
+      - ./analytics.e2e.yaml:/app/config/insight.yaml:ro
+      - ./certs:/certs:ro
+    ports:
+      - "${ANALYTICS_E2E_PORT:-18081}:8081"
+
+  identity-resolution-migrate:
+    build:
+      context: ../../../..
+      dockerfile: Dockerfile
+      target: identity-resolution
+    depends_on:
+      mariadb: {condition: service_healthy}
+    environment:
+      # UNDERSCORE, not hyphen, in the gear name: the shared entrypoint runs
+      # under dash, which drops env vars whose names are not valid shell
+      # identifiers; gears-rust normalises `_` to `-` in the key path.
+      APP__gears__identity_resolution__config__database_url: "mysql://insight:insight-local@mariadb:3306/identity"
+    volumes:
+      - ./identity-resolution.e2e.yaml:/app/config/insight.yaml:ro
+      - ./certs:/certs:ro
+    command: ["/app/identity-resolution", "--", "/app/identity-resolution", "-c", "/app/config/insight.yaml", "migrate"]
+    restart: "no"
+    healthcheck:
+      # INVARIANT: this one-shot uses the identity-resolution image, whose
+      # HEALTHCHECK probes HTTP. The migrate process never listens.
+      disable: true
+
+  identity-resolution:
+    build:
+      context: ../../../..
+      dockerfile: Dockerfile
+      target: identity-resolution
+    depends_on:
+      mariadb: {condition: service_healthy}
+      authenticator: {condition: service_started}
+      authn-tls: {condition: service_started}
+      identity-resolution-migrate: {condition: service_completed_successfully}
+    environment:
+      APP__gears__identity_resolution__config__database_url: "mysql://insight:insight-local@mariadb:3306/identity"
+    volumes:
+      - ./identity-resolution.e2e.yaml:/app/config/insight.yaml:ro
+      - ./certs:/certs:ro
+    ports:
+      - "${IDENTITY_E2E_PORT:-18082}:8082"
+
+  echo:
+    image: python:3.12-slim
+    volumes:
+      - ../echo-stub.py:/echo-stub.py:ro
+    command: ["python", "/echo-stub.py", "0.0.0.0:9090"]
+
+  gateway:
+    build:
+      context: ../../../..
+      dockerfile: services/gateway/Dockerfile
+    depends_on:
+      authenticator: {condition: service_started}
+      analytics: {condition: service_started}
+      identity-resolution: {condition: service_started}
+      echo: {condition: service_started}
+    environment:
+      GATEWAY_AUTHENTICATOR_URL: "http://authenticator:8083"
+      GATEWAY_FRONT_URL: "http://echo:9090"
+    volumes:
+      - ./routes.e2e.yaml:/etc/gateway/routes.yaml:ro
+    ports:
+      - "${GW_E2E_PORT:-18080}:8080"

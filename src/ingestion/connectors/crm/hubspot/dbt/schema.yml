@@ -1,0 +1,431 @@
+version: 2
+
+# Table names match the HubSpot CRM object path segment (lowercase plural)
+# as emitted by the Airbyte ClickHouse destination. Every table has the
+# Insight envelope columns:
+#   insight_tenant_id, insight_source_id, unique_key, data_source, collected_at, raw_data
+# (JSON blob of the full record, every property included).
+
+sources:
+  - name: bronze_hubspot
+    freshness:
+      warn_after: {count: 36, period: hour}
+      error_after: {count: 72, period: hour}
+    loaded_at_field: _airbyte_extracted_at
+    schema: bronze_hubspot
+    tables:
+      # Live (search) + archived (list) are sibling streams writing separate tables;
+      # Silver UNIONs them.
+      - name: contacts
+      - name: contacts_archived
+      - name: companies
+      - name: companies_archived
+      - name: deals
+      - name: deals_archived
+      - name: owners
+      - name: owners_archived
+      # Meetings has no archived sibling because
+      # HubSpot returns 400 "Paging through deleted objects is not yet
+      # supported" on /crm/v3/objects/meetings?archived=true.
+      - name: engagements_calls
+      - name: engagements_calls_archived
+      - name: engagements_emails
+      - name: engagements_emails_archived
+      - name: engagements_meetings
+      - name: engagements_tasks
+      - name: engagements_tasks_archived
+      - name: engagements_notes
+      - name: engagements_notes_archived
+      # No archived sibling: HubSpot rejects paging deleted communications.
+      - name: engagements_communications
+      - name: leads
+      - name: leads_archived
+      - name: tickets
+      - name: tickets_archived
+      # Definitions and change history, re-read in full every sync.
+      - name: deal_pipelines
+      - name: ticket_pipelines
+      - name: property_definitions
+      - name: deals_property_history
+      - name: tickets_property_history
+
+models:
+  - name: hubspot__crm_contacts
+    description: "HubSpot contacts → staging, feeds class_crm_contacts"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: contact_id
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_accounts
+    description: "HubSpot companies → staging, feeds class_crm_accounts"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: account_id
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_deals
+    description: "HubSpot deals → staging, feeds class_crm_deals"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: deal_id
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_activities
+    description: "HubSpot engagements (calls/emails/meetings/tasks/notes/communications) → staging, feeds class_crm_activities"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: activity_id
+        tests: [not_null]
+      - name: activity_type
+        tests:
+          - not_null
+          - accepted_values: { values: ['call', 'email', 'meeting', 'task', 'note', 'communication'] }
+      - name: timestamp
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_users
+    description: "HubSpot owners → staging, feeds class_crm_users. Rows with null email filtered out."
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: user_id
+        description: "HubSpot owner_id (owners.id). Used in properties_hubspot_owner_id references."
+        tests: [not_null]
+      - name: hs_user_id
+        description: "HubSpot user_id (owners.userId). Used in hs_created_by_user_id references."
+      - name: email
+        tests: [not_null]
+      - name: is_active
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_leads
+    description: "HubSpot leads → staging, feeds class_crm_leads"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: lead_id
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_tickets
+    description: "HubSpot tickets → staging, feeds class_crm_tickets"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: source_ticket_id
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_associations
+    description: "Associated object ids per (record, object type) → staging, feeds class_crm_associations"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: from_object_type
+        tests: [not_null]
+      - name: from_object_id
+        tests: [not_null]
+      - name: to_object_type
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_pipelines
+    description: "Deal and ticket pipelines → staging, feeds class_crm_pipelines"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: pipeline_id
+        tests: [not_null]
+      - name: object_type
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_pipeline_stages
+    description: "Pipeline stages → staging, feeds class_crm_pipeline_stages"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: stage_id
+        tests: [not_null]
+      - name: pipeline_id
+        tests: [not_null]
+      - name: object_type
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_field_history
+    description: "Deal and ticket property value changes → staging, feeds class_crm_field_history"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: object_type
+        tests: [not_null]
+      - name: object_id
+        tests: [not_null]
+      - name: field
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_teams
+    description: "Owner teams → staging, feeds class_crm_teams"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: team_id
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__crm_property_definitions
+    description: "Property definitions of every synced object → staging, feeds class_crm_property_definitions"
+    columns:
+      - name: insight_tenant_id
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        tests: [not_null]
+      - name: unique_key
+        tests: [not_null]
+      - name: object_type
+        tests: [not_null]
+      - name: name
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - not_null
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__owners_latest
+    description: "One row per owner across live and archived Bronze — the source of the identity snapshot"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests: [not_null]
+      - name: owner_id
+        tests: [not_null]
+
+  - name: hubspot__owners_snapshot
+    description: "SCD2 snapshot of owner email, display name and archive state"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: hubspot__owners_fields_history
+    description: "Field-level change log of hubspot__owners_snapshot"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: hubspot__identity_inputs
+    description: "HubSpot owners, live and archived → identity_inputs (email, display_name)"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: insight_source_type
+        tests:
+          - accepted_values: { values: ['hubspot'] }
+
+  - name: hubspot__support_tickets
+    description: "HubSpot tickets for class_support_tickets: status open or closed from the ticket state of the stage, merges from hs_merged_object_ids."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: hubspot__support_ticket_field_history
+    description: "Changes of the tracked ticket properties for class_support_ticket_field_history, with a status row when a stage change opens or closes the ticket."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: hubspot__support_field_definitions
+    description: "Ticket property definitions for class_support_field_definitions."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: hubspot__support_agents
+    description: "HubSpot owners as support agents for class_support_agents."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: hubspot__support_customers
+    description: "The contacts and companies that tickets name, for class_support_customers."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: hubspot__support_groups
+    description: "HubSpot teams as support groups for class_support_groups."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: hubspot__support_group_memberships
+    description: "Current team memberships of the owners for class_support_group_memberships."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

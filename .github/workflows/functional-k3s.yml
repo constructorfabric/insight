@@ -1,0 +1,473 @@
+name: Functional K3s Smoke
+
+# Deployment smoke for the Insight gitops path, run after the merge:
+# 1. create a GitHub-hosted ephemeral K3s cluster
+# 2. use the committed functional-ci gitops environment
+# 3. run deploy/gitops Makefile targets for bootstrap, sealing, L2, and L3
+# 4. dump Kubernetes/Helm diagnostics on failure
+#
+# INVARIANT: the smoke installs a PUBLISHED umbrella chart, never the tree
+# chart. Only a published chart pins images that exist and match its templates.
+
+on:
+  workflow_dispatch:
+  # The pull request runs the k3d pin check only. The cluster stays on main.
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/functional-k3s.yml"
+      - ".github/workflows/scripts/check-k3d-pin.py"
+  # A chart or service change reaches the smoke through its publication: the
+  # run installs the chart version that the publish receipt names.
+  workflow_run:
+    workflows: ["Build images and release Helm"]
+    types: [completed]
+    branches: [main]
+  # A gitops change has no publication. It installs the chart version that the
+  # tree pins, which is the last published one. The check is not in the
+  # ruleset, so a push that skips reports nothing and blocks nothing.
+  push:
+    branches: [main]
+    paths:
+      - "deploy/gitops/**"
+      - ".github/workflows/functional-k3s.yml"
+
+permissions:
+  contents: read
+
+env:
+  K3D_VERSION: v5.9.0
+  # INVARIANT: version and digest are one pin. Change both together.
+  # Take the digest from the k3d-linux-amd64 line in the release checksums.txt.
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+  K3S_IMAGE: rancher/k3s:v1.36.1-k3s1
+  CLUSTER_NAME: insight-functional
+  KUBE_CONTEXT: k3d-insight-functional
+  GITOPS_ENV: functional-ci
+  INSIGHT_NAMESPACE: insight
+  INFRA_NAMESPACE: insight-infra
+  EDGE_PORT: "18080"
+  YQ_VERSION: v4.44.3
+  KUBESEAL_VERSION: v0.27.2
+  CLICKHOUSE_PASSWORD: insightpass123
+  CLICKHOUSE_PRESENTATION_PASSWORD: presentationpass123
+  CLICKHOUSE_GRAFANA_PASSWORD: grafanapass123
+  CLICKHOUSE_SYNC_PASSWORD: syncpass123
+  CLICKHOUSE_CONNECTORS_PASSWORD: connectorspass123
+  CLICKHOUSE_IDENTITY_PASSWORD: identitypass123
+  CLICKHOUSE_RECONCILE_PASSWORD: reconcilepass123
+  CLICKHOUSE_V3_PASSWORD: v3pass123
+  CLICKHOUSE_V3_READER_PASSWORD: v3readerpass123
+  MARIADB_PASSWORD: insightpass123
+  MARIADB_ROOT_PASSWORD: insightroot123
+  REDIS_PASSWORD: insightpass123
+
+# Routing: .github/runners/README.md.
+jobs:
+  k3d-pin:
+    name: k3d pin
+    # INVARIANT: the install step checks the digest on main. This job does not block cluster-smoke.
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the k3d pin
+        run: python3 .github/workflows/scripts/check-k3d-pin.py
+
+  publication:
+    name: Published chart
+    # SAFETY: the branch filter matches a fork branch named main. Only a push or
+    # a dispatch in this repository writes a receipt that the smoke trusts.
+    if: |
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.chart.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/workflows/scripts
+          persist-credentials: false
+
+      # INVARIANT: the version comes from the receipt. The trigger SHA precedes
+      # the release commit, so its Chart.yaml names the PREVIOUS release.
+      - name: Resolve the exact published chart
+        id: chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: .github/workflows/scripts/resolve-published-chart.sh "$RUN_ID" "$SOURCE_SHA"
+
+  cluster-smoke:
+    name: K3s GitOps Deploy
+    needs: publication
+    # The cluster runs after the merge. A pull request only checks the k3d pin.
+    if: |
+      !cancelled()
+      && github.event_name != 'pull_request'
+      && (github.event_name != 'workflow_run' || needs.publication.outputs.version != '')
+    # INVARIANT: the group is on this job, so a run that installs no chart never
+    # enters it. The group keeps one pending run, and a newer run replaces it.
+    # Each run installs the latest published chart, so the smoke proves the
+    # latest publication, not each one.
+    concurrency:
+      group: functional-k3s-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: '4.3.2'
+
+      # deploy-app's local-login-values target writes the roster users with the
+      # seed package's insight-seed-realm entry point, which runs under uv.
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install gitops CLI tools
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
+            -o /tmp/yq
+          sudo install -m 0755 /tmp/yq /usr/local/bin/yq
+
+          curl -fsSL "https://github.com/bitnami-labs/sealed-secrets/releases/download/${KUBESEAL_VERSION}/kubeseal-${KUBESEAL_VERSION#v}-linux-amd64.tar.gz" \
+            -o /tmp/kubeseal.tar.gz
+          tar -xzf /tmp/kubeseal.tar.gz -C /tmp kubeseal
+          sudo install -m 0755 /tmp/kubeseal /usr/local/bin/kubeseal
+
+          yq --version
+          kubeseal --version
+
+      - name: Install k3d
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 \
+            -o /tmp/k3d \
+            "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          printf '%s  %s\n' "${K3D_SHA256}" /tmp/k3d | sha256sum -c -
+          sudo install -m 0755 /tmp/k3d /usr/local/bin/k3d
+          rm -f /tmp/k3d
+          k3d version
+
+      - name: Create K3s cluster
+        run: |
+          set -euo pipefail
+          # 8080 -> the Gateway's LoadBalancer Service, so the edge check below
+          # reaches Envoy the way a caller outside the cluster would.
+          k3d cluster create "${CLUSTER_NAME}" \
+            --image "${K3S_IMAGE}" \
+            --k3s-arg "--disable=traefik@server:0" \
+            --port "${EDGE_PORT}:80@loadbalancer" \
+            --agents 1 \
+            --wait \
+            --timeout 120s
+          kubectl config use-context "${KUBE_CONTEXT}"
+
+      - name: Verify cluster health
+        run: |
+          set -euo pipefail
+          kubectl cluster-info
+          kubectl get nodes -o wide
+          kubectl -n kube-system get pods -o wide
+
+          kubectl wait nodes --all --for=condition=Ready --timeout=120s
+
+          deadline=$((SECONDS + 120))
+          while (( SECONDS < deadline )); do
+            unhealthy="$(
+              kubectl get pods -A \
+                --field-selector=status.phase!=Succeeded \
+                -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\t"}{.status.phase}{"\t"}{range .status.containerStatuses[*]}{.ready}{":"}{.state.waiting.reason}{":"}{.state.terminated.reason}{" "}{end}{"\n"}{end}' \
+                | awk '
+                    $2 != "Running" { print; next }
+                    {
+                      for (i = 3; i <= NF; i++) {
+                        split($i, s, ":")
+                        if (s[1] != "true" || s[2] != "" || s[3] != "") {
+                          print
+                          next
+                        }
+                      }
+                    }
+                  '
+            )"
+
+            if [[ -z "$unhealthy" ]]; then
+              echo "Cluster is healthy."
+              exit 0
+            fi
+
+            echo "Waiting for healthy cluster:"
+            echo "$unhealthy"
+            sleep 5
+          done
+
+          echo "Cluster did not become healthy before timeout." >&2
+          kubectl get pods -A -o wide >&2
+          kubectl get events -A --sort-by=.lastTimestamp >&2
+          exit 1
+
+      - name: Bootstrap gitops prerequisites
+        run: |
+          set -euo pipefail
+          make -C deploy/gitops bootstrap ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
+          make -C deploy/gitops fetch-cert ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
+
+      - name: Seal gitops secrets
+        run: |
+          set -euo pipefail
+          : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          secret_dir="${RUNNER_TEMP}/insight-functional-secrets"
+          mkdir -p "${secret_dir}"
+
+          kubectl -n "${INFRA_NAMESPACE}" create secret generic clickhouse-creds \
+            --from-literal=admin-password="${CLICKHOUSE_PASSWORD}" \
+            --dry-run=client -o yaml > "${secret_dir}/clickhouse-creds.yaml"
+          kubectl -n "${INFRA_NAMESPACE}" create secret generic mariadb-creds \
+            --from-literal=mariadb-root-password="${MARIADB_ROOT_PASSWORD}" \
+            --from-literal=mariadb-password="${MARIADB_PASSWORD}" \
+            --dry-run=client -o yaml > "${secret_dir}/mariadb-creds.yaml"
+          kubectl -n "${INFRA_NAMESPACE}" create secret generic redis-creds \
+            --from-literal=redis-password="${REDIS_PASSWORD}" \
+            --dry-run=client -o yaml > "${secret_dir}/redis-creds.yaml"
+          kubectl -n "${INSIGHT_NAMESPACE}" create secret generic insight-db-creds \
+            --from-literal=clickhouse-password="${CLICKHOUSE_PASSWORD}" \
+            --from-literal=clickhouse-presentation-password="${CLICKHOUSE_PRESENTATION_PASSWORD}" \
+            --from-literal=clickhouse-grafana-password="${CLICKHOUSE_GRAFANA_PASSWORD}" \
+            --from-literal=clickhouse-sync-password="${CLICKHOUSE_SYNC_PASSWORD}" \
+            --from-literal=clickhouse-connectors-password="${CLICKHOUSE_CONNECTORS_PASSWORD}" \
+            --from-literal=clickhouse-identity-password="${CLICKHOUSE_IDENTITY_PASSWORD}" \
+            --from-literal=clickhouse-reconcile-password="${CLICKHOUSE_RECONCILE_PASSWORD}" \
+            --from-literal=clickhouse-v3-password="${CLICKHOUSE_V3_PASSWORD}" \
+            --from-literal=clickhouse-v3-reader-password="${CLICKHOUSE_V3_READER_PASSWORD}" \
+            --from-literal=mariadb-password="${MARIADB_PASSWORD}" \
+            --from-literal=mariadb-root-password="${MARIADB_ROOT_PASSWORD}" \
+            --from-literal=redis-password="${REDIS_PASSWORD}" \
+            --dry-run=client -o yaml > "${secret_dir}/insight-db-creds.yaml"
+
+          # The chart never generates the gateway signing key — it is BYO on
+          # every environment (authenticator ADR 0002). This cluster lives for
+          # one job, so mint a throwaway ES256 key and seal it like the rest.
+          openssl ecparam -name prime256v1 -genkey -noout \
+            | openssl pkcs8 -topk8 -nocrypt -out "${secret_dir}/current.pem"
+          kubectl -n "${INSIGHT_NAMESPACE}" create secret generic insight-authenticator-signing-keys \
+            --from-file=current.pem="${secret_dir}/current.pem" \
+            --dry-run=client -o yaml > "${secret_dir}/insight-authenticator-signing-keys.yaml"
+
+          make -C deploy/gitops seal-from-file ENV="${GITOPS_ENV}" NAMESPACE="${INFRA_NAMESPACE}" NAME=clickhouse-creds VALUE_FILE="${secret_dir}/clickhouse-creds.yaml"
+          make -C deploy/gitops seal-from-file ENV="${GITOPS_ENV}" NAMESPACE="${INFRA_NAMESPACE}" NAME=mariadb-creds VALUE_FILE="${secret_dir}/mariadb-creds.yaml"
+          make -C deploy/gitops seal-from-file ENV="${GITOPS_ENV}" NAMESPACE="${INFRA_NAMESPACE}" NAME=redis-creds VALUE_FILE="${secret_dir}/redis-creds.yaml"
+          make -C deploy/gitops seal-from-file ENV="${GITOPS_ENV}" NAMESPACE="${INSIGHT_NAMESPACE}" NAME=insight-db-creds VALUE_FILE="${secret_dir}/insight-db-creds.yaml"
+          make -C deploy/gitops seal-from-file ENV="${GITOPS_ENV}" NAMESPACE="${INSIGHT_NAMESPACE}" NAME=insight-authenticator-signing-keys VALUE_FILE="${secret_dir}/insight-authenticator-signing-keys.yaml"
+
+          rm -rf "${secret_dir}"
+
+      - name: Install L2 infra via gitops Makefile
+        run: |
+          set -euo pipefail
+          make -C deploy/gitops system ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
+          make -C deploy/gitops system-status ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
+
+      # keycloak-realm writes the Secret the keycloak-config-cli hook Job reads.
+      # deploy-app then writes the roster users of the tenant realm.
+      - name: Write the Keycloak config Secret
+        run: |
+          set -euo pipefail
+          # keycloak-realm no-ops (exit 0) when keycloak.deploy != true; this
+          # smoke requires the realm, so fail closed on a misconfigured env.
+          test "$(yq -r '.keycloak.deploy // false' "deploy/gitops/environments/${GITOPS_ENV}/values.yaml")" = "true"
+          make -C deploy/gitops keycloak-realm ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
+
+      - name: Deploy Insight via gitops Makefile
+        env:
+          PUBLISHED_VERSION: ${{ needs.publication.outputs.version }}
+        run: |
+          set -euo pipefail
+          INSIGHT_VERSION="${PUBLISHED_VERSION:-$(yq -r '.version' charts/insight/Chart.yaml)}"
+          echo "Installing the published chart ${INSIGHT_VERSION}"
+          # 10m: the atomic wait now also covers Keycloak's first boot (DB
+          # schema init) and the post-install keycloak-config-cli hook Job.
+          make -C deploy/gitops deploy-app \
+            ENV="${GITOPS_ENV}" \
+            KUBE_CTX="${KUBE_CONTEXT}" \
+            INSIGHT_VERSION="${INSIGHT_VERSION}" \
+            TIMEOUT=10m
+
+      - name: Verify Insight workloads
+        run: |
+          set -euo pipefail
+          make -C deploy/gitops status ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}" NAMESPACE="${INSIGHT_NAMESPACE}"
+
+          kubectl -n "${INSIGHT_NAMESPACE}" get pods -o wide
+          kubectl -n "${INSIGHT_NAMESPACE}" get svc
+
+          while IFS= read -r deployment; do
+            kubectl -n "${INSIGHT_NAMESPACE}" rollout status "${deployment}" --timeout=5m
+          done < <(kubectl -n "${INSIGHT_NAMESPACE}" get deployments -o name)
+
+          while IFS= read -r statefulset; do
+            kubectl -n "${INSIGHT_NAMESPACE}" rollout status "${statefulset}" --timeout=5m
+          done < <(kubectl -n "${INSIGHT_NAMESPACE}" get statefulsets -o name)
+
+          jobs=$(kubectl -n "${INSIGHT_NAMESPACE}" get jobs \
+            -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.ownerReferences[?(@.kind=="CronJob")].name}{"\n"}{end}')
+          while IFS=$'\t' read -r job cronjob; do
+            [[ -n "${job}" ]] || continue
+            if [[ -n "${cronjob}" ]]; then
+              echo "Skipping job/${job} owned by CronJob ${cronjob}"
+              continue
+            fi
+
+            kubectl -n "${INSIGHT_NAMESPACE}" wait "job/${job}" \
+              --for=condition=Complete \
+              --timeout=5m
+          done <<< "${jobs}"
+
+      # The chart publishes itself as an HTTPRoute, so a green rollout still
+      # says nothing about whether anything can reach it. This is the only step
+      # that leaves the cluster's own network.
+      - name: Verify the Envoy edge
+        run: |
+          set -euo pipefail
+
+          kubectl -n "${INFRA_NAMESPACE}" wait gateway/insight \
+            --for=condition=Programmed --timeout=180s
+
+          # HTTPRoute conditions hang off .status.parents[], where
+          # `kubectl wait --for=condition=` cannot see them.
+          route=$(kubectl -n "${INSIGHT_NAMESPACE}" get httproute -o name | head -1)
+          for _ in $(seq 1 30); do
+            accepted=$(kubectl -n "${INSIGHT_NAMESPACE}" get "${route}" \
+              -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')
+            [[ "${accepted}" == "True" ]] && break
+            sleep 4
+          done
+          kubectl -n "${INSIGHT_NAMESPACE}" get "${route}" -o yaml
+          [[ "${accepted}" == "True" ]] || { echo "${route} was never accepted by the Gateway" >&2; exit 1; }
+
+          # A 404 is Envoy answering for itself — the request never reached the
+          # gateway pod — so it fails here rather than counting as a response.
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+              "http://localhost:${EDGE_PORT}/" || true)
+            case "${code}" in
+              200|301|302|303|307|308|401|403)
+                echo "edge answered ${code}"
+                exit 0
+                ;;
+            esac
+            sleep 5
+          done
+
+          echo "edge never answered (last status: ${code:-none})" >&2
+          exit 1
+
+      # v3 runs as a gear in the analytics pod.
+      # A request without a token gets 401 from a served v3 route and 404
+      # from a route the pod does not serve.
+      - name: Verify Insight v3 Core routes in the analytics Service
+        run: |
+          set -euo pipefail
+          kubectl -n "${INSIGHT_NAMESPACE}" port-forward svc/insight-analytics 18081:8081 >/dev/null 2>&1 &
+          forward=$!
+          trap 'kill "${forward}" 2>/dev/null || true' EXIT
+
+          code=""
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+              "http://localhost:18081/v3/v1/dashboards" || true)
+            [[ "${code}" != "000" ]] && break
+            sleep 2
+          done
+
+          if [[ "${code}" != "401" ]]; then
+            printf 'v3 in analytics: expected HTTP 401 from /v3/v1/dashboards without a token, got %s\n' "${code:-none}" >&2
+            exit 1
+          fi
+
+      - name: Dump diagnostics on failure
+        if: failure()
+        run: |
+          set -euo pipefail
+          echo "::group::all pods"
+          kubectl get pods -A -o wide || true
+          echo "::endgroup::"
+
+          echo "::group::gitops status"
+          make -C deploy/gitops system-status ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}" || true
+          make -C deploy/gitops status ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}" NAMESPACE="${INSIGHT_NAMESPACE}" || true
+          echo "::endgroup::"
+
+          echo "::group::infra resources"
+          kubectl -n "${INFRA_NAMESPACE}" get all,pvc,secret,configmap,job,pod -o wide || true
+          echo "::endgroup::"
+
+          echo "::group::insight resources"
+          kubectl -n "${INSIGHT_NAMESPACE}" get all,pvc,secret,configmap,job,pod -o wide || true
+          echo "::endgroup::"
+
+          echo "::group::pod descriptions"
+          kubectl -n "${INFRA_NAMESPACE}" describe pods || true
+          kubectl -n "${INSIGHT_NAMESPACE}" describe pods || true
+          echo "::endgroup::"
+
+          echo "::group::pod logs"
+          for namespace in "${INFRA_NAMESPACE}" "${INSIGHT_NAMESPACE}"; do
+            while IFS= read -r pod; do
+              echo "----- ${namespace}/${pod} -----"
+              kubectl -n "${namespace}" logs "${pod}" --all-containers --prefix --tail=200 || true
+            done < <(kubectl -n "${namespace}" get pods -o name 2>/dev/null || true)
+          done
+          echo "::endgroup::"
+
+          echo "::group::edge"
+          kubectl -n "${INFRA_NAMESPACE}" get gateway -o yaml || true
+          kubectl -n "${INSIGHT_NAMESPACE}" get httproute -o yaml || true
+          kubectl -n envoy-gateway-system get pods,svc -o wide || true
+          echo "::endgroup::"
+
+          echo "::group::cluster events"
+          kubectl get events -A --sort-by=.lastTimestamp || true
+          echo "::endgroup::"
+
+          echo "::group::helm status"
+          helm -n "${INFRA_NAMESPACE}" list || true
+          helm -n "${INFRA_NAMESPACE}" status mariadb || true
+          helm -n "${INFRA_NAMESPACE}" status redis || true
+          helm -n "${INFRA_NAMESPACE}" status clickhouse || true
+          helm -n "${INSIGHT_NAMESPACE}" status insight || true
+          echo "::endgroup::"
+
+          echo "::group::gitops deploy logs"
+          find deploy/gitops/.deploy -maxdepth 1 -type f -print -exec tail -200 {} \; || true
+          echo "::endgroup::"
+
+      - name: Delete K3s cluster
+        if: always()
+        run: |
+          set -euo pipefail
+          k3d cluster delete "${CLUSTER_NAME}" || true

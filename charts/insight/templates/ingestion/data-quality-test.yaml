@@ -1,0 +1,99 @@
+{{- if .Values.ingestion.templates.enabled }}
+{{- /* Runs the data-quality check catalog — the dbt tests behind the
+       `data_quality` selector (selectors.yml). Each check emits one
+       structured finding line through the shared logger (stderr) for the
+       central log store. */}}
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: data-quality-test
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingestion-template
+spec:
+  # Loki labels every line of the pods with this tenant.
+  podMetadata:
+    labels:
+      insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
+  entrypoint: run
+  templates:
+    - name: run
+      # SECURITY:
+      #  Argo substitutes parameter refs as LITERAL TEXT at render time —
+      #  splicing them into shell, Python, or YAML source is a command-
+      #  injection sink. We pass every parameter via env vars and reference
+      #  them as `"$ENV_VAR"` in the shell, which is not parsed as code by
+      #  bash. Same convention as dbt-run.yaml.
+      inputs:
+        parameters:
+          - name: toolbox_image
+            default: {{ required "ingestion.toolboxImage is required when ingestion.templates.enabled=true" .Values.ingestion.toolboxImage | quote }}
+          - name: clickhouse_host
+            default: {{ include "insight.clickhouse.fqdn" . | quote }}
+          - name: clickhouse_port
+            default: {{ include "insight.clickhouse.port" . | quote }}
+          - name: clickhouse_user
+            default: {{ include "insight.clickhouse.syncUser" . | quote }}
+      activeDeadlineSeconds: 1800
+      script:
+        image: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+        imagePullPolicy: IfNotPresent
+        command: [bash]
+        env:
+          - name: CLICKHOUSE_PASSWORD
+            {{- include "insight.clickhouse.syncPasswordRef" . | nindent 12 }}
+          - name: CLICKHOUSE_HOST
+            value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+          - name: CLICKHOUSE_PORT
+            value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+          - name: CLICKHOUSE_USER
+            value: {{ `"{{inputs.parameters.clickhouse_user}}"` }}
+          # Warehouse topology from the platform ConfigMap:
+          # the profile's `cluster` key and the dbt project's cluster vars.
+          - name: CLICKHOUSE_CLUSTER_MODE
+            valueFrom:
+              configMapKeyRef:
+                name: {{ .Release.Name }}-platform
+                key: CLICKHOUSE_CLUSTER_MODE
+          - name: CLICKHOUSE_CLUSTER_NAME
+            valueFrom:
+              configMapKeyRef:
+                name: {{ .Release.Name }}-platform
+                key: CLICKHOUSE_CLUSTER_NAME
+          - name: INSIGHT_LOG_LEVEL
+            valueFrom:
+              configMapKeyRef:
+                name: {{ .Release.Name }}-platform
+                key: INSIGHT_LOG_LEVEL
+          # The install tenant: every log line of the step names it.
+          - name: INSIGHT_TENANT_ID
+            value: {{ include "insight.tenantId" . | quote }}
+          # Every tenant of the install: each gets a finding per check.
+          - name: INSIGHT_TENANTS
+            value: {{ include "insight.knownTenants" . | quote }}
+        source: |
+          set -euo pipefail
+          cd /ingestion/dbt
+          # Writes profiles.yml from env vars so no user input is ever spliced
+          # into YAML or shell text (same sink-closing pattern as dbt-run).
+          python3 /ingestion/scripts/dbt_profiles.py
+          # Data-quality checks are non-blocking: each carries severity=warn and
+          # store_failures=true in its own config, so findings exit 0 (only an
+          # operational error such as ClickHouse unreachable fails this step) and
+          # violating rows are kept for drill-down. --log-format json matches the
+          # dbt-run convention so the log collector parses dbt's events uniformly.
+          # The `|| RC=$?` keeps the finding emitter below alive under `set -e`.
+          RC=0
+          dbt test --profiles-dir . --selector data_quality --log-format json --log-level "${INSIGHT_LOG_LEVEL:-info}" || RC=$?
+          # Emit one finding per check through the shared logger (stderr, agreed
+          # line shape, #3191) — queryable as
+          # `| json | fields_event="data_quality_finding"` (Loki flattens nested
+          # keys with `fields_`). Built from dbt's own artifacts (not its logger);
+          # python3 reading files keeps the step free of shell/text interpolation.
+          python3 /ingestion/scripts/data_quality_findings.py --scope scheduled --dbt-exit-code "$RC"
+          exit "$RC"
+{{- end }}

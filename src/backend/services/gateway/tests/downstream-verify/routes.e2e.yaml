@@ -1,0 +1,13 @@
+version: 1
+defaults:
+  strip_request_headers:
+    - X-Real-IP
+    - Forwarded
+routes:
+  - prefix: /api/analytics
+    upstream: http://analytics:8081
+    strip_prefix: true
+    timeout_ms: 60000
+  - prefix: /api/identity
+    upstream: http://identity-resolution:8082
+    strip_prefix: true

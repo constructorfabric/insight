@@ -1,0 +1,836 @@
+# Talks to a customer-deployed `claude-team-proxy` HTTP endpoint, NOT to
+# claude.ai directly. The proxy is a headless-Chromium bridge that holds
+# the customer's sessionKey cookie inside the customer's environment and
+# presents the claude.ai web API as a plain HTTP service. Insight
+# authenticates with a shared bearer token (`proxy_auth_token`); the
+# cookie itself never leaves the customer.
+
+version: "7.0.4"
+type: DeclarativeSource
+
+# `check` uses members — cheapest endpoint, always returns ≥1 row
+# (the owner), no permission gates, no date-range complications.
+check:
+  type: CheckStream
+  stream_names:
+    - claude_team_members
+
+streams:
+  - type: DeclarativeStream
+    name: claude_team_members
+    primary_key:
+      - account/uuid
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          account:
+            type: object
+            properties:
+              uuid: { type: string }
+              tagged_id: { type: [string, "null"] }
+              full_name: { type: [string, "null"] }
+              email_address: { type: string }
+          role: { type: string }
+          seat_tier: { type: [string, "null"] }
+          created_at: { type: string }
+          updated_at: { type: string }
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: "{{ config['proxy_url'] }}"
+        path: "/api/organizations/{{ config['claude_org_id'] }}/members"
+        http_method: GET
+        request_headers:
+          Authorization: "Bearer {{ config['proxy_auth_token'] }}"
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['account']['uuid'] }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+
+  # Pending invites (accepted / expired ones drop from the response —
+  # we cannot reconstruct historical invite events from this endpoint,
+  # only the current pending set).
+  - type: DeclarativeStream
+    name: claude_team_invites
+    primary_key:
+      - uuid
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          uuid: { type: string }
+          email_address: { type: string }
+          role: { type: string }
+          status: { type: string }
+          created_at: { type: string }
+          expires_at: { type: string }
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: "{{ config['proxy_url'] }}"
+        path: "/api/organizations/{{ config['claude_org_id'] }}/invites"
+        http_method: GET
+        request_headers:
+          Authorization: "Bearer {{ config['proxy_auth_token'] }}"
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['uuid'] }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+
+  # Endpoint requires `billing:view`
+  # permission — not every operator's sessionKey has it. When the proxy returns
+  # HTTP 403, the error_handler IGNOREs the response and the stream
+  # commits zero records for that sync. Once the operator obtains
+  # a billing-capable sessionKey (rotate via the proxy Helm release)
+  # the next sync starts populating rows automatically.
+  - type: DeclarativeStream
+    name: claude_team_overage_spend
+    primary_key:
+      - account_uuid
+      - snapshot_date
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          # The reading's own date, so the grain is in the data and not only in
+          # the key. `collected_at` beside it keeps the time of that reading.
+          snapshot_date: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          account_uuid: { type: string }
+          account_email: { type: string }
+          account_name: { type: string }
+          seat_tier: { type: [string, "null"] }
+          is_enabled: { type: boolean }
+          monthly_credit_limit: { type: [number, "null"] }
+          used_credits: { type: number }
+          # Monetary unit of monthly_credit_limit / used_credits. The numbers are
+          # minor units (cents, decimal_places=2 per the sibling /usage extra_usage
+          # payload), e.g. monthly_credit_limit=10000 ⇒ $100.00.
+          currency: { type: [string, "null"] }
+          # True once a seat has exhausted its monthly credit limit: the vendor
+          # stops the extra usage. Distinct from used_credits >
+          # monthly_credit_limit, which only flags soft overage. Can be null.
+          out_of_credits: { type: [boolean, "null"] }
+          # Whether used_credits is measured before or after discount
+          # (e.g. 'post_discount').
+          used_credits_basis: { type: [string, "null"] }
+          # 'seat_tier' = limit inherited from the plan tier default;
+          # 'member' = per-member override.
+          limit_type: { type: [string, "null"] }
+          # Sit alongside is_enabled and say why a seat is disabled and until
+          # when — the only vendor signal that separates "extra usage is
+          # switched off" from "the seat is not assigned".
+          disabled_reason: { type: [string, "null"] }
+          disabled_until: { type: [string, "null"] }
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: "{{ config['proxy_url'] }}"
+        path: "/api/organizations/{{ config['claude_org_id'] }}/overage_spend_limits"
+        http_method: GET
+        request_headers:
+          Authorization: "Bearer {{ config['proxy_auth_token'] }}"
+        error_handler:
+          type: DefaultErrorHandler
+          response_filters:
+            - type: HttpResponseFilter
+              http_codes: [403]
+              action: IGNORE
+              error_message: "claude.ai returned 403 — sessionKey lacks billing:view permission. Stream skipped, sync continues."
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [items]
+      paginator:
+        type: DefaultPaginator
+        pagination_strategy:
+          type: PageIncrement
+          page_size: 100
+          start_from_page: 1
+        page_token_option:
+          type: RequestOption
+          field_name: page
+          inject_into: request_parameter
+        page_size_option:
+          type: RequestOption
+          field_name: per_page
+          inject_into: request_parameter
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          # The read day belongs in the key. This endpoint reports the billing
+          # month in progress and carries no history, so a month exists only in
+          # the rows read during it, and one API object is one reading of a
+          # seat. Keyed on seat-and-day each
+          # reading stands on its own, and a re-run on the same day still
+          # replaces its own row rather than adding a second.
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['account_uuid'] }}-{{ now_utc().strftime('%Y-%m-%d') }}"
+          - type: AddedFieldDefinition
+            path: [snapshot_date]
+            value: "{{ now_utc().strftime('%Y-%m-%d') }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+
+  # Per-user, per-day Claude Code metrics. The endpoint is the most
+  # expensive of the four, due to API-side aggregation.
+  #
+  # Date semantics: the API requires both start_date and end_date
+  # query params and treats them as INCLUSIVE single-day filters
+  # (start_date=X, end_date=X returns one day's data). We walk one
+  # day per request via DatetimeBasedCursor + P1D step, injecting
+  # the cursor value into BOTH params.
+  #
+  # The response also carries org-level `pr_attribution`,
+  # `top_users_by_prs` and `top_users_by_lines_of_code`. They are not
+  # per-user, so denormalising them into every user row would be wrong;
+  # claude_team_code_metrics_org below reads them as their own stream.
+  - type: DeclarativeStream
+    name: claude_team_code_metrics
+    primary_key:
+      - metric_date
+      - email
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          metric_date: { type: string }
+          email: { type: string }
+          api_key_name: { type: [string, "null"] }
+          status: { type: string }
+          # Note: avg_cost_per_day and total_cost come back as strings
+          # from the API (decimal-as-string convention). Kept as string
+          # in bronze — Silver layer can cast.
+          avg_cost_per_day: { type: string }
+          avg_lines_accepted_per_day: { type: number }
+          total_cost: { type: string }
+          total_lines_accepted: { type: number }
+          total_sessions: { type: number }
+          last_active: { type: string }
+          prs_with_cc: { type: number }
+          total_prs: { type: number }
+          prs_with_cc_percentage: { type: number }
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: "{{ config['proxy_url'] }}"
+        path: "/api/claude_code/metrics_aggs/users"
+        http_method: GET
+        request_headers:
+          Authorization: "Bearer {{ config['proxy_auth_token'] }}"
+        request_parameters:
+          organization_uuid: "{{ config['claude_org_id'] }}"
+          customer_type: "claude_ai"
+          subscription_type: "team"
+          sort_by: "total_lines_accepted"
+          sort_order: "desc"
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [users]
+      # An offset window is only exact over a total order, and sort_by names a
+      # measure everyone with no accepted lines ties on. A roster that fits in
+      # one page is one answer and cannot shift under the window; past the page
+      # the loss is real, which is what the staging completeness gate is for.
+      # 200 is a mitigation, not the fix.
+      paginator:
+        type: DefaultPaginator
+        pagination_strategy:
+          type: OffsetIncrement
+          page_size: 200
+        page_token_option:
+          type: RequestOption
+          field_name: offset
+          inject_into: request_parameter
+        page_size_option:
+          type: RequestOption
+          field_name: limit
+          inject_into: request_parameter
+    incremental_sync:
+      type: DatetimeBasedCursor
+      cursor_field: metric_date
+      cursor_datetime_formats:
+        - "%Y-%m-%d"
+      datetime_format: "%Y-%m-%d"
+      start_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ config.get('start_date') or day_delta(-7, format='%Y-%m-%d') }}"
+        datetime_format: "%Y-%m-%d"
+        min_datetime: "2025-11-24"
+      # Re-read the tail the vendor may still revise; no end bound.
+      # See README "Operational Constraints".
+      lookback_window: P2D
+      step: P1D
+      cursor_granularity: P1D
+      start_time_option:
+        type: RequestOption
+        field_name: start_date
+        inject_into: request_parameter
+      end_time_option:
+        type: RequestOption
+        field_name: end_date
+        inject_into: request_parameter
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['email'] }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+      # Inject the cursor's current value as `metric_date` on every
+      # row. The API does not include the date in per-user objects;
+      # without this, all rows from different days would collide on the
+      # primary key.
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [metric_date]
+            value: "{{ stream_interval.start_time }}"
+
+  # The org-level half of the same /claude_code/metrics_aggs/users
+  # response: pull-request attribution and the vendor's own top-user
+  # rankings. One record per day — field_path [] selects the envelope
+  # itself rather than the `users` array, and the org-level keys do not
+  # paginate, so this stream deliberately declares no paginator and
+  # costs one request per day on top of the per-user stream's pages.
+  #
+  # Kept out of claude_team_code_metrics because these values describe
+  # the organisation, not a person: copying them onto every user row
+  # would multiply one fact by the roster and make any sum wrong.
+  #
+  # No Silver target. The class contracts are per-person, and there is
+  # no org-grain AI class to receive an org fact — Bronze retention is
+  # the point: the vendor keeps no history, so a value not captured on
+  # the day it was published is gone.
+  - type: DeclarativeStream
+    name: claude_team_code_metrics_org
+    primary_key:
+      - metric_date
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          metric_date: { type: string }
+          # Vendor-defined shapes, kept whole rather than modelled: they
+          # are undocumented and empty on organisations without the
+          # Anthropic GitHub app, so pinning a shape now would be a guess.
+          pr_attribution: { type: [object, "null"] }
+          top_users_by_prs: { type: [array, "null"] }
+          top_users_by_lines_of_code: { type: [array, "null"] }
+          # The day's headcount as the vendor counts it. The per-user stream
+          # pages the same envelope, so this is the only figure that can say
+          # whether a stored day is complete.
+          # Declared last on purpose: the reconciler appends a new column to a
+          # table that already exists, so anywhere else would give a fresh
+          # install a different column order from a reconciled one.
+          total_users: { type: [number, "null"] }
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: "{{ config['proxy_url'] }}"
+        path: "/api/claude_code/metrics_aggs/users"
+        http_method: GET
+        request_headers:
+          Authorization: "Bearer {{ config['proxy_auth_token'] }}"
+        request_parameters:
+          organization_uuid: "{{ config['claude_org_id'] }}"
+          customer_type: "claude_ai"
+          subscription_type: "team"
+          limit: "1"
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+        # INVARIANT: an envelope is stored only for a day the user stream also
+        # returns rows for. A record advances its stream's cursor, so storing
+        # an empty day's envelope moves this cursor past the user cursor, and
+        # the user stream then re-reads days with no envelope from the same read.
+        record_filter:
+          type: RecordFilter
+          condition: "{{ (record.get('users') or []) | length > 0 }}"
+    incremental_sync:
+      type: DatetimeBasedCursor
+      cursor_field: metric_date
+      cursor_datetime_formats:
+        - "%Y-%m-%d"
+      datetime_format: "%Y-%m-%d"
+      start_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ config.get('start_date') or day_delta(-7, format='%Y-%m-%d') }}"
+        datetime_format: "%Y-%m-%d"
+        min_datetime: "2025-11-24"
+      lookback_window: P2D
+      step: P1D
+      cursor_granularity: P1D
+      start_time_option:
+        type: RequestOption
+        field_name: start_date
+        inject_into: request_parameter
+      end_time_option:
+        type: RequestOption
+        field_name: end_date
+        inject_into: request_parameter
+    transformations:
+      # The envelope also holds the per-user array and its paging flag.
+      # Keeping them here would store the roster twice — once per user row
+      # in claude_team_code_metrics and once more inside every org row.
+      - type: RemoveFields
+        field_pointers:
+          - [users]
+          - [has_next]
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            # The read is in the key, so each read of a day keeps its own
+            # envelope instead of overwriting the last. total_users is only
+            # true as of the read that returned it — a day still in progress
+            # legitimately reports fewer people than it ends with — so the
+            # completeness gate needs the reference belonging to the read it
+            # is judging, not the day's newest one.
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [metric_date]
+            value: "{{ stream_interval.start_time }}"
+
+  - type: DeclarativeStream
+    name: claude_team_member_activity
+    primary_key:
+      - metric_date
+      - account_uuid
+      - email
+      - collected_at
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          metric_date: { type: string }
+          account_uuid: { type: string }
+          name: { type: [string, "null"] }
+          email: { type: [string, "null"] }
+          role: { type: [string, "null"] }
+          seat_tier: { type: [string, "null"] }
+          chat_count: { type: [number, "null"] }
+          message_count: { type: [number, "null"] }
+          projects_created_count: { type: [number, "null"] }
+          projects_used_count: { type: [number, "null"] }
+          pull_request_count: { type: [number, "null"] }
+          code_session_count: { type: [number, "null"] }
+          file_edit_count: { type: [number, "null"] }
+          cowork_session_count: { type: [number, "null"] }
+          cowork_message_count: { type: [number, "null"] }
+          artifacts_created_count: { type: [number, "null"] }
+          code_artifacts_created_count: { type: [number, "null"] }
+          cowork_artifacts_created_count: { type: [number, "null"] }
+          days_active: { type: [number, "null"] }
+          estimated_spend_us_dollars: { type: [number, "null"] }
+          last_active: { type: [string, "null"] }
+          marble_heron_message_count: { type: [number, "null"] }
+    retriever:
+      type: SimpleRetriever
+      requester: &member_activity_requester
+        type: HttpRequester
+        url_base: "{{ config['proxy_url'] }}"
+        path: "/api/organizations/{{ config['claude_org_id'] }}/analytics/activity/users"
+        http_method: GET
+        request_headers:
+          Authorization: "Bearer {{ config['proxy_auth_token'] }}"
+        request_parameters:
+          # Every other accepted sort drops members whose sorted field is zero.
+          sort: "days_active"
+          order: "desc"
+          page: "{{ next_page_token['next_page_token'] if next_page_token else 1 }}"
+          page_size: "100"
+        error_handler:
+          type: DefaultErrorHandler
+          response_filters:
+            - type: HttpResponseFilter
+              http_codes: [403]
+              action: IGNORE
+              error_message: "claude.ai returned 403 — the session is not an organisation Owner or Primary Owner. Stream skipped, sync continues."
+            # INVARIANT: every status that names its own handling is matched before
+            # the member-list check below. That check's predicate cannot see the
+            # status, so an error body reaching it fails the read at once: a
+            # transient status missing here is no longer retried.
+            - type: HttpResponseFilter
+              http_codes: [429]
+              action: RATE_LIMITED
+            - type: HttpResponseFilter
+              http_codes: [408, 409, 425, 499,
+                           500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511,
+                           512, 513, 514, 515, 516, 517, 518, 519, 520, 521, 522, 523,
+                           524, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535,
+                           536, 537, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547,
+                           548, 549, 550, 551, 552, 553, 554, 555, 556, 557, 558, 559,
+                           560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571,
+                           572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583,
+                           584, 585, 586, 587, 588, 589, 590, 591, 592, 593, 594, 595,
+                           596, 597, 598, 599]
+              action: RETRY
+            # WORKAROUND: a day before the vendor's data floor is a 400 whose JSON
+            # error names the floor. Matching that parsed message, not the status,
+            # keeps a floor the vendor moves later from failing every sync at the
+            # stuck cursor; text in an HTML page or a retried status never matches.
+            - type: HttpResponseFilter
+              predicate: "{{ 'is only available from' in ((response.get('error') or {}).get('message') or '') }}"
+              action: IGNORE
+              error_message: "claude.ai holds no member activity for this day (before its data floor). Day skipped, sync continues."
+            - type: HttpResponseFilter
+              http_codes: [401]
+              action: FAIL
+              failure_type: config_error
+              error_message: "claude-team-proxy answered 401: it refused the bearer token, or the claude.ai session it holds has expired. Check proxy_auth_token and the session key installed on the proxy."
+            - type: HttpResponseFilter
+              http_codes: [404]
+              action: FAIL
+              failure_type: config_error
+              error_message: "claude-team-proxy answered 404: the organisation or the route was not found. Check claude_org_id and proxy_url."
+            - type: HttpResponseFilter
+              http_codes: [400]
+              action: FAIL
+              failure_type: system_error
+              error_message: "claude.ai refused the member activity request: {{ (response.get('error') or {}).get('message') or 'HTTP 400' }}"
+            # WORKAROUND: any other answer without a member list (an HTML page from
+            # the proxy's browser, a JSON body without `members`, a status no filter
+            # above names) decodes to no records; fail instead of reading it as an
+            # empty day the cursor then moves past.
+            - type: HttpResponseFilter
+              predicate: "{{ response.get('members') is none }}"
+              action: FAIL
+              failure_type: system_error
+              error_message: "claude.ai answered the member activity request without a member list, so the day cannot be read. The logged request names the status."
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [members]
+      # Every member ties on a one-day read, so no page walk is exact; the
+      # staging gate rejects a read whose distinct members differ from the
+      # members its pages returned.
+      paginator: &member_activity_paginator
+        type: DefaultPaginator
+        pagination_strategy:
+          type: CursorPagination
+          cursor_value: "{{ response['page'] + 1 }}"
+          stop_condition: "{{ not response.get('has_more') }}"
+    incremental_sync: &member_activity_cursor
+      type: DatetimeBasedCursor
+      cursor_field: metric_date
+      cursor_datetime_formats:
+        - "%Y-%m-%d"
+      datetime_format: "%Y-%m-%d"
+      start_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ config.get('start_date') or day_delta(-7, format='%Y-%m-%d') }}"
+        datetime_format: "%Y-%m-%d"
+        min_datetime: "2026-01-01"
+      # WORKAROUND: claude.ai refuses today (UTC) with a 400. End at yesterday's last
+      # second: the CDK's last window includes its end, so midnight would span two days.
+      end_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ day_delta(-1, format='%Y-%m-%dT23:59:59Z') }}"
+        datetime_format: "%Y-%m-%dT%H:%M:%SZ"
+      lookback_window: P2D
+      step: P1D
+      cursor_granularity: P1D
+      start_time_option:
+        type: RequestOption
+        field_name: start_date
+        inject_into: request_parameter
+      end_time_option:
+        type: RequestOption
+        field_name: end_date
+        inject_into: request_parameter
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          # INVARIANT: the read is in the key. Keyed on day and member alone, a
+          # later read of the day replaces this read's rows, and the gate can then
+          # neither judge this read nor fall back to it when the later one fails.
+          # The member is the gate's identity, account_uuid else the lowercased
+          # email, so two members without a uuid never collapse into one row.
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record.get('account_uuid') or ((record.get('email') or '') | trim | lower) }}-{{ record['collected_at'] }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+          - type: AddedFieldDefinition
+            path: [metric_date]
+            value: "{{ stream_interval.start_time }}"
+
+  # The envelope of every page of the same walk, with the number of members
+  # that page returned. The staging gate judges each read of
+  # claude_team_member_activity by it: pages 1..n ending on has_more false,
+  # one `total` throughout, nothing truncated, and as many distinct members
+  # stored as the pages returned. The two streams walk the pages in separate
+  # requests.
+  - type: DeclarativeStream
+    name: claude_team_member_activity_org
+    primary_key:
+      - metric_date
+      - page
+      - collected_at
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          metric_date: { type: string }
+          total: { type: [number, "null"] }
+          total_basis: { type: [string, "null"] }
+          page: { type: [number, "null"] }
+          page_size: { type: [number, "null"] }
+          has_more: { type: [boolean, "null"] }
+          sort: { type: [string, "null"] }
+          order: { type: [string, "null"] }
+          artifact_type: { type: [string, "null"] }
+          truncated: { type: [boolean, "null"] }
+          data_as_of: { type: [string, "null"] }
+          median_spend_us_dollars: { type: [number, "null"] }
+          members_returned: { type: integer }
+    retriever:
+      type: SimpleRetriever
+      requester: *member_activity_requester
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+        # INVARIANT: an empty day (total 0, no members) stores nothing, or this
+        # cursor passes the member cursor on every quiet day. A page that counts
+        # members it does not return is kept, so that day is reported, not silent.
+        record_filter:
+          type: RecordFilter
+          condition: "{{ (record.get('members') or []) | length > 0 or (record.get('total') or 0) > 0 }}"
+      paginator: *member_activity_paginator
+    incremental_sync: *member_activity_cursor
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [members_returned]
+            value: "{{ (record.get('members') or []) | length }}"
+            value_type: integer
+      - type: RemoveFields
+        field_pointers:
+          - [members]
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          # INVARIANT: the page and the read are in the key, so every page of every
+          # read keeps its own envelope; `total` is true only as of its own read.
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['page'] }}-{{ record['collected_at'] }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+          - type: AddedFieldDefinition
+            path: [metric_date]
+            value: "{{ stream_interval.start_time }}"
+
+spec:
+  type: Spec
+  connection_specification:
+    $schema: http://json-schema.org/draft-07/schema#
+    type: object
+    required:
+      - insight_tenant_id
+      - insight_source_id
+      - claude_org_id
+      - proxy_url
+      - proxy_auth_token
+    properties:
+      insight_tenant_id:
+        type: string
+        title: Insight Tenant ID
+        description: Tenant isolation identifier (UUID), injected as `insight_tenant_id` field into every record
+        order: 0
+      claude_org_id:
+        type: string
+        title: Organization ID
+        order: 1
+      proxy_url:
+        type: string
+        title: Proxy URL
+        order: 2
+      proxy_auth_token:
+        type: string
+        title: Proxy token
+        airbyte_secret: true
+        order: 3
+      insight_source_id:
+        type: string
+        title: Source Instance ID
+        description: Optional connector instance identifier for multi-instance deployments. Set by the reconcile loop from the K8s Secret annotation `insight.cyberfabric.com/source-id`.
+        default: ""
+        order: 4
+      start_date:
+        type: string
+        title: Start date
+        description: If empty, Insight loads the last 7 days. Use the format YYYY-MM-DD.
+        default: ""
+        order: 5
+    additionalProperties: true
+
+metadata:
+  autoImportSchema:
+    claude_team_members: true
+    claude_team_invites: true
+    claude_team_overage_spend: true
+    claude_team_code_metrics: true

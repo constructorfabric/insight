@@ -1,0 +1,79 @@
+version: 2
+
+sources:
+  - name: bronze_github_directory
+    # Source freshness: the newest Airbyte row must be recent, else the sync
+    # silently stopped and logins for newly-added members start failing with
+    # no error anywhere.
+    freshness:
+      warn_after: {count: 36, period: hour}
+      error_after: {count: 72, period: hour}
+    loaded_at_field: _airbyte_extracted_at
+    schema: bronze_github_directory
+    tables:
+      - name: org_members
+
+models:
+
+  - name: github_directory__org_members_snapshot
+    description: "SCD2 snapshot of the GitHub organization roster (appends a version on tracked-field change). Feeds the fields-history / identity-inputs chain."
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: github_directory__org_members_fields_history
+    description: "Field-level change log of the GitHub member profile, derived from github_directory__org_members_snapshot. entity_id is the member's immutable numeric GitHub id, stringified. Input to github_directory__identity_inputs."
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: github_directory__identity_inputs
+    description: "Identity-resolution inputs from the GitHub member roster (membership, canonical person profile, id binding on the numeric member id, username, display_name and email observations). Unioned into silver.identity_inputs via the silver:identity_inputs tag; source_type is 'github'."
+    columns:
+      - name: unique_key
+        description: "Stable identity-observation event key."
+        tests:
+          - not_null
+          - unique
+      - name: insight_tenant_id
+        description: "Insight tenant receiving the observation."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector instance that produced the observation."
+        tests:
+          - not_null
+      - name: insight_source_type
+        description: "Account provider used for identity binding."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['github']
+      - name: source_account_id
+        description: "Provider-native account identifier."
+      - name: value_type
+        description: "Identity, roster-membership, or canonical-profile claim type."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['id', 'email', 'username', 'display_name', 'roster_membership', 'person_email', 'person_username', 'person_display_name']
+      - name: value
+        description: "Claim value, or an empty string for a deletion."
+      - name: value_field_name
+        description: "Source field that produced the claim."
+      - name: operation_type
+        description: "Whether the claim is added or removed."
+      - name: _synced_at
+        description: "Timestamp assigned to the identity observation."
+      - name: _version
+        description: "ReplacingMergeTree version derived from the observation timestamp."

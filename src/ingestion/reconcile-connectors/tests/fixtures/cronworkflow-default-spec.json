@@ -1,0 +1,46 @@
+{
+  "schedules": [
+    "0 4 * * *"
+  ],
+  "timezone": "UTC",
+  "concurrencyPolicy": "Forbid",
+  "startingDeadlineSeconds": 300,
+  "workflowMetadata": {
+    "labels": {
+      "insight.cyberfabric.com/sync-instance": "example-connector-example-sync"
+    }
+  },
+  "workflowSpec": {
+    "workflowTemplateRef": {
+      "name": "ingestion-pipeline"
+    },
+    "arguments": {
+      "parameters": [
+        {
+          "name": "sync_dedup",
+          "value": "true"
+        },
+        {
+          "name": "connection_name",
+          "value": "example-connector-main-example-conn"
+        },
+        {
+          "name": "insight_source_id",
+          "value": "main"
+        },
+        {
+          "name": "data_source",
+          "value": "example-connector"
+        },
+        {
+          "name": "dbt_select",
+          "value": ""
+        },
+        {
+          "name": "dbt_select_staging",
+          "value": ""
+        }
+      ]
+    }
+  }
+}

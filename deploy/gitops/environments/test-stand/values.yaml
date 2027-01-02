@@ -1,0 +1,583 @@
+##
+## Insight umbrella — test-stand overlay (insight-test.cfabric.org).
+##
+## The values file CI passes to `helm upgrade --install` after publishing a
+## new umbrella chart from `main`. It is
+## also the file a human passes for a manual upgrade — there is no second,
+## hidden copy anywhere.
+##
+## ─────────────────────────────────────────────────────────────────────────
+## THE CONTRACT THIS FILE HAS TO KEEP
+## ─────────────────────────────────────────────────────────────────────────
+## An upgrade with this file must be semantically identical to the release
+## already installed on the stand, EXCEPT for the chart version. That is not
+## a nice-to-have: the first automated deploy runs against a stand that has
+## real state (a Keycloak realm, generated signing keys, database
+## credentials the operators own, a seeded tenant), and anything this file
+## says differently from the live release is a change that lands the moment
+## CI first fires — unreviewed, at merge speed, on a published stand.
+##
+## Verify before changing anything here:
+##     helm get values insight -n insight -o yaml            # what runs now
+##     make diff ENV=test-stand INSIGHT_VERSION=<version>    # render-vs-render
+##
+## ─────────────────────────────────────────────────────────────────────────
+## WHAT THIS FILE DOES NOT CONTAIN
+## ─────────────────────────────────────────────────────────────────────────
+## No secrets, and no way to reconstruct one. The repository is public.
+## Exactly one secret-shaped key exists in the chart's surface that this
+## stand needs — `authenticator.oidc.clientSecret` — and it is left empty
+## here on purpose; see the long note on it below for how the deploy
+## supplies it. Everything else the release consumes arrives through
+## `existingSecret` / `passwordSecret` references to Secrets that already
+## live in the cluster.
+##
+## In-cluster Service DNS names and the tenant UUID DO appear below. They
+## are configuration, not credentials: none of them is reachable or
+## meaningful outside this cluster, and the chart cannot dial the
+## datastores without them.
+##
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Credentials mode — deliberately NOT the gitops mode
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Every other environment in this tree runs `deploymentMode: gitops` +
+# `autoGenerate: false`, because the gitops model pre-creates
+# `insight-db-creds` from sealed secrets and composes the per-service config
+# Secrets with scripts/compose-app-secrets.sh.
+#
+# This env keeps `helm` + `autoGenerate: true`, matching the installed
+# release. Three independent reasons, any one of which is sufficient:
+#
+#  1. The chart wraps `insight-analytics-config`,
+#     `insight-authenticator-config` and `insight-identity-resolution-config`
+#     in `{{- if .Values.credentials.autoGenerate }}`. Flipping to gitops
+#     mode makes the chart stop emitting all three, so they are present in
+#     the previous release manifest and absent from the new one — i.e. Helm
+#     DELETES them mid-upgrade, and the services that mount them via
+#     `envFrom` fail to start. Recovering needs a `helm.sh/resource-policy:
+#     keep` annotation applied to all three BEFORE the upgrade. That is a
+#     migration, not a values change.
+#
+#  2. `autoGenerate: true` does not generate anything here. The chart reuses
+#     an existing `insight-db-creds` through `lookup`, which works because
+#     this stand is upgraded with `helm upgrade` (a live API server) and not
+#     rendered by a reconcile loop. The rotation hazard the chart's own
+#     values.yaml warns about is specific to `helm template`, where `lookup`
+#     returns nil — it does not apply to this deploy path. The chart's
+#     validator enforces the pairing in the other direction anyway: it
+#     refuses `gitops` + `autoGenerate: true`.
+#
+#  3. Under gitops mode the three config Secrets would instead be composed
+#     by scripts/compose-app-secrets.sh, which reads the OIDC client secret
+#     from `insight-oidc` under the key `oidc-client-secret`. The Secret on
+#     this stand carries that value under the key `client-secret`. The
+#     script's lookup would miss, fall back to the (correctly empty)
+#     `authenticator.oidc.clientSecret` below, and write a BLANK client
+#     secret into the authenticator's config — a confidential OIDC client
+#     with no secret, i.e. login broken on the next pod restart, with every
+#     pod still reporting healthy.
+#
+# Switch to gitops mode only as its own reviewed change, with the keep
+# annotations applied first and the key-name mismatch resolved.
+credentials:
+  deploymentMode: helm
+  autoGenerate: true
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  keycloak — the chart's bundled IdP (insight-keycloak subchart)
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# The stack's own Keycloak (ADR-0003): a stateless `start` Deployment whose
+# entire state lives in the MariaDB `keycloak` database — created and
+# granted by the chart's `mariadb-init-svcdbs` hook Job precisely because
+# `deploy: true` here — with realm content coming exclusively from the
+# keycloakConfig Job below.
+#
+# It is published at /kc by the `keycloak.route` block below — still inside
+# this `keycloak:` key, past the database wiring — which the umbrella renders
+# as an HTTPRoute the RELEASE owns. Not an Ingress: the chart's `ingress` keys
+# are gone, and one written here would be silently ignored.
+keycloak:
+  deploy: true
+  # Advertised issuer base — the URL the browser AND the authenticator pod
+  # both resolve. MUST end in /kc: Keycloak 26's hostname-v2 does not fold
+  # `--http-relative-path` into the advertised issuer, so the prefix has to
+  # be part of the hostname the subchart passes.
+  hostname: "https://insight-test.cfabric.org/kc"
+  admin:
+    # Generate-once bootstrap admin, created by the L0/L2 bring-up outside
+    # this repo. Not sealed, not templated, not rotated by a deploy.
+    existingSecret: "insight-keycloak-admin"
+  database:
+    # The operator's single-writer Service, for the same reason as
+    # `mariadb.host` below — see that comment.
+    host: "mariadb-primary.mariadb.svc.cluster.local"
+    port: 3306
+    name: "keycloak"
+    # The existing application user. The chart's init Job grants it the
+    # `keycloak` database, so no separate MariaDB user or credential exists
+    # for Keycloak — the password is the same `mariadb-password` already in
+    # `insight-db-creds`.
+    username: "insight"
+    passwordSecret: {name: "insight-db-creds", key: "mariadb-password"}
+
+  # ───────────────────────────────────────────────────────────────────────
+  # keycloak.route — the /kc edge, and the ONLY thing that publishes it
+  # ───────────────────────────────────────────────────────────────────────
+  # The umbrella renders this block as an HTTPRoute owned by the release, so
+  # `helm upgrade` creates it and patches it on every deploy. Two writers on one
+  # object means whoever ran last decides where /kc points, and neither writer
+  # reports the conflict.
+  #
+  # Keycloak rides the APPLICATION's hostname because it has no DNS record of
+  # its own. That is safe only because Gateway API gives the longest matching
+  # PathPrefix priority, so the gateway route's "/" cannot swallow /kc.
+  #
+  # Ordering note for a namespace rebuild: Gateway API awards a contested path
+  # to the OLDEST route. A stale route still claiming /kc has to be deleted
+  # BEFORE this one is rendered, not after — otherwise the upgrade succeeds,
+  # the HTTPRoute is `Accepted`, and requests keep going to the stale backend.
+  route:
+    # /kc on the SAME public hostname as the application. Keycloak serves
+    # under /kc natively (--http-relative-path), so there is no rewrite here
+    # and the prefix is part of the advertised issuer above — strip it and
+    # discovery breaks in a way that looks like a TLS problem.
+    enabled: true
+    host: insight-test.cfabric.org
+    parentRef:
+      name: insight
+      namespace: envoy-gateway-system
+      sectionName: https
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  keycloakConfig — realm as code (ADR-0003)
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# The chart's keycloak-config-cli post-install/post-upgrade hook Job applies
+# the tenant realms that the chart renders from `tenants` below. The import
+# cache is OFF, so each deploy applies the realm again and admin-console edits
+# do not survive.
+#
+# Keep this banner immediately above `keycloakConfig:`. It documents that key
+# only.
+#
+# The realm `insight` has the seeded roster as local password users. The
+# deploy writes these users to keycloak/local-login-users.generated.yaml with
+# `make local-login-values`, from the same roster module that writes
+# `identity.persons`. Thus the realm and the person table stay one roster.
+keycloakConfig:
+  enabled: true
+  # The subchart's in-release Service over plain HTTP; the /kc relative path
+  # is part of the URL. `allowInsecureUrl` is required for a non-https URL
+  # and is acceptable only because this hop never leaves the cluster network
+  # — TLS terminates at the edge for the public name.
+  url: "http://insight-keycloak:8085/kc"
+  allowInsecureUrl: true
+  # The roster personas sign in with the realm password form. This is a test
+  # stand: no real user signs in here.
+  allowLocalLogin: true
+  # The Job takes this Secret by `envFrom`, so every key in it becomes an env
+  # var of the Job. The bring-up composes it, and it carries two things:
+  #
+  #   * the config-cli login, keyed KEYCLOAK_USER / KEYCLOAK_PASSWORD — the
+  #     bootstrap admin from `insight-keycloak-admin`; and
+  #   * the confidential client secret, from `insight-oidc`, which the Job
+  #     writes into the realm's `insight-authenticator` client on each deploy.
+  #     The deploy reads the same `insight-oidc` Secret for
+  #     `authenticator.oidc.clientSecret`, so one value has no second copy.
+  #
+  # It does not carry the persona password: see extraEnv below.
+  existingSecret: "insight-keycloak-config"
+  # The password of the roster personas. The deploy workflow writes the
+  # Secret `insight-seed-persona` from TEST_STAND_PERSONA_PASSWORD before
+  # `make deploy`. The realm users get $(env:INSIGHT_SEED_PERSONA_PASSWORD).
+  extraEnv:
+    - name: INSIGHT_SEED_PERSONA_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: insight-seed-persona, key: password}
+
+# The one tenant of the stand. The realm keeps the name `insight`, so the
+# issuer is https://insight-test.cfabric.org/kc/realms/insight (scheme and
+# path from keycloak.hostname). `host` must be the host of gateway.route and
+# keycloak.route.
+#
+# localLogin: a sign-in through the realm password form resolves by
+# (source_type `keycloak`, the `idp_sub` claim). The chart sets the user
+# attribute `idp_sub` to the roster uuid. Do not change it to `sub`: the
+# keycloakConfig Job creates users through the admin REST API, and Keycloak
+# then gives each user its own id. Each sign-in then authenticates and finds
+# no person. seed-stand.sh reads the source type back from the authenticator
+# config (`idp__local_login`), so the seed and the sign-in agree.
+tenants:
+  - realm: insight
+    tenantId: "3f1d8f4e-6c2a-4a9b-91d7-8e5c0b2a7f36"
+    host: insight-test.cfabric.org
+    identityProviders: []
+    localLogin:
+      sourceType: keycloak
+      externalIdClaim: idp_sub
+      passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
+
+global:
+  insightV3Core:
+    deploy: true
+  mcp:
+    enabled: true
+    publicUrl: "https://insight-test.cfabric.org"
+  sqlApi:
+    enabled: true
+  externalSources:
+    - id: 74feab6d-c93d-5859-60c5-892b64471c08
+      provider: github
+      webBaseUrl: https://git.example.com
+  # Not set, and worth knowing why: `global.observability.otlp.endpoint` is left at
+  # the chart's empty default, which means every service emits structured
+  # JSON to stdout and exports no OTLP. There is no collector on this stand
+  # to export to (all `system.*` toggles in inventory.yaml are false), and a
+  # non-empty endpoint pointed at nothing costs every pod a retry loop.
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Datastores — all external, all operator-managed, none deployed by us
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# The umbrella never runs a datastore; these four blocks are pure wiring —
+# the host/port/database/username strings the app services and the chart's
+# init Jobs dial. Passwords are NOT here: each subchart defaults its
+# `passwordSecret` to a key of `insight-db-creds`, which the L0/L2 bring-up
+# composed from the credentials the operators generated.
+#
+# There is no `deploy: false` on these blocks. The chart has no deploy
+# switch for any datastore, so such a key would read like an off switch
+# someone could flip and would in fact be ignored.
+
+clickhouse:
+  # A PER-POD Service, not the cluster-wide one, and that distinction is
+  # load-bearing.
+  #
+  # This stand runs the release standalone (clusterMode off): its databases
+  # are Atomic and its tables plain MergeTree, so DDL and rows reach the one
+  # server a statement lands on. Pointed at a Service that fans out across
+  # replicas, each new HTTP connection can land on a different server, and
+  # the post-install migration's statements scatter across servers that then
+  # disagree about which tables exist — ClickHouse's UNKNOWN_TABLE from
+  # whichever server answers a later statement. Airbyte writes and analytics
+  # reads would scatter the same way.
+  #
+  # `chi-<chi>-<cluster>-<shard>-<replica>` is the Altinity operator's
+  # per-pod Service, so this name always resolves to exactly one server. It
+  # is used even where the installation currently runs a single replica: the
+  # guarantee then lives in this file rather than in a replica count, so
+  # scaling out cannot silently reintroduce round-robin DDL.
+  #
+  # A clustered stand is a different install: clusterMode + clusterName set,
+  # host at the cluster-wide Service, and the data of an existing standalone
+  # install copied by hand first (INSERT ... SELECT).
+  host: chi-clickhouse-clickhouse-0-0.clickhouse.svc.cluster.local
+  port: 8123
+  database: insight
+  username: insight
+  fieldValueMap:
+    enabled: true
+
+mariadb:
+  # The operator's `-primary` Service, not the all-members one.
+  #
+  # MariaDB runs here as a Galera cluster, which certifies every write
+  # across all members. Concurrent writers arriving on different members
+  # through a round-robin Service produce certification conflicts, which a
+  # schema-migration Job — many statements, one transaction each, no retry —
+  # surfaces as lock-wait/deadlock errors and a failed upgrade. The operator
+  # keeps `-primary` pointed at a single member and moves it on failover, so
+  # this address gives a single writer without pinning a pod name.
+  host: mariadb-primary.mariadb.svc.cluster.local
+  port: 3306
+  database: insight
+  username: insight
+
+redis:
+  # The replication group's primary Service — NOT a Redis Cluster endpoint.
+  #
+  # The authenticator's Redis client is compiled without cluster support
+  # (src/backend/Cargo.toml enables only tokio-comp and connection-manager;
+  # the Rust `redis` crate feature-gates cluster behind "cluster"), and it
+  # opens a plain standalone connection. A clustered Redis answers MOVED for
+  # any key the contacted node does not own, and that client cannot follow
+  # the redirect — so every session operation whose key hashes to a slot
+  # owned by another node fails, and /auth/login returns 500. Sessions are
+  # not optional: a Redis the authenticator cannot address means nobody can
+  # log in, which is exactly what the smoke gate is there to catch.
+  #
+  # `-master` selects on the operator's redis-role=master label, so it
+  # follows a failover without the client noticing.
+  host: redis-master.redis.svc.cluster.local
+  port: 6379
+
+redpanda:
+  # ONE comma-separated `host:PORT` bootstrap string, not a host/port pair
+  # like the datastores above — the chart hands this to a Kafka client
+  # verbatim, so a bare hostname silently becomes host:9092 and never
+  # connects. 9093 is the internal Kafka API listener of the redpanda chart.
+  # Confirm the port on a stand with:
+  #   kubectl -n redpanda get svc redpanda \
+  #     -o jsonpath='{range .spec.ports[*]}{.name}={.port}{"\n"}{end}'
+  brokers: redpanda.redpanda.svc.cluster.local:9093
+
+ingestion:
+  templates:
+    # The umbrella's Argo WorkflowTemplates / CronWorkflows. On this stand
+    # Argo Workflows is installed (outside this repo) and configured to watch
+    # this namespace, so the templates are useful here — unlike the local
+    # sandbox, where they are off because the controller only watches its own
+    # namespace.
+    enabled: true
+  reconcile:
+    destinationName: clickhouse-bronze
+    # `<argo-release-name>-<argo-namespace>` — the instance id the Argo
+    # controller filters Workflows on. A wrong value here produces Workflows
+    # that are created and never picked up.
+    argoInstanceId: "argo-workflows-argo"
+  airbyteSync:
+    statusUnreadableThresholdSeconds: 3600
+
+airbyte:
+  # `namespace` does two things and only one of them is the URL: it also
+  # decides where the chart renders the Role/RoleBinding that lets the
+  # reconcile loop read Airbyte's own auth Secret. Left empty it defaults to
+  # the release namespace, so the RBAC would land in `insight`, where that
+  # Secret does not exist — and connector provisioning then fails at run time
+  # while every pod still looks healthy.
+  namespace: airbyte
+  # Deliberately empty: the chart computes
+  # http://<release>-airbyte-server-svc.<namespace>.svc.cluster.local:8001
+  # from the release name and the namespace above, which is the address on
+  # this stand. Set it only for a non-standard URL.
+  apiUrl: ""
+
+# No image overrides anywhere in this file, on purpose. Each subchart renders
+# `image.tag | default .Chart.AppVersion`, so a published chart version
+# already names a coherent, tested set of images — which is the whole premise
+# of deploying by chart version. Pinning one service's tag here would hold it
+# on a different build from everything around it and make the deployed state
+# unreadable from the chart version alone.
+
+analytics:
+  replicaCount: 1 # chart default is 2; one is enough for a test stand
+  v3:
+    serviceKey:
+      secret: insight-v3-service-key
+    alerts:
+      enabled: true
+      redis:
+        host: redis-master.redis.svc.cluster.local
+  metricCatalog:
+    tenantMetricsEnabled: true
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+
+gitCliProxy:
+  deploy: true
+  persistence:
+    # The CSI driver applies fsGroup only to a ReadWriteOnce volume with an fsType; without it the non-root pod cannot write.
+    storageClass: cinder-ext4
+    accessMode: ReadWriteOnce
+    size: 15Gi
+  networkPolicy:
+    enabled: true
+    allowedNamespaceLabels:
+      - key: kubernetes.io/metadata.name
+        values: [airbyte]
+
+frontend:
+  replicaCount: 1
+  route:
+    # Correct, and also the chart's own default: the UI is never published
+    # directly. The gateway owns the only public route and proxies "/" to
+    # this Service, so a second entry point here would bypass the auth edge
+    # entirely.
+    #
+    # `route`, not `ingress`: the `ingress` keys are gone; leaving one here
+    # would be silently ignored.
+    enabled: false
+
+gateway:
+  replicaCount: 1
+  metrics:
+    enabled: true
+  route:
+    # The public entry point, rendered BY THE CHART. A hand-applied copy beside
+    # it would be a second writer on one object.
+    #
+    # `host` must be the host of the tenant in `tenants` above. The chart
+    # refuses a tenant host that no route serves.
+    enabled: true
+    host: insight-test.cfabric.org
+    parentRef:
+      # The shared Envoy Gateway, which lives in the controller's own
+      # namespace — a namespace this deploy's credential cannot see at all.
+      # It does not need to: attaching to a Gateway is a reference, and the
+      # `Accepted` condition the deploy checks afterwards is written onto the
+      # HTTPRoute in THIS namespace.
+      name: insight
+      namespace: envoy-gateway-system
+      sectionName: https
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 128Mi}
+    # No `gateway.routes` override. Overriding a list REPLACES the chart's
+    # table rather than merging into it, so any route a later chart release
+    # adds would silently stop being served — which is the opposite of what a
+    # deploy-the-newest-chart stand wants. Re-add only to CHANGE a route, never
+    # to restate the defaults, and diff against the gateway subchart's
+    # values.yaml first. ("/" and "/auth/*" are not in that table at all: the
+    # gateway generates them from its frontUrl and authenticatorUrl, which is
+    # why the UI and login work with no route entry.)
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Authenticator — OIDC login, Redis sessions, gateway-JWT mint
+# ═══════════════════════════════════════════════════════════════════════════
+authenticator:
+  replicaCount: 1
+
+  # Honour `/auth/login?__override=<email>` — the session is minted for that
+  # person instead of the authenticated one.
+  #
+  # TRUE here because it is true on the installed release, and this file's
+  # job is to be equivalent to what runs. It is NOT endorsed: the chart's own
+  # values.yaml says this is for dev/demo environments only and "MUST stay
+  # false anywhere real users log in", and the service gates it on this flag
+  # alone — no role check, and it resolves an email regardless of tenant. On
+  # a stand reachable from the internet that is a standing impersonation
+  # primitive available to anyone who can complete a login.
+  overrideEnabled: true
+
+  # Origins accepted for state-changing requests. Exactly the public origin —
+  # the tenant host and the HTTPRoute hostname.
+  csrfOrigins:
+    - "https://insight-test.cfabric.org"
+
+  tlsDiscovery:
+    enabled: true
+    issuerRef:
+      # Must name the ClusterIssuer the cluster's cert-manager actually has;
+      # the bring-up outside this repo validates that the two agree. A typo
+      # here leaves the authn-tls sidecar without a certificate and the
+      # authenticator unreachable from the gateway.
+      name: insight-ca
+      kind: ClusterIssuer
+
+  oidc:
+    # The issuer and the callback come from `tenants` above. The stand is
+    # useful only after the seed: a sign-in resolves against the
+    # `identity.persons` rows that the seeder writes.
+    clientId: "insight-authenticator"
+
+    # ─────────────────────────────────────────────────────────────────────
+    # EMPTY ON PURPOSE — and the deploy MUST supply it.
+    # ─────────────────────────────────────────────────────────────────────
+    # This is the confidential client's secret. The repository is public, so
+    # it cannot live here, and it must not be reconstructible from anything
+    # here.
+    #
+    # It is NOT optional: with `credentials.autoGenerate: true` the chart
+    # writes this value straight into the authenticator's config Secret. An
+    # upgrade that leaves it empty produces a confidential OIDC client with a
+    # blank secret — the pods stay Ready, the release reports `deployed`, and
+    # the authorization-code exchange fails for every login.
+    #
+    # The deploy passes it at apply time, from the Secret that already holds
+    # it in this namespace:
+    #
+    #   --set-string authenticator.oidc.clientSecret="$(kubectl -n insight \
+    #       get secret insight-oidc -o jsonpath='{.data.client-secret}' \
+    #       | base64 -d)"
+    # It costs the CI credential a `get` on this one Secret.
+    clientSecret: ""
+
+    # `openid` alone is correct. The tenant realm gives the
+    # `insight-authenticator` client the `insight` scope as a default client
+    # scope, so its claims arrive without a request. A scope that the realm
+    # does not assign to the client fails the sign-in with `invalid_scope`.
+    scopes: ["openid"]
+
+    # The stand's one tenant — not a credential, an identifier the deploy
+    # cannot work without. It is the same UUID as tenants[0].tenantId.
+    # Reconcile, the authenticator and identity-resolution read it. The seeder
+    # reads it from the composed config Secret of identity-resolution
+    # (src/ingestion/tools/seed/seed-stand.sh).
+    defaultTenantId: "3f1d8f4e-6c2a-4a9b-91d7-8e5c0b2a7f36"
+
+  serviceTokens:
+    services:
+      insight-v3:
+        public_keys:
+          - |
+            -----BEGIN PUBLIC KEY-----
+            MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPvRoXyW9WN+wJ8GH109sUNUhYZo5
+            egJf87hDVtRmdWgogXBRdgfv8H/AiVuugCN9JxplVsKbPVqlHLgLgE9dag==
+            -----END PUBLIC KEY-----
+        roles: ["service"]
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Identity Resolution — the only identity service, plus its two CronJobs
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# There is no `identity:` block anywhere in this file: `identity.*` keys are
+# read by nothing, so one written here would be silently ignored rather than
+# rejected.
+identityResolution:
+  deploy: true
+  databaseName: "identity"
+
+  # persons-seed: rebuilds the identity org projection — `persons` and
+  # `org_chart` — in MariaDB from the ClickHouse
+  # `identity_inputs` observation history the seeder populates.
+  #
+  # ON so its CronJob object EXISTS for seed-stand.sh to force once,
+  # synchronously, after every CI seed (`kubectl create job --from=cronjob`).
+  # It is what makes person metrics non-null. `resolve_person_id()`
+  # (src/ingestion/dbt/macros/resolve_person_id.sql) binds an account to a
+  # person by INNER JOINing the seeded account evidence in `identity_inputs`
+  # to the `value_type='id'` rows in `identity.identity_persons` on
+  # (source_type, source_id, account_id). The seeder writes login bindings only
+  # under the IdP source type (`keycloak`) — not under the connector/HR source
+  # types the account evidence carries — so without this run there is no
+  # connector-account binding to join to, every `*_metric_observations` model
+  # (which filters `entity_id != ''`) selects nothing, and the API answers 200
+  # with a null for every metric.
+  #
+  # persons-seed writes exactly the missing bindings: it LINKS each connector
+  # account to the seeded roster person by e-mail — resolve_assignments'
+  # `LinkedByEmail`, matching the account's e-mail to the person the seeder
+  # already wrote it under — so the roster UUID the login resolves to is the
+  # same UUID gold attributes activity to. Safe over a seeded stand: it APPENDS
+  # to `persons` (INSERT IGNORE — seed_repo.rs), so the login rows survive and
+  # logins keep resolving; it rebuilds org_chart from
+  # `persons`, and the HR directory's supervisorEmail reaches `identity_inputs`,
+  # so the org_chart it derives matches the seeder's. This is the same flow the
+  # compose stand runs (dev-compose.sh `seed_identity_projection`).
+  #
+  # The 06:30 schedule is inert between merges — nothing rebuilds gold overnight,
+  # so served metrics do not change until the next reseed. The projection that
+  # matters is the one seed-stand.sh forces right after each seed.
+  seed:
+    enabled: true
+    schedule: "*/15 * * * *" # chart default; the CI seed forces a run, not the cron
+    # Trimmed from the chart's 100m/128Mi request: these are transient Jobs.
+    # Limits stay at the chart's ceiling so a real run can burst.
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 512Mi}
+
+  # The seed publishes the refreshed persons log into ClickHouse as its own
+  # final step (full snapshot plus an atomic swap), so no separate sync
+  # schedule exists.
+  #
+  # The Job guards its input rather than publishing an empty projection: it
+  # refuses an empty observation read or a tenant mismatch. The scheduled runs
+  # tolerate a refusal (exit 0 + journal row) so the backstop stays green on
+  # healthy stands; read refusals over GET /v1/persons-seed?status=failed.
+  # seed-stand.sh forces one after each seed; run one by hand with:
+  #   kubectl -n insight create job --from=cronjob/insight-identity-resolution-seed seed-manual

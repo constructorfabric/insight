@@ -1,0 +1,792 @@
+version: 2
+
+sources:
+  - name: bronze_jira
+    # Source freshness: the newest Airbyte row must be recent,
+    # else the sync silently stopped and dashboards go stale with no error.
+    freshness:
+      warn_after: {count: 36, period: hour}
+      error_after: {count: 72, period: hour}
+    loaded_at_field: _airbyte_extracted_at
+    schema: bronze_jira
+    tables:
+      - name: jira_fields
+      - name: jira_projects
+      - name: jira_user
+      - name: jira_issue
+      - name: jira_issue_history
+      - name: jira_comments
+      - name: jira_worklogs
+      - name: jira_sprints
+      - name: jira_boards
+      - name: jira_issue_keys
+      # Normalized lookup streams — populated globally per source instance.
+      # `jira_issue` references these by ID only; display names come from JOIN.
+      - name: jira_statuses
+      - name: jira_priorities
+      - name: jira_issuetypes
+      - name: jira_resolutions
+      # Deletion/visibility censuses (specs/DELETION-AND-VISIBILITY.md):
+      # full-refresh streams; bronze keeps one row per entity, whose
+      # _airbyte_extracted_at is its last-seen timestamp.
+      - name: jira_project_visibility
+      - name: jira_issue_census
+      - name: jira_worklog_deleted
+      - name: jira_board_configuration
+
+models:
+  - name: jira__task_comments
+    description: "Per-source staging projection of Jira comments. Unioned into silver.class_task_comments."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_worklogs
+    description: "Per-source staging projection of Jira worklogs. Unioned into silver.class_task_worklogs."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_users
+    description: "Per-source staging projection of Jira users. Unioned into silver.class_task_users."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_projects
+    description: "Per-source staging projection of Jira projects. Unioned into silver.class_task_projects."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_sprints
+    description: "Per-source staging projection of Jira sprints. Unioned into silver.class_task_sprints."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_field_metadata
+    description: "Per-source staging projection of Jira field catalog. Unioned into silver.class_task_field_metadata."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_field_unclassified
+    description: "Registry of fields the changelog names but the field catalogue does not contain, with their event range. Their history cannot be reconstructed; see specs/FIELD-HISTORY-IN-DBT.md §3.2."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__catalogue_first_seen
+    description: "Per-tenant and per-source instant of the first field-catalogue sync, written once and kept — tagged `history` and never rebuilt by a full refresh: bronze keeps only each field's latest extraction once its parts merge, so the value cannot be recomputed later. Input to the recency guard of specs/FIELD-HISTORY-IN-DBT.md §3.2."
+    columns:
+      - name: unique_key
+        description: "Tenant and source, `{insight_tenant_id}-{insight_source_id}`. Two racing runs may each write one row for it; the merge keeps the earlier boundary."
+        tests:
+          - not_null
+      - name: insight_tenant_id
+        description: "The tenant the catalogue rows were synced under; empty for a source recorded before the column existed and absent from bronze since."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "The connector instance."
+        tests:
+          - not_null
+      - name: catalogue_first_sync
+        description: "The earliest `_airbyte_extracted_at` bronze held for the source's field catalogue when the source was first recorded."
+      - name: recorded_at
+        description: "When the row was written."
+      - name: _version
+        description: "Falls as `catalogue_first_sync` grows, so ReplacingMergeTree keeps the earliest boundary."
+  - name: jira__task_field_kind
+    description: "Per-tenant, per-source field classification into the closed field_kind enum that drives value normalization and delta application. Matched on Jira type constants, never on instance-specific field ids. See specs/FIELD-HISTORY-IN-DBT.md."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__changelog_entry_ranks
+    description: "Rank of each changelog entry among the entries its issue recorded at the same instant, from the from→to chains of every field they touch, then the numeric changelog id. One row per entry of such an instant; an entry alone at its instant has none and ranks 0. Read by jira__field_history_derived into event_order. See specs/FIELD-HISTORY-IN-DBT.md §5."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue and changelog id."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Tenant the issue belongs to; Jira ids are unique only within one tenant's source."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: changelog_id
+        description: "The entry, as the changelog id string the journal carries as event_id."
+      - name: entry_rank
+        description: "0-based position of the entry within its issue's instant, shared by every field the entry changed."
+  - name: jira__task_statuses
+    description: "Per-source status dimension: Jira status_id → status_category (via statusCategory). Unioned into silver.class_task_statuses. See issue #1541."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_issuetypes
+    description: "Per-source issue-type dimension: the raw Jira type catalogue (id, display name, untranslatedName). Unioned into silver.class_task_issuetypes; gold resolves the kind from config.field_value_map."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__identity_inputs
+    description: "Identity-resolution inputs from the Jira user profile history (email, display_name, id binding). Unioned into silver.identity_inputs via the silver:identity_inputs tag."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__project_visibility_state
+    description: "Current visibility per ever-seen project: is_visible + project_status derived from the jira_project_visibility census (absent from the latest generation = not visible). Input to the SCD2 snapshot."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__project_visibility_snapshot
+    description: "Append-only SCD2 over project visibility — a version per is_visible/project_status flip. Permanent record of when the account gained or lost sight of a project."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__project_visibility_history
+    description: "Per-field change events (is_visible, project_status: old → new @ ts) derived from the visibility snapshot."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__issue_availability_state
+    description: "Current availability per ever-seen issue (present / deleted / archived / trashed / access_lost / unobserved), classified from the jira_issue_census absence against the project visibility roster. See specs/DELETION-AND-VISIBILITY.md."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__issue_availability_snapshot
+    description: "Append-only SCD2 over issue availability — a version per state flip. Deletion is recorded here as an event in the issue's history, never as a physical delete."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__issue_availability_history
+    description: "Per-issue availability transition events (availability: old → new @ detection time) derived from the availability snapshot."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__availability_events
+    description: "Availability transitions as synthetic field-history events (field_id='availability', event_kind='availability'). Unioned into silver.class_task_field_history so an issue's whole lifecycle — including deletion and lost access — lives in one source-agnostic table."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__comment_state
+    description: "Current state per comment including is_deleted (missing from a later read of its issue's comment list, or parent-issue availability). Feeds the class projection and the lifecycle snapshot chain."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__comment_snapshot
+    description: "Append-only SCD2 over comment state — a version per edit (updated_at) or deletion flip."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__comment_lifecycle_history
+    description: "Per-field transitions derived from the comment snapshot; raw input for the lifecycle events."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__comment_lifecycle_events
+    description: "Comment add/set/remove as field-history events (field_id='comment', event_kind='lifecycle'); value carries the comment id — the lookup key into class_task_comments. Unioned into silver.class_task_field_history."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__worklog_state
+    description: "Current state per worklog including is_deleted (tombstone + parent-issue availability) and the tombstone's real deletion timestamp. Feeds the class projection and the lifecycle snapshot chain."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__worklog_snapshot
+    description: "Append-only SCD2 over worklog state — a version per edit (updated_at / seconds / started) or deletion flip."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__worklog_lifecycle_history
+    description: "Per-field transitions derived from the worklog snapshot; raw input for the lifecycle events."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__worklog_lifecycle_events
+    description: "Worklog add/set/remove as field-history events (field_id='worklog', event_kind='lifecycle'); value carries the worklog id — the lookup key into class_task_worklogs; remove is dated by the /worklog/deleted tombstone when available. Unioned into silver.class_task_field_history."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__link_occurrences
+    description: "Every link occurrence an issue has had — one link of one type to one linked issue, keyed by the type's immutable id and direction, or by its phrase when it resolves to no type — with the changelog operations that opened and closed it and whether it was held before them. Read by jira__task_links."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, kind, occurrence key and the linked issue."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Tenant the issue belongs to; every resolution and grouping stays within it, since Jira ids, keys and link type ids are unique only within one tenant's source."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: occurrence_key
+        description: "'type:<type id>:<direction>', 'phrase:<phrase>' for a phrase resolved to no type, or 'parent'."
+  - name: jira__link_held_occurrences
+    description: "Each link and parent an issue holds now, as an occurrence: keyed by its type's immutable id and direction, with the linked issue resolved to its immutable id. Rebuilt on every sync from jira__issue_link_snapshot; read by jira__link_occurrences."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, kind, the link's own id and the linked issue; the key of jira__issue_link_snapshot."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue holding the link."
+      - name: kind
+        description: "issuelink | parent."
+      - name: relation
+        description: "The phrase the link's type states in its direction."
+      - name: occurrence_key
+        description: "'type:<type id>:<direction>', or 'parent'."
+      - name: target_ident
+        description: "Immutable id of the linked issue; its key when the key resolves to no id."
+      - name: issue_key
+        description: "Readable key of the issue holding the link."
+      - name: resolved_id
+        description: "Immutable id of the linked issue; empty when its key resolves to no id."
+      - name: target_key
+        description: "Readable key of the linked issue."
+      - name: extracted_at
+        description: "Extraction time of the read that showed the link."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
+  - name: jira__link_phrase_occurrences
+    description: "The changelog operations each phrase logged against one linked issue, in order: issue links by the phrase of the day, parents and Epic Links as 'parent'. Rebuilt on every sync from jira__changelog_items; read by jira__link_occurrences."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, kind, the linked issue and the phrase."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue whose changelog logged the operations."
+      - name: kind
+        description: "issuelink | parent."
+      - name: relation
+        description: "The phrase the changelog logged; 'parent' for a parent."
+      - name: target_ident
+        description: "Immutable id of the linked issue; its key when the key resolves to no id."
+      - name: issue_key
+        description: "Readable key of the issue at its latest operation."
+      - name: target_id
+        description: "Immutable id of the linked issue; empty when its key resolves to no id."
+      - name: target_key
+        description: "Readable key of the linked issue at its latest operation."
+      - name: phrase_ops
+        description: "The operations in order: (event time, changelog id as a number, add | remove, author account id, changelog id, extraction time)."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
+  - name: jira__link_stated_phrases
+    description: "Each changelog phrase that a link held between the same two issues states as its own, with the held link it names. Rebuilt on every sync from jira__link_phrase_occurrences and jira__link_held_occurrences; read by jira__link_occurrences."
+    columns:
+      - name: unique_key
+        description: "Tenant, source, issue, the linked issue and the phrase."
+        tests:
+          - unique
+          - not_null
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue holding the link."
+      - name: relation
+        description: "The phrase the changelog logged and the held link states."
+      - name: target_ident
+        description: "Immutable id of the linked issue; its key when the key resolves to no id."
+      - name: occurrence_key
+        description: "'type:<type id>:<direction>' of the held link the phrase states; the lowest when more than one does."
+      - name: held_before_phrase
+        description: "True when the first operation of the phrase removed the link."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
+  - name: jira__issue_read_current
+    description: >
+      Latest key, creation/update times and read timestamp per issue, materialized once for link
+      retention and interval labels. Rebuilt from bronze on each sync; contains no issue JSON.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: unique_key
+        description: "Tenant, source and immutable issue id."
+        tests:
+          - unique
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance."
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable Jira issue id."
+      - name: current_key
+        description: "Readable key from the issue's newest read."
+      - name: created_at
+        description: "Issue creation time from the newest read carrying a parseable value."
+      - name: updated_at
+        description: "Issue update time from the newest read carrying a parseable value."
+      - name: read_at
+        description: "Newest issue extraction timestamp."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
+  - name: jira__issue_link_current
+    description: >
+      Issue links and parents shown by each issue's newest read, parsed in a single streaming
+      unpivot after raw-id deduplication. Rebuilt on every sync; jira__issue_link_snapshot adds
+      retained observations from earlier reads while the other issue is hidden.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: unique_key
+        description: "Tenant, source, issue, kind, the link's own id and the linked issue."
+        tests:
+          - unique
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance."
+        tests:
+          - not_null
+      - name: issue_id
+        description: "Immutable id of the issue holding the link."
+      - name: id_readable
+        description: "Readable key of the issue holding the link."
+      - name: kind
+        description: "issuelink | parent."
+      - name: link_id
+        description: "The link object's own id; empty for a parent."
+      - name: type_id
+        description: "Immutable link type id; empty for a parent."
+      - name: type_name
+        description: "Link type name; empty for a parent."
+      - name: type_outward
+        description: "Link type's outward phrase; empty for a parent."
+      - name: type_inward
+        description: "Link type's inward phrase; empty for a parent."
+      - name: direction
+        description: "outward | inward; empty for a parent."
+      - name: relation
+        description: "Phrase for this side of the link; parent for a parent."
+      - name: target_id
+        description: "Other issue's id as the read names it; empty when only its key is available."
+      - name: target_key
+        description: "Other issue's readable key as the read names it."
+      - name: extracted_at
+        description: "Issue extraction timestamp of this observation."
+      - name: _version
+        description: "Model build timestamp in epoch milliseconds."
+  - name: jira__issue_link_snapshot
+    description: >
+      Issue links and parents from each issue's newest read, retaining earlier links omitted while the
+      other issue was hidden at that read. Replaces the table while remembering its prior rows, even
+      under full refresh. Supplies occurrence identities, key-to-id mappings and reference labels.
+      Visible versions begin at census last_seen_at; absent or invisible versions begin one millisecond later,
+      without adding the census tolerance to these boundaries;
+      see specs/DELETION-AND-VISIBILITY.md.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Tenant, source, issue, kind, the link's own id and the linked issue."
+        tests:
+          - unique
+          - not_null
+      - name: kind
+        description: "issuelink | parent."
+        tests:
+          - accepted_values:
+              values: ['issuelink', 'parent']
+      - name: link_id
+        description: "The link object's own id; empty for a parent."
+      - name: type_id
+        description: "The link type's immutable id; empty for a parent. Its name and phrases can be reworded, the id cannot."
+      - name: type_name
+        description: "The link type's name (Blocks, Duplicate, ...); empty for a parent."
+      - name: type_outward
+        description: "The type's outward phrase (\"blocks\")."
+      - name: type_inward
+        description: "The type's inward phrase (\"is blocked by\")."
+      - name: direction
+        description: "outward when this issue holds the outward phrase, inward otherwise; empty for a parent."
+      - name: relation
+        description: "The phrase this issue holds, as the changelog renders it; `parent` for a parent."
+      - name: target_id
+        description: "The linked issue's immutable id."
+      - name: target_key
+        description: "The linked issue's current key."
+      - name: extracted_at
+        description: "When bronze received the issue row showing this link; retained rows keep the earlier read's timestamp."
+  - name: jira__issue_key_ids
+    description: "Every key an issue is known to have had, with its immutable id: the issue's own bronze rows, Key events of moved issues, the links snapshots hold, and parent changes. Resolves the keys the changelog names linked issues by."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Tenant, source and key."
+        tests:
+          - unique
+          - not_null
+      - name: issue_key
+        description: "A key the issue has or had."
+      - name: issue_id
+        description: "The issue's immutable id."
+        tests:
+          - not_null
+  - name: jira__task_references
+    description: "Per-source staging projection of the issues each Jira issue points at — through a link, a key in a field value, or a key in a live comment — resolving written keys through jira__issue_key_ids. Unioned into silver.class_task_references."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Tenant, source, issue, `found_in`, `found_ref` and the target — its id when the key resolved, else the key as written."
+        tests:
+          - not_null
+          - unique
+  - name: jira__task_links
+    description: >
+      Jira link and parent intervals folded from changelog operations, seeded from retained link snapshots.
+      A newest read can close an event-open interval only when the other issue was observable at that read;
+      a link shown by the newest read can reopen an event-closed interval. Parent intervals mirror as sub_issue.
+      Unioned into silver.class_task_links.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Tenant, source, issue, link type, occurrence, linked issue (its id, or its key when the key resolves to none) and valid_from."
+        tests:
+          - unique
+          - not_null
+      - name: link_type
+        description: "parent | sub_issue | blocked_by | blocking | duplicate_of | connected. Jira's Blocks and Duplicate types map by name and direction, then Jira's default wording; every other type is connected."
+        tests:
+          - accepted_values:
+              values: ['parent', 'sub_issue', 'blocked_by', 'blocking', 'duplicate_of', 'connected']
+      - name: target_id
+        description: "The linked issue's immutable id; NULL when its key resolves to no id (a project the connector cannot read, an issue deleted before it was read)."
+      - name: evidence
+        description: >
+          event when folded without an observation edge; observation when a newest read reopens a link
+          or closes it while the other issue is observable. Omission during a visibility gap is not an edge.
+  - name: jira__field_history_derived
+    description: "Per-source staging projection unioned into silver.class_task_field_history."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__changelog_items
+    description: "Every changelog item of every issue, one row per field change."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__issue_field_snapshot
+    description: "Every field value each issue holds now, one row per issue and field."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_field_text
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: jira__task_field_current_text
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: jira__users_snapshot
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
+  - name: jira__users_fields_history
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

@@ -1,0 +1,45 @@
+# The stand's single-node ClickHouse, applied by stand.sh into its infra namespace.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: clickhouse}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: clickhouse}}
+  template:
+    metadata: {labels: {app: clickhouse}}
+    spec:
+      # INVARIANT: this id stays above 10000. The image accepts any uid.
+      securityContext: {runAsNonRoot: true, runAsUser: 10004, runAsGroup: 10004, fsGroup: 10004, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:25.3
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          env:
+            - {name: CLICKHOUSE_USER, value: insight}
+            - {name: CLICKHOUSE_PASSWORD, value: insight-local}
+            - {name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1"}
+          ports: [{containerPort: 8123}, {containerPort: 9000}]
+          readinessProbe: {httpGet: {path: /ping, port: 8123}}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          # INVARIANT: the entrypoint writes users.d/default-user.xml and copies users.xml to /tmp.
+          # The server writes data under /var/lib/clickhouse.
+          # The server writes logs under /var/log/clickhouse-server.
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse}
+            - {name: logs, mountPath: /var/log/clickhouse-server}
+            - {name: tmp, mountPath: /tmp}
+            - {name: users, mountPath: /etc/clickhouse-server/users.d}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: logs, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        - {name: users, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: clickhouse}
+spec:
+  selector: {app: clickhouse}
+  ports: [{name: http, port: 8123}, {name: native, port: 9000}]

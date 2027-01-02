@@ -1,0 +1,90 @@
+{{- include "insight.validate" . }}
+{{- $_ := include "insight.tenantId" . }}
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║   Insight v{{ .Chart.AppVersion }} installed into namespace {{ .Release.Namespace | printf "%-15s" }}    ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+Release:    {{ .Release.Name }}
+Revision:   {{ .Release.Revision }}
+
+Resolved infra endpoints (external L2, see ConfigMap {{ .Release.Name }}-platform):
+  ClickHouse:  {{ include "insight.clickhouse.url" . }}
+  MariaDB:     {{ include "insight.mariadb.host" . }}:{{ include "insight.mariadb.port" . }}
+  Redis:       {{ include "insight.redis.url" . }}
+  Redpanda:    {{ include "insight.redpanda.brokers" . }}
+  Airbyte:     {{ include "insight.airbyte.url" . }}
+
+Application services (always-on):
+  ✓ Gateway (edge)     http://{{ include "insight.gateway.host" . }}:8080
+  ✓ Authenticator      http://{{ include "insight.authenticator.host" . }}:8083
+  ✓ Analytics          http://{{ include "insight.analytics.host" . }}:8081
+  ✓ Frontend           http://{{ include "insight.frontend.host" . }}:80
+{{- if .Values.identityResolution.deploy }}
+  ✓ Identity           http://{{ include "insight.identityResolution.host" . }}:8082  (deployed)
+{{- else }}
+  · Identity           not deployed (requires a populated `persons` table; enable via identityResolution.deploy=true)
+{{- end }}
+{{- if (((.Values.global).insightV3Core).deploy) }}
+  ✓ v3 Core            http://{{ include "insight.analytics.host" . }}:8081/v3  (in analytics)
+{{- if ((.Values.global).mcp).enabled }}
+  ✓ v3 Core MCP        http://{{ include "insight.analytics.host" . }}:8086/mcp/v3  (the analytics MCP server)
+{{- end }}
+{{- else }}
+  · v3 Core            not deployed (raw-data ingestion; enable via global.insightV3Core.deploy=true)
+{{- end }}
+{{- if .Values.ingestion.templates.enabled }}
+  ✓ Ingestion templates: airbyte-sync, dbt-run, ingestion-pipeline
+{{- end }}
+
+{{- $suspended := include "insight.suspendedTenants" . | fromJsonArray }}
+{{- if $suspended }}
+
+Suspended tenants (no sign-in, schedules paused): {{ join ", " $suspended }}
+{{- end }}
+
+NOT installed by this chart (deployed separately via gitops):
+  ✗ Airbyte          → cd deploy/gitops && make system-airbyte
+  ✗ Argo Workflows   → cd deploy/gitops && make system-argo
+
+Next steps:
+
+  1. Wait for all pods to be ready:
+       kubectl -n {{ .Release.Namespace }} rollout status -l app.kubernetes.io/part-of=insight deploy --timeout=5m
+
+  2. Open the platform locally (everything enters through the gateway edge):
+       kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "insight.gateway.host" . }} 8080:8080
+
+  3. Docs: https://github.com/constructorfabric/insight
+
+
+{{- if and .Values.ingestion.templates.enabled (not .Values.ingestion.reconcile.argoInstanceId) }}
+⚠  WARNING: ingestion.templates.enabled=true but ingestion.reconcile.argoInstanceId
+            is empty. If this cluster's Argo workflow-controller runs with an
+            `instanceID` configured (e.g. installed via `make system-argo`, which
+            sets one), it will only schedule CronWorkflows carrying a matching
+            `workflows.argoproj.io/controller-instanceid` label. With this value
+            empty the label is omitted, so the reconcile loop is SILENTLY ignored
+            — lastScheduled stays `never` and no connectors sync, with no error.
+            Set ingestion.reconcile.argoInstanceId to the controller's instanceID
+            to match. Leave it empty ONLY if your controller runs without an
+            instanceID.
+{{- end }}
+
+{{- if (((.Values.global).insightV3Core).deploy) }}
+
+⚠  v3 Core needs this Secret in {{ .Release.Namespace }} before its pod can start:
+     {{ .Values.analytics.v3.existingSecret }} — ClickHouse + MariaDB credentials{{ if not .Values.credentials.autoGenerate }}, composed by
+       deploy/gitops/scripts/compose-app-secrets.sh (not by this chart in gitops mode){{ end }}
+   Without it, the pod stays in CreateContainerConfigError.
+{{- end }}
+
+{{- if .Values.credentials.autoGenerate }}
+
+Auto-generated DB credentials (stored in Secret insight-db-creds — fixed name):
+
+  ClickHouse:       kubectl -n {{ .Release.Namespace }} get secret insight-db-creds -o jsonpath='{.data.clickhouse-password}' | base64 -d
+  MariaDB user:     kubectl -n {{ .Release.Namespace }} get secret insight-db-creds -o jsonpath='{.data.mariadb-password}' | base64 -d
+  MariaDB root:     kubectl -n {{ .Release.Namespace }} get secret insight-db-creds -o jsonpath='{.data.mariadb-root-password}' | base64 -d
+  Redis:            kubectl -n {{ .Release.Namespace }} get secret insight-db-creds -o jsonpath='{.data.redis-password}' | base64 -d
+{{- end }}

@@ -1,0 +1,41 @@
+spec_version: 1
+description: >
+  Metric: ai.seat_cost — the path an installation takes before an operator has
+  written any tier binding.
+
+  config.ai_seat_tier_map ships empty, so nothing says which seat tier an invoice
+  line prices. A month that prices exactly one tier needs nobody to say it: that
+  amount is the only per-seat price the vendor stated, so every billable seat
+  takes it whatever tier the seat carries. This is the path every install runs on
+  the day the binding table arrives, and it is why the table can arrive empty.
+
+    person   seat tier        seat cost
+    alice    team_tier_1        $18.00
+    bob      team_standard      $18.00   — a different tier, the same single price
+    heidi    unassigned         absent   — no tier, so not billable
+
+  heidi has no tier but keeps a $0 limit set on her as a member (limit_type
+  member). A seat with no tier has no ceiling, so the single price does not reach
+  her.
+
+  One priced line only. A second priced tier would make the month ambiguous, and
+  with no binding to resolve it both seats would fall to absent — that case is
+  ai_seat_cost.test.yaml's subject, and this file is deliberately its opposite.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+    - $ref: ../templates/people.yaml#/templates/bob
+    - $ref: ../templates/people.yaml#/templates/heidi
+
+  # Two seats on two different tiers, both billable, and one with no tier.
+  bronze_claude_team.claude_team_overage_spend:
+    - { $ref: ../templates/claude_team_overage.yaml#/templates/alice, _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-alice, used_credits: 50, monthly_credit_limit: 1000, seat_tier: team_tier_1 }
+    - { $ref: ../templates/claude_team_overage.yaml#/templates/bob,   _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-bob,   used_credits: 60, monthly_credit_limit: 1000, seat_tier: team_standard }
+    - { $ref: ../templates/claude_team_overage.yaml#/templates/heidi, _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-heidi, used_credits: 0,  monthly_credit_limit: 0,    seat_tier: unassigned, limit_type: member }
+
+  bronze_claude_team_invoices.claude_team_invoice_lines:
+    - $ref: ../templates/claude_team_invoice.yaml#/templates/december_invoice
+    - { $ref: ../templates/claude_team_invoice.yaml#/templates/december_line, unique_key: line-only, line_id: il_only, category: subscriptions, product_id: prod_EXAMPLE_ONE, product_name: "Example plan - Only", description: "2 x Example plan - Only", amount: 3600, quantity: 2, unit_amount: 1800, seat_unit_amount: 1800 }
+
+  config.ai_seat_tier_map: []

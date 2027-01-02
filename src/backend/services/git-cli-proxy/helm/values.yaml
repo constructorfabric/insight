@@ -1,0 +1,131 @@
+# The service is consumed ONLY by Airbyte connector pods: it is never routed
+# through the platform gateway, never called by another service, and never by a
+# user. Each request carries a source token that reconcile signs with
+# `proxy_token` (the HMAC key in the config Secret). The proxy takes the tenant
+# and the source from that token only. The optional NetworkPolicy below adds
+# defence in depth.
+
+# Must be 1. The chart refuses to render anything else: the per-repository
+# locks, the LRU state and the single-flight map live in one process, so a
+# second replica races the first over the same PVC rather than sharing it.
+replicaCount: 1
+
+podAnnotations: {}
+
+image:
+  repository: ghcr.io/constructorfabric/insight-git-cli-proxy
+  tag: "" # MUST be set by the operator. No `:latest` default.
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8084
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 1Gi
+  limits:
+    # git subprocesses are the memory consumers here, and page serves over
+    # blob-heavy windows legitimately run for minutes of CPU each — the CPU
+    # limit is what paces how long their buffers coexist, so it is sized to
+    # drain rather than to average load. Memory is the serve cap times the
+    # heaviest window plus headroom, and it must also fit the NODE's budget
+    # beside the warehouse and the platform pods: limits do not reserve, so a
+    # limit the node cannot honour under load takes the container runtime
+    # down with it rather than the pod. Lower cache.serveConcurrency before
+    # raising it.
+    cpu: "4"
+    memory: 8Gi
+
+# OpenTelemetry export. Off by default; the umbrella overrides these via
+# APP__opentelemetry__* env vars when `global.observability.otlp.endpoint` is set.
+opentelemetry:
+  metrics:
+    enabled: false
+  tracing:
+    enabled: false
+  exporter:
+    kind: otlp_grpc # otlp_grpc | otlp_http
+    endpoint: "" # e.g. http://alloy.insight-infra.svc.cluster.local:4317
+
+# Repository cache volume. The app budget below MUST stay under this size:
+# kubelet enforcement is pod eviction, which is a crash, not a mechanism.
+persistence:
+  size: 50Gi
+  storageClass: ""
+  # Fixed mount path; the config's data_dir points here.
+  mountPath: /app/data/repos
+  # ReadWriteOncePod is the accurate mode: cache locking is process-local, so
+  # exactly one POD may write this volume. Drop to ReadWriteOnce only on a
+  # cluster older than Kubernetes 1.27, where `replicaCount: 1` is the guard.
+  accessMode: ReadWriteOncePod
+
+cache:
+  # Cache budget in bytes. Empty = 85% of persistence.size; the remainder is
+  # headroom for transient packs and git temp files (an ENOSPC mid-pack-write
+  # is a failed sync, not a graceful reclaim). An explicit value must stay
+  # within 50-90% of the volume.
+  diskBudgetBytes: null
+  # Per-repository cap. A clone/fetch beyond it is aborted and answered 413,
+  # so one oversized monorepo cannot evict the whole working set.
+  maxRepoBytes: 10737418240
+  # Freshness window in seconds: a repo fetched more recently is served
+  # without contacting origin. Per-request override: X-Max-Staleness.
+  # Under a daily sync cadence so every sync reads fresh refs, above any
+  # steady-state run length so no walk refetches (and 409s) mid-flight.
+  defaultMaxStalenessSeconds: 43200
+  # Concurrency cap for clone/fetch/repack.
+  # Two, not more: a fetch holds its entry's write lock while queued here —
+  # one slow clone must not convoy every other repository's refresh behind
+  # it. A slot is taken before cache headroom is reserved (up to
+  # cache.maxRepoBytes, less when the caller sends X-Repo-Size-Hint), so
+  # requests queued for a slot hold no headroom and are not refused for it.
+  heavyOpsConcurrency: 2
+  # Concurrent page serves. Each serve runs git children whose memory scales
+  # with the window's blob bytes, so the pod's peak is roughly this cap times
+  # the heaviest window — this is what bounds proxy memory, which is why
+  # resources.limits is read against it rather than raised on its own.
+  # Excess requests wait in-connection for a slot; serves are CPU-bound, so
+  # past ~2x the CPU limit extra slots only add memory risk.
+  serveConcurrency: 4
+  # PEM bundle for self-hosted origins behind a private CA. Empty = system
+  # trust store (correct for the public clouds).
+  caCertPath: ""
+  # EXCEPTIONS to the built-in refusal of cluster-internal destinations: a URL
+  # host that is a loopback, link-local or private address, has no dot or ends
+  # in a cluster-internal suffix, and a name that resolves to a loopback,
+  # link-local or cloud metadata address. A name that resolves into a private
+  # network needs no entry, so self-hosted GitLab there works as github.com
+  # does: tenants add sources without an operator, and this list only ever
+  # widens, never narrows.
+  # An entry is a host name or an IP address. A listed name reaches whatever it
+  # resolves to.
+  allowedRepoHosts: []
+
+# Name of a Secret holding `ca.pem`, mounted at /etc/insight/git-ca for git's
+# TLS verification; point cache.caCertPath at /etc/insight/git-ca/ca.pem.
+caCertSecret: ""
+
+# Pre-provisioned Secret carrying the gears-rust host's leaf-config overrides
+# (injected via envFrom; they override the mounted config ConfigMap):
+#   APP__gears__git_cli_proxy__config__proxy_token
+# The umbrella populates `insight-git-cli-proxy-config` automatically; for
+# standalone installs the operator pre-creates an equivalent Secret and sets
+# `existingSecret` to its name.
+existingSecret: ""
+
+networkPolicy:
+  # Off by default, as on the authenticator: the bearer token authenticates
+  # every /v1 request, so the policy is defence-in-depth rather than the
+  # control, and a chart that cannot install without knowing where its caller
+  # runs is friction on every deployment. Enable it per deployment and name the
+  # namespace running Airbyte connector jobs — that hides the clone cache, which
+  # serves private source, from everything else in the cluster.
+  enabled: false
+  # Namespaces allowed to reach the service, matched by label. Naming none while
+  # enabled refuses to render: a policy with no rule denies every caller, which
+  # looks like a healthy install and fails every sync.
+  allowedNamespaceLabels:
+    - key: kubernetes.io/metadata.name
+      values: []

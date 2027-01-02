@@ -1,0 +1,209 @@
+{{- if .Values.ingestion.templates.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: dbt-run
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingestion-template
+spec:
+  # Loki labels every line of the pods with this tenant.
+  podMetadata:
+    labels:
+      insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
+  entrypoint: run
+  templates:
+    - name: run
+      # SECURITY:
+      #  Argo substitutes parameter refs as LITERAL TEXT at render time —
+      #  splicing them into shell, Python, or YAML source is a command-
+      #  injection sink. We pass every parameter via env vars and reference
+      #  them as `"$ENV_VAR"` in the shell, which is not parsed as code by
+      #  bash. See ingestion-templates SECURITY notes in DESIGN.md.
+      inputs:
+        parameters:
+          {{- include "insight.syncResources.input" . | nindent 10 }}
+          - name: dbt_pod_patch
+            default: "{}"
+          - name: stage_name
+            default: ""
+          - name: lock_group
+          - name: dbt_select
+          # Space-separated selectors to subtract from the selection (same
+          # grammar as dbt_select). The pipeline uses it to keep a graph-walk
+          # step (`tag:X+`) from rebuilding what its staging step just built.
+          - name: dbt_exclude
+            default: ""  # RULE-DEFAULTS-OK: empty means "exclude nothing"
+          # One-shot full-refresh flag per ADR-0015. Set to "true" by the
+          # reconcile sync-trigger when a connector's major version was
+          # bumped this run; scoped via dbt_select to that connector's
+          # downstream models only (no cross-connector cascade). Empty/
+          # "false" runs incremental.
+          - name: dbt_full_refresh
+            default: "false"
+          - name: toolbox_image
+            default: {{ required "ingestion.toolboxImage is required when ingestion.templates.enabled=true" .Values.ingestion.toolboxImage | quote }}
+          - name: clickhouse_host
+            default: {{ include "insight.clickhouse.fqdn" . | quote }}
+          - name: clickhouse_port
+            default: {{ include "insight.clickhouse.port" . | quote }}
+          - name: clickhouse_user
+            default: {{ include "insight.clickhouse.syncUser" . | quote }}
+      # 2h. Incremental dbt runs finish in seconds, but full-refresh can
+      # rebuild the entire staging+silver layer for a connector.
+      synchronization:
+        mutexes:
+          - name: {{ `"ch-{{inputs.parameters.lock_group}}"` }}
+      activeDeadlineSeconds: 7200
+      outputs:
+        parameters:
+          - name: dbt-pod-uid
+            valueFrom:
+              path: /tmp/dbt-pod-uid
+              default: ""
+      podSpecPatch: {{ `'{{inputs.parameters.dbt_pod_patch}}'` }}
+      script:
+        image: {{ `"{{inputs.parameters.toolbox_image}}"` }}
+        # IfNotPresent so dev clusters use the locally-built `insight-toolbox:local`
+        # loaded into Kind via `kind load docker-image`. Production overlays
+        # should set their own registry-pinned tag in `ingestion.toolboxImage`
+        # and rely on registry pulls.
+        imagePullPolicy: IfNotPresent
+        command: [bash]
+        env:
+          - name: CLICKHOUSE_PASSWORD
+            {{- include "insight.clickhouse.syncPasswordRef" . | nindent 12 }}
+          - name: DBT_POD_UID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.uid
+          - name: DBT_WORKFLOW_UID
+            value: {{ `"{{workflow.uid}}"` }}
+          - name: DBT_STAGE_NAME
+            value: {{ `"{{inputs.parameters.stage_name}}"` }}
+          - name: DBT_SELECT
+            value: {{ `"{{inputs.parameters.dbt_select}}"` }}
+          - name: DBT_EXCLUDE
+            value: {{ `"{{inputs.parameters.dbt_exclude}}"` }}
+          - name: DBT_FULL_REFRESH
+            value: {{ `"{{inputs.parameters.dbt_full_refresh}}"` }}
+          - name: CLICKHOUSE_HOST
+            value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
+          - name: CLICKHOUSE_PORT
+            value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
+          - name: CLICKHOUSE_USER
+            value: {{ include "insight.clickhouse.syncUser" . | quote }}
+          # Warehouse topology from the platform ConfigMap:
+          # the profile's `cluster` key and the dbt project's cluster vars.
+          - name: CLICKHOUSE_CLUSTER_MODE
+            valueFrom:
+              configMapKeyRef:
+                name: {{ .Release.Name }}-platform
+                key: CLICKHOUSE_CLUSTER_MODE
+          - name: CLICKHOUSE_CLUSTER_NAME
+            valueFrom:
+              configMapKeyRef:
+                name: {{ .Release.Name }}-platform
+                key: CLICKHOUSE_CLUSTER_NAME
+          - name: INSIGHT_LOG_LEVEL
+            valueFrom:
+              configMapKeyRef:
+                name: {{ .Release.Name }}-platform
+                key: INSIGHT_LOG_LEVEL
+          # The install tenant: every log line of the step names it.
+          - name: INSIGHT_TENANT_ID
+            value: {{ include "insight.tenantId" . | quote }}
+        source: |
+          set -euo pipefail
+          printf '%s' "$DBT_POD_UID" > /tmp/dbt-pod-uid
+          cd /ingestion/dbt
+          # Writes profiles.yml from env vars without ever interpolating user
+          # input into YAML or shell text — closes the parameter-injection sink
+          # that splicing into a heredoc would open.
+          python3 /ingestion/scripts/dbt_profiles.py --correlated-subqueries
+          # `dbt run --select ""` matches NOTHING (not "all models") —
+          # ${VAR:+...} drops the flag entirely when DBT_SELECT is empty
+          # so manual triggers without the parameter run all models.
+          # DBT_FULL_REFRESH="true" appends --full-refresh per ADR-0015;
+          # any other value (false / empty) runs incremental.
+          # --log-format json: structured per-model output for the log
+          # collector (Alloy maps dbt's nested info.level/info.name).
+          # The if/else (instead of `dbt ...; RC=$?`) keeps the terminal
+          # dbt.completed event below alive under `set -e`.
+          T0=$(date +%s); RC=0
+          # `dbt run` exits 0 when --select resolves to no nodes ("Nothing to
+          # do"), so a stale or misspelled selector reports success while the
+          # connector's rows never leave bronze — silently, under a green
+          # workflow (#2362). Resolve the selection first: `dbt ls` prints one
+          # line per node and exits 0 whether or not anything matched, so empty
+          # output is the unambiguous signal and a non-zero exit is a genuine
+          # failure to resolve. An empty DBT_SELECT is deliberately left alone —
+          # it means "run everything" for manual triggers.
+          # Resolved WITHOUT --exclude on purpose: the guard judges the
+          # SELECTOR, and a selection an earlier step already covered (a
+          # roster-only connector's models ARE the excluded ones) would
+          # otherwise be indistinguishable from a typo. The run below then
+          # exits 0 on the empty remainder, per the note above.
+          if [[ -n "${DBT_SELECT:-}" ]]; then
+            LS_RC=0
+            SELECTED="$(dbt --quiet ls --profiles-dir . --resource-type model --select "$DBT_SELECT")" || LS_RC=$?
+            if [[ "$LS_RC" -ne 0 ]]; then
+              echo "ERROR: could not resolve dbt selector '${DBT_SELECT}' (dbt ls exited ${LS_RC})" >&2
+              RC="$LS_RC"
+            elif [[ -z "$SELECTED" ]]; then
+              echo "ERROR: dbt selector '${DBT_SELECT}' matches no models — refusing to report success for a transform that runs nothing. The pipeline derives this selector as tag:<connector>+, so the connector's models must carry a tag equal to its slug (#2362)." >&2
+              RC=1
+            fi
+          fi
+          # Three views carry `sync:always` because no connector's graph walk
+          # reaches them: the two identity map views sit UPSTREAM of the walk,
+          # and `bronze_insert_events` has no `ref()` at all — it enumerates the
+          # bronze tables at query time. Nothing builds them at deploy time any
+          # more (#3561), so every sync does. Appended AFTER the guard, which
+          # must keep judging the connector's own selector, and only when one
+          # was given — an empty DBT_SELECT means "run everything".
+          DBT_SELECT="${DBT_SELECT:+${DBT_SELECT} tag:sync:always}"
+          # A model whose bronze has not arrived yet cannot be built, and dbt
+          # fixes its node set before the first model runs — so the skip is
+          # decided here, not in the model. A graph walk (`tag:X+`) reaches gold
+          # models reading classes no connector on this install feeds; without
+          # this the whole run dies on them.
+          # The check is handed this run's own node set: a model outside it is
+          # not built here, so it counts only if it can be read now. A run split
+          # into steps then never reads a relation neither step put there.
+          # Each left-out model is printed with its reason (absent or empty
+          # bronze, a parent not built) so no model is skipped silently.
+          read -r -a STEP_EXCLUDE <<< "${DBT_EXCLUDE:-}"
+          if [[ "$RC" -eq 0 ]]; then
+            IN_RUN="$(dbt --quiet ls --profiles-dir . --resource-type model --output name ${DBT_SELECT:+--select "$DBT_SELECT"} ${STEP_EXCLUDE[@]+--exclude "${STEP_EXCLUDE[@]}"})" || RC=$?
+          fi
+          if [[ "$RC" -eq 0 ]]; then
+            UNBUILDABLE_REPORT="$(dbt --quiet run-operation list_unbuildable_models --profiles-dir . \
+              --args "{selected: '$(tr '\n' ' ' <<< "${IN_RUN:-}")', reasons: true}")" || RC=$?
+            if [[ -n "${UNBUILDABLE_REPORT:-}" ]]; then
+              sed 's/^/not built: /' <<< "$UNBUILDABLE_REPORT"
+            fi
+            UNBUILDABLE="$(cut -f1 <<< "${UNBUILDABLE_REPORT:-}" | tr '\n' ' ')"
+          fi
+          read -r -a EXCLUDED <<< "${DBT_EXCLUDE:-} ${UNBUILDABLE:-}"
+          EXCLUDE_ARGS=()
+          if [[ ${#EXCLUDED[@]} -gt 0 ]]; then
+            EXCLUDE_ARGS=(--exclude "${EXCLUDED[@]}")
+          fi
+          if [[ "$RC" -eq 0 ]]; then
+            if [[ "${DBT_FULL_REFRESH:-false}" == "true" ]]; then
+              dbt run --profiles-dir . --log-format json --log-level "${INSIGHT_LOG_LEVEL:-info}" --full-refresh ${DBT_SELECT:+--select "$DBT_SELECT"} ${EXCLUDE_ARGS[@]+"${EXCLUDE_ARGS[@]}"} || RC=$?
+            else
+              dbt run --profiles-dir . --log-format json --log-level "${INSIGHT_LOG_LEVEL:-info}" ${DBT_SELECT:+--select "$DBT_SELECT"} ${EXCLUDE_ARGS[@]+"${EXCLUDE_ARGS[@]}"} || RC=$?
+            fi
+          fi
+          # Lifecycle event via the shared logger (agreed line shape, #3191);
+          # python3 keeps the JSON safe against whatever rides in DBT_SELECT.
+          DBT_RC="$RC" DBT_DURATION_MS=$(( ($(date +%s) - T0) * 1000 )) \
+            python3 /ingestion/scripts/dbt_completed.py
+          exit "$RC"
+{{- end }}

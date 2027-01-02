@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "source-hubspot-insight"
+version = "1.0.1"
+description = "Airbyte source connector for HubSpot (CDK-native, CRM Search API with v4 associations)"
+requires-python = ">=3.12"
+dependencies = [
+    "airbyte-cdk>=7.51.3",
+    "requests>=2.31.0",
+    "pendulum>=3.0.0",
+    "python-dateutil>=2.8",
+    "pydantic>=2,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+source-hubspot-insight = "source_hubspot.source:main"
+
+[tool.uv]
+# Do not resolve a version published in the last week: a freshly pushed release is
+# where a compromised maintainer account shows up first.
+exclude-newer = "7 days"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["source_hubspot*"]
+
+[tool.setuptools.package-data]
+"source_hubspot" = ["spec.json"]

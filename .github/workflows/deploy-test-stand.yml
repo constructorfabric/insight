@@ -1,0 +1,774 @@
+name: Deploy test stand
+
+on:
+  workflow_call:
+    inputs:
+      candidate_artifact:
+        description: "Unpublished candidate artifact from the calling run. Empty for published-release deployment."
+        required: false
+        default: ''
+        type: string
+      chart_version:
+        description: >-
+          Exact umbrella chart version to install, as published to oci://ghcr.io/constructorfabric/charts/insight — e.g. 0.5.101. Leave empty to install the registry's newest published version. Never from deploy/gitops/.insight-version: that file is committed at the END of publish-chart, so a checkout of the trigger SHA reads the PREVIOUS release.
+        required: false
+        default: ''
+        type: string
+      stages:
+        description: >-
+          Which stages to run, as a prefix of deploy -> seed -> smoke -> suite: `all`, `deploy+seed+smoke`, `deploy+seed`, or `deploy`. A partial run is never a pass — the summary and the run title both say which stages were skipped.
+        required: false
+        default: all
+        type: string
+    # required:false on both — the preflight step owns the missing-credential
+    # error, with a message that says what each one is and where it comes from.
+    secrets:
+      TEST_STAND_KUBECONFIG:
+        required: false
+      TEST_STAND_PERSONA_PASSWORD:
+        required: false
+      TEST_STAND_SEED_EMAIL:
+        required: false
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: "Stages to run. A prefix only: you cannot smoke without seeding, or seed without deploying."
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - deploy+seed+smoke
+          - deploy+seed
+          - deploy
+      seed_force:
+        description: "Seed a tenant that already holds person rows the seeder did not write. Overrides a guard — read its refusal first."
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  # cancel-in-progress:false — an interrupted upgrade wedges the release in
+  # pending-upgrade. A caller must not reuse this group, or its job deadlocks.
+  group: test-stand-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  UI_TESTS_IMAGE: mcr.microsoft.com/playwright/python@sha256:3bf4f79ee1a783259b966e0b6f5ec2275c50090afdcb08b12bb4cc03d53396d0 # v1.66.0-noble
+
+jobs:
+  test-stand:
+    name: deploy → seed → smoke → suite
+    runs-on: ${{ !(vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight') && inputs.candidate_artifact != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'insight-large' || 'ubuntu-latest' }}
+    # `environment:` cannot sit on a job that `uses:` a reusable workflow, so
+    # it is declared here rather than on the caller.
+    environment: insight-test-stand
+    # INVARIANT: Candidate validation has an 80-minute total budget, including
+    # setup and the gold rebuild. Runs with seeding allow 210 minutes, above the
+    # combined step ceilings.
+    timeout-minutes: ${{ inputs.candidate_artifact != '' && 80 || 210 }}
+    env:
+      ENV_NAME: test-stand
+      VALUES_FILE: deploy/gitops/environments/test-stand/values.yaml
+      INVENTORY_FILE: deploy/gitops/environments/test-stand/inventory.yaml
+      CHART_REF: oci://ghcr.io/constructorfabric/charts/insight
+      STAND_NAMESPACE: insight
+      STAND_RELEASE: insight
+      # The routes the chart renders, from values gateway.route/keycloak.route.
+      ROUTE_NAMES: insight-gateway insight-keycloak
+      REQUESTED_CHART_VERSION: ${{ inputs.chart_version }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # This repo is public. Cluster, seeder and pytest output goes through
+      # $REDACT on its way to the console — at the pipes below and inside
+      # scripts/stand-suite-in-image.sh, not as a blanket
+      # property of the job: a step that echoes something new has to add its
+      # own. Raw copies stay in $RUNNER_TEMP.
+      REDACT: .github/workflows/scripts/redact-stand-log.py
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Before the guards below: the chart-version resolver needs helm.
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: '4.3.2'
+
+      # `gh api`, not curl/urllib, for the fallback: a dynamic URL through a
+      # URL opener trips a Semgrep finding no suppression can silence.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.candidate_artifact != ''
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: candidate
+
+      - name: Verify the candidate archive
+        if: inputs.candidate_artifact != ''
+        run: |
+          set -euo pipefail
+          .github/workflows/scripts/verify-chart-candidate.sh candidate "$GITHUB_SHA" "$REQUESTED_CHART_VERSION"
+          archive="$GITHUB_WORKSPACE/candidate/insight-$REQUESTED_CHART_VERSION.tgz"
+          test "$(helm show chart "$archive" | yq -r '.version')" = "$REQUESTED_CHART_VERSION"
+          echo "CHART_REF=$archive" >> "$GITHUB_ENV"
+
+      - name: Resolve the chart version
+        id: chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$REQUESTED_CHART_VERSION"
+          origin="the caller (publish-chart output)"
+
+          if [ -z "$version" ]; then
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] && [ "$GITHUB_EVENT_NAME" != "workflow_run" ]; then
+              echo "::error::chart_version is empty on a $GITHUB_EVENT_NAME. Only a dispatch or the"
+              echo "post-publish workflow_run may omit it and take the registry's newest; any other"
+              echo "caller must pass an explicit version."
+              exit 1
+            fi
+
+            oci_chart="$(helm show chart "$CHART_REF" 2>/dev/null || true)"
+            version="$(printf '%s' "$oci_chart" | yq -r '.version // ""' 2>/dev/null || true)"
+            origin="the OCI registry ($CHART_REF, latest)"
+
+            if [ -z "$version" ]; then
+              version="$(
+                gh api "repos/$GITHUB_REPOSITORY/contents/deploy/gitops/.insight-version?ref=$DEFAULT_BRANCH" \
+                  --jq '.content' | base64 --decode | tr -d '[:space:]'
+              )"
+              origin=".insight-version on $DEFAULT_BRANCH (OCI resolution failed)"
+            fi
+            if [ -z "$version" ]; then
+              echo "::error::could not resolve a chart version from $CHART_REF or from"
+              echo "deploy/gitops/.insight-version on $DEFAULT_BRANCH of $GITHUB_REPOSITORY."
+              echo "If no chart has ever been published, publish one from $DEFAULT_BRANCH first."
+              exit 1
+            fi
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "CHART_VERSION=$version" >> "$GITHUB_ENV"
+          echo "chart version: $version (from $origin)"
+
+      - name: Refuse anything that is not main, and anything that is not a version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_NAME" != "main" ]; then
+            if [ "$EVENT" = "workflow_dispatch" ]; then
+              echo "::warning::dispatched from '$REF_NAME', not main — what lands on the" \
+                   "stand is that branch's idea of the deploy, not main's."
+            else
+              echo "::error::this workflow deploys main and only main (ref was '$REF_NAME', event '$EVENT')."
+              echo "A workflow_call arrives from deploy-test-stand-on-publish.yml, which fires"
+              echo "on a main build, so a call from anywhere else means the caller's guard broke."
+              exit 1
+            fi
+          fi
+          if ! printf '%s' "$CHART_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::chart_version '$CHART_VERSION' is not a semver. Refusing to pass it to make."
+            exit 1
+          fi
+          echo "deploying umbrella chart $CHART_VERSION to ENV=$ENV_NAME"
+
+      # `stages` is a PREFIX of deploy -> seed -> smoke -> suite, never
+      # independent flags: each stage reads a precondition the previous one wrote.
+      - name: Resolve which stages run
+        id: stages
+        env:
+          STAGES: ${{ inputs.stages }}
+          CANDIDATE: ${{ inputs.candidate_artifact }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CANDIDATE" ] && [ "${STAGES:-all}" != all ]; then
+            echo '::error::Candidate publication requires the full smoke and API/UI suite.'
+            exit 1
+          fi
+          case "${STAGES:-all}" in
+            all)               deploy=true seed=true  smoke=true  suite=true  ;;
+            deploy+seed+smoke) deploy=true seed=true  smoke=true  suite=false ;;
+            deploy+seed)       deploy=true seed=true  smoke=false suite=false ;;
+            deploy)            deploy=true seed=false smoke=false suite=false ;;
+            *)
+              echo "::error::stages '$STAGES' is not one of: all, deploy+seed+smoke, deploy+seed, deploy"
+              exit 1 ;;
+          esac
+          {
+            echo "run_deploy=$deploy"
+            echo "run_seed=$seed"
+            echo "run_smoke=$smoke"
+            echo "run_suite=$suite"
+          } >> "$GITHUB_OUTPUT"
+          echo "stages: ${STAGES:-all}  (deploy=$deploy seed=$seed smoke=$smoke suite=$suite)"
+          if [ "$smoke" != "true" ]; then
+            echo "::warning::partial run — stages='${STAGES:-all}'. The smoke gate did NOT run," \
+                 "so this run says the chart installs, not that the stand works."
+          elif [ "$suite" != "true" ]; then
+            echo "::warning::partial run — stages='${STAGES:-all}'. The smoke gate ran but the" \
+                 "full suite did not, so no API contract and no browser journey was checked."
+          fi
+
+      - name: Confirm the environment is wired up
+        env:
+          HAVE_KUBECONFIG: ${{ secrets.TEST_STAND_KUBECONFIG != '' }}
+          # The dev-lead address of the roster — see INFRA.md,
+          # "TEST_STAND_SEED_EMAIL drift".
+          HAVE_SEED_EMAIL: ${{ secrets.TEST_STAND_SEED_EMAIL != '' }}
+          HAVE_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD != '' }}
+          HAVE_BASE_URL: ${{ vars.TEST_STAND_BASE_URL != '' }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ "$HAVE_KUBECONFIG" = "true" ] || missing="$missing secrets.TEST_STAND_KUBECONFIG"
+          [ "$HAVE_BASE_URL" = "true" ]   || missing="$missing vars.TEST_STAND_BASE_URL"
+
+          # The deploy writes the persona password into the realm, so every run needs it.
+          [ "$HAVE_PERSONA_PASSWORD" = "true" ] || missing="$missing secrets.TEST_STAND_PERSONA_PASSWORD"
+
+          if [ -n "$missing" ]; then
+            echo "::error::the insight-test-stand environment is missing:$missing"
+            echo ""
+            echo "What each one is (full procedure: deploy/gitops/environments/test-stand/credentials-runbook.md):"
+            echo "  TEST_STAND_KUBECONFIG          base64 of the kubeconfig for the namespace-scoped"
+            echo "                                 'ci-deployer' ServiceAccount, as produced by"
+            echo "                                 deploy/gitops/scripts/provision-ci-deployer.sh."
+            echo "                                 Admin kubeconfigs stay with humans."
+            echo "  TEST_STAND_PERSONA_PASSWORD    the credential every seeded persona signs in"
+            echo "                                 with. The runbook says where its value comes from."
+            echo "  TEST_STAND_BASE_URL            the stand's public HTTPS origin, scheme and host,"
+            echo "                                 no trailing slash. A variable, not a secret: the"
+            echo "                                 smoke drives it as a browser would."
+            exit 1
+          fi
+
+          if [ "$HAVE_SEED_EMAIL" = "true" ]; then
+            echo "dev-lead address: from secrets.TEST_STAND_SEED_EMAIL."
+          else
+            echo "dev-lead address: the roster default."
+          fi
+          echo "  The deploy writes it to the realm users, and seed-stand.sh reads it back"
+          echo "  from the release values (localLoginUsers)."
+
+      # Before anything touches the cluster: a broken lockfile or a missing
+      # binary must not surface after an upgrade has already landed.
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-suffix: test-stand-smoke
+
+      - name: Check the tools this workflow and the seeder shell out to
+        run: |
+          set -euo pipefail
+          missing=""
+          for tool in helm kubectl yq jq envsubst python3; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::the runner image no longer carries:$missing — install it in this job"
+            exit 1
+          fi
+          helm version --short
+          kubectl version --client -o yaml | head -n 3
+
+      - name: Resolve the smoke suite's dependencies
+        run: |
+          set -euo pipefail
+          uv sync --project tests --frozen
+
+      - name: Write the stand kubeconfig
+        env:
+          KUBECONFIG_B64: ${{ secrets.TEST_STAND_KUBECONFIG }}
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/test-stand.kubeconfig"
+          # umask before the file exists, chmod after — never readable by
+          # another process, not even momentarily.
+          (
+            umask 077
+            printf '%s' "$KUBECONFIG_B64" | tr -d '[:space:]' | base64 -d > "$target"
+          )
+          chmod 600 "$target"
+          # Never `cat` — this only proves the file parses.
+          if ! KUBECONFIG="$target" kubectl config view --minify >/dev/null 2>&1; then
+            echo "::error::TEST_STAND_KUBECONFIG did not decode into a usable kubeconfig."
+            echo "It must be base64 of a complete kubeconfig with a current-context set —"
+            printf "%s\n" "'base64 -w0 < kubeconfig' on Linux, 'base64 < kubeconfig | tr -d \\n' on macOS."
+            exit 1
+          fi
+          echo "KUBECONFIG=$target" >> "$GITHUB_ENV"
+
+      # The upgrade step's `timeout-minutes` must stay above helm's own
+      # `--timeout 10m`: a step timeout SIGKILLs helm and wedges the release.
+      - name: 'Stage 1/5 — mask the OIDC client secret'
+        id: deploy_secret
+        run: |
+          set -euo pipefail
+          secret_name="$(yq -r '.oidcClientSecret.secret // ""' "$INVENTORY_FILE")"
+          secret_key="$(yq -r '.oidcClientSecret.key // ""' "$INVENTORY_FILE")"
+          if [ -n "$secret_name" ] && [ -n "$secret_key" ]; then
+            s="$(
+              kubectl -n "$STAND_NAMESPACE" get secret "$secret_name" \
+                -o "jsonpath={.data['$secret_key']}" 2>/dev/null | base64 --decode 2>/dev/null || true
+            )"
+            [ -n "$s" ] && echo "::add-mask::$s"
+          fi
+
+      - name: Require the existing upgrade dataset
+        id: upgrade-dataset
+        if: inputs.candidate_artifact != ''
+        run: |
+          set -euo pipefail
+          kubectl -n "$STAND_NAMESPACE" get configmap seed-stand-manifest \
+            -o 'go-template={{index .data "manifest"}}' > "$RUNNER_TEMP/stand-manifest.json"
+          jq -e '.manifest_version and .personas and .fixtures' "$RUNNER_TEMP/stand-manifest.json" >/dev/null
+          status="$(helm status "$STAND_RELEASE" -n "$STAND_NAMESPACE" -o json | jq -er '.info.status')"
+          # A failed upgrade keeps the dataset, and the next forward upgrade heals it.
+          # Refusing it would block the fix that heals it.
+          case "$status" in
+            deployed|failed) ;;
+            *) echo "::error::Stand release is '$status'; recover it before candidate validation."; exit 1 ;;
+          esac
+
+      - name: 'Stage 1/5 — refuse a version downgrade'
+        id: deploy_downgrade_guard
+        run: |
+          set -euo pipefail
+          # Compares the CHART field ("<name>-<version>"), never app_version:
+          # this chart's appVersion is a date+sha build stamp, not a semver.
+          chart_name=insight
+          if ! listed="$(helm ls -n "$STAND_NAMESPACE" --deployed --failed --filter "^${STAND_RELEASE}\$" -o json 2>&1)"; then
+            echo "::error::could not list helm releases in namespace $STAND_NAMESPACE: $listed"
+            echo "This is a reachability problem, not a downgrade — 'make deploy' below would refuse it too,"
+            echo "via its vpn-up/kube-ctx prerequisites (deploy/gitops/Makefile)."
+            exit 1
+          fi
+          deployed_chart="$(printf '%s' "$listed" | jq -r '.[0].chart // ""')"
+          deployed_version="${deployed_chart#"${chart_name}-"}"
+          if [ -z "$deployed_chart" ]; then
+            verdict="first install — nothing to compare against"
+          elif [ "$deployed_version" = "$CHART_VERSION" ]; then
+            verdict="unchanged"
+          elif [ "$(printf '%s\n%s\n' "$deployed_version" "$CHART_VERSION" | sort -V | tail -n1)" = "$CHART_VERSION" ]; then
+            verdict="forward"
+          else
+            verdict="DOWNGRADE — refused"
+          fi
+          echo "deployed=${deployed_version:-none}  requested=$CHART_VERSION  verdict=$verdict"
+          if [ "$verdict" = "DOWNGRADE — refused" ]; then
+            echo "::error::refusing to install $CHART_VERSION over the currently deployed $deployed_version."
+            echo "This stand's recovery is always forward — the next merge, or a rebuild — never a reinstall"
+            echo "of an older chart. See INFRA.md, \"fork-downgrade wedge\"."
+            echo "To genuinely go backwards, wipe and recreate the stand (scripts/recreate-test-stand.sh)."
+            exit 1
+          fi
+
+      # The realm users get $(env:INSIGHT_SEED_PERSONA_PASSWORD); the
+      # keycloakConfig Job reads it from this Secret (values.yaml, extraEnv).
+      - name: 'Stage 1/5 — write the persona password Secret'
+        id: deploy_persona_secret
+        env:
+          PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
+        run: |
+          set -euo pipefail
+          secret_file="$RUNNER_TEMP/persona-password"
+          trap 'rm -f "$secret_file"' EXIT
+          ( umask 077; printf '%s' "$PERSONA_PASSWORD" > "$secret_file" )
+          kubectl -n "$STAND_NAMESPACE" create secret generic insight-seed-persona \
+            --from-file=password="$secret_file" --dry-run=client -o yaml \
+            | kubectl -n "$STAND_NAMESPACE" apply -f -
+
+      # `make deploy` writes the roster users (local-login-values) before helm.
+      - name: 'Stage 1/5 — upgrade the release through the official gitops target'
+        id: deploy_upgrade
+        timeout-minutes: 14
+        env:
+          SEED_EMAIL: ${{ secrets.TEST_STAND_SEED_EMAIL }}
+        run: |
+          set -euo pipefail
+          make -C deploy/gitops --no-print-directory deploy \
+            ENV="$ENV_NAME" \
+            CHART="$CHART_REF" \
+            CONFIRM=yes-deploy-test-stand \
+            INSIGHT_VERSION="$CHART_VERSION" \
+            LOCAL_LOGIN_DEV_EMAIL="${SEED_EMAIL:-}" \
+            TIMEOUT=10m \
+            2>&1 | python3 "$REDACT"
+
+      - name: 'Stage 1/5 — confirm the edge still routes'
+        id: deploy_routes
+        run: |
+          set -euo pipefail
+          # Every entry in .status.parents[], not just [0]: Accepted[0] with
+          # Refused[1] is still unreachable. `helm --wait` never checks this.
+          # shellcheck disable=SC2086 # ROUTE_NAMES is a deliberate word list
+          routes_json="$(kubectl -n "$STAND_NAMESPACE" get httproute $ROUTE_NAMES -o json)"
+          printf '%s' "$routes_json" | jq -r '
+            .items[] | .metadata.name as $n
+            | .status.parents[] | "\($n)  parentRef=\(.parentRef.name // "?")  accepted=\((.conditions[]? | select(.type=="Accepted") | .status) // "Unknown")"
+          '
+          not_accepted="$(
+            printf '%s' "$routes_json" | jq -r '
+              .items[] | .metadata.name as $n
+              | .status.parents[]
+              | select((.conditions[]? | select(.type=="Accepted") | .status) != "True")
+              | "\($n)  parentRef=\(.parentRef.name // "?")"
+            '
+          )"
+          if [ -n "$not_accepted" ]; then
+            echo "::error::an edge route has a parentRef that is not Accepted:"
+            printf '%s\n' "$not_accepted"
+            echo "The release is 'deployed' and its pods are Ready; the stand is still unreachable,"
+            echo "and the smoke below would fail at its first request with a much less useful"
+            echo "message. The route came out of this deploy, so start in the values file that"
+            echo "produced it — $VALUES_FILE, keys gateway.route and keycloak.route — and check the"
+            echo "parentRef they name against the Gateway the cluster actually has."
+            exit 1
+          fi
+
+      # Before the long seed on purpose: an unreachable stand must fail
+      # fast, not surface later as a misleading smoke failure.
+      - name: 'Stage 2/5 — black-box the public edge (DNS, TLS, route, auth)'
+        id: edge
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          # The issuer of the tenant realm: <scheme of keycloak.hostname>://<tenant host><path of keycloak.hostname>/realms/<realm>.
+          kc_base="$(yq -r '.keycloak.hostname // ""' "$VALUES_FILE")"
+          tenant_host="$(yq -r '.tenants[0].host // ""' "$VALUES_FILE")"
+          tenant_realm="$(yq -r '.tenants[0].realm // ""' "$VALUES_FILE")"
+          [ -n "$kc_base" ] && [ -n "$tenant_host" ] && [ -n "$tenant_realm" ] \
+            || { echo "::error::$VALUES_FILE needs keycloak.hostname, tenants[0].host and tenants[0].realm"; exit 1; }
+          kc_rest="${kc_base#*://}"
+          kc_path=""
+          case "$kc_rest" in */*) kc_path="/${kc_rest#*/}" ;; esac
+          issuer="${kc_base%%://*}://${tenant_host}${kc_path%/}/realms/${tenant_realm}"
+          base="$(yq -r '.gateway.route.host' "$VALUES_FILE")"
+          [ -n "$base" ] && [ "$base" != "null" ] || { echo "::error::$VALUES_FILE has no gateway.route.host"; exit 1; }
+          base="https://$base"
+          echo "edge: $base   issuer: $issuer"
+          failed=0
+          probe() {
+            out="$(curl -sS -o /dev/null -w '%{http_code}' -m 20 "$1" 2>&1)" \
+              || { echo "::error::curl could not reach $1 (DNS/TLS/connect)"; failed=1; return; }
+            if [ "$out" = "$2" ]; then
+              echo "  $out  $1"
+            else
+              echo "::error::$1 answered $out, expected $2"; failed=1
+            fi
+          }
+          probe "$base/" 200
+          probe "$base/auth/me" 401
+          # Strict equality against the IdP's discovery doc, not on $base.
+          advertised="$(curl -sS -m 20 "$issuer/.well-known/openid-configuration" | jq -r '.issuer // ""')"
+          if [ "$advertised" = "$issuer" ]; then
+            echo "  issuer matches $VALUES_FILE"
+          else
+            echo "::error::the IdP advertises issuer '$advertised', not '$issuer' (the issuer of tenants[0])."
+            failed=1
+          fi
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::the stand is not answering correctly at its public edge; the seed and smoke below are skipped."
+            echo "This uses no credential — read the cause operator-side: 'helm history $STAND_RELEASE -n $STAND_NAMESPACE'."
+            exit 1
+          fi
+
+      # seed-stand.sh runs THREE Jobs in sequence — the seed itself, the
+      # persons-seed identity projection (which publishes itself), and the gold
+      # rebuild — each with its own hour-long activeDeadlineSeconds. This
+      # ceiling is well under that sum on purpose: three Jobs each taking their
+      # full hour is a wedged stand, not a slow one, and 110 min is already far
+      # above a healthy run. It fires first in that case, so a timed-out seed CAN leave a Job
+      # running in the cluster — the run says which one, and it is reaped by
+      # ttlSecondsAfterFinished once it ends.
+      - name: 'Stage 3/5 — seed the stand'
+        id: seed
+        if: steps.stages.outputs.run_seed == 'true' && inputs.candidate_artifact == ''
+        timeout-minutes: 110
+        env:
+          # Unset on a workflow_call, so this branch is never taken there.
+          SEED_FORCE: ${{ inputs.seed_force }}
+        run: |
+          set -euo pipefail
+          # --force is dispatch-only: the silver step it guards CLEARS its
+          # tables, so forcing loses any foreign data on the tenant.
+          force_args=()
+          if [ "${SEED_FORCE:-false}" = "true" ]; then
+            force_args+=(--force)
+            echo "::warning::seeding with --force — the seeder's foreign-person-rows guard is overridden for this run."
+          fi
+
+          # Two years, matching the compose stand. Wider than any one request
+          # the API will answer — it refuses a period of 400 days or more — so
+          # a suite asking about "the seeded period" clamps to the queryable
+          # tail (tests/stand/api/analytics/query_window).
+          kube_context="$(yq -r '.kubeContext' "$INVENTORY_FILE")"
+          seed_rc=0
+          ./src/ingestion/tools/seed/seed-stand.sh \
+            -n "$STAND_NAMESPACE" \
+            --context "$kube_context" \
+            --days 730 \
+            "${force_args[@]}" \
+            --manifest-out "$RUNNER_TEMP/stand-manifest.json" \
+            > "$RUNNER_TEMP/seed.log" 2>&1 || seed_rc=$?
+
+          manifest_rc=0
+          jq -e '.manifest_version' "$RUNNER_TEMP/stand-manifest.json" >/dev/null 2>&1 || manifest_rc=1
+
+          if [ "$seed_rc" -eq 0 ] && [ "$manifest_rc" -eq 0 ]; then
+            personas="$(jq '.personas | length' "$RUNNER_TEMP/stand-manifest.json")"
+            fixtures="$(jq '.fixtures | length' "$RUNNER_TEMP/stand-manifest.json")"
+            window="$(jq -r '.data_window' "$RUNNER_TEMP/stand-manifest.json")"
+            echo "==> seed complete: personas=$personas fixtures=$fixtures data_window=$window"
+            exit 0
+          fi
+
+          # Allowlist by shape: only seed-stand.sh's own `==>`/`ERROR:` lines
+          # reach the public log, never the pod log it follows.
+          echo "::error::the seed stage failed."
+          [ "$seed_rc" -eq 0 ] || echo "::error::seed-stand.sh exited $seed_rc."
+          [ "$manifest_rc" -eq 0 ] || echo "::error::no manifest sentinel in the seed log — the seeder did not reach the end of its run."
+          grep -E '^(==>|ERROR:)' "$RUNNER_TEMP/seed.log" | python3 "$REDACT" || true
+          echo "The full seed log (cluster and pod output) stays on the runner in \$RUNNER_TEMP;"
+          echo "it is not published. While the Job survives (an hour, backoffLimit 0), read it"
+          echo "operator-side: kubectl -n $STAND_NAMESPACE logs job/<name> — the name is in the"
+          echo "lines above."
+          exit 1
+
+      # INVARIANT: a candidate keeps the stand's data and a deploy never runs dbt;
+      # rebuild gold here, as a sync would, so the suite reads the gold it ships.
+      - name: 'Stage 3/5 — rebuild gold over the retained dataset'
+        id: gold
+        if: steps.stages.outputs.run_seed == 'true' && inputs.candidate_artifact != ''
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+
+          kube_context="$(yq -r '.kubeContext' "$INVENTORY_FILE")"
+          gold_rc=0
+          ./src/ingestion/tools/seed/seed-stand.sh \
+            -n "$STAND_NAMESPACE" \
+            --context "$kube_context" \
+            --step gold \
+            --deadline 720 \
+            > "$RUNNER_TEMP/gold.log" 2>&1 || gold_rc=$?
+
+          if [ "$gold_rc" -ne 0 ]; then
+            echo "::error::rebuilding gold over the retained dataset failed (seed-stand.sh exited $gold_rc)."
+            grep -E '^(==>|ERROR:)' "$RUNNER_TEMP/gold.log" | python3 "$REDACT" || true
+            exit 1
+          fi
+
+          # Analytics re-validates evidence in the background after this restart; nothing waits for that pass before smoke.
+          kubectl -n "$STAND_NAMESPACE" rollout restart "deploy/${STAND_RELEASE}-analytics" 2>&1 | python3 "$REDACT"
+          kubectl -n "$STAND_NAMESPACE" rollout status "deploy/${STAND_RELEASE}-analytics" --timeout=5m 2>&1 | python3 "$REDACT"
+          echo "==> gold rebuilt over the retained dataset; analytics restarted"
+
+      # Its own step: a failed pull is an infrastructure problem, not a red suite.
+      #
+      # INVARIANT: this runs BEFORE the smoke gate. `stand_smoke` selects
+      # browser journeys as well as API cases, so a smoke-only run needs the
+      # browser too — move this below the gate and a `deploy+seed+smoke` run
+      # can never pass.
+      - name: 'Pull the browser image the journeys drive'
+        if: steps.stages.outputs.run_smoke == 'true' || steps.stages.outputs.run_suite == 'true'
+        timeout-minutes: 10
+        run: docker pull "$UI_TESTS_IMAGE"
+
+      - name: 'Stage 4/5 — smoke the stand through its public URL'
+        id: smoke
+        if: steps.stages.outputs.run_smoke == 'true'
+        timeout-minutes: 15
+        env:
+          # The variable tests/stand/conftest.py reads for every lane.
+          INSIGHT_STAND_BASE_URL: ${{ vars.TEST_STAND_BASE_URL }}
+          INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
+          # tests/lib/insight_stand/manifest.py falls back to this when no
+          # --stand-manifest flag is given.
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
+        run: |
+          set -euo pipefail
+          # Explicit: the library default is relative to its own location.
+          export INSIGHT_STAND_ARTIFACT_DIR="$RUNNER_TEMP/stand-artifacts"
+          mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR"
+          .github/workflows/scripts/stand-suite-in-image.sh \
+            tests/stand -m stand_smoke --stand-manifest /stand/manifest.json
+
+      # Every API contract and every browser journey, against the stand this run
+      # just deployed and seeded — the smoke gate above says a persona can sign
+      # in and one metric answers, and no more.
+      #
+      # In THIS job rather than a dependent one: the manifest names personas and
+      # in-cluster addresses, so it must never become an artifact on a public
+      # repo, and it lives only in this runner's temp directory. Staying here
+      # also keeps the whole run inside the `test-stand-deploy` concurrency
+      # group, which is what stops the next merge's deploy from landing on the
+      # stand mid-suite.
+      - name: 'Stage 5/5 — run the full stand suite'
+        id: suite
+        if: steps.stages.outputs.run_suite == 'true'
+        timeout-minutes: 45
+        env:
+          INSIGHT_STAND_BASE_URL: ${{ vars.TEST_STAND_BASE_URL }}
+          INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
+        run: |
+          set -euo pipefail
+          export INSIGHT_STAND_ARTIFACT_DIR="$RUNNER_TEMP/stand-artifacts"
+          mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR"
+          # retain-on-failure: a green run then carries no session credentials
+          # off the runner at all, which is a smaller problem than redacting one.
+          .github/workflows/scripts/stand-suite-in-image.sh \
+            tests/stand -ra -m 'not requires_service_principal' --stand-manifest /stand/manifest.json \
+            --browser chromium \
+            --tracing=retain-on-failure \
+            --screenshot=only-on-failure
+
+      - name: Require public API endpoint coverage
+        if: inputs.candidate_artifact != '' && steps.suite.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python3 tests/lib/insight_stand/coverage.py \
+            --observed "$RUNNER_TEMP/stand-artifacts/stand_observed_endpoints.json" \
+            --catalogue "$RUNNER_TEMP/stand-artifacts/stand_operations.json" \
+            --spec /api/connectors=docs/components/backend/connectors/openapi.json \
+            --spec /api/analytics=docs/components/backend/analytics/openapi.json \
+            2>&1 | python3 "$REDACT"
+
+      # After the suite and under always(), so a broken
+      # publish turns the run red without blocking the stages of a seeded stand.
+      - name: Verify the published seed manifest
+        if: ${{ always() && (steps.seed.outcome == 'success' || steps.upgrade-dataset.outcome == 'success') }}
+        run: |
+          set -euo pipefail
+          kubectl -n "$STAND_NAMESPACE" get configmap seed-stand-manifest \
+            -o 'go-template={{index .data "manifest"}}' > "$RUNNER_TEMP/stand-manifest-cm.json"
+          diff -q <(jq -S . "$RUNNER_TEMP/stand-manifest.json") \
+                  <(jq -S . "$RUNNER_TEMP/stand-manifest-cm.json") >/dev/null \
+            || { echo "::error::configmap/seed-stand-manifest does not match the manifest this run emitted."; exit 1; }
+          echo "seed-stand-manifest matches the run's manifest"
+
+      # BETWEEN capture and upload, and always — a failed run is exactly when a
+      # trace exists. A Playwright trace replays a real signed-in session: it
+      # carries the session cookie and every Authorization header. The script
+      # fails closed — a trace it cannot rewrite and verify is deleted. It
+      # opens `*.zip` and nothing else, which is why no video is captured
+      # above: an unopened recording of a signed-in session is the one artifact
+      # nothing here could vouch for.
+      - name: Strip credentials from traces
+        id: redact_traces
+        if: always() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure')
+        run: python3 .github/workflows/scripts/redact-playwright-trace.py test-results
+
+      - name: Upload traces and screenshots
+        # Gated on redaction having SUCCEEDED, not merely run: a non-zero exit
+        # means at least one trace was not proven clean. Screenshots ride along
+        # unrewritten — they are page renders, carrying seeded persona data but
+        # no header and no cookie.
+        if: always() && steps.redact_traces.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stand-suite-traces
+          path: |
+            test-results/**/*.zip
+            test-results/**/*.png
+          # A green run keeps none of them, by the capture policy above.
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Summarise the run
+        if: always()
+        env:
+          OUTCOME: ${{ job.status }}
+          RUN_SEED: ${{ steps.stages.outputs.run_seed }}
+          RUN_SMOKE: ${{ steps.stages.outputs.run_smoke }}
+          RUN_SUITE: ${{ steps.stages.outputs.run_suite }}
+          STAGES: ${{ inputs.stages }}
+          CANDIDATE: ${{ inputs.candidate_artifact }}
+          # From what the steps DID, not what was requested.
+          DEPLOY_RESULT: >-
+            ${{ steps.deploy_secret.outcome || 'skipped' }} ${{ steps.deploy_downgrade_guard.outcome || 'skipped' }} ${{ steps.deploy_upgrade.outcome || 'skipped' }} ${{ steps.deploy_routes.outcome || 'skipped' }}
+          EDGE_RESULT: ${{ steps.edge.outcome || 'skipped' }}
+          SEED_RESULT: ${{ steps.seed.outcome || 'skipped' }}
+          GOLD_RESULT: ${{ steps.gold.outcome || 'skipped' }}
+          GATE_RESULT: ${{ steps.smoke.outcome || 'skipped' }}
+          SUITE_RESULT: ${{ steps.suite.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+
+          # Worst-first: the case arms must stay in this order, or a
+          # half-failed stage renders as a pass.
+          render() {
+            local outcomes="$1"
+            case " $outcomes " in
+              *" failure "*)   echo "**failed**" ;;
+              *" cancelled "*) echo "cancelled" ;;
+              *" skipped "*)
+                case " $outcomes " in
+                  *" success "*) echo "**incomplete** — started, did not finish" ;;
+                  *)             echo "— not run" ;;
+                esac
+                ;;
+              *" success "*)   echo "passed" ;;
+              *)               echo "— not run" ;;
+            esac
+          }
+
+          {
+            echo "### Test stand — \`$CHART_VERSION\`"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| chart | \`insight-$CHART_VERSION\` |"
+            echo "| environment | \`$ENV_NAME\` (namespace \`$STAND_NAMESPACE\`, release \`$STAND_RELEASE\`) |"
+            echo "| requested | \`${STAGES:-all}\` |"
+            echo "| deploy | $(render "$DEPLOY_RESULT") |"
+            echo "| edge | $(render "$EDGE_RESULT") |"
+            if [ -n "$CANDIDATE" ]; then
+              echo "| dataset | existing data retained; no reseed |"
+              echo "| gold rebuild | $(render "$GOLD_RESULT") |"
+            else
+              echo "| seed | $(render "$SEED_RESULT") |"
+            fi
+            echo "| smoke | $(render "$GATE_RESULT") |"
+            echo "| suite | $(render "$SUITE_RESULT") |"
+            echo "| outcome | **$OUTCOME** |"
+            echo ""
+            if [ "$RUN_SMOKE" != "true" ]; then
+              echo "> **Partial run — this is a rehearsal, not a pass.** The smoke gate did not"
+              echo "> run, so nothing here claims a person can sign in or that any metric returns"
+              echo "> data. It says the chart installs$([ "$RUN_SEED" = "true" ] && echo ' and the stand seeds' || echo ''), and no more."
+              echo ""
+            elif [ "$RUN_SUITE" != "true" ]; then
+              echo "> **Partial run.** The smoke gate ran, the full suite did not: no API contract"
+              echo "> and no browser journey was checked on this stand."
+              echo ""
+            fi
+            if [ "$OUTCOME" != "success" ]; then
+              echo "This is an after-merge alarm, not a merge gate: the chart under test did not"
+              echo "exist until the merge happened. **The author of the merge commit owns this run.**"
+              echo "Fix forward if the cause is small and obvious, revert if it is not."
+              echo ""
+              echo "A failed \`helm upgrade\` is left in place on purpose — the pods holding the"
+              echo "reason are still in namespace \`$STAND_NAMESPACE\` for an operator to read. CI"
+              echo "publishes no cluster output; \`helm history $STAND_RELEASE -n $STAND_NAMESPACE\`"
+              echo "carries the description helm wrote."
+              echo ""
+              echo "This stand is DISPOSABLE. Recovery is the next merge, or rebuilding it with"
+              echo "\`deploy/gitops/scripts/recreate-test-stand.sh\` and letting the current"
+              echo "published chart install onto it. It is never a rollback and never a downgrade:"
+              echo "reinstalling an older chart over a newer one is how this stand was wedged once"
+              echo "already, and it leaves the next merge deploying onto objects it cannot patch."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

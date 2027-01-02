@@ -1,0 +1,302 @@
+version: 2
+
+sources:
+  - name: bamboohr
+    schema: bronze_bamboohr
+    tables:
+      - name: employees
+      - name: leave_requests
+      - name: meta_fields
+      - name: whos_out
+
+models:
+  - name: bamboohr__person_absences
+    description: "Confirmed person-specific absence intervals from the latest successful snapshot per tenant and source."
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant associated with the snapshot."
+        tests:
+          - not_null
+          - not_empty
+      - name: unique_key
+        description: "Tenant, source, account, and interval identity."
+        tests: [not_null, unique]
+      - name: account_source_type
+        description: "Identity account provider."
+      - name: account_source_id
+        description: "Raw connector instance identifier."
+      - name: account_id
+        description: "Provider employee identifier used by account resolution."
+      - name: start_date
+        description: "Inclusive absence start, clipped to the snapshot window."
+      - name: end_date
+        description: "Inclusive absence end, clipped to the snapshot window."
+
+  - name: bamboohr__identity_inputs
+    description: "Identity-resolution evidence, canonical person profile, and active roster membership emitted from BambooHR employee history."
+    columns:
+      - name: unique_key
+        description: "Stable identity-observation event key."
+        tests:
+          - not_null
+          - unique
+      - name: insight_tenant_id
+        description: "Insight tenant receiving the observation."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector instance that produced the observation."
+        tests:
+          - not_null
+      - name: insight_source_type
+        description: "Account provider used for identity binding."
+      - name: source_account_id
+        description: "Provider-native account identifier."
+      - name: value_type
+        description: "Identity, roster-membership, or canonical-profile claim type."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['id', 'email', 'employee_id', 'display_name', 'first_name', 'last_name', 'department', 'division', 'job_title', 'status', 'parent_email', 'parent_id', 'roster_membership', 'person_email', 'person_display_name', 'person_first_name', 'person_last_name', 'person_department', 'person_division', 'person_job_title', 'person_status']
+      - name: value
+        description: "Claim value, or an empty string for a deletion."
+      - name: value_field_name
+        description: "Source field that produced the claim."
+      - name: operation_type
+        description: "Whether the claim is added or removed."
+      - name: _synced_at
+        description: "Timestamp assigned to the identity observation."
+      - name: _version
+        description: "ReplacingMergeTree version derived from the observation timestamp."
+
+  - name: bamboohr__to_class_people
+    description: >
+      BambooHR Employees -> class_people (Silver Step 1). Full-refresh source. Identity key: email (workEmail). Maps BambooHR status to normalised status (active/terminated/unknown) — a record that is neither explicitly Active nor Terminated is `unknown`, never `active`, so it cannot silently inflate headcount. Current-state snapshot: entity-level `unique_key` (one row per employee) and `valid_from` = lastChanged. No `valid_to` — this model holds no version history; that lives in bamboohr__employees_snapshot / bamboohr__employees_fields_history. Reads bronze with FINAL because bronze is append-only RMT (see ADR-0001).
+    columns:
+      - name: insight_tenant_id
+        description: "Tenant isolation identifier"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector instance identifier"
+        tests:
+          - not_null
+      - name: unique_key
+        description: "Composite dedup key"
+        tests:
+          - not_null
+      - name: source_person_id
+        description: "BambooHR employee ID"
+        tests:
+          - not_null
+      - name: email
+        description: "Work email — identity key for Silver Step 2"
+      - name: display_name
+        description: "Full display name"
+      - name: first_name
+        description: "First name"
+      - name: last_name
+        description: "Last name"
+      - name: status
+        description: >
+          Normalised: active, on_leave, terminated, or unknown when the source record is neither explicitly Active nor explicitly Terminated. Never defaults to active — that silently inflates headcount.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['active', 'on_leave', 'terminated', 'unknown']
+      - name: source
+        description: "Always 'bamboohr'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['bamboohr']
+      - name: workspace_id
+        description: "Tenant identifier"
+        tests:
+          - not_null
+          - not_empty
+
+  - name: bamboohr__hr_events
+    description: >
+      BambooHR leave_requests → class_hr_events (Silver Step 2 staging). One row per leave request. Joins to employees to resolve email. type/amount/status are JSON objects in Bronze — extracted with JSONExtractString.
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: source_person_id
+        description: "BambooHR employeeId"
+        tests:
+          - not_null
+      - name: email
+        description: "Resolved from employees.workEmail via JOIN"
+      - name: event_type
+        description: "Always 'leave' for leave_requests"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['leave']
+      - name: event_subtype
+        description: "Leave type name (Annual Leave, Sick Leave, etc.) from type.name JSON"
+      - name: start_date
+        description: "Leave start date"
+        tests:
+          - not_null
+      - name: end_date
+        description: "Leave end date"
+        tests:
+          - not_null
+      - name: duration_amount
+        description: "Amount from amount.amount JSON (numeric)"
+      - name: duration_unit
+        description: "Unit from amount.unit JSON: hours or days"
+      - name: request_status
+        description: "Status from status.status JSON: approved, denied, requested"
+      - name: source
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['bamboohr']
+      - name: created_at
+        description: "When the leave request was created in BambooHR"
+      - name: ingested_at
+        tests:
+          - not_null
+
+  - name: bamboohr__working_hours
+    description: >
+      BambooHR active employees → class_hr_working_hours (Silver Step 2 staging). One row per active employee with their scheduled working hours. standardHoursPerWeek is not provided by this tenant; defaults to 8h/day / 40h/week.
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+      - name: source_person_id
+        description: "BambooHR employee ID"
+        tests:
+          - not_null
+      - name: email
+        description: "Work email — identity key"
+        tests:
+          - not_null
+      - name: display_name
+        tests:
+          - not_null
+      - name: employment_type
+        description: "BambooHR employmentHistoryStatus (Contractor, Employee, etc.)"
+      - name: source
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['bamboohr']
+      - name: working_hours_per_day
+        description: "Scheduled working hours per working day"
+        tests:
+          - not_null
+      - name: working_hours_per_week
+        description: "Scheduled working hours per week"
+        tests:
+          - not_null
+      - name: ingested_at
+        tests:
+          - not_null
+
+  - name: bamboohr__employees_snapshot
+    description: >
+      SCD2 append-only snapshot of BambooHR employees. A new version is appended when any field of the raw_data payload changes, except lastChanged, which BambooHR moves on its own.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+      - name: _row_hash
+        description: "cityHash64 of tracked columns for change detection"
+      - name: _tracked_at
+        description: "Timestamp when this version was captured"
+
+  - name: bamboohr__employees_fields_history
+    description: >
+      Field-level change log for BambooHR employees. One row per changed field per version transition, covering every field of the raw_data payload the snapshot versions on.
+    columns:
+      - name: entity_id
+        description: "BambooHR employee ID"
+        tests:
+          - not_null
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
+      - name: field_name
+        description: "Name of the changed field"
+        tests:
+          - not_null
+      - name: old_value
+        description: "Previous value (as string)"
+      - name: new_value
+        description: "New value (as string)"
+      - name: updated_at
+        description: "Timestamp of the change"
+        tests:
+          - not_null
+
+  - name: bamboohr__person_attribute_claims
+    description: >
+      Typed person-attribute claims from the bamboohr__employees_snapshot SCD2 history via the
+      attribute_claims macro. Emits the class_person_attribute_claims contract;
+      unioned into silver by the silver:class_person_attribute_claims tag.
+      Curated job, organisation, location and employment fields only.
+      Customer-defined custom fields are not claimed: the snapshot versions on
+      a configured subset of them, so claiming the rest would stamp changes
+      with the wrong effective date.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+      - name: source_account_id
+        description: "BambooHR employee ID"
+        tests:
+          - not_null
+      - name: field_id
+        tests:
+          - not_null
+      - name: claim_action
+        tests:
+          - not_null

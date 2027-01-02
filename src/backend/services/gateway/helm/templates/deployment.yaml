@@ -1,0 +1,113 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "insight-gateway.fullname" . }}
+  labels:
+    {{- include "insight-gateway.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "insight-gateway.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "insight-gateway.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/routes: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.global }}
+      {{- with .imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        runAsGroup: 10002
+        fsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: "{{ required "image.repository is required" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: GATEWAY_ROUTES_FILE
+              value: /etc/gateway/routes.yaml
+            - name: GATEWAY_AUTHENTICATOR_URL
+              value: {{ tpl .Values.gateway.authenticatorUrl . | quote }}
+            - name: GATEWAY_FRONT_URL
+              value: {{ tpl .Values.gateway.frontUrl . | quote }}
+            {{- if .Values.global.mcp.enabled }}
+            - name: GATEWAY_MCP_PUBLIC_URL
+              value: {{ required "global.mcp.publicUrl is required when MCP is enabled" .Values.global.mcp.publicUrl | quote }}
+            {{- end }}
+            {{- with .Values.gateway.setRealIpFrom }}
+            - name: GATEWAY_SET_REAL_IP_FROM
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: GATEWAY_TENANT_RATE_LIMIT
+              value: {{ int .Values.gateway.tenantRateLimit.requestsPerSecond | quote }}
+            - name: GATEWAY_TENANT_RATE_BURST
+              value: {{ int .Values.gateway.tenantRateLimit.burst | quote }}
+            {{- with .Values.gateway.jwtCacheSize }}
+            - name: GATEWAY_JWT_CACHE_SIZE
+              value: {{ . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: routes
+              mountPath: /etc/gateway
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+        {{- if .Values.metrics.enabled }}
+        - name: metrics-exporter
+          image: "{{ .Values.metrics.image.repository }}:{{ .Values.metrics.image.tag }}"
+          imagePullPolicy: {{ .Values.metrics.image.pullPolicy }}
+          args:
+            - --nginx.scrape-uri=http://127.0.0.1:8090/stub_status
+            - --web.listen-address=:{{ .Values.metrics.port }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.metrics.resources | nindent 12 }}
+        {{- end }}
+      volumes:
+        - name: routes
+          configMap:
+            name: {{ include "insight-gateway.fullname" . }}-routes
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,45 @@
+name: Deploy test stand after publish
+on:
+  workflow_run:
+    workflows: ["Build images and release Helm"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publication:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.chart.outputs.version }}
+      validated: ${{ steps.chart.outputs.validated }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/workflows/scripts
+          persist-credentials: false
+
+      - name: Resolve the exact published chart
+        id: chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: .github/workflows/scripts/resolve-published-chart.sh "$RUN_ID" "$SOURCE_SHA"
+
+  deploy:
+    needs: publication
+    if: needs.publication.outputs.version != '' && needs.publication.outputs.validated == 'false'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/deploy-test-stand.yml
+    with:
+      chart_version: ${{ needs.publication.outputs.version }}
+    secrets:
+      TEST_STAND_KUBECONFIG: ${{ secrets.TEST_STAND_KUBECONFIG }}
+      TEST_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}

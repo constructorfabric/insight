@@ -1,0 +1,168 @@
+global:
+  sqlApi:
+    enabled: false
+  mcp:
+    enabled: false
+    publicUrl: ""
+
+replicaCount: 1
+
+podAnnotations: {}
+
+image:
+  repository: ghcr.io/constructorfabric/insight-gateway
+  tag: "" # MUST be set by the operator. No `:latest` default.
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# HTTPRoute on the shared Gateway -> gateway. The gateway is the single edge;
+# the route sends everything ("/") to it (path routing happens inside the
+# gateway). TLS terminates at the shared Gateway listener, not per-route.
+route:
+  enabled: true
+  parentRef:
+    name: insight
+    namespace: insight-infra
+    # Target listener on the Gateway (e.g. https). Empty = all listeners.
+    sectionName: ""
+  host: "" # Leave empty for local (no host-based routing)
+  # More hostnames for the same route, e.g. "*.insight.example" for one
+  # subdomain per tenant. The shared Gateway listener needs a certificate
+  # that covers each of them.
+  hosts: []
+  annotations: {}
+
+# Gateway upstreams + route table. Every URL is a Helm template rendered with
+# `tpl` (configmap.yaml / deployment.yaml), so `{{ .Release.Name }}` resolves to
+# the real service names and there are no hardcoded hosts. Override any URL with
+# a literal (no template syntax) to point at an external service.
+gateway:
+  # DNS domain for the authenticator FQDN. The Lua exchange cosocket needs a
+  # fully-qualified name -- unlike nginx upstreams it does not apply the k8s
+  # search domain.
+  clusterDomain: cluster.local
+
+  # Cookie-to-JWT exchange target (FQDN, for the cosocket) and the SPA upstream.
+  authenticatorUrl: 'http://{{ .Release.Name }}-authenticator.{{ .Release.Namespace }}.svc.{{ .Values.gateway.clusterDomain }}:8083'
+  # FQDN, not the short name: routegen emits a `proxy_pass` through nginx's
+  # runtime `resolver`, which (unlike the OS resolver) does NOT apply the pod's
+  # /etc/resolv.conf search domains — a short `insight-frontend` fails with
+  # "could not be resolved (Host not found)". Same reason authenticatorUrl is a
+  # FQDN.
+  frontUrl: 'http://{{ .Release.Name }}-frontend.{{ .Release.Namespace }}.svc.{{ .Values.gateway.clusterDomain }}:80'
+
+  # Route table -> rendered into the ConfigMap's routes.yaml (via `tpl`) and
+  # compiled by routegen at startup. Upstreams are nginx upstream blocks
+  # (short names resolve via the k8s search domain).
+  defaults:
+    stripRequestHeaders: [X-Real-IP, Forwarded]
+  # stripPrefix turns `/api/analytics/v1/metrics` into the service's own
+  # `/v1/metrics` before proxying (the app services host at `/v1/*`, unaware of
+  # the platform prefix).
+  # rewritePrefix replaces the route prefix instead: `/api/v3/v1/dashboards`
+  # reaches analytics as `/v3/v1/dashboards`.
+  # bodyLimits raises the nginx body cap (1 MiB by default) on one exact path.
+  # The batch ingest caps its body at 8 MiB; the 1 MiB above that lets the
+  # service, not nginx, answer an oversized batch.
+  routes:
+    - prefix: /api/sql/query
+      upstream: 'http://{{ .Release.Name }}-analytics:8086'
+      auth: api_token
+      timeoutMs: 40000
+      sqlApiOnly: true
+    - prefix: /mcp
+      upstream: 'http://{{ .Release.Name }}-analytics:8086'
+      auth: bearer
+      timeoutMs: 40000
+      mcpOnly: true
+      querySqlOnly: true
+    - prefix: /mcp/v3
+      upstream: 'http://{{ .Release.Name }}-analytics:8086'
+      auth: bearer
+      mcpScope: "mcp:author"
+      timeoutMs: 40000
+      mcpOnly: true
+      v3Only: true
+      apiTokens: true
+    - prefix: /api/connectors
+      upstream: 'http://{{ .Release.Name }}-connectors:8088'
+      timeoutMs: 135000
+      stripPrefix: true
+    - prefix: /api/analytics
+      upstream: 'http://{{ .Release.Name }}-analytics:8081'
+      timeoutMs: 135000
+      stripPrefix: true
+    # A browser session or a personal API token. Raw-data ingest takes only
+    # a personal API token with the v3:data-write scope.
+    - prefix: /api/v3
+      upstream: 'http://{{ .Release.Name }}-analytics:8081'
+      timeoutMs: 40000
+      rewritePrefix: /v3
+      v3Only: true
+      apiTokens: true
+      bodyLimits:
+        - path: /v1/raw-data/batch
+          maxBytes: 9437184
+    - prefix: /api/identity
+      upstream: 'http://{{ .Release.Name }}-identity-resolution:8082'
+      stripPrefix: true
+    - prefix: /api/authenticator
+      upstream: 'http://{{ .Release.Name }}-authenticator:8083'
+      stripPrefix: true
+
+  # Trusted ingress-hop CIDRs for X-Forwarded-For (set_real_ip_from). Empty =
+  # no client-IP trust; set to the ingress/pod network where TLS terminates in
+  # front of the gateway (G8).
+  setRealIpFrom: []
+  # lua_shared_dict exchange-cache size (empty = routegen default 64m).
+  jwtCacheSize: ""
+  # API requests of one tenant through one gateway pod. Each replica counts
+  # alone, so the install-wide limit is replicas x requestsPerSecond.
+  # requestsPerSecond 0 turns the limit off. More requests get 429.
+  tenantRateLimit:
+    requestsPerSecond: 100
+    burst: 200
+
+# nginx-prometheus-exporter sidecar serving stub_status as /metrics.
+metrics:
+  enabled: false
+  port: 9113
+  image:
+    repository: nginx/nginx-prometheus-exporter
+    tag: "1.5.3"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      cpu: 50m
+      memory: 32Mi
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 500m
+    memory: 128Mi
+
+# Liveness = static /healthz. Readiness = LOCAL only, deliberately NOT gated on
+# the authenticator (DESIGN 3.15): coupling a caching proxy's readiness to a
+# downstream dependency turns a transient auth blip into a fleet-wide outage.
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 3
+  periodSeconds: 5

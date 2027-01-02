@@ -1,0 +1,53 @@
+# Gateway route table for the docker-compose dev stack. Same schema as the
+# chart's gateway.routes values, but with compose service names (docker DNS
+# resolves them) instead of Helm-templated k8s names -- compose has no Helm to
+# render {{ .Release.Name }}. The gateway container compiles this into nginx.conf
+# at startup.
+version: 1
+defaults:
+  strip_request_headers:
+    - X-Real-IP
+    - Forwarded
+routes:
+  - prefix: /api/sql/query
+    upstream: http://analytics:8086
+    auth: api_token
+    timeout_ms: 40000
+  - prefix: /mcp
+    upstream: http://analytics:8086
+    auth: bearer
+    timeout_ms: 40000
+  # strip_prefix turns `/api/analytics/v1/metrics` into the service's own
+  # `/v1/metrics` (analytics + identity are addressed directly, serving `/v1/*`).
+  - prefix: /api/analytics
+    upstream: http://analytics:8081
+    strip_prefix: true
+    timeout_ms: 135000
+  - prefix: /api/connectors
+    upstream: http://connectors:8088
+    strip_prefix: true
+    timeout_ms: 135000
+  - prefix: /api/identity
+    upstream: http://identity-resolution:8082
+    strip_prefix: true
+  - prefix: /api/authenticator
+    upstream: http://authenticator:8083
+    strip_prefix: true
+  # No `auth` key -> defaults to session. analytics serves the
+  # insight-v3-core gear under /v3.
+  - prefix: /api/v3
+    upstream: http://analytics:8081
+    rewrite_prefix: /v3
+    timeout_ms: 40000
+    api_tokens: true
+    body_limits:
+      - path: /v1/raw-data/batch
+        max_bytes: 9437184
+  # The v3 tools on the one MCP listener of analytics, with their own scope.
+  # Not strip_prefix: the streamable-http endpoint answers on this exact path.
+  - prefix: /mcp/v3
+    upstream: http://analytics:8086
+    auth: bearer
+    mcp_scope: "mcp:author"
+    timeout_ms: 40000
+    api_tokens: true

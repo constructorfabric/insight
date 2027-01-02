@@ -1,0 +1,74 @@
+# Two tenants on one install. Both register the same upstream identity
+# provider, so one e-mail signs in to both. tenant_contract_guard.py renders
+# the chart with these values and serves the upstream realm from the same
+# throwaway Keycloak on 127.0.0.1:18086. Tenant B also has a GitHub provider,
+# which the guard serves from fake_github.py on the Keycloak network. The
+# partner provider trusts the e-mail, so its first sign-in links the account.
+# The outsider provider does not, so its first sign-in for the same e-mail fails.
+authenticator:
+  extraEnv:
+    - name: TENANT_B_AUTHENTICATOR_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: TENANT_B_AUTHENTICATOR_CLIENT_SECRET}
+tenants:
+  - realm: tenant-a
+    tenantId: aaaaaaaa-0000-4000-8000-00000000000a
+    host: tenant-a.insight.example
+    displayName: Tenant A
+    identityProviders:
+      - alias: upstream
+        sourceType: corp-directory
+        externalIdClaim: idp_sub
+        displayName: Tenant A SSO
+        providerId: oidc
+        config: &upstream
+          issuer: http://127.0.0.1:18086/kc/realms/upstream
+          authorizationUrl: http://127.0.0.1:18086/kc/realms/upstream/protocol/openid-connect/auth
+          tokenUrl: http://127.0.0.1:18086/kc/realms/upstream/protocol/openid-connect/token
+          jwksUrl: http://127.0.0.1:18086/kc/realms/upstream/protocol/openid-connect/certs
+          useJwksUrl: "true"
+          clientId: broker
+          clientSecret: $(env:GUARD_UPSTREAM_CLIENT_SECRET)
+          clientAuthMethod: client_secret_post
+          defaultScope: openid email profile
+          validateSignature: "true"
+          syncMode: FORCE
+    admins:
+      - idp: upstream
+        externalId: tenant-a-admin
+  - realm: tenant-b
+    tenantId: bbbbbbbb-0000-4000-8000-00000000000b
+    host: tenant-b.insight.example
+    displayName: Tenant B
+    clientSecretEnv: TENANT_B_AUTHENTICATOR_CLIENT_SECRET
+    identityProviders:
+      - alias: upstream
+        sourceType: corp-directory
+        externalIdClaim: idp_sub
+        displayName: Tenant B SSO
+        providerId: oidc
+        config: *upstream
+      - alias: partner
+        sourceType: partner-directory
+        externalIdClaim: idp_sub
+        displayName: Tenant B partner SSO
+        providerId: oidc
+        trustEmail: true
+        config: *upstream
+      - alias: outsider
+        sourceType: outsider-directory
+        externalIdClaim: idp_sub
+        displayName: Tenant B outsider SSO
+        providerId: oidc
+        config: *upstream
+      - alias: github
+        sourceType: github
+        externalIdClaim: idp_sub
+        displayName: Tenant B GitHub
+        providerId: github
+        config:
+          baseUrl: http://github.guard.example:8080
+          apiUrl: http://github.guard.example:8080/api
+          clientId: guard-github
+          clientSecret: $(env:GUARD_GITHUB_CLIENT_SECRET)
+          syncMode: FORCE

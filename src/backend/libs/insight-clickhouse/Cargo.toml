@@ -1,0 +1,34 @@
+[package]
+name = "insight-clickhouse"
+version = "0.1.0"
+description = "Shared ClickHouse client for Insight backend services"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-support = ["dep:axum", "dep:tokio", "clickhouse/test-util"]
+
+[dependencies]
+clickhouse = { workspace = true }
+axum = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+serde = { workspace = true }
+sqlparser = { workspace = true, features = ["visitor"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+toolkit-security = { workspace = true }
+uuid = { workspace = true }
+time = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde_yaml = { workspace = true }
+clickhouse = { workspace = true, features = ["test-util"] }
+axum = { workspace = true }
+tokio = { workspace = true }

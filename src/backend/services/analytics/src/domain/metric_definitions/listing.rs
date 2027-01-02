@@ -1,0 +1,527 @@
+use std::collections::HashMap;
+
+use chrono::{Datelike, Days, NaiveDate};
+use sea_orm::{DatabaseConnection, FromQueryResult, Statement};
+use serde::Serialize;
+use toolkit_canonical_errors::CanonicalError;
+use uuid::Uuid;
+
+use crate::domain::metric_definitions::builtin::{
+    EntityType, RevisionRule, builtin_metrics, builtin_sources,
+};
+use crate::domain::metric_definitions::definition::{MetricDirection, MetricFormat};
+use crate::domain::metric_definitions::error_code::{MetricSchemaErrorCode, SchemaStatus};
+use crate::domain::metric_definitions::repository::{fetch_dimensions, fetch_tags};
+use crate::domain::metric_drilldown::{MetricDrilldownCapability, load_capabilities};
+
+/// Response body for `GET /v1/metric-definitions`. Metrics are sorted by
+/// `metric_key` ascending so the payload is byte-stable for caching and
+/// diff tooling.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct MetricDefinitionListResponse {
+    pub metrics: Vec<MetricDefinitionView>,
+}
+
+/// One metric definition, display fields only.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct MetricDefinitionView {
+    pub metric_key: String,
+    pub entity_type: EntityType,
+    pub label: String,
+    /// Compact label for dense surfaces; absent when the full label is
+    /// already compact enough.
+    pub short_label: Option<String>,
+    /// The single topic this metric belongs to within its family, so a surface
+    /// listing a family can partition it into topics rather than only sorting
+    /// by name. Exactly one per metric; absent only for metrics that declare
+    /// none.
+    pub subject: Option<String>,
+    pub description: Option<String>,
+    pub explanation: Option<String>,
+    pub unit: Option<String>,
+    pub format: MetricFormat,
+    pub direction: MetricDirection,
+    pub dimensions: Vec<String>,
+    /// Cross-cutting labels a surface can filter or search by; many per metric,
+    /// unlike the singular `subject`. Empty when the metric declares none.
+    pub tags: Vec<String>,
+    pub is_enabled: bool,
+    pub schema_status: SchemaStatus,
+    /// Why `schema_status` is `error`; absent otherwise (the DB enforces the
+    /// biconditional).
+    pub schema_error_code: Option<MetricSchemaErrorCode>,
+    /// Oldest `metric_date` the definition's input measures currently hold;
+    /// absent when they hold none — whether nothing was ever observed or
+    /// retention took the last of it, which a sweep cannot tell apart.
+    ///
+    /// The oldest observation still available, NOT the date collection began:
+    /// it moves forward as retention drops the oldest rows, and is cleared when
+    /// a sweep reads the relation and finds nothing. It does not pair with
+    /// `last_observed_date` as an interval of what is readable — that one is a
+    /// high-water mark and is never cleared.
+    pub first_observed_date: Option<chrono::NaiveDate>,
+    /// Newest `metric_date` ever observed across the definition's input
+    /// measures; absent when no observation has ever been seen. Freshness
+    /// signal, orthogonal to `schema_status`.
+    pub last_observed_date: Option<chrono::NaiveDate>,
+    /// Newest delivered date considered settled under the declared revision
+    /// rule. Absent where the source declares none — absence means "settles on
+    /// arrival", not "revised forever".
+    ///
+    /// A rule states how a supplier normally revises, not what it is incapable
+    /// of: a correction outside that behaviour can still reach a date reported
+    /// as settled.
+    ///
+    /// A date rather than the rule that produced it: how far back revision
+    /// reaches depends on the rule's own anchor, and a consumer holding a day
+    /// count has to re-derive the anchor to use it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settled_through: Option<chrono::NaiveDate>,
+    /// Deprecated, kept for consumers written before `settled_through`: how many
+    /// days back from `last_observed_date` a reading may still be revised.
+    ///
+    /// A duration cannot express a boundary anchored to the billing month, so
+    /// for a month-anchored measure this is the longest that boundary can ever
+    /// be — an over-statement, never an under-statement. Absence still means
+    /// "settles on arrival", which is why a metric under any rule reports a
+    /// number here rather than omitting one it cannot state exactly. Read
+    /// `settled_through` instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision_window_days: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drilldown: Option<MetricDrilldownCapability>,
+}
+
+impl toolkit::api::api_dto::ResponseApiDto for MetricDefinitionListResponse {}
+
+#[derive(Debug, FromQueryResult)]
+struct ListingRow {
+    definition_id: Uuid,
+    metric_key: String,
+    entity_type: String,
+    label: String,
+    short_label: Option<String>,
+    subject: Option<String>,
+    description: Option<String>,
+    explanation: Option<String>,
+    unit: Option<String>,
+    format: String,
+    direction: String,
+    is_enabled: bool,
+    schema_status: String,
+    schema_error_code: Option<String>,
+    first_observed_date: Option<chrono::NaiveDate>,
+    last_observed_date: Option<chrono::NaiveDate>,
+}
+
+pub async fn list_definition_views(
+    db: &DatabaseConnection,
+    tenant_metrics_enabled: bool,
+) -> Result<MetricDefinitionListResponse, CanonicalError> {
+    let rows = fetch_listing_rows(db)
+        .await
+        .map_err(|error| db_error(&error))?;
+    let selected = select_rows(rows, tenant_metrics_enabled);
+    let metric_keys = selected
+        .iter()
+        .map(|row| row.metric_key.clone())
+        .collect::<Vec<_>>();
+    let mut capabilities = match load_capabilities(db, &metric_keys).await {
+        Ok(capabilities) => capabilities,
+        Err(error) => {
+            tracing::warn!(error = ?error, "metric drilldown capability load failed");
+            HashMap::new()
+        }
+    };
+
+    let definition_ids = selected
+        .iter()
+        .map(|row| row.definition_id)
+        .collect::<Vec<_>>();
+    let dimensions = fetch_dimensions(db, &definition_ids)
+        .await
+        .map_err(|error| db_error(&error))?;
+    let tags = fetch_tags(db, &definition_ids)
+        .await
+        .map_err(|error| db_error(&error))?;
+
+    let mut metrics = build_views(selected, dimensions, tags)?;
+    for metric in &mut metrics {
+        metric.drilldown = capabilities.remove(&metric.metric_key);
+    }
+    Ok(MetricDefinitionListResponse { metrics })
+}
+
+fn select_rows(rows: Vec<ListingRow>, tenant_metrics_enabled: bool) -> Vec<ListingRow> {
+    rows.into_iter()
+        .filter(|row| row.entity_type != "tenant" || tenant_metrics_enabled)
+        .collect()
+}
+
+fn build_views(
+    selected: Vec<ListingRow>,
+    mut dimensions: HashMap<Uuid, Vec<String>>,
+    mut tags: HashMap<Uuid, Vec<String>>,
+) -> Result<Vec<MetricDefinitionView>, CanonicalError> {
+    let mut metrics = Vec::with_capacity(selected.len());
+    let revision_rules = revision_rules_by_metric();
+    for row in selected {
+        let format = MetricFormat::from_db(&row.format)
+            .ok_or_else(|| config_error(&row.metric_key, "format", &row.format))?;
+        let entity_type = EntityType::from_db(&row.entity_type)
+            .ok_or_else(|| config_error(&row.metric_key, "entity_type", &row.entity_type))?;
+        let direction = MetricDirection::from_db(&row.direction)
+            .ok_or_else(|| config_error(&row.metric_key, "direction", &row.direction))?;
+        let schema_status = SchemaStatus::from_db(&row.schema_status)
+            .ok_or_else(|| config_error(&row.metric_key, "schema_status", &row.schema_status))?;
+        let schema_error_code = row
+            .schema_error_code
+            .as_deref()
+            .map(|code| {
+                MetricSchemaErrorCode::from_db(code)
+                    .ok_or_else(|| config_error(&row.metric_key, "schema_error_code", code))
+            })
+            .transpose()?;
+        let rules = revision_rules.get(row.metric_key.as_str());
+        let settled_through =
+            rules.and_then(|rules| settled_through_all(rules, row.last_observed_date));
+        let revision_window_days = rules.and_then(|rules| legacy_window_all(rules));
+        metrics.push(MetricDefinitionView {
+            metric_key: row.metric_key,
+            entity_type,
+            label: row.label,
+            short_label: row.short_label,
+            subject: row.subject,
+            description: row.description,
+            explanation: row.explanation,
+            unit: row.unit,
+            format,
+            direction,
+            dimensions: dimensions.remove(&row.definition_id).unwrap_or_default(),
+            tags: tags.remove(&row.definition_id).unwrap_or_default(),
+            is_enabled: row.is_enabled,
+            schema_status,
+            schema_error_code,
+            first_observed_date: row.first_observed_date,
+            last_observed_date: row.last_observed_date,
+            settled_through,
+            revision_window_days,
+            drilldown: None,
+        });
+    }
+    Ok(metrics)
+}
+
+fn revision_rules_by_metric() -> HashMap<&'static str, Vec<RevisionRule>> {
+    let by_measure: HashMap<(&str, &str), RevisionRule> = builtin_sources()
+        .iter()
+        .flat_map(|source| {
+            let key = source.source.key.as_str();
+            let inherited = source.source.revision;
+            source.measures.iter().filter_map(move |measure| {
+                measure
+                    .revision
+                    .or(inherited)
+                    .map(|rule| ((key, measure.key.as_str()), rule))
+            })
+        })
+        .collect();
+    builtin_metrics()
+        .iter()
+        .filter_map(|metric| {
+            let source = metric.source_key.as_str();
+            let rules = metric
+                .inputs
+                .iter()
+                .filter_map(|input| {
+                    by_measure
+                        .get(&(source, input.measure_key.as_str()))
+                        .copied()
+                })
+                .collect::<Vec<_>>();
+            (!rules.is_empty()).then_some((metric.metric_key.as_str(), rules))
+        })
+        .collect()
+}
+
+fn settled_through_all(
+    rules: &[RevisionRule],
+    last_observed: Option<NaiveDate>,
+) -> Option<NaiveDate> {
+    rules
+        .iter()
+        .map(|rule| settled_through(*rule, last_observed))
+        .min()
+        .flatten()
+}
+
+fn legacy_window_all(rules: &[RevisionRule]) -> Option<u16> {
+    rules
+        .iter()
+        .map(|rule| legacy_revision_window_days(*rule))
+        .max()
+}
+
+const LONGEST_MONTH_DAYS: u16 = 31;
+
+fn legacy_revision_window_days(rule: RevisionRule) -> u16 {
+    match rule {
+        RevisionRule::RollingDays(days) => days,
+        RevisionRule::BillingMonth => LONGEST_MONTH_DAYS,
+    }
+}
+
+fn settled_through(rule: RevisionRule, last_observed: Option<NaiveDate>) -> Option<NaiveDate> {
+    let last_observed = last_observed?;
+    match rule {
+        RevisionRule::RollingDays(days) => {
+            last_observed.checked_sub_days(Days::new(u64::from(days)))
+        }
+        RevisionRule::BillingMonth => last_observed.with_day(1).and_then(|first| first.pred_opt()),
+    }
+}
+
+async fn fetch_listing_rows(db: &DatabaseConnection) -> Result<Vec<ListingRow>, sea_orm::DbErr> {
+    ListingRow::find_by_statement(Statement::from_string(
+        db.get_database_backend(),
+        "SELECT \
+            d.id AS definition_id, \
+            d.metric_key AS metric_key, \
+            d.entity_type AS entity_type, \
+            d.label AS label, \
+            d.short_label AS short_label, \
+            d.subject AS subject, \
+            d.description AS description, \
+            d.explanation AS explanation, \
+            d.unit AS unit, \
+            d.format AS format, \
+            d.direction AS direction, \
+            d.is_enabled AS is_enabled, \
+            d.schema_status AS schema_status, \
+            d.schema_error_code AS schema_error_code, \
+            d.first_observed_date AS first_observed_date, \
+            d.last_observed_date AS last_observed_date \
+         FROM metric_definitions d \
+         WHERE d.insight_tenant_id IS NULL \
+         ORDER BY d.metric_key",
+    ))
+    .all(db)
+    .await
+}
+
+fn db_error(error: &sea_orm::DbErr) -> CanonicalError {
+    tracing::error!(error = %error, "metric definition listing query failed");
+    CanonicalError::internal("failed to list metric definitions").create()
+}
+
+fn config_error(metric_key: &str, field: &str, value: &str) -> CanonicalError {
+    tracing::error!(
+        metric_key = %metric_key,
+        field = %field,
+        value = %value,
+        "corrupt metric definition row"
+    );
+    CanonicalError::internal("corrupt metric definition configuration").create()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(metric_key: &str, label: &str) -> ListingRow {
+        ListingRow {
+            definition_id: Uuid::now_v7(),
+            metric_key: metric_key.to_owned(),
+            entity_type: "person".to_owned(),
+            label: label.to_owned(),
+            short_label: None,
+            subject: None,
+            description: None,
+            explanation: None,
+            unit: None,
+            format: "integer".to_owned(),
+            direction: "higher_is_better".to_owned(),
+            is_enabled: true,
+            schema_status: "unchecked".to_owned(),
+            schema_error_code: None,
+            first_observed_date: None,
+            last_observed_date: None,
+        }
+    }
+
+    #[test]
+    fn tenant_definitions_follow_the_installation_gate() {
+        let tenant_metric = || {
+            let mut metric = row("ci.runs", "CI runs");
+            metric.entity_type = "tenant".to_owned();
+            metric
+        };
+
+        assert!(select_rows(vec![tenant_metric()], false).is_empty());
+        assert_eq!(select_rows(vec![tenant_metric()], true).len(), 1);
+    }
+
+    fn date(iso: &str) -> NaiveDate {
+        let Ok(date) = iso.parse::<NaiveDate>() else {
+            panic!("test date must parse: {iso}");
+        };
+        date
+    }
+
+    #[test]
+    fn a_rolling_rule_settles_a_fixed_distance_behind_the_newest_delivered_day() {
+        assert_eq!(
+            settled_through(RevisionRule::RollingDays(3), Some(date("2026-03-10"))),
+            Some(date("2026-03-07"))
+        );
+        assert_eq!(
+            settled_through(RevisionRule::RollingDays(3), Some(date("2026-03-02"))),
+            Some(date("2026-02-27"))
+        );
+    }
+
+    #[test]
+    fn a_billing_month_rule_settles_at_the_end_of_the_month_before_the_reported_one() {
+        assert_eq!(
+            settled_through(RevisionRule::BillingMonth, Some(date("2026-03-10"))),
+            Some(date("2026-02-28"))
+        );
+        assert_eq!(
+            settled_through(RevisionRule::BillingMonth, Some(date("2026-03-31"))),
+            Some(date("2026-02-28"))
+        );
+        assert_eq!(
+            settled_through(RevisionRule::BillingMonth, Some(date("2026-01-01"))),
+            Some(date("2025-12-31"))
+        );
+    }
+
+    #[test]
+    fn the_legacy_window_over_states_a_billing_month_rather_than_going_absent() {
+        assert_eq!(
+            legacy_revision_window_days(RevisionRule::BillingMonth),
+            LONGEST_MONTH_DAYS
+        );
+        assert_eq!(legacy_revision_window_days(RevisionRule::RollingDays(3)), 3);
+    }
+
+    #[test]
+    fn nothing_is_settled_before_anything_is_delivered() {
+        assert_eq!(settled_through(RevisionRule::RollingDays(3), None), None);
+        assert_eq!(settled_through(RevisionRule::BillingMonth, None), None);
+    }
+
+    #[test]
+    fn ai_cost_month_facts_settle_by_month_and_its_daily_step_on_arrival() {
+        let rules = revision_rules_by_metric();
+
+        assert_eq!(
+            rules.get("ai.daily_approximate_extra_usage_cost"),
+            Some(&vec![RevisionRule::RollingDays(0)])
+        );
+        assert_eq!(
+            rules.get("ai.extra_usage_cost"),
+            Some(&vec![RevisionRule::BillingMonth])
+        );
+        assert_eq!(
+            rules.get("ai.seat_cost"),
+            Some(&vec![RevisionRule::BillingMonth])
+        );
+        assert_eq!(
+            rules.get("ai.extra_usage_utilisation"),
+            Some(&vec![
+                RevisionRule::BillingMonth,
+                RevisionRule::BillingMonth
+            ])
+        );
+        assert_eq!(
+            rules.get("ai.accepted_lines"),
+            Some(&vec![RevisionRule::RollingDays(3)])
+        );
+        assert_eq!(rules.get("git.commits"), None);
+    }
+
+    #[test]
+    fn a_metric_is_only_as_settled_as_its_least_settled_input() {
+        let last = Some(date("2026-03-10"));
+        assert_eq!(
+            settled_through_all(
+                &[RevisionRule::RollingDays(0), RevisionRule::BillingMonth],
+                last
+            ),
+            Some(date("2026-02-28"))
+        );
+        assert_eq!(
+            settled_through_all(&[RevisionRule::RollingDays(0)], last),
+            Some(date("2026-03-10"))
+        );
+        assert_eq!(
+            legacy_window_all(&[RevisionRule::RollingDays(0), RevisionRule::BillingMonth]),
+            Some(LONGEST_MONTH_DAYS)
+        );
+        assert_eq!(legacy_window_all(&[RevisionRule::RollingDays(0)]), Some(0));
+    }
+
+    #[test]
+    fn the_daily_distribution_treats_a_read_day_as_settled_under_rolling_days_zero() {
+        let mut r = row(
+            "ai.daily_approximate_extra_usage_cost",
+            "AI extra cost, spread by day",
+        );
+        r.last_observed_date = Some(date("2026-03-10"));
+
+        let Ok(views) = build_views(vec![r], HashMap::new(), HashMap::new()) else {
+            panic!("canonical rows must map");
+        };
+        let Some(view) = views.first() else {
+            panic!("one view");
+        };
+        assert_eq!(view.settled_through, Some(date("2026-03-10")));
+        assert_eq!(view.revision_window_days, Some(0));
+    }
+
+    #[test]
+    fn build_views_decodes_columns_and_attaches_dimensions() {
+        let mut r = row("git.commits", "Commits");
+        r.subject = Some("commits".to_owned());
+        r.schema_status = "error".to_owned();
+        r.schema_error_code = Some("table_not_found".to_owned());
+        let id = r.definition_id;
+        let dims = HashMap::from([(id, vec!["repo".to_owned()])]);
+        let tags = HashMap::from([(id, vec!["rate".to_owned()])]);
+
+        let Ok(views) = build_views(vec![r], dims, tags) else {
+            panic!("canonical rows must map");
+        };
+        assert_eq!(views.len(), 1);
+        let Some(view) = views.first() else {
+            panic!("one view");
+        };
+        assert_eq!(view.format, MetricFormat::Integer);
+        assert_eq!(view.entity_type, EntityType::Person);
+        assert_eq!(view.direction, MetricDirection::HigherIsBetter);
+        assert_eq!(view.schema_status, SchemaStatus::Error);
+        assert_eq!(
+            view.schema_error_code,
+            Some(MetricSchemaErrorCode::TableNotFound)
+        );
+        assert_eq!(view.dimensions, vec!["repo".to_owned()]);
+        assert_eq!(view.subject.as_deref(), Some("commits"));
+        assert_eq!(view.tags, vec!["rate".to_owned()]);
+    }
+
+    #[test]
+    fn build_views_rejects_unknown_entity_types() {
+        let mut r = row("git.commits", "Commits");
+        r.entity_type = "repository".to_owned();
+
+        assert!(build_views(vec![r], HashMap::new(), HashMap::new()).is_err());
+    }
+
+    #[test]
+    fn build_views_rejects_a_noncanonical_enum_value() {
+        let mut r = row("git.commits", "Commits");
+        r.format = "not-a-format".to_owned();
+        assert!(build_views(vec![r], HashMap::new(), HashMap::new()).is_err());
+    }
+}

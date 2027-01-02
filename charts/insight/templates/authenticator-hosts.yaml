@@ -1,0 +1,17 @@
+{{- /*
+Env of the authenticator host map, beside insight-authenticator-config. The
+chart renders it in GitOps mode too: it holds no secret. Each tenant client
+secret comes from the env var that client_secret_env names (authenticator.extraEnv).
+*/ -}}
+{{- $idpHosts := include "insight.authenticatorHosts" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.authenticator.hostsConfigMap | quote }}
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+data:
+  {{- if ne $idpHosts "{}" }}
+  APP__gears__authenticator__config__idp__hosts: {{ $idpHosts | quote }}
+  APP__gears__authenticator__config__csrf_origins: {{ include "insight.authenticatorCsrfOrigins" . | quote }}
+  {{- end }}

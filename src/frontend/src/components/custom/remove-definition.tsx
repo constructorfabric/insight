@@ -1,0 +1,38 @@
+import type { DefinitionKind } from "@/api/custom-client";
+import { ConfirmRemove } from "@/components/custom/confirm-remove";
+import { Button } from "@gears-frontx/ui-kit";
+import { useRemoveDefinition } from "@/queries/custom";
+
+export function RemoveDefinition({
+  kind,
+  id,
+  name,
+  onRemoved,
+}: {
+  kind: DefinitionKind;
+  id: string;
+  name: string;
+  onRemoved?: () => void;
+}) {
+  const remove = useRemoveDefinition();
+
+  return (
+    <ConfirmRemove
+      ask={(open) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Remove ${name}`}
+          onClick={open}
+        >
+          Remove
+        </Button>
+      )}
+      confirm="Remove it"
+      pending={remove.isPending}
+      error={remove.error}
+      onRemove={() => remove.mutate({ kind, id }, { onSuccess: onRemoved })}
+      onKeep={remove.reset}
+    />
+  );
+}

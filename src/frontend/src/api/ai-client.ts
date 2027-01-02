@@ -1,0 +1,82 @@
+import { AnalyticsApiError } from "@/api/analytics-client";
+import { fetchWithAuth } from "@/api/fetch-with-auth";
+
+const BASE =
+  (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api/analytics/v1";
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+export interface AiConfig {
+  enabled: boolean;
+  model: string;
+  stand_key?: boolean;
+  admin_only?: boolean;
+}
+
+export interface AiCredentialStatus {
+  configured: boolean;
+  hint: string;
+}
+
+export type SnapshotScope = "person" | "organisation";
+
+export interface SnapshotSeries {
+  label: string;
+  points: (number | null)[];
+}
+
+export interface MetricSnapshot {
+  metric_key: string;
+  label: string;
+  value: string;
+  period: string;
+  since: string;
+  until: string;
+  delta: string;
+  peer: string;
+  help: string;
+  trend: (number | null)[];
+  scope?: SnapshotScope;
+  bucket_starts?: string[];
+  series?: SnapshotSeries[];
+}
+
+export interface Explanation {
+  text: string;
+  model: string;
+  tenant_context_entries: number;
+  person_context_entries: number;
+}
+
+async function parseOk<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null);
+    throw new AnalyticsApiError(res.status, errorBody);
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new AnalyticsApiError(res.status, { error: "invalid_json" });
+  }
+}
+
+export async function getAiConfig(): Promise<AiConfig> {
+  const res = await fetchWithAuth(`${BASE}/ai/config`, { method: "GET" });
+  return parseOk<AiConfig>(res);
+}
+
+export async function getAiCredentialStatus(): Promise<AiCredentialStatus> {
+  const res = await fetchWithAuth(`${BASE}/ai/credentials`, { method: "GET" });
+  return parseOk<AiCredentialStatus>(res);
+}
+
+export async function explainMetric(
+  snapshot: MetricSnapshot
+): Promise<Explanation> {
+  const res = await fetchWithAuth(`${BASE}/ai/explain`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(snapshot),
+  });
+  return parseOk<Explanation>(res);
+}

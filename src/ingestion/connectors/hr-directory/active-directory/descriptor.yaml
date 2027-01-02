@@ -1,0 +1,31 @@
+name: active-directory
+title: "Active Directory"
+type: cdk
+version: "1.42.0"
+schedule: 0 5 * * *
+workflow: sync
+dbt_select: tag:active-directory+
+# bump-descriptors keeps images.cdk.image pinned to the tag built by each
+# main run; reconcile WARN+skips this connector whenever the ref is empty.
+images:
+  cdk:
+    name: source-active-directory-insight
+    dockerfile: ./Dockerfile
+    context: .
+    image: ghcr.io/constructorfabric/source-active-directory-insight:2026.12.28.23.02-d9b3b42
+connection:
+  namespace: bronze_active_directory
+secret:
+  required_fields:
+    - ad_server_host
+    - ad_bind_dn
+    - ad_bind_password
+    - ad_search_base
+egress_fields:
+  ad_server_host: host
+credential_route_fields:
+  - ad_port
+  - ad_use_ssl
+  - ad_bind_dn
+operator_fields:
+  - ad_ca_cert_path

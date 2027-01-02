@@ -1,0 +1,15 @@
+doc-valid-idents = [
+    # ─── Clippy default list (preserved verbatim) ────────────────────
+    "..",
+    "IdP", "OAuth", "OAuth2", "OIDC", "OpenID", "PKCE",
+    "JWT", "JWTs", "JWS", "JWE",
+    "gRPC", "HTTPS", "TLS", "mTLS", "WebSocket", "WebSockets",
+    "OpenAPI",
+    "ClickHouse", "MariaDB", "PostgreSQL", "Redis", "Redpanda",
+    "Kafka", "Postgres",
+    "Airbyte", "Argo",
+    "HubSpot",
+    "SeaORM",
+    "Bitnami", "Kubernetes", "GitHub", "GitLab",
+    "UUIDv7",
+]

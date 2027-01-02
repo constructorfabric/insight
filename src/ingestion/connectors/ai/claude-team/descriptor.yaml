@@ -1,0 +1,47 @@
+name: claude-team
+title: "Claude Team"
+# Strict semver per ADR-0015.
+version: "5.3.3"
+# Daily at 23:50 UTC, as late in the day as the boundary allows. The seat
+# endpoint reports the billing month in progress and carries no history, so a
+# month's spend is frozen at the last read INSIDE it and whatever follows is
+# lost for good: reading at 04:00 dropped the last twenty hours of every month.
+# A run after midnight cannot make up for it — by then the endpoint answers for
+# the new month.
+#
+# Still off-peak vs other connectors, which occupy 02:00 to 06:00 and 11:00:
+# the customer's proxy runs a single browser instance, so claude-team is not
+# scheduled next to anything else that may hit it.
+#
+# Plus 09:00, 15:00 and 21:00 UTC on days 28-31, so a missed nightly run does
+# not cost a month its final day — nothing re-reads it. Cron cannot say "last
+# day of month"; see README "Operational Constraints".
+schedule:
+  - '50 23 * * *'
+  - '0 9,15,21 28-31 * *'
+workflow: sync
+
+dbt_select: 'tag:claude-team+'
+
+connection:
+  namespace: bronze_claude_team
+
+# Required secret fields (carried in the K8s Secret stringData):
+#   - claude_org_id     — UUID of the claude.ai organisation to read from
+#   - proxy_url         — base URL of the customer-deployed claude-team-proxy
+#                         (e.g. https://claude-team-proxy.customer.example.com)
+#   - proxy_auth_token  — bearer token; must match PROXY_AUTH_TOKEN on the proxy
+#
+# Note: NO claude.ai sessionKey here. It lives ONLY on the customer's
+# proxy container and is installed via the proxy's
+# `POST /admin/session-key` endpoint. Rotation is the customer's
+# responsibility — Insight never sees the cookie.
+secret:
+  required_fields:
+    - claude_org_id
+    - proxy_url
+    - proxy_auth_token
+egress_fields:
+  proxy_url: url
+credential_route_fields:
+  - claude_org_id

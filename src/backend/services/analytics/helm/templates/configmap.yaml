@@ -1,0 +1,177 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "insight-analytics.fullname" . }}-gears-config
+  labels:
+    {{- include "insight-analytics.labels" . | nindent 4 }}
+data:
+  analytics.yaml: |
+    server:
+      home_dir: "/app/data"
+
+    logging:
+      default:
+        console_level: {{ ((((.Values.global).observability).logs).level) | default "info" }}
+        console_format: {{ ((((.Values.global).observability).logs).format) | default "json" }}
+        file: ""
+
+    opentelemetry:
+      resource:
+        service_name: "insight-analytics"
+        attributes:
+          service.version: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
+      exporter:
+        kind: {{ .Values.opentelemetry.exporter.kind }}
+        {{- with .Values.opentelemetry.exporter.endpoint }}
+        endpoint: {{ . | quote }}
+        {{- end }}
+      tracing:
+        enabled: {{ .Values.opentelemetry.tracing.enabled }}
+      metrics:
+        enabled: {{ .Values.opentelemetry.metrics.enabled }}
+
+    gears:
+      api-gateway:
+        config:
+          # INVARIANT: the service router's insight-http-metrics is the single
+          # writer of http.server.request.duration — the host's copy stays renamed
+          # or two bucket layouts collide in one series.
+          metrics:
+            prefix: "host"
+          bind_addr: "0.0.0.0:{{ .Values.service.port }}"
+          auth_disabled: false
+          cors_enabled: false
+          enable_docs: false
+          openapi:
+            title: "Insight Analytics API"
+            version: "0.1.0"
+            description: "Read-only query service over predefined ClickHouse metrics"
+
+      service-discovery:
+        config: {}
+
+      grpc-hub:
+        config:
+          listen_addr: "uds:///tmp/analytics-grpc"
+
+      authn-resolver:
+        config:
+          vendor: "hyperspot"
+
+      oidc-authn-plugin:
+        config:
+          vendor: "hyperspot"
+          priority: 50
+          jwt:
+            supported_algorithms: ["ES256"]
+            clock_skew_leeway: 60s
+            require_audience: true
+            expected_audience:
+              - {{ .Values.gateway.audience | default "internal-services" | quote }}
+            trusted_issuers:
+              - issuer: {{ tpl (.Values.gateway.issuer | default "") . | quote }}
+                {{- with .Values.gateway.discoveryUrl }}
+                discovery_url: {{ tpl . $ | quote }}
+                {{- end }}
+            claim_mapping:
+              subject_id: "sub"
+              subject_tenant_id: "tenant_id"
+              subject_type: "sub_type"
+              token_scopes: "roles"
+            required_claims: []
+          http_client:
+            request_timeout: 5s
+            {{- with .Values.gateway.caCertPaths }}
+            custom_ca_certificate_paths:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+          # Client-credentials exchange is unused by analytics but required
+          # config; discovery_url must name a trusted issuer, never fetched.
+          s2s_oauth:
+            discovery_url: {{ tpl (.Values.gateway.issuer | default "") . | quote }}
+            default_subject_type: "service"
+            token_cache:
+              ttl: 300s
+              max_entries: 100
+
+      authz-resolver:
+        config:
+          vendor: "hyperspot"
+
+      static-authz-plugin:
+        config:
+          vendor: "hyperspot"
+          priority: 100
+
+      tenant-resolver:
+        config:
+          vendor: "hyperspot"
+
+      single-tenant-tr-plugin:
+        config:
+          vendor: "hyperspot"
+          priority: 20
+
+      analytics:
+        config:
+          visibility_policy: {{ .Values.visibilityPolicy | default "org_chart" | quote }}
+          {{- $chQuery := merge (deepCopy (.Values.clickhouseQuery | default dict)) (deepCopy (((.Values.global).clickhouseQuery) | default dict)) }}
+          {{- with $chQuery }}
+          clickhouse_query:
+            {{- if hasKey . "timeoutSecs" }}
+            timeout_secs: {{ .timeoutSecs | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxThreads" }}
+            max_threads: {{ .maxThreads | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxMemoryBytes" }}
+            max_memory_bytes: {{ .maxMemoryBytes | int64 }}
+            {{- end }}
+          {{- end }}
+          sql_api:
+            enabled: {{ .Values.global.sqlApi.enabled }}
+          mcp:
+            enabled: {{ .Values.global.mcp.enabled }}
+            query_sql_enabled: {{ .Values.global.mcp.querySql }}
+            bind_addr: "0.0.0.0:{{ .Values.mcp.port }}"
+            public_url: {{ if .Values.global.mcp.enabled }}{{ required "global.mcp.publicUrl is required when MCP is enabled" .Values.global.mcp.publicUrl | quote }}{{ else }}""{{ end }}
+            jwks_url: {{ tpl ((((.Values.global).mcp).jwksUrl) | default "") . | quote }}
+            max_concurrent_queries: {{ .Values.mcp.maxConcurrentQueries }}
+            clickhouse_user: {{ .Values.mcp.clickhouseUser | quote }}
+            allow_insecure_private_network: {{ (((.Values.global).mcp).allowInsecurePrivateNetwork) | default false }}
+          metric_catalog:
+            tenant_metrics_enabled: {{ .Values.metricCatalog.tenantMetricsEnabled }}
+          reports:
+            temp_dir: {{ .Values.reports.tempDir | quote }}
+          {{- $externalSources := ((.Values.global).externalSources) | default .Values.externalSources }}
+          external_sources: {{- if not $externalSources }} []{{- end }}
+            {{- range $externalSources }}
+            - id: {{ .id | quote }}
+              provider: {{ .provider | quote }}
+              web_base_url: {{ .webBaseUrl | quote }}
+            {{- end }}
+      {{- if include "insight-analytics.v3Enabled" . }}
+
+      insight-v3-core:
+        config:
+          # INVARIANT: the gateway rewrites /api/v3 to this prefix.
+          route_prefix: "/v3"
+          {{- with $chQuery }}
+          clickhouse_query:
+            {{- if hasKey . "timeoutSecs" }}
+            timeout_secs: {{ .timeoutSecs | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxThreads" }}
+            max_threads: {{ .maxThreads | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxMemoryBytes" }}
+            max_memory_bytes: {{ .maxMemoryBytes | int64 }}
+            {{- end }}
+          {{- end }}
+          external_sources: {{- if not $externalSources }} []{{- end }}
+            {{- range $externalSources }}
+            - id: {{ .id | quote }}
+              provider: {{ .provider | quote }}
+              web_base_url: {{ .webBaseUrl | quote }}
+            {{- end }}
+      {{- end }}
