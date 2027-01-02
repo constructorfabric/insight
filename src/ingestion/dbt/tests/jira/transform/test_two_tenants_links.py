@@ -11,8 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from batch import case
 from conftest import LINKS_SELECTOR, Scenario
-from helpers import LATER_SYNC, OTHER_TENANT, SOURCE_ID, TENANT_ID, as_other_tenant, event, field, issue, item
+from helpers import LATER_SYNC, OTHER_TENANT, TENANT_ID, as_other_tenant, event, field, issue, item
 
 LINKS = "issuelinks"
 LINKS_FIELD = field(LINKS, name="Linked Issues", schema_type="array", schema_items="issuelinks")
@@ -58,25 +59,20 @@ def _removed(key: str) -> dict[str, Any]:
 
 
 def _links(scenario: Scenario, issue_id: str) -> list[tuple[Any, ...]]:
-    rows = scenario.warehouse.rows(LINK_ROWS, {"src": SOURCE_ID, "issue": issue_id})
+    rows = scenario.warehouse.rows(LINK_ROWS, {"src": scenario.source, "issue": issue_id})
     return [tuple(r.values()) for r in rows]
 
 
-def test_one_tenants_newest_read_does_not_close_the_others_link(scenario: Scenario) -> None:
-    """Both tenants log entry 101 adding the same link on issue 1001. Only this
-    tenant's read lacks it, so only this tenant's link closes, at its own
-    issue's `updated`. The other tenant read later, with a later `updated`; had
-    that read been joined to this tenant's link it would win by version and
-    move the close."""
-    events = [event("TST-1", 101, DAY_6, [_added("TST-2")], jira_id="1001")]
-    scenario.seed(
-        fields=[LINKS_FIELD],
-        issues=[issue("TST-1", jira_id="1001", updated=MINE_UPDATED), issue("TST-2", jira_id="1002")],
-        events=events,
-    )
-    scenario.seed(
-        fields=as_other_tenant([LINKS_FIELD]),
-        issues=as_other_tenant(
+ADDED = [event("TST-1", 101, DAY_6, [_added("TST-2")], jira_id="1001")]
+
+
+@case(
+    selector=LINKS_SELECTOR,
+    fields=[LINKS_FIELD, *as_other_tenant([LINKS_FIELD])],
+    issues=[
+        issue("TST-1", jira_id="1001", updated=MINE_UPDATED),
+        issue("TST-2", jira_id="1002"),
+        *as_other_tenant(
             [
                 issue(
                     "TST-1",
@@ -88,9 +84,15 @@ def test_one_tenants_newest_read_does_not_close_the_others_link(scenario: Scenar
                 issue("TST-2", jira_id="1002"),
             ]
         ),
-        events=as_other_tenant(events),
-    )
-    scenario.build(LINKS_SELECTOR)
+    ],
+    events=[*ADDED, *as_other_tenant(ADDED)],
+)
+def test_one_tenants_newest_read_does_not_close_the_others_link(scenario: Scenario) -> None:
+    """Both tenants log entry 101 adding the same link on issue 1001. Only this
+    tenant's read lacks it, so only this tenant's link closes, at its own
+    issue's `updated`. The other tenant read later, with a later `updated`; had
+    that read been joined to this tenant's link it would win by version and
+    move the close."""
 
     assert _links(scenario, "1001") == [
         (TENANT_ID, "1001", "blocking", DAY_6_AT, 1, MINE_UPDATED_AT, "observation"),
@@ -98,30 +100,26 @@ def test_one_tenants_newest_read_does_not_close_the_others_link(scenario: Scenar
     ]
 
 
+ADDED_AND_REMOVED = [
+    event("TST-1", 101, DAY_6, [_added("TST-2")], jira_id="1001"),
+    event("TST-1", 102, DAY_7, [_removed("TST-2")], jira_id="1001"),
+]
+
+
+@case(
+    selector=LINKS_SELECTOR,
+    fields=[LINKS_FIELD, *as_other_tenant([LINKS_FIELD])],
+    issues=[
+        issue("TST-1", jira_id="1001", fields={LINKS: [_outward("1", "1002", "TST-2")]}),
+        issue("TST-2", jira_id="1002"),
+        *as_other_tenant([issue("TST-1", jira_id="1001", extracted_at=LATER_SYNC), issue("TST-2", jira_id="1002")]),
+    ],
+    events=[*ADDED_AND_REMOVED, *as_other_tenant(ADDED_AND_REMOVED)],
+)
 def test_one_tenants_newest_read_does_not_reopen_the_others_link(scenario: Scenario) -> None:
     """Both tenants add and then remove the same link. This tenant's read holds
     it again and reopens it at the removal; the other tenant's read does not,
     and its link stays closed by its own event."""
-    events = [
-        event("TST-1", 101, DAY_6, [_added("TST-2")], jira_id="1001"),
-        event("TST-1", 102, DAY_7, [_removed("TST-2")], jira_id="1001"),
-    ]
-    scenario.seed(
-        fields=[LINKS_FIELD],
-        issues=[
-            issue("TST-1", jira_id="1001", fields={LINKS: [_outward("1", "1002", "TST-2")]}),
-            issue("TST-2", jira_id="1002"),
-        ],
-        events=events,
-    )
-    scenario.seed(
-        fields=as_other_tenant([LINKS_FIELD]),
-        issues=as_other_tenant(
-            [issue("TST-1", jira_id="1001", extracted_at=LATER_SYNC), issue("TST-2", jira_id="1002")]
-        ),
-        events=as_other_tenant(events),
-    )
-    scenario.build(LINKS_SELECTOR)
 
     assert _links(scenario, "1001") == [
         (TENANT_ID, "1001", "blocking", DAY_6_AT, 1, DAY_7_AT, "event"),
@@ -130,27 +128,26 @@ def test_one_tenants_newest_read_does_not_reopen_the_others_link(scenario: Scena
     ]
 
 
+EPIC_ISSUES = [
+    issue("TST-2", jira_id="1002"),
+    issue("TST-3", jira_id="1003", fields={PARENT: {"id": "1002", "key": "TST-2"}, EPIC_LINK: None}),
+]
+EPIC_EVENTS = [
+    event("TST-3", 101, DAY_6, [{**item(EPIC_LINK, to="1002", to_str="TST-2"), "fieldtype": "custom"}], jira_id="1003")
+]
+
+
+@case(
+    selector=LINKS_SELECTOR,
+    fields=[PARENT_FIELD, EPIC_LINK_FIELD, *as_other_tenant([PARENT_FIELD, UNRELATED_FIELD])],
+    issues=[*EPIC_ISSUES, *as_other_tenant(EPIC_ISSUES)],
+    events=[*EPIC_EVENTS, *as_other_tenant(EPIC_EVENTS)],
+)
 def test_an_epic_link_field_is_read_from_its_own_tenants_catalogue(scenario: Scenario) -> None:
     """Field customfield_11300 is the Epic Link in this tenant's site and an
     unrelated field in the other's. Both issues hold epic TST-2 as their parent
     and log entry 101 setting the field to it; only this tenant's entry is a
     parent change, so the other tenant's parent is held from before any event."""
-    issues = [
-        issue("TST-2", jira_id="1002"),
-        issue("TST-3", jira_id="1003", fields={PARENT: {"id": "1002", "key": "TST-2"}, EPIC_LINK: None}),
-    ]
-    events = [
-        event(
-            "TST-3", 101, DAY_6, [{**item(EPIC_LINK, to="1002", to_str="TST-2"), "fieldtype": "custom"}], jira_id="1003"
-        )
-    ]
-    scenario.seed(fields=[PARENT_FIELD, EPIC_LINK_FIELD], issues=issues, events=events)
-    scenario.seed(
-        fields=as_other_tenant([PARENT_FIELD, UNRELATED_FIELD]),
-        issues=as_other_tenant(issues),
-        events=as_other_tenant(events),
-    )
-    scenario.build(LINKS_SELECTOR)
 
     assert _links(scenario, "1003") == [
         (TENANT_ID, "1003", "parent", DAY_6_AT, 1, None, "event"),

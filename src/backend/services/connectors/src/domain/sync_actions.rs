@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
+use super::connector_status::{Action, Decision, Job, PauseCause, Status};
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
 
@@ -24,9 +25,11 @@ pub(crate) enum Error {
     NotFound,
     #[error("Resume the schedule to start a sync.")]
     Paused,
+    #[error("Start a sync after the connection check passes.")]
+    NotReady,
     #[error("The sync is already running.")]
     Active,
-    #[error("The sync execution changed.")]
+    #[error("The sync changed. Reload the page and try again.")]
     Stale,
     #[error("The sync operation is unavailable.")]
     Unavailable,
@@ -63,6 +66,7 @@ pub(crate) async fn start(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
+    decision: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let _slot = state
@@ -71,9 +75,14 @@ pub(crate) async fn start(
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
     let lock = lock::acquire(&state.db, tenant, instance).await?;
-    let result = submit(state, &api, tenant, instance, request_id).await;
+    let result = submit(state, &api, tenant, instance, request_id, decision).await;
     if let Err(error) = lock.release().await {
-        tracing::warn!(%error, "The sync operation lock release did not complete.");
+        tracing::warn!(
+            %error,
+            connector = instance.connector(),
+            source_id = instance.source_id(),
+            "The sync operation lock release did not complete."
+        );
     }
     result
 }
@@ -84,6 +93,7 @@ async fn submit(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
+    decision: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     let name = format!("manual-sync-{}", request_id.simple());
     let label = tenant.to_string();
@@ -100,14 +110,17 @@ async fn submit(
     if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
         return Err(Error::NotFound);
     }
-    if connector_schedules::is_paused(&state.db, &state.cluster, tenant, instance).await?
-        || cron
-            .data
-            .pointer("/spec/suspend")
-            .is_some_and(|value| value != false)
-    {
-        return Err(Error::Paused);
-    }
+    // SAFETY: the status misses a suspend by reconcile before a delete, by hand, or after the read.
+    let suspended = cron.data.pointer("/spec/suspend").and_then(Value::as_bool) == Some(true);
+    let saved = connector_schedules::instance_pauses(
+        &state.db,
+        &state.cluster,
+        tenant,
+        std::slice::from_ref(instance),
+    )
+    .await?
+    .of(instance.connector(), instance.source_id());
+    sync_gate(Job::Scheduled { suspended }, &saved, decision)?;
     if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
     }
@@ -116,6 +129,26 @@ async fn submit(
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
     receipt_for(&created, instance, tenant)
+}
+
+pub(crate) fn sync_gate(
+    job: Job,
+    saved: &[PauseCause],
+    decision: Option<&Decision>,
+) -> Result<(), Error> {
+    match (job, saved, decision) {
+        (Job::Scheduled { suspended: true }, _, _) | (_, [_, ..], _) => Err(Error::Paused),
+        (_, [], Some(decision)) if decision.actions.contains(&Action::SyncNow) => Ok(()),
+        (
+            _,
+            [],
+            Some(Decision {
+                status: Status::Paused { .. },
+                ..
+            }),
+        ) => Err(Error::Paused),
+        (_, [], Some(_) | None) => Err(Error::NotReady),
+    }
 }
 
 fn receipt_for(
@@ -169,10 +202,6 @@ fn manual_workflow(
     if spec["workflowTemplateRef"] != json!({"name":"ingestion-pipeline"}) {
         return Err(Error::InvalidWorkflow);
     }
-    let account = spec["serviceAccountName"]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .ok_or(Error::InvalidWorkflow)?;
     let parameters = spec
         .pointer("/arguments/parameters")
         .and_then(Value::as_array)
@@ -220,7 +249,6 @@ fn manual_workflow(
         },
         "spec": {
             "workflowTemplateRef": spec["workflowTemplateRef"],
-            "serviceAccountName": account,
             "ttlStrategy": {"secondsAfterCompletion": 86_400},
             "arguments": {"parameters": parameters}
         }
@@ -312,6 +340,7 @@ async fn workflow_name(
 
 #[cfg(test)]
 mod tests {
+    use super::super::connector_status::{Condition, Connection};
     use super::*;
 
     fn cron(connection: &str) -> Result<DynamicObject, serde_json::Error> {
@@ -335,6 +364,29 @@ mod tests {
     }
 
     #[test]
+    fn a_manual_run_takes_its_account_from_the_pipeline_template() -> anyhow::Result<()> {
+        let instance = Instance::parse("example", "main")?;
+        let named = cron("example-main-example-tenant-conn")?;
+        let mut unnamed = named.clone();
+        unnamed.data["spec"]["workflowSpec"]
+            .as_object_mut()
+            .and_then(|spec| spec.remove("serviceAccountName"))
+            .ok_or_else(|| anyhow::anyhow!("the schedule names no account"))?;
+
+        for schedule in [&named, &unnamed] {
+            let run = manual_workflow(
+                schedule,
+                &instance,
+                "manual-example",
+                "example-main-sync",
+                "example-tenant",
+            )?;
+            assert_eq!(run.data["spec"].get("serviceAccountName"), None);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn manual_run_uses_the_same_connection_template_and_resources() -> anyhow::Result<()> {
         let instance = Instance::parse("example", "main")?;
         let cron = cron("example-main-example-tenant-conn")?;
@@ -346,7 +398,6 @@ mod tests {
             "example-tenant",
         )?;
         let spec = &run.data["spec"];
-        assert_eq!(spec["serviceAccountName"], "example-reconcile");
         assert_eq!(spec["workflowTemplateRef"]["name"], "ingestion-pipeline");
         let params = spec["arguments"]["parameters"]
             .as_array()
@@ -383,10 +434,11 @@ mod tests {
                 warehouse.url(),
                 "example",
             )),
-            identity: crate::infra::identity::IdentityClient::new("")?,
+            identity: insight_identity::IdentityClient::new("")?,
             cluster: crate::infra::cluster::Cluster::disabled(),
             schedule_slots: tokio::sync::Semaphore::new(0),
-            ingestion_read_slots: tokio::sync::Semaphore::new(1),
+            status_slots: tokio::sync::Semaphore::new(4),
+            schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
             audit: insight_audit::Emitter::disabled("connectors"),
         };
         let instance = Instance::parse("example", "main")?;
@@ -396,6 +448,14 @@ mod tests {
             crate::infra::cluster_stub::TENANT,
             &instance,
             Uuid::now_v7(),
+            Some(&Decision {
+                condition: Condition {
+                    connection: Connection::Confirmed,
+                    pause: None,
+                },
+                status: Status::Working,
+                actions: vec![Action::SyncNow],
+            }),
         )
         .await;
 

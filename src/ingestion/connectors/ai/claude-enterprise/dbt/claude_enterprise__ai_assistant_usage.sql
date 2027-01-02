@@ -1,18 +1,3 @@
--- Bronze → Silver: Claude Enterprise per-user per-day assistant surface usage.
---
--- Source: bronze_claude_enterprise.claude_enterprise_users — per-user daily metrics.
--- Each Bronze row can produce up to 5 staging rows (one per non-empty surface).
---
--- Surface mapping:
---   surface='chat'       ← chat_* fields (conversations, messages, projects, files, skills, etc.)
---   surface='excel'      ← excel_* fields
---   surface='powerpoint' ← powerpoint_* fields
---   surface='cowork'     ← cowork_* fields (sessions, messages, actions, skills, dispatch turns)
---   surface='cross'      ← web_search_count (cross-surface counter, not attributable to a single product)
---
--- All rows carry tool='claude' (vendor discriminator for class_ai_assistant_usage).
--- Future: tool='chatgpt' for OpenAI Compliance API, tool='gemini' for Google.
-
 {{ config(
     materialized='incremental',
     incremental_strategy='append',
@@ -56,9 +41,6 @@ WITH base AS (
         CAST(parseDateTime64BestEffortOrNull(coalesce(collected_at, ''), 3) AS Nullable(DateTime64(3))) AS collected_at,
         toUnixTimestamp64Milli(_airbyte_extracted_at) AS _version
     FROM (
-        -- Bronze deduplication: see claude_enterprise__ai_dev_usage.sql for rationale.
-        -- With bronze on ReplacingMergeTree (destination append_dedup), this LIMIT 1 BY is
-        -- a no-op but stays as defensive depth.
         SELECT *
         FROM {{ source('bronze_claude_enterprise', 'claude_enterprise_users') }}
         ORDER BY _airbyte_extracted_at DESC
@@ -67,7 +49,7 @@ WITH base AS (
     WHERE user_email IS NOT NULL
       AND trim(user_email) != ''
     {% if is_incremental() %}
-      -- INVARIANT: the read-time arm admits an older day a backfill re-reads (#4243);
+      -- INVARIANT: the read-time arm admits an older day a backfill re-reads;
       -- the day window keeps re-deriving recent days whose joined streams arrive late.
       AND (
           toDate(date) > {{ instance_incremental_watermark('day', ['insight_tenant_id', 'insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}
@@ -76,7 +58,6 @@ WITH base AS (
     {% endif %}
 ),
 
--- ── surface = 'chat' ───────────────────────────────────────────────────────
 chat AS (
     SELECT
         insight_tenant_id,
@@ -124,7 +105,6 @@ chat AS (
        OR coalesce(chat_thinking_message_count, 0) > 0
 ),
 
--- ── surface = 'excel' ──────────────────────────────────────────────────────
 excel AS (
     SELECT
         insight_tenant_id,
@@ -159,7 +139,6 @@ excel AS (
        OR coalesce(excel_message_count, 0) > 0
 ),
 
--- ── surface = 'powerpoint' ─────────────────────────────────────────────────
 powerpoint AS (
     SELECT
         insight_tenant_id,
@@ -194,7 +173,6 @@ powerpoint AS (
        OR coalesce(powerpoint_message_count, 0) > 0
 ),
 
--- ── surface = 'cowork' ─────────────────────────────────────────────────────
 cowork AS (
     SELECT
         insight_tenant_id,
@@ -234,8 +212,7 @@ cowork AS (
        OR coalesce(cowork_skills_used_count, 0) > 0
 ),
 
--- ── surface = 'cross' (web_search) ─────────────────────────────────────────
--- Per gist Q2: web_search is cross-surface (not attributable to chat / excel /
+-- web_search is cross-surface (not attributable to chat / excel /
 -- powerpoint / cowork specifically). Emitted as its own row with search_count
 -- populated and all other counters NULL — keeps the per-surface schema clean.
 cross_surface AS (

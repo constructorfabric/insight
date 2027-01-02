@@ -36,10 +36,8 @@ WITH fixtures AS (
                  'remove', '35055',  'Network'),
             ('version added',      'obj_array', '','','39091','release-1.0',
                  'add',    '39091',  'release-1.0'),
-            -- id present without a display: the id stands in as the display
             ('id without display', 'obj_array', '','','39092','',
                  'add',    '39092',  '39092'),
-            -- no information at all
             ('degenerate',         'obj_array', '','','','',
                  'none',   '',       ''),
 

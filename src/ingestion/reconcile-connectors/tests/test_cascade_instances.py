@@ -15,7 +15,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from reconcile_inputs import Definition, Source, listing
+from reconcile_inputs import SECRETS_STILL_GONE, Definition, Source, listing
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,10 +23,12 @@ CONNECTOR = "claude-team"
 TENANT = "example-tenant"
 
 #: Everything the cascade reaches for, recorded rather than performed.
-STUBS = """
+STUBS = (
+    """
 log_line()          { printf '%s\\n' "$*" >&2; }
 log_event()         { :; }
 reconcile__log()    { printf '%s\\n' "$*" >&2; }
+reconcile_lock_instance() { :; }
 ab_workspace_id()     { printf 'workspace-1'; }
 ab_list_connections() { printf '[]'; }
 ab_delete_source()    { printf 'DELETE-SOURCE %s\\n' "$1" >> "$CALLS"; }
@@ -41,6 +43,8 @@ argo_delete_superseded_cronworkflows() {
   printf 'DELETE-SUPERSEDED %s\\n' "$1" >> "$CALLS"
 }
 """
+    + SECRETS_STILL_GONE
+)
 
 
 #: A listing that reads and carries nothing of this connector's — the state

@@ -24,8 +24,8 @@ Ask the user (skip questions where context already provides the answer):
 
 1. Fetch API documentation via WebFetch
 2. Identify: endpoints, auth flow, pagination pattern, rate limits
-3. Identify: available fields per stream, primary keys, cursor fields
-4. Summarize findings for user confirmation
+3. Identify: available fields per stream, primary keys, cursor fields, and how a later sync finds what changed in each stream, for example an updated-since filter, a changelog, or a sort by update time that stops paging at the saved cursor. A stream with no such way re-reads everything on every sync.
+4. Summarize findings for user confirmation, naming each stream that re-reads everything
 
 ## Phase 3: Create Package
 
@@ -46,7 +46,7 @@ Create files:
 
 The manifest MUST be compatible with Airbyte Builder (import/export without manual fixes).
 
-**Manifest version**: Use `version: 7.0.4` for new connectors. Existing connectors may use older versions (e.g. 6.44.0, 6.60.9) — do NOT change their version unless upgrading. The version refers to the Airbyte CDK declarative schema version. Breaking changes between 6.x and 7.x:
+**Manifest version**: Use `version: 7.0.4` for new connectors. The version refers to the Airbyte CDK declarative schema version. Breaking changes between 6.x and 7.x:
 - v7 requires `type: DeclarativeSource` at top level
 - v7 field definitions use `type: AddedFieldDefinition` explicitly
 - v7 schemas use `http://json-schema.org/schema#` (not `draft-07`)
@@ -217,6 +217,7 @@ See `src/ingestion/tools/declarative-connector/README.md` for the full Builder-U
 
 ```yaml
 name: <connector_name>
+title: "<Display Name>"            # the name the portal catalog shows
 version: "1.0.0"                   # THREE components — see the warning below
 schedule: "0 2 * * *"
 dbt_select: "tag:<slug>+"          # <slug> = this descriptor's `name`, hyphen and all (see §3.5 NAMING)
@@ -237,6 +238,22 @@ connection:
 > undeployable. Run the local guard in §3.8 before opening the PR.
 
 All streams from the manifest are synced. Sync mode is auto-detected by Airbyte discover (`incremental` if supported, otherwise `full_refresh`).
+
+The portal catalog (`scripts/ci/connector_catalog.py`) reads three more descriptor keys:
+
+- `title` is required.
+- `egress_fields` maps each config field that names a network address to `url` or `host`. The generator splits each key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and `egress_fields` does not list the field.
+- `operator_fields` lists optional config fields that the portal form must not show, for example a file path inside the pod.
+
+```yaml
+egress_fields:
+  <prefix>_base_url: url
+```
+
+The generator also fails when a config field names a credential and the spec
+does not mark it `airbyte_secret: true`. A key names a credential when one of
+its whole words is `token`, `secret`, `password`, `passwd`, `key` or `apikey`.
+The portal then shows the field as a secret, and the API never returns its value.
 
 #### 3.3 K8s Secret example — `src/ingestion/secrets/connectors/<name>.yaml.example`
 
@@ -527,10 +544,11 @@ contributes.
 
 ### For CDK (`CONNECTOR_TYPE=cdk`):
 
-Create Python scaffold:
+Create the Python package in the connector directory
+(`src/ingestion/connectors/<category>/<name>/`), beside `descriptor.yaml`:
 
-#### 3.1 `src/source_<name>/__init__.py`
-#### 3.2 `src/source_<name>/source.py`
+#### 3.1 `source_<name>/__init__.py`
+#### 3.2 `source_<name>/source.py`
 
 ```python
 from airbyte_cdk.sources import AbstractSource
@@ -559,8 +577,14 @@ def parse_response(self, response, **kwargs):
         yield record
 ```
 
-#### 3.3 `src/source_<name>/schemas/<stream>.json`
-#### 3.4 `setup.py`
+#### 3.3 `source_<name>/spec.json` and `source_<name>/schemas/<stream>.json`
+
+`spec.json` holds the connection specification, in the
+`{"connectionSpecification": {...}}` form that `spec()` returns. The catalog
+generator reads the one `source_*/spec.json` of the connector directory and
+fails when it finds none or more than one.
+
+#### 3.4 `pyproject.toml`
 #### 3.5 `Dockerfile`
 #### 3.6 Same descriptor.yaml, K8s Secret example, README.md, dbt/ as nocode
 
@@ -783,7 +807,17 @@ connector's checks on every connector's sync.
 
 ```bash
 python3 scripts/ci/connector_wiring.py
+uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py
 ```
+
+The second command writes `src/backend/services/connectors/connector-catalog.json`.
+Commit that file with the connector. CI runs `connector_catalog.py --check` and
+fails when the committed catalog is not current.
+
+The generator compiles each served `pattern` with Node.js 20 or later, as a
+browser compiles the `pattern` attribute of an input (the `v` flag). Put
+Node.js on `PATH` before you run it. Inside a character class, escape
+`( ) [ ] { } / - |`: write `[a-z0-9\-]`, not `[a-z0-9-]`.
 
 Checks strict semver on image-bearing descriptors, `connectors-config.yaml`
 registration, the `class_<X>.sql` `depends_on` edge, and cross-source column-type
@@ -802,15 +836,22 @@ After creating all files, run:
 
 ## Phase 5: Local Testing (MANDATORY before Airbyte)
 
-All testing MUST happen locally first via `source.sh` before uploading to Airbyte.
+All testing MUST happen locally first before uploading to Airbyte: through `source.sh` for a nocode connector.
+
+A CDK connector has no `connector.yaml`, so `source.sh` and `generate-catalog.sh` refuse it. It runs this phase through the executable its `pyproject.toml` names under `[project.scripts]`, as `uv run --project <connector dir> <executable> <command>`:
+- `spec` must print a `SPEC` message. It replaces the two validators of §5.2.
+- `check --config <file>`, `discover --config <file>` and `read --config <file> --catalog <file> --state <file>` replace `source.sh check`, `discover` and `read`. The config file holds what `source.sh` builds from the Secret and the tenant file, with each value of the JSON type `spec.json` declares.
+- The catalog is the `discover` output, wrapped the way `generate-catalog.sh` wraps it.
+- The schemas are the `json_schema` of each stream in the `discover` output. Every cursor field exists in them, as §5.5 requires of a manifest. `generate-schema.sh` (§5.4) and §5.5 serve a nocode manifest.
+- The tests are the connector's own suite in `tests/`, covering every stream `discover` returns. §5.7's shared harness and file layout load a manifest. Run the suite from the connector directory with `uv run --locked --extra dev python -m pytest`.
 
 **Airbyte Builder note**: after importing/exporting via Builder, expect these changes to the manifest:
-- `username` and `password` fields added to `spec.connection_specification` (Builder artifact from `BasicHttpAuthenticator` — expected and harmless)
+- `username` and `password` fields added to `spec.connection_specification` (Builder artifact from `BasicHttpAuthenticator`). Delete them when the connector does not use them. Otherwise mark `password` with `airbyte_secret: true`: the catalog generator refuses a plain credential field.
 - Schema `$schema` normalized to `http://json-schema.org/schema#`
 - Field types reordered to `[type, "null"]`
 - `metadata.testedStreams` section added with stream hashes
 
-These are normal Builder behaviors, not errors.
+The other changes are normal Builder behaviors, not errors.
 
 ### 5.1 Create K8s Secret with credentials
 
@@ -958,6 +999,8 @@ cp "$CONN/configured_catalog.json.bak" "$CONN/configured_catalog.json"
 rm "$CONN/configured_catalog.json.bak"
 ```
 
+A CDK connector runs the same loop with its own `read`, config file and catalog, as the start of Phase 5 describes.
+
 Acceptance criteria for each stream:
 - [ ] First-read record count > 0 (unless source genuinely has no data — rare).
 - [ ] Error count = 0 in both runs (any `ERROR` / `FATAL` log message is a runtime bug — fix before deploy).
@@ -965,9 +1008,10 @@ Acceptance criteria for each stream:
 - [ ] `null_cursor=0` for every stream that has a cursor field. The destination creates the cursor column NOT NULL, exactly like `unique_key`, so a single record without a cursor value fails every sync attempt (`An attempt to write null into not nullable column '<cursor>'`). Declaring the field in the schema is not enough — the API may omit it on some records (system-defined objects, never-modified rows). Stamp a fallback in the connector (e.g. `createdAt`, else a fixed sentinel that staging maps back to NULL) or pick a cursor every record carries.
 - [ ] For substreams, parent records are enumerated first and child records reference valid parent ids (use the parent's stable internal id field — e.g. `youtrack_id` from `record['id']` — for routing, NOT a nullable `record.get('idReadable')`-style field, since YouTrack/Jira can return `null` for human-readable IDs in some payloads).
 - [ ] Every `SubstreamPartitionRouter` parent requests a minimal field set; during a substream's `read`, the parent's SQLite requests-cache stays in the KB range (a cache growing to tens/hundreds of MB means a heavy parent — restructure before deploy, see MUST NOT list above).
-- [ ] For incremental streams, the **resume read** (second run, with the captured STATE persisted in `state.json`) returns a strict subset of the first-read records — usually zero. If the resume read returns the same count as the first read, the cursor is not advancing and the manifest is broken.
+- [ ] For an incremental stream that reads only changes (the next item covers the rest), the **resume read** (second run, with the captured STATE persisted in `state.json`) returns a strict subset of the first-read records — usually zero. The cursor the first read saved is no older than the newest cursor value among its records. The count test means something only when the first read returned records older than where the resume read starts: the saved cursor, minus any lookback window. A stream with a lookback window re-reads the last days before its cursor on every sync, so set its start date at least a week before those days. When such older records exist and the resume read returns the same count as the first read, the cursor is not advancing and the stream is broken.
+- [ ] Some streams read the whole source on every sync, whatever their resume read returns: a full-refresh stream, and an incremental one whose requests neither filter by change nor stop paging at the saved cursor. Give such a stream a cursor and one of those two when reading only changes keeps its meaning; a census that finds deleted records has to read everything. Otherwise the README's Streams section names the stream, gives the reason, and states what one sync costs in requests and records for a source of a size it names, such as 1,000 issues.
 
-If any stream fails, do NOT deploy. Fix the manifest and re-run both `validate-strict` and the per-stream `read`.
+If any stream fails, do NOT deploy. Fix the manifest or the CDK code and re-run §5.2 and the per-stream `read`.
 
 ### 5.7 Write mock-server tests (MANDATORY before deploy)
 
@@ -1080,6 +1124,7 @@ Repo-wide wiring (EVERY connector — per Phase 3.8):
        untagged, which runs nowhere. Selector verified in both directions with
        `dbt ls` (resolves for this connector, resolves to nothing for another)
   ✓ `python3 scripts/ci/connector_wiring.py` exits 0
+  ✓ `uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py --check` exits 0
 
 If your connector ships a Dockerfile (CDK or enrich sidecar), also verify
 the descriptor wiring (per Phase 3.7):

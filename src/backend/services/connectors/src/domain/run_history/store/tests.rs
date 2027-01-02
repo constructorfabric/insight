@@ -234,7 +234,7 @@ fn merge_waits_keeps_one_open_wait_until_the_reason_changes() {
     let mut observed = StageSnapshot::new("bronze", 1, first);
     let mut waits = Vec::new();
     observed.wait = Some(StageWait {
-        kind: WaitKind::Lock,
+        kind: WaitKind::Connection,
         started_at: first,
         ended_at: None,
         holder: None,

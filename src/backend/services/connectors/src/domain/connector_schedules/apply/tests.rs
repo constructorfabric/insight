@@ -323,6 +323,29 @@ async fn refused_patches_keep_the_cluster_message_and_unverified_reads_are_expli
 }
 
 #[tokio::test]
+async fn only_an_answer_that_a_retry_cannot_change_is_a_refusal() -> R {
+    for (name, scenario, refused) in [
+        ("forbidden", Scenario::Refuse(403), true),
+        ("invalid", Scenario::Refuse(422), true),
+        ("server error", Scenario::Refuse(500), false),
+        ("another writer", Scenario::AlwaysConflict, false),
+        ("no answer", Scenario::Timeout, false),
+        ("not taken", Scenario::Mismatch, false),
+    ] {
+        let stub = Stub::start(scenario, "jira", "jira-main").await?;
+        let instance = Instance::parse("jira", "jira-main")?;
+        let requested = ["0 6 * * *".to_owned()];
+
+        let intent = Intent::Schedule(&requested);
+        let (_, failure) = attempt_change(&stub.cluster, TENANT, &instance, intent, 7).await;
+
+        let failure = failure.ok_or(name)?;
+        assert_eq!(matches!(failure, Failure::Refused(_)), refused, "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_jobs_keep_requests_and_only_resets_require_the_annotation() -> R {
     for scenario in [Scenario::Missing, Scenario::AnnotationAbsent] {
         let stub = Stub::start(scenario, "jira", "jira-main").await?;
@@ -410,11 +433,21 @@ async fn refused_or_mismatched_resets_never_report_inherited_from_origin_alone()
                 ("revision", sea_orm::Value::from(None::<String>)),
                 ("legacy", sea_orm::Value::from(0_u64)),
                 ("technical", sea_orm::Value::from(0_u64)),
+                ("settings_unapplied", sea_orm::Value::from(0_u64)),
+                ("bundle_unapplied", sea_orm::Value::from(0_u64)),
             ])]])
             .append_exec_results([MockExecResult::default()])
             .into_connection();
         assert!(matches!(
-            stored(&db, &stub.cluster, TENANT, &instance, false).await,
+            stored(
+                &db,
+                super::super::DB_TIMEOUT,
+                &stub.cluster,
+                TENANT,
+                &instance,
+                false
+            )
+            .await,
             Err(Error::NotChanged(_))
         ));
         assert_eq!(
@@ -526,6 +559,65 @@ async fn unknown_patches_are_fenced_before_rollback_or_confirmed_after_a_conflic
         assert_eq!(patches.len(), 2);
         assert_eq!(patches[1]["metadata"]["resourceVersion"], "7");
         assert!(patches[1].get("spec").is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn each_failed_change_is_logged_once_where_it_fails() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let cron = vec!["0 6 * * *".to_owned()];
+    for (scenario, requested, expected) in [
+        (None, &cron, "Sync job read failed."),
+        (Some(Scenario::Refuse(403)), &cron, "schedule patch failed"),
+        (
+            Some(Scenario::Mismatch),
+            &cron,
+            "The sync job did not take the accepted change.",
+        ),
+        (
+            Some(Scenario::AnnotationAbsent),
+            &Vec::new(),
+            "The sync job has no target for the change.",
+        ),
+    ] {
+        let mut result: R = Ok(());
+        let output = insight_log_context::test_support::capture_output(|| {
+            result = runtime.block_on(async {
+                let stub = match scenario {
+                    Some(scenario) => Some(Stub::start(scenario, "example-tracker", "main").await?),
+                    None => None,
+                };
+                let cluster = stub
+                    .as_ref()
+                    .map_or_else(Cluster::disabled, |stub| stub.cluster.clone());
+                let instance = Instance::parse("example-tracker", "main")?;
+                let (_, failure) = attempt(&cluster, TENANT, &instance, requested, 7).await;
+                assert!(failure.is_some(), "{expected}");
+                Ok(())
+            });
+        });
+        result?;
+
+        let problems: Vec<_> = output
+            .lines()
+            .map(serde_json::from_str::<serde_json::Value>)
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|line| line["level"] == "ERROR" || line["level"] == "WARN")
+            .collect();
+        let [problem] = problems.as_slice() else {
+            return Err(format!("should log one problem for {expected:?}: {output}").into());
+        };
+        assert_eq!(problem["level"], "ERROR", "{output}");
+        assert_eq!(problem["fields"]["message"], expected, "{output}");
+        assert_eq!(
+            problem["fields"]["connector"], "example-tracker",
+            "{output}"
+        );
+        assert_eq!(problem["fields"]["source_id"], "main", "{output}");
     }
     Ok(())
 }

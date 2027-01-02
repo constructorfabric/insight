@@ -14,16 +14,10 @@ import yaml
 from instance_resources import AIRBYTE_MANAGED, InstanceResources, render_resources
 from read_connector_schedules import ScheduleReadError, validate_response
 from schedule_database import connect, install_tenant
-from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
+from schedule_lock import PARENT_SESSION_ENV, cutover_lock, instance_lock, lock_timeout_secs
 
 if TYPE_CHECKING:
     import pymysql
-
-TENANT_CONNECTOR_LABELS = (
-    "app.kubernetes.io/component",
-    "insight.cyberfabric.com/tenant",
-    "insight.cyberfabric.com/connector",
-)
 
 
 def apply(manifest: str) -> None:
@@ -49,20 +43,14 @@ def parameter(job: dict[str, Any], name: str) -> str | None:
 
 def predecessors(document: dict[str, Any]) -> list[dict[str, Any]]:
     metadata = document["metadata"]
-    selector = ",".join(f"{label}={metadata['labels'][label]}" for label in TENANT_CONNECTOR_LABELS)
-    result = subprocess.run(
-        ["kubectl", "-n", metadata["namespace"], "get", "cronworkflows.argoproj.io", "-l", selector, "-o", "json"],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
+    labels = metadata["labels"]
+    jobs = suspension.instance_cronworkflows(
+        metadata["namespace"],
+        labels["insight.cyberfabric.com/tenant"],
+        labels["insight.cyberfabric.com/connector"],
+        suspension.source_id_of(document),
     )
-    source_id = parameter(document, "insight_source_id")
-    return [
-        job
-        for job in json.loads(result.stdout)["items"]
-        if job["metadata"]["name"] != metadata["name"] and parameter(job, "insight_source_id") == source_id
-    ]
+    return [job for job in jobs if job["metadata"]["name"] != metadata["name"]]
 
 
 def manages_airbyte_sizes(job: dict[str, Any]) -> bool:
@@ -149,10 +137,12 @@ def locked_apply(
     submit: bool,
     connection_id: str | None,
     catalog_generation: str | None = None,
+    parent_session: str | None = None,
+    timeout_secs: int,
 ) -> bool:
     with (
-        cutover_lock(connection),
-        instance_lock(connection, tenant, connector, source_id),
+        instance_lock(connection, tenant, connector, source_id, parent_session, timeout_secs=timeout_secs),
+        cutover_lock(connection, timeout_secs=timeout_secs),
         connection.cursor() as cursor,
     ):
         if submit and suspension.read(connection, tenant, connector, source_id).blocks_runs:
@@ -195,7 +185,8 @@ def run(
         deploy(manifest, InstanceResources(), defaults, submit=submit, connection_id=connection_id)
         return True
     tenant = install_tenant(env)
-    with connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection:
+    timeout_secs = lock_timeout_secs(env)
+    with connect(env, lock_timeout_secs=timeout_secs) as connection:
         return locked_apply(
             connection,
             tenant,
@@ -206,6 +197,8 @@ def run(
             submit=submit,
             connection_id=connection_id,
             catalog_generation=catalog_generation,
+            parent_session=env.get(PARENT_SESSION_ENV),
+            timeout_secs=timeout_secs,
         )
 
 

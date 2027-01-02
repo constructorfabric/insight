@@ -16,7 +16,7 @@ const AUDIT_SERVICE: &str = "analytics";
 #[toolkit::gear(
     name = "analytics",
     capabilities = [rest],
-    deps = [authn_resolver]
+    deps = [authn_resolver, insight_v3_core]
 )]
 pub struct AnalyticsApiGear {
     state: OnceLock<Arc<api::AppState>>,
@@ -64,7 +64,7 @@ impl Gear for AnalyticsApiGear {
         }
         let ch = insight_clickhouse::Client::new(ch_config);
 
-        let identity = infra::identity::IdentityClient::new(&cfg.identity_url)?;
+        let identity = insight_identity::IdentityClient::new(&cfg.identity_url)?;
 
         let metric_definition_validator =
             crate::domain::metric_definitions::MetricDefinitionValidator::new(
@@ -102,14 +102,21 @@ impl Gear for AnalyticsApiGear {
             audit,
         };
 
+        let state = Arc::new(state);
         self.state
-            .set(Arc::new(state))
+            .set(Arc::clone(&state))
             .map_err(|_| anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME))?;
+        let hub = ctx.client_hub();
+        hub.register::<dyn crate::v3::host::MetricResults>(Arc::new(
+            api::v3_host::V3MetricResults::new(Arc::clone(&state)),
+        ));
+        hub.register::<dyn crate::v3::host::AiModel>(Arc::new(api::v3_host::V3AiModel::new(state)));
 
         crate::sql_explorer::start(
             &mcp,
             &sql_api,
             ctx.client_hub().get::<dyn AuthNResolverClient>()?,
+            ctx.client_hub().try_get::<dyn insight_mcp::ToolSet>(),
             &mcp_clickhouse_url,
             &mcp_clickhouse_database,
             ctx.cancellation_token().child_token(),

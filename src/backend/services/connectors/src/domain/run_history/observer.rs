@@ -250,7 +250,7 @@ async fn record_missing(
     Ok(())
 }
 
-fn kubernetes_time(
+pub(crate) fn kubernetes_time(
     time: &k8s_openapi::apimachinery::pkg::apis::meta::v1::Time,
 ) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp_millis(time.0.as_millisecond())

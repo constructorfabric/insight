@@ -2,7 +2,7 @@
 
 The real deployment surface for [Insight](https://github.com/constructorfabric/insight)
 on Kubernetes. The umbrella Helm chart is published from the public
-Insight repo to `oci://ghcr.io/hello1101n/charts/insight` per
+Insight repo to `oci://ghcr.io/constructorfabric/charts/insight` per
 merge to `main`; this directory holds everything else — values
 overlays, sealed-secret manifests, the Makefile, and a few helper
 scripts.
@@ -278,37 +278,31 @@ Every env runs a real OIDC login — the chart has no auth-off toggle.
 The authenticator signs in only through the in-stack Keycloak broker,
 and the chart refuses to render unless `keycloak.deploy` and
 `keycloakConfig.enabled` are both `true`. To use an upstream identity
-provider (Okta, Entra, GitHub, …), register it in the env's broker realm
-(next section). Do not point `authenticator.oidc.issuerUrl` at the
-upstream provider: its tokens carry no `tenant_id`, and the
+provider (Okta, Entra, GitHub, …), register it on the tenant in
+`tenants` (next section). The authenticator never signs in against the
+upstream provider directly: its tokens carry no `tenant_id`, and the
 authenticator refuses them. Seal the authenticator's client secret of the broker realm in an
 `insight-oidc` Secret — see
 [`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template).
 
 ## Keycloak broker realms as code
 
-Realm content is versioned keycloak-config-cli YAML under
-`environments/<env>/keycloak/realms/` (ADR-0003,
-constructorfabric/insight#2193) — a realm change is a pull request,
-never an admin-UI session. With `keycloakConfig.enabled: true` and
-`keycloakConfig.url` set in the env values, every `make deploy` packs
-the files into the `<release>-keycloak-config-realms` ConfigMap and the
-umbrella's hook Job re-applies them (cache off — drift reverts on sync).
+Realm content is the top-level `tenants` value of the env values
+(ADR-0003, #4459) — a realm change is a pull request, never an admin-UI
+session. With `keycloakConfig.enabled: true` and `keycloakConfig.url`
+set in the env values, the umbrella's hook Job re-applies the realms on
+every deploy (cache off — drift reverts on sync).
 
 Secrets enter only as `$(env:VAR)` placeholders, resolved from the
 sealed `insight-keycloak-config` Secret (shape:
 [`environments/local/sealed-secrets/insight/insight-keycloak-config-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-keycloak-config-sealedsecret.yaml.template))
-or from other existing Secrets via `keycloakConfig.extraEnv`. Never put
-placeholder syntax in realm YAML comments — config-cli substitution
-scans comments and fails the import.
+or from other existing Secrets via `keycloakConfig.extraEnv`.
 
 Each tenant has its own Keycloak realm (#4455). Declare the tenants in
-the top-level `tenants` value of the env values (#4384): realm name,
-tenant UUID, host, identity providers and first admins. The chart
-renders each realm into the
-`<release>-keycloak-tenant-realms` ConfigMap, and the hook Job applies
-it beside the env realm files. Set `keycloakConfig.filesLocations: ""`
-when the env has no realm files of its own.
+the top-level `tenants` value of the env values (#4384). It is required:
+realm name, tenant UUID, host, identity providers and first admins. The
+chart renders each realm into the `<release>-keycloak-tenant-realms`
+ConfigMap, and the hook Job applies only these files.
 
 ```yaml
 tenants:
@@ -319,7 +313,7 @@ tenants:
       - alias: entra
         providerId: oidc
         idpSubClaim: oid
-        sourceType: ms-entra          # optional: see "Source type of each provider"
+        sourceType: ms-entra          # see "Source type of each provider"
         externalIdClaim: idp_sub
         config:
           # from the discovery document of the provider; Keycloak does not resolve them
@@ -346,7 +340,8 @@ The rendered realm of a tenant:
 - stamps the alias of the provider as `idp_sub_alias` on each sign-in,
   so a token pairs `idp_sub` with the provider that wrote it.
 - serves its issuer on the tenant host: the realm attribute
-  `frontendUrl` is `https://<host>` plus the path of `keycloak.hostname`.
+  `frontendUrl` is `<scheme>://<host>` plus the path of
+  `keycloak.hostname`. The scheme is the scheme of `keycloak.hostname`.
   Keycloak 26 uses it for that realm instead of `KC_HOSTNAME`.
 - lists all its identity providers on the login page. No flow redirects
   to one default provider.
@@ -362,8 +357,12 @@ The rendered realm of a tenant:
   provider entry sets it. With `true`, one e-mail in two providers of the
   tenant becomes one user, and `idp_sub` changes at each sign-in.
 
-The chart refuses `keycloakConfig.tenants` and
-`authenticator.oidc.brokeredIdps`. Move them to `tenants`.
+The chart refuses these values and names the replacement in the error:
+
+- `keycloakConfig.tenants`, `keycloakConfig.filesLocations` and
+  `keycloakConfig.realmsConfigMap`;
+- `authenticator.oidc.brokeredIdps`, `sourceType`, `externalIdClaim`,
+  `issuerUrl` and `redirectUri`.
 
 `admins` names the first admins of the tenant. `idp` is the alias of a
 provider of the same tenant. `externalId` is the value of the
@@ -385,25 +384,57 @@ The admin then signs in with no connector data. The chart refuses
 
 ### Source type of each provider
 
-A tenant with more than one identity provider sets `sourceType` and
-`externalIdClaim` on each provider. The authenticator looks up a login by
-the source type of its tenant and provider alias. The realm stamps the
-alias as the `idp_alias` claim. Then:
-
-- set the two fields on every provider of every tenant, or on none;
-- leave `authenticator.oidc.sourceType` empty;
-- use `resolveBy: external_id`.
+With `authenticator.oidc.resolveBy: external_id` (the default), each
+identity provider sets `sourceType` and `externalIdClaim`. The
+authenticator looks up a login by the source type of its tenant and
+provider alias. The realm stamps the alias as the `idp_alias` claim.
+With `resolveBy: email`, no provider sets the two fields.
 
 A login without an alias, for example a user of the realm itself, is
-refused. Without the fields, every login uses
-`authenticator.oidc.sourceType` and `externalIdClaim`.
+refused, unless the tenant has a local login.
 
-An install without `tenants` keeps one realm from the env
-realm files. The Job then sets `INSIGHT_TENANT_ID` from
-`authenticator.oidc.defaultTenantId` for those files. With tenants, the
-Job does not set it.
+### Local login on a test stand
+
+A test stand signs in its personas with a password. Give the tenant a
+`localLogin` and list the users in `localLoginUsers`:
+
+```yaml
+keycloakConfig:
+  allowLocalLogin: true
+  extraEnv:
+    - name: INSIGHT_SEED_PERSONA_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: INSIGHT_SEED_PERSONA_PASSWORD}
+tenants:
+  - realm: insight
+    tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+    host: insight-test.example
+    localLogin:
+      sourceType: keycloak
+      externalIdClaim: idp_sub
+      passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
+localLoginUsers:
+  insight:
+    - id: 9b2c0d4e-0000-4000-8000-000000000001   # the idp_sub of the user
+      email: lead@example.com
+      firstName: Lead
+      lastName: Example
+```
+
+- The chart refuses `localLogin` without `keycloakConfig.allowLocalLogin:
+  true`. Do not set it on a real install.
+- The realm keeps the stock Keycloak password form. It does not redirect
+  to a provider, even if it has only one.
+- Each user gets the tenant UUID as the `tenant_id` attribute, `id` as
+  the `idp_sub` attribute and the password from `passwordEnv`.
+- The authenticator looks up a login with no `idp_alias` claim by the
+  `sourceType` and `externalIdClaim` of `localLogin`.
+- `make keycloak-realm` writes `localLoginUsers` for the seeded roster.
 
 ### One host per tenant
+
+The steps to add and suspend a tenant in a hosted install are in
+[the tenant runbook](../../docs/operations/MULTI-TENANT-INSTALL.md).
 
 Each tenant signs in on its own host (#4456). With
 `tenants`, the chart gives the authenticator one entry in
@@ -441,9 +472,8 @@ authenticator:
 
 The authenticator reads the discovery document of each issuer, so each
 tenant host must resolve inside the cluster too.
-`authenticator.oidc.issuerUrl` and `redirectUri` are not used with
-tenants, and they can be empty. The chart adds `https://<host>` of each tenant
-to the CSRF origins of the authenticator. The authenticator accepts the
+The chart adds `<scheme>://<host>` of each tenant to the CSRF origins of
+the authenticator. The authenticator accepts the
 origin of a tenant host only on that host. Tenant hosts share one site, so
 `SameSite` does not stop a page of one tenant that posts to another.
 
@@ -478,10 +508,7 @@ data stays. The other tenants do not change.
   used. When the authenticator starts, it revokes all of them.
 - Connector schedules of the tenant pause. The reconcile loop sets
   `spec.suspend` on its CronWorkflows at its next run. A manual sync
-  returns `409` (paused). Reconcile serves one tenant per install
-  (`authenticator.oidc.defaultTenantId`, #4385), so only the schedules
-  of that tenant pause there; the connectors service refuses manual syncs
-  of every suspended tenant.
+  returns `409` (paused).
 
 The deploy restarts the authenticator and the connectors service by
 itself: the host map is in a checksum of the authenticator pods, and the
@@ -492,6 +519,92 @@ it expires (5 and 10 minutes by default).
 To resume, set `suspended: false` or remove the key, and deploy. The
 users sign in again. The schedules run again, unless a schedule has its
 own pause.
+
+### Delete the data of a tenant
+
+The tenant delete removes every ClickHouse and MariaDB row of one tenant
+(#4390), and the insight-v3-core jobs of the tenant in Redis (#4697): alert
+checks, queued alert notifications and the nightly scoring run. Jobs from an
+insight-v3-core release before #4646 have no tenant in their ids. The delete
+keeps them. It keeps no export. Do not run it on a tenant that you want to
+resume: the data does not come back.
+
+The delete refuses to run, and changes nothing, when:
+
+- the tenant is not in `tenants`, or it is not `suspended: true`;
+- the install has more than one tenant (the install tenant and each
+  `tenants[].tenantId`), and a relation in `presentation` with no
+  tenant column holds rows (#4390). The delete cannot separate the
+  tenants in it.
+
+To let the delete run, do one of these steps for each relation that the
+refusal names, then run the delete again:
+
+- Create the relation again with an `insight_tenant_id` column, and fill
+  the column for each row. The delete then removes the rows of the tenant
+  from it, as from any tenant relation.
+- Drop the relation, but only when no other tenant needs its rows. A drop
+  deletes the rows of every tenant.
+
+The delete does not change a relation with no tenant column: the
+relations in `presentation` (`class: blocker` in
+`src/ingestion/config/tenant-stores.yaml`). In an install with one
+tenant, the report lists each one that holds rows under "Kept".
+
+Do these steps:
+
+1. Suspend the tenant (see "Suspend a tenant") and deploy.
+2. Set `tenantDelete.tenantId` to the UUID of the tenant and deploy.
+   A hook Job counts the rows and deletes nothing.
+3. Read the report in the log of the Job pod:
+   `kubectl logs job/<release>-tenant-delete`. It lists each relation
+   with rows of the tenant, and a total for each database. The lines that
+   start with `redis` list each insight-v3-core job of the tenant.
+4. Wait until no sync workflow of the tenant runs (`kubectl get workflows`).
+   A sync that runs can write rows during the delete.
+5. Set `tenantDelete.apply: true` and deploy. The Job deletes the rows
+   and the jobs, and prints the same report with the deleted counts.
+6. Remove the connectors of the tenant. Keep the tenant suspended until
+   this step is done. The suspend is the only thing that stops the
+   schedules of the tenant: reconcile finds the tenants from the labels
+   of the connector Secrets, not from `tenants`.
+   - Delete the connector Secrets of the tenant:
+     `kubectl -n <namespace>-connector-secrets delete secret -l insight.cyberfabric.com/tenant=<tenant>`.
+   - Delete the sync CronWorkflows of the tenant:
+     `kubectl -n <namespace> delete cronworkflow -l insight.cyberfabric.com/tenant=<tenant>`.
+   - In Airbyte, delete each source whose name ends with `-<tenant>`.
+     Airbyte deletes its connections.
+   - Run the two commands again with `get` instead of `delete`. Make sure
+     that they find nothing.
+7. Remove `tenantDelete` and the tenant from `tenants`, and deploy.
+
+What the delete does, for each relation in the catalogue:
+
+- `tenant` and `builtin`: delete the rows of the tenant. A `builtin` row
+  with no tenant stays.
+- `child`: delete the rows whose parent row is a row of the tenant.
+- `transient` (`dbt_test__audit`): drop the table. The next data quality
+  run makes it again.
+- The insight-v3-core dataset tables of the tenant (`remove` in the
+  report): delete the rows of the tenant, then drop the table. The
+  `datasets` registry row of the tenant names each table. The Job fails,
+  and keeps the table, when rows of another tenant stay in it.
+- `install` and `external`: no change. The Keycloak realm, the Airbyte
+  objects, the CronWorkflows and the Redis keys of the tenant other than
+  the insight-v3-core jobs stay.
+
+The reconcile loop writes no history rows for a suspended tenant. After the
+delete, the Job counts the rows of the tenant in each table again. This
+includes the tables that were empty at the first count. The Job deletes
+the rows that arrived late. It fails when rows of the tenant stay.
+
+All MariaDB deletes are one transaction. ClickHouse deletes are mutations
+that wait for every replica. If the Job fails, examine the log and deploy
+again: a second run deletes only the rows that are left. A run with no
+rows to delete reports 0.
+
+A refused or failed Job fails the upgrade hook. Read the reason in the
+log of the Job pod.
 
 ### Move a one-realm install to tenants
 
@@ -505,15 +618,17 @@ the users lose their accounts.
    `https://<host>/kc/realms/insight-broker/broker/<alias>/endpoint`
    then does not change.
 3. Keep the alias of each provider.
-4. Set `keycloakConfig.filesLocations: ""` and remove the env realm file.
-   With tenants, the Job does not set `INSIGHT_TENANT_ID`, so a realm
-   file that names it fails the import.
+4. Remove `keycloakConfig.filesLocations`, `keycloakConfig.realmsConfigMap`
+   and the env realm file. The chart refuses both keys. The Job does not
+   set `INSIGHT_TENANT_ID`, so a realm file that names it fails the import.
 5. Put each provider secret in `insight-keycloak-config` under the name
    that its `$(env:...)` placeholder in `config` uses.
 6. Keep `host` a hostname of `gateway.route` and `keycloak.route`. The
-   authenticator now selects the realm by host and ignores
-   `authenticator.oidc.issuerUrl`.
-7. Copy `trustEmail` of each provider from the old realm. Only a provider
+   authenticator selects the realm by host. Remove
+   `authenticator.oidc.issuerUrl` and `redirectUri`: the chart refuses them.
+7. Move `authenticator.oidc.sourceType` and `externalIdClaim` to each
+   provider of the tenant. The chart refuses the install-wide keys.
+8. Copy `trustEmail` of each provider from the old realm. Only a provider
    with `trustEmail: true` links a first sign-in to an account with the
    same e-mail.
 
@@ -612,7 +727,8 @@ The analytics AI assist is off by default. To turn it on, do these steps:
 1. Seal an `insight-ai-assist` Secret with the key `token-encryption-key`.
    If the install already has an encryption key, use that key.
    Generate a new key (`openssl rand -base64 32`) only when you turn AI assist on for the first time.
-2. Optional: add the key `api-key` to the same Secret. This is one Anthropic key for the stand.
+2. Add the key `api-key` to the same Secret. This is one Anthropic key for the stand.
+   Explain can use personal keys without it. The v3 chat uses only this key: without it, the chat answers 500.
 3. Add `{ name: insight-ai-assist, enabled: true }` to `secrets.services` in the inventory.
 4. In `environments/<env>/values.yaml`, set `analytics.aiAssist.enabled: true`
    and `analytics.aiAssist.credentialsSecret: insight-ai-assist`.
@@ -648,7 +764,7 @@ real `*.yaml` siblings beside them, safe to commit.
 ## Chart-pin flow (L3)
 
 1. The public Insight repo's CI publishes umbrella chart versions to
-   `oci://ghcr.io/hello1101n/charts/insight:<semver>` per merge to
+   `oci://ghcr.io/constructorfabric/charts/insight:<semver>` per merge to
    `main`.
 2. The `.insight-version` file in this repo pins one semver. Bump it
    to promote a new chart version. The Makefile reads it as
@@ -672,7 +788,7 @@ A standalone deployment repo has to wire its own bump; the pattern is:
 1. List semver tags at the chart registry on a cron schedule (e.g.
    hourly):
    ```bash
-   skopeo list-tags docker://ghcr.io/hello1101n/charts/insight \
+   skopeo list-tags docker://ghcr.io/constructorfabric/charts/insight \
      | jq -r '.Tags[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1
    ```
 2. If the highest tag is newer than `.insight-version`, write it and

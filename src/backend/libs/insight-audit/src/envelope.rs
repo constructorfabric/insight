@@ -72,6 +72,7 @@ impl std::fmt::Display for TenantId {
 pub enum Category {
     Auth,
     Admin,
+    Content,
 }
 
 /// The catalogue of audited actions. Wire names are part of the v1 schema.
@@ -106,15 +107,44 @@ pub enum Action {
     ScheduleResourcesSaved,
     SyncStarted,
     SyncCancelled,
-    MetricCreated,
-    MetricReplaced,
-    MetricsImported,
-    MetricDeleted,
+    ConnectorInstanceCreated,
+    ConnectorInstanceUpdated,
+    ConnectorInstanceDeleted,
     AiSettingsSaved,
     AiSettingsDeleted,
     AiContextCreated,
     AiContextUpdated,
     AiContextDeleted,
+    DefinitionCreated,
+    DefinitionUpdated,
+    DefinitionDeleted,
+    FolderCreated,
+    FolderUpdated,
+    FolderDeleted,
+    FolderDashboardAdded,
+    FolderDashboardRemoved,
+    GrantSaved,
+    GrantDeleted,
+    OwnerTransferred,
+    DashboardTagsSaved,
+    PinCreated,
+    PinDeleted,
+    DatasetSaved,
+    DatasetDeleted,
+    DatasetRecordsIngested,
+    AlertCreated,
+    AlertUpdated,
+    AlertDeleted,
+    AlertEnabled,
+    AlertDisabled,
+    ScoringConfigSaved,
+    ScoringRunPublished,
+    ScoringRoleCreated,
+    ScoringRoleUpdated,
+    ScoringRoleDeleted,
+    ScoringRuleSaved,
+    ScoringPersonRoleSaved,
+    ScoringPersonRoleDeleted,
 }
 
 impl Action {
@@ -149,15 +179,44 @@ impl Action {
             Self::ScheduleResourcesSaved => "schedule_resources_saved",
             Self::SyncStarted => "sync_started",
             Self::SyncCancelled => "sync_cancelled",
-            Self::MetricCreated => "metric_created",
-            Self::MetricReplaced => "metric_replaced",
-            Self::MetricsImported => "metrics_imported",
-            Self::MetricDeleted => "metric_deleted",
+            Self::ConnectorInstanceCreated => "connector_instance_created",
+            Self::ConnectorInstanceUpdated => "connector_instance_updated",
+            Self::ConnectorInstanceDeleted => "connector_instance_deleted",
             Self::AiSettingsSaved => "ai_settings_saved",
             Self::AiSettingsDeleted => "ai_settings_deleted",
             Self::AiContextCreated => "ai_context_created",
             Self::AiContextUpdated => "ai_context_updated",
             Self::AiContextDeleted => "ai_context_deleted",
+            Self::DefinitionCreated => "definition_created",
+            Self::DefinitionUpdated => "definition_updated",
+            Self::DefinitionDeleted => "definition_deleted",
+            Self::FolderCreated => "folder_created",
+            Self::FolderUpdated => "folder_updated",
+            Self::FolderDeleted => "folder_deleted",
+            Self::FolderDashboardAdded => "folder_dashboard_added",
+            Self::FolderDashboardRemoved => "folder_dashboard_removed",
+            Self::GrantSaved => "grant_saved",
+            Self::GrantDeleted => "grant_deleted",
+            Self::OwnerTransferred => "owner_transferred",
+            Self::DashboardTagsSaved => "dashboard_tags_saved",
+            Self::PinCreated => "pin_created",
+            Self::PinDeleted => "pin_deleted",
+            Self::DatasetSaved => "dataset_saved",
+            Self::DatasetDeleted => "dataset_deleted",
+            Self::DatasetRecordsIngested => "dataset_records_ingested",
+            Self::AlertCreated => "alert_created",
+            Self::AlertUpdated => "alert_updated",
+            Self::AlertDeleted => "alert_deleted",
+            Self::AlertEnabled => "alert_enabled",
+            Self::AlertDisabled => "alert_disabled",
+            Self::ScoringConfigSaved => "scoring_config_saved",
+            Self::ScoringRunPublished => "scoring_run_published",
+            Self::ScoringRoleCreated => "scoring_role_created",
+            Self::ScoringRoleUpdated => "scoring_role_updated",
+            Self::ScoringRoleDeleted => "scoring_role_deleted",
+            Self::ScoringRuleSaved => "scoring_rule_saved",
+            Self::ScoringPersonRoleSaved => "scoring_person_role_saved",
+            Self::ScoringPersonRoleDeleted => "scoring_person_role_deleted",
         }
     }
 
@@ -192,15 +251,44 @@ impl Action {
             | Self::ScheduleResourcesSaved
             | Self::SyncStarted
             | Self::SyncCancelled
-            | Self::MetricCreated
-            | Self::MetricReplaced
-            | Self::MetricsImported
-            | Self::MetricDeleted
+            | Self::ConnectorInstanceCreated
+            | Self::ConnectorInstanceUpdated
+            | Self::ConnectorInstanceDeleted
             | Self::AiSettingsSaved
             | Self::AiSettingsDeleted
             | Self::AiContextCreated
             | Self::AiContextUpdated
-            | Self::AiContextDeleted => Category::Admin,
+            | Self::AiContextDeleted
+            | Self::DatasetSaved
+            | Self::DatasetDeleted
+            | Self::DatasetRecordsIngested
+            | Self::AlertCreated
+            | Self::AlertUpdated
+            | Self::AlertDeleted
+            | Self::AlertEnabled
+            | Self::AlertDisabled
+            | Self::ScoringConfigSaved
+            | Self::ScoringRunPublished
+            | Self::ScoringRoleCreated
+            | Self::ScoringRoleUpdated
+            | Self::ScoringRoleDeleted
+            | Self::ScoringRuleSaved
+            | Self::ScoringPersonRoleSaved
+            | Self::ScoringPersonRoleDeleted => Category::Admin,
+            Self::DefinitionCreated
+            | Self::DefinitionUpdated
+            | Self::DefinitionDeleted
+            | Self::FolderCreated
+            | Self::FolderUpdated
+            | Self::FolderDeleted
+            | Self::FolderDashboardAdded
+            | Self::FolderDashboardRemoved
+            | Self::GrantSaved
+            | Self::GrantDeleted
+            | Self::OwnerTransferred
+            | Self::DashboardTagsSaved
+            | Self::PinCreated
+            | Self::PinDeleted => Category::Content,
         }
     }
 }
@@ -235,7 +323,6 @@ pub enum SubjectType {
     Anonymous,
 }
 
-/// Who did the action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {
     #[serde(rename = "type")]

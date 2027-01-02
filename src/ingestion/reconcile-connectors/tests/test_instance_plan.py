@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from extract_secret_loop import Metadata, Secret
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTRACT = ROOT / "python" / "extract_secret_loop.py"
@@ -70,18 +71,19 @@ def run_extract(secrets: list[dict], *legacy: str) -> subprocess.CompletedProces
 
 
 def run_extract_with(borrowers: list[str], secrets: list[dict], *legacy: str) -> subprocess.CompletedProcess[str]:
+    return run_extract_listing(json.dumps({"items": secrets}), *legacy, *borrowers)
+
+
+def run_extract_listing(listing: str, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(EXTRACT), *legacy, *borrowers],
-        input=json.dumps({"items": secrets}),
-        capture_output=True,
-        text=True,
-        check=False,
+        [sys.executable, str(EXTRACT), *arguments], input=listing, capture_output=True, text=True, check=False
     )
 
 
 def a_secret(name: str, annotations: dict[str, str], tenant: str | None = TENANT) -> dict:
     labels = {} if tenant is None else {"insight.cyberfabric.com/tenant": tenant}
-    return {"metadata": {"name": name, "annotations": annotations, "labels": labels}, "data": {"k": "dg=="}}
+    metadata = Metadata(name=name, annotations=annotations, labels=labels)
+    return Secret(metadata=metadata, data={"k": "dg=="}).model_dump(mode="json")
 
 
 JIRA = {"insight.cyberfabric.com/connector": "jira"}
@@ -181,6 +183,49 @@ class TestASecretIsReadIntoAnInstance:
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == ""
         assert "missing connector annotation" in result.stderr
+
+
+def test_a_secret_without_annotations_or_data_is_skipped_and_the_listing_is_read() -> None:
+    listing = json.dumps({"items": [{"metadata": {"name": "tls-cert"}, "type": "kubernetes.io/tls"}]})
+
+    result = run_extract_listing(listing)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+
+
+class TestAnUnreadableListing:
+    @pytest.mark.parametrize(
+        ("listing", "field", "error"),
+        [
+            ('{"items": {"private-value": {}}}', "items", "list_type"),
+            (
+                json.dumps(
+                    {
+                        "items": [
+                            {
+                                "metadata": {
+                                    "name": "insight-jira",
+                                    "annotations": {"insight.cyberfabric.com/connector": {"x": "private-value"}},
+                                }
+                            }
+                        ]
+                    }
+                ),
+                "items.0.metadata.annotations.insight.cyberfabric.com/connector",
+                "string_type",
+            ),
+            ('{"items": [private-value', "", "json_invalid"),
+        ],
+        ids=["items-not-a-list", "connector-not-a-string", "not-json"],
+    )
+    def test_fails_naming_the_field_but_never_its_value(self, listing: str, field: str, error: str) -> None:
+        result = run_extract_listing(listing)
+
+        assert result.returncode == 1, f"should refuse: {listing!r}"
+        assert result.stdout == ""
+        assert f"loc={field} type={error}" in result.stderr
+        assert "private-value" not in result.stderr
 
 
 class TestTheJoin:
@@ -286,6 +331,11 @@ class TestTheJoin:
         ]
 
 
+PREFERRED = "example-connector-secrets"
+OWNER = a_secret("insight-example", {"insight.cyberfabric.com/connector": "example"})
+OWN = a_secret("insight-example-joined", {"insight.cyberfabric.com/connector": "example-joined"})
+
+
 class TestABorrowedSecret:
     """A descriptor with `secret.from_connector` runs on its owner's Secrets."""
 
@@ -319,6 +369,79 @@ class TestABorrowedSecret:
 
         assert result.returncode == 0, result.stderr
         assert [line.split("\t")[0] for line in result.stdout.splitlines()] == ["other"]
+
+    def test_the_own_secret_of_the_borrower_wins_over_the_owner_secret_for_the_same_instance(self) -> None:
+        result = run_extract_with(["example-joined=example"], [OWN, OWNER])
+
+        assert result.returncode == 0, result.stderr
+        assert [line.split("\t")[:3] for line in result.stdout.splitlines()] == [
+            ["example-joined", "main", "insight-example-joined"],
+            ["example", "main", "insight-example"],
+        ]
+        assert result.stderr == (
+            "WARN: secret insight-example does not configure instance example-joined/main "
+            f"of tenant {TENANT}. Secret insight-example-joined configures it.\n"
+        )
+
+    @pytest.mark.parametrize(
+        ("app", "preferred", "expected"),
+        [
+            (OWN, OWNER, {"example": f"{PREFERRED}/insight-example", "example-joined": "insight-example-joined"}),
+            (OWNER, OWN, {"example": "insight-example", "example-joined": f"{PREFERRED}/insight-example-joined"}),
+        ],
+        ids=["owner-in-the-preferred-namespace", "own-in-the-preferred-namespace"],
+    )
+    def test_the_own_secret_of_the_borrower_wins_in_each_namespace(
+        self, app: dict, preferred: dict, expected: dict[str, str], tmp_path: Path
+    ) -> None:
+        listing = tmp_path / "preferred.json"
+        listing.write_text(json.dumps({"items": [preferred]}), encoding="utf-8")
+        command = [sys.executable, str(EXTRACT), "--preferred", PREFERRED, "example-joined=example"]
+
+        result = subprocess.run(
+            ["bash", "-c", 'listing="$1"; shift; exec "$@" 3<"$listing"', "bash", str(listing), *command],
+            input=json.dumps({"items": [app]}),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert result.returncode == 0, result.stderr
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        assert sorted((row[0], row[2]) for row in rows) == sorted(expected.items())
+
+    def test_the_owner_secret_gives_the_instance_after_the_own_secret_is_gone(self) -> None:
+        before = run_extract_with(["example-joined=example"], [OWN, OWNER])
+        after = run_extract_with(["example-joined=example"], [OWNER])
+
+        rows = [[line.split("\t") for line in result.stdout.splitlines()] for result in (before, after)]
+        joined = [[(row[1], row[2], row[4]) for row in each if row[0] == "example-joined"] for each in rows]
+        assert joined == [[("main", "insight-example-joined", TENANT)], [("main", "insight-example", TENANT)]]
+        assert after.stderr == ""
+
+    @pytest.mark.parametrize(
+        "others",
+        [
+            [
+                a_secret(
+                    "insight-example",
+                    {"insight.cyberfabric.com/connector": "example", "insight.cyberfabric.com/source-id": "second"},
+                )
+            ],
+            [a_secret("insight-example", {"insight.cyberfabric.com/connector": "example"}, tenant=NEIGHBOUR)],
+            [],
+        ],
+        ids=["owner-with-another-source-id", "owner-of-another-tenant", "no-owner"],
+    )
+    def test_the_own_secret_of_the_borrower_runs_when_no_owner_secret_gives_its_instance(
+        self, others: list[dict]
+    ) -> None:
+        result = run_extract_with(["example-joined=example"], [OWN, *others])
+
+        assert result.returncode == 0, result.stderr
+        rows = [line.split("\t") for line in result.stdout.splitlines()]
+        assert ["example-joined", "main", "insight-example-joined", TENANT] in [[*row[:3], row[4]] for row in rows]
+        assert result.stderr == ""
 
 
 class TestDiscoveryReadsBorrowersFromDescriptors:

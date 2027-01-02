@@ -54,10 +54,6 @@ class CHSeeder:
         self.cfg = cfg
         self.ledger = TouchedLedger()
 
-    # ------------------------------------------------------------------
-    # Per-test API
-    # ------------------------------------------------------------------
-
     def clear_and_record(self, relations: Iterable[Relation]) -> None:
         """Empty `relations` and register them in the truncate ledger.
 
@@ -108,10 +104,6 @@ class CHSeeder:
         LOG.info("seeding %s.%s: %d rows, %d columns", schema, table, len(ch_rows), len(cols))
         with ch.client(self.cfg, database=schema) as c:
             c.insert(table=table, data=ch_rows, column_names=cols)
-
-    # ------------------------------------------------------------------
-    # internals
-    # ------------------------------------------------------------------
 
     def _fetch_column_types(self, schema: str, table: str) -> dict[str, str]:
         rows = ch.query(

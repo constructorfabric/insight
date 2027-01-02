@@ -7,11 +7,13 @@ entities on it. Each event carries the tenant of the issue it lands on.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
+from batch import case
 from conftest import LIFECYCLE_SELECTOR, Scenario
-from helpers import OTHER_TENANT, SOURCE_ID, TENANT_ID, as_other_tenant, comment, issue, worklog
+from helpers import OTHER_TENANT, TENANT_ID, as_other_tenant, comment, issue, worklog
 
 SAME_INSTANT = "2026-01-06T10:00:00.000+0000"
 
@@ -33,42 +35,42 @@ def _worklog(key: str, worklog_id: int, *, jira_id: str, updated: str, author: s
     return worklog(worklog_id, jira_id=jira_id, key=key, started=updated, author=author)
 
 
-ENTITIES = {"comment": (comment, "comments", COMMENT_EVENTS_SQL), "worklog": (_worklog, "worklogs", WORKLOG_EVENTS_SQL)}
+EVENTS_SQL = {"comment": COMMENT_EVENTS_SQL, "worklog": WORKLOG_EVENTS_SQL}
 
 
-@pytest.mark.parametrize("entity", sorted(ENTITIES))
+def _entities(build: Callable[..., dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        build("TST-1", 501, jira_id="1001", updated=SAME_INSTANT, author="author-mine"),
+        build("TST-2", 503, jira_id="2002", updated=SAME_INSTANT, author="author-mine"),
+        *as_other_tenant(
+            [
+                build("OTH-7", 501, jira_id="2002", updated=SAME_INSTANT, author="author-theirs"),
+                build("OTH-7", 502, jira_id="2002", updated=SAME_INSTANT, author="author-theirs"),
+            ]
+        ),
+    ]
+
+
+# The two streams land in tables of their own, so one scenario holds both.
+@case(
+    selector=LIFECYCLE_SELECTOR,
+    fields=[],
+    issues=[
+        issue("TST-1", jira_id="1001"),
+        issue("TST-2", jira_id="2002"),
+        *as_other_tenant([issue("OTH-7", jira_id="2002")]),
+    ],
+    comments=_entities(comment),
+    worklogs=_entities(_worklog),
+)
+@pytest.mark.parametrize("entity", sorted(EVENTS_SQL))
 def test_each_event_lands_on_its_own_tenants_issue_ranked_among_its_own_tenants_events(
     scenario: Scenario, entity: str
 ) -> None:
     """Entity 501 sits on issue 1001 in one tenant and on 2002 in the other.
     Issue 2002 holds 503 in the first tenant and 501 and 502 in the second, all
     at one millisecond: ranked together, 503 would come third."""
-    build, stream, events_sql = ENTITIES[entity]
-    scenario.seed(
-        fields=[],
-        issues=[issue("TST-1", jira_id="1001"), issue("TST-2", jira_id="2002")],
-        **{
-            stream: [
-                build("TST-1", 501, jira_id="1001", updated=SAME_INSTANT, author="author-mine"),
-                build("TST-2", 503, jira_id="2002", updated=SAME_INSTANT, author="author-mine"),
-            ]
-        },
-    )
-    scenario.seed(
-        fields=[],
-        issues=as_other_tenant([issue("OTH-7", jira_id="2002")]),
-        **{
-            stream: as_other_tenant(
-                [
-                    build("OTH-7", 501, jira_id="2002", updated=SAME_INSTANT, author="author-theirs"),
-                    build("OTH-7", 502, jira_id="2002", updated=SAME_INSTANT, author="author-theirs"),
-                ]
-            )
-        },
-    )
-    scenario.build(LIFECYCLE_SELECTOR)
-
-    rows = scenario.warehouse.rows(events_sql, {"src": SOURCE_ID})
+    rows = scenario.warehouse.rows(EVENTS_SQL[entity], {"src": scenario.source})
 
     assert sorted(
         (

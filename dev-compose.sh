@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-# Insight platform — docker-compose dev stack control surface.
-#
-# Subcommands:
-#   up       Bring the stack up. On first run it walks you through
-#            generating .env.compose, then builds artefacts, generates
-#            the per-run compose override, starts every service per
-#            the chosen profile, and seeds demo data into any local DB.
-#   down     Stop everything (data preserved by default).
-#   build    Rebuild one service's host-side artefact.
-#   seed     Populate the demo dataset (identity / silver / all).
-#   prune    Destructive wipe — containers, volumes, build/, override,
-#            and .env.compose. Always interactive.
-#   help     Print this message.
-#
-# Each subcommand has its own --help.
-#
-# Most settings live in .env.compose. See .env.compose.example for the
-# full contract and CONTRIBUTING.md for the daily workflow.
 
 set -euo pipefail
 
@@ -30,10 +12,6 @@ COMPOSE_INSTANCE=""
 SEED_UID="$(id -u)"
 SEED_GID="$(id -g)"
 export SEED_UID SEED_GID
-
-# ──────────────────────────────────────────────────────────────────────
-# Shared helpers
-# ──────────────────────────────────────────────────────────────────────
 
 # bash 3.2 (Mac default) lacks associative arrays. Plain strings + tiny
 # helpers keep this script portable.
@@ -80,16 +58,6 @@ resolve_env_file() {
   return 1
 }
 
-# ──────────────────────────────────────────────────────────────────────
-# Helpers that survived the wizard extraction
-#
-# The first-run wizard moved to deploy/compose/insight-init.sh (shared with the
-# k8s-local bring-up). These two helpers stay because non-wizard
-# subcommands here (prune, cmd_up's seed-gate flip) still use them.
-# ──────────────────────────────────────────────────────────────────────
-
-# ask_yes_no <prompt> <default y|n> — loops until a yes/no answer; return
-# 0 for yes, 1 for no. Default is taken when the user hits Enter.
 ask_yes_no() {
   local prompt="$1" default="${2:-y}" answer hint
   if [[ "$default" == "y" ]]; then hint="Y/n"; else hint="y/N"; fi
@@ -105,9 +73,7 @@ ask_yes_no() {
   done
 }
 
-# update_env_var <file> <key> <value> — replace `KEY=...` in <file>, or
-# append a new line if the key doesn't exist. Portable across BSD (mac)
-# and GNU sed by writing through a temp file.
+# Portable across BSD (mac) and GNU sed by writing through a temp file.
 update_env_var() {
   local file="$1" key="$2" value="$3" escaped tmp
   escaped=$(printf '%s' "$value" | sed -e 's/[\\&|]/\\&/g')
@@ -130,10 +96,6 @@ with_retries() {
   done
   return 1
 }
-
-# ──────────────────────────────────────────────────────────────────────
-# up
-# ──────────────────────────────────────────────────────────────────────
 
 cmd_up_help() {
   cat <<'EOF'
@@ -238,7 +200,8 @@ ensure_one_service_key() {
     return 1
   fi
   openssl pkey -in "$key" -pubout -out "$pub" 2>/dev/null
-  # The insight-v3 container reads its private half as uid 10001. The directory
+  # The analytics container (its insight-v3-core gear) reads the insight-v3
+  # private half as uid 10001. The directory
   # is gitignored and the key is generated per checkout.
   chmod 644 "$key"
 }
@@ -301,28 +264,20 @@ detect_host_ip() {
     | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}'
 }
 
-# The `volumes:` a ghcr'd service keeps, as a YAML block.
-#
 # The flip must drop exactly ONE mount — the host-built binary under
 # deploy/compose/build/. A published image already carries it, and leaving the
 # mount shadows the image with a file this run never built (or, with nothing
 # built, with a directory compose invents and container init rejects).
 #
-# Every OTHER mount has to survive, which a blanket `volumes: !override []` did
-# not. They are the dev stack's own configuration and no image can carry them:
-# the *-fullauth.yaml that turns ON real gateway-JWT verification (over the
-# committed placeholder config the image bakes), the self-signed CA for the
-# authn-tls discovery front, the per-run authenticator signing key, and the
-# compose route table. Dropping them leaves a service on the placeholder config
-# — an auth-disabled stand, which is precisely what this stand exists to
-# disprove, and it would have looked like a pass.
+# Every OTHER mount has to survive. They are the dev stack's own configuration
+# and no image can carry them: the *-fullauth.yaml that turns ON real
+# gateway-JWT verification (over the committed placeholder config the image
+# bakes), the self-signed CA for the authn-tls discovery front, the per-run
+# authenticator signing key, and the compose route table. Dropping them leaves
+# a service on the placeholder config: an auth-disabled stand.
 #
 # Compose replaces the whole list rather than subtracting from it, so the
-# survivors have to be restated. They are READ BACK from docker-compose.yml
-# rather than listed here: a hand-kept copy is a second source of truth, and it
-# was already wrong once — identity-resolution's /certs mount was missing from
-# it, so the service died on "failed to read custom CA certificate bundle" and
-# every login 500'd.
+# survivors have to be restated. They are READ BACK from docker-compose.yml.
 ghcr_volumes_block() {
   local svc="$1" mounts
   mounts="$(ghcr_kept_mounts "$svc")" || return 1
@@ -539,10 +494,6 @@ cmd_up() {
     esac
   done
 
-  # First-run wizard: only when the user is using the default env file
-  # and it doesn't exist yet. A custom --env-file path is left alone.
-  # The wizard itself lives in deploy/compose/insight-init.sh, shared with the
-  # k8s-local bring-up.
   if [[ "$env_file" == ".env.compose" && ! -f "$env_file" ]]; then
     local init_args=(--target=compose)
     [[ "$no_frontend" == "true" ]] && init_args+=(--no-frontend)
@@ -578,20 +529,11 @@ cmd_up() {
   [[ -n "$frontend_mode_override" ]] && FRONTEND_MODE="$frontend_mode_override"
   FRONTEND_MODE="${FRONTEND_MODE:-dev}"
 
-  # A lingering AUTH_MODE in an old .env.compose is dead config; warn, loudly.
   if [[ "${AUTH_MODE:-keycloak}" != "keycloak" ]]; then
     echo "WARN: AUTH_MODE=${AUTH_MODE} is retired — auth always runs via Keycloak." >&2
     echo "      Remove AUTH_MODE from $env_file to silence this." >&2
   fi
 
-  # NGINX_BFF: Keycloak needs NO special frontend. The SPA is cookie/BFF
-  # (same-origin): it calls /auth/login + /api through the gateway and never
-  # does client-side OIDC, so any FRONTEND_MODE (incl. the default `dev` Vite)
-  # works — the authenticator, not the frontend, drives the Keycloak login.
-
-  # ── Resolve which services go to ghcr ────────────────────────────
-  # The legacy Rust api-gateway is gone; the nginx `gateway` is the sole :8080
-  # entry doing full auth via the authenticator (NGINX_BFF #1583 step 09).
   local all_backend="analytics identity-resolution authenticator gateway connectors"
   local watchable_services="analytics"
   local ghcr_list=""
@@ -642,15 +584,13 @@ cmd_up() {
     fi
   done
 
-  contains "$ghcr_list" analytics && [[ -z "${ANALYTICS_IMAGE:-}" ]] && export ANALYTICS_IMAGE="ghcr.io/hello1101n/insight-analytics:${ANALYTICS_GHCR_TAG:-latest}"
-  contains "$ghcr_list" identity-resolution && [[ -z "${IDENTITY_RESOLUTION_IMAGE:-}" ]] && export IDENTITY_RESOLUTION_IMAGE="ghcr.io/hello1101n/insight-identity-resolution:${IDENTITY_RESOLUTION_GHCR_TAG:-latest}"
-  contains "$ghcr_list" authenticator && [[ -z "${AUTHENTICATOR_IMAGE:-}" ]] && export AUTHENTICATOR_IMAGE="ghcr.io/hello1101n/insight-authenticator:${AUTHENTICATOR_GHCR_TAG:-latest}"
-  contains "$ghcr_list" connectors && [[ -z "${CONNECTORS_IMAGE:-}" ]] && export CONNECTORS_IMAGE="ghcr.io/hello1101n/insight-connectors:${CONNECTORS_GHCR_TAG:-latest}"
-  contains "$ghcr_list" gateway && [[ -z "${GATEWAY_IMAGE:-}" ]] && export GATEWAY_IMAGE="ghcr.io/hello1101n/insight-gateway:${GATEWAY_GHCR_TAG:-latest}"
+  contains "$ghcr_list" analytics && [[ -z "${ANALYTICS_IMAGE:-}" ]] && export ANALYTICS_IMAGE="ghcr.io/constructorfabric/insight-analytics:${ANALYTICS_GHCR_TAG:-latest}"
+  contains "$ghcr_list" identity-resolution && [[ -z "${IDENTITY_RESOLUTION_IMAGE:-}" ]] && export IDENTITY_RESOLUTION_IMAGE="ghcr.io/constructorfabric/insight-identity-resolution:${IDENTITY_RESOLUTION_GHCR_TAG:-latest}"
+  contains "$ghcr_list" authenticator && [[ -z "${AUTHENTICATOR_IMAGE:-}" ]] && export AUTHENTICATOR_IMAGE="ghcr.io/constructorfabric/insight-authenticator:${AUTHENTICATOR_GHCR_TAG:-latest}"
+  contains "$ghcr_list" connectors && [[ -z "${CONNECTORS_IMAGE:-}" ]] && export CONNECTORS_IMAGE="ghcr.io/constructorfabric/insight-connectors:${CONNECTORS_GHCR_TAG:-latest}"
+  contains "$ghcr_list" gateway && [[ -z "${GATEWAY_IMAGE:-}" ]] && export GATEWAY_IMAGE="ghcr.io/constructorfabric/insight-gateway:${GATEWAY_GHCR_TAG:-latest}"
   true
 
-  # ── Generate per-run override ────────────────────────────────────
-  # (see ghcr_volumes_block below for what the flip keeps and drops)
   local override="deploy/compose/override.generated.yml"
   mkdir -p compose
   local want_overrides=false
@@ -665,8 +605,7 @@ cmd_up() {
       local svc
       for svc in $all_backend; do
         if contains "$ghcr_list" "$svc"; then
-          # Ghcr images are amd64-only for now (arm64 builds are
-          # tracked separately). Pin the platform so Apple-silicon
+          # Ghcr images are amd64-only. Pin the platform so Apple-silicon
           # hosts pull the amd64 manifest and run it under Rosetta
           # instead of erroring with "no matching manifest for
           # linux/arm64/v8".
@@ -701,13 +640,9 @@ YML
           write_watch_override "$svc"
         fi
       done
-      # NGINX_BFF: no frontend dev-impersonation to disable — the cookie/BFF SPA
-      # has no impersonation path, so keycloak mode needs no per-frontend override.
     fi
   } > "$override"
 
-  # Ensure the authenticator's dev signing key + the authn-tls discovery cert
-  # exist before bring-up (full-auth: analytics verifies the gateway JWT).
   ensure_authenticator_dev_key
   ensure_authn_tls_certs
 
@@ -716,8 +651,6 @@ YML
   # read-only-mounts the generated file, and if it's missing at
   # container-create time Docker creates an empty directory at the mount
   # path instead, so --import-realm silently imports nothing.
-  # Roster anchor for the realm's dev-lead persona. The realm roster and the
-  # seed step both need it.
   local dev_lead_email="${DEV_USER_EMAIL:?DEV_USER_EMAIL must be set (roster anchor for the Keycloak realm; e.g. dev@company.nonpresent — see .env.compose)}"
 
   # The authenticator (server-side) AND the browser must reach Keycloak at the
@@ -764,8 +697,7 @@ YML
   fi
   # The realm is built from the seeder's roster, so the generator ships in
   # that package and runs as an installed program. uv provisions the package
-  # into its own .venv on first use — the same tool the stand suite already
-  # requires — instead of this script reaching into the source tree.
+  # into its own .venv on first use.
   command -v uv >/dev/null 2>&1 || {
     echo "ERROR: uv is required to generate the Keycloak realm." >&2
     echo "       Install it (brew install uv) and re-run; see CONTRIBUTING.md." >&2
@@ -788,15 +720,8 @@ YML
   export AUTHENTICATOR_OIDC_ISSUER="${AUTHENTICATOR_OIDC_ISSUER:-${kc_base}/realms/insight}"
   export OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-insight-authenticator}"
   export OIDC_CLIENT_SECRET="${OIDC_CLIENT_SECRET:-insight-authenticator-dev-secret}"
-  # The login-bootstrap resolve is scoped to idp.source_type: keycloak_realm
-  # sets each realm user's id to their OWN roster uuid, so sub IS that uuid and
-  # must be seeded/looked-up under the `keycloak` source_type (see
-  # src/ingestion/tools/seed/profiles.py::get_login_id_pairs).
-  export AUTHENTICATOR_IDP_SOURCE_TYPE="keycloak"
   echo "authenticator issuer → ${AUTHENTICATOR_OIDC_ISSUER}"
 
-  # AUTH_DISABLED is a separate, blunter bypass; if it's on, real login is
-  # still skipped regardless.
   [[ "${AUTH_DISABLED:-false}" == "true" ]] && {  # RULE-DEFAULTS-OK: purely a cosmetic warn-or-not check, not a config value
     echo "WARN: AUTH_DISABLED=true forces an auth bypass — unset it to" >&2
     echo "      exercise the real Keycloak login flow." >&2
@@ -820,7 +745,7 @@ YML
     # Connection refused)" rather than anything about a port.
     if [[ -z "${FRONTEND_INTERNAL_PORT:-}" ]]; then
       case "$FRONTEND_MODE" in
-        dev)   FRONTEND_INTERNAL_PORT=5173 ;;  # vite
+        dev)   FRONTEND_INTERNAL_PORT=5173 ;;
         built) FRONTEND_INTERNAL_PORT=8080 ;;  # the mounted template declares `listen 8080`
         ghcr)  FRONTEND_INTERNAL_PORT=8080 ;;  # published image; its user is in src/frontend/Dockerfile
       esac
@@ -829,7 +754,6 @@ YML
   fi
   profiles+=(--profile auth-keycloak)
 
-  # ── Build phase ──────────────────────────────────────────────────
   if [[ "$skip_build" != "true" ]]; then
     echo "=== Building artefacts (skip with --skip-build) ==="
     # A service's binary is bind-mounted as a FILE, so omitting it from the
@@ -879,15 +803,17 @@ YML
             chmod 0755 /out/identity-resolution/identity-resolution
             cmp -s /target/e2e/identity-resolution /out/identity-resolution/identity-resolution || { echo 'ERROR: /out/identity-resolution/identity-resolution copied corrupt' >&2; exit 1; }
           fi
-        "
+        " || return 1
+
+      # INVARIANT: a file bind mount keeps the replaced binary's inode, so a running
+      # container of a rebuilt service execs a deleted file. `up` recreates removed containers.
+      local rebuilt_services=""
+      for b in $rust_bins; do rebuilt_services="$rebuilt_services $b $b-migrate"; done
+      # shellcheck disable=SC2086
+      "${compose_cmd[@]}" ${profiles[@]+"${profiles[@]}"} rm --stop --force $rebuilt_services >/dev/null
     fi
     if ! contains "$ghcr_list" connectors; then
       "${compose_cmd[@]}" build connectors
-    fi
-    # WORKAROUND: `compose up` builds an image only when its tag is missing,
-    # and every checkout on this machine shares the :dev tags.
-    if [[ -z "${INSIGHT_V3_CORE_IMAGE:-}" ]]; then
-      "${compose_cmd[@]}" build insight-v3-core
     fi
     if [[ "$no_frontend" != "true" && "$FRONTEND_MODE" == "built" ]]; then
       echo "--- Frontend: pnpm build"
@@ -952,7 +878,6 @@ YML
   "${compose_cmd[@]}" ps
   echo
 
-  # ── First-run auto-seed ─────────────────────────────────────────────
   # Run seed once on the first up after the wizard. The SEEDED_LOCAL_*
   # markers in .env.compose are flipped to true on success so subsequent
   # `up` calls skip this block. For external DBs, the wizard pre-marks
@@ -1002,10 +927,6 @@ YML
   echo "Re-seed:     ./dev-compose.sh seed$instance_option"
   echo "Wipe state:  ./dev-compose.sh prune$instance_option"
 }
-
-# ──────────────────────────────────────────────────────────────────────
-# Service access report
-# ──────────────────────────────────────────────────────────────────────
 
 # Print how to reach every exposed service on the host, honouring the
 # configurable ports (and defaults) from .env.compose / docker-compose.yml.
@@ -1060,10 +981,6 @@ report_service_urls() {
   echo "    ${DEV_USER_EMAIL:-dev@company.nonpresent}   /   insight-dev"
 }
 
-# ──────────────────────────────────────────────────────────────────────
-# urls
-# ──────────────────────────────────────────────────────────────────────
-
 cmd_urls() {
   local env_file=".env.compose"
   while [[ $# -gt 0 ]]; do
@@ -1080,10 +997,6 @@ cmd_urls() {
   # frontend is assumed up; report_service_urls defaults to showing it.
   report_service_urls true
 }
-
-# ──────────────────────────────────────────────────────────────────────
-# down
-# ──────────────────────────────────────────────────────────────────────
 
 cmd_down_help() {
   cat <<'EOF'
@@ -1141,8 +1054,7 @@ cmd_down() {
     echo "Wiping host-side build artefacts (deploy/compose/build/)..."
     # The build container writes these as root, so on Linux (every CI runner)
     # they belong to a uid this shell is not — `rm` then fails on each binary
-    # and, under `set -e`, takes the whole teardown down with it. That turned a
-    # run whose tests all PASSED into a red job.
+    # and, under `set -e`, takes the whole teardown down with it.
     #
     # Best-effort: nothing here is state the next run depends on, since a fresh
     # `up` rebuilds or re-pulls. What is left behind is reported rather than
@@ -1158,10 +1070,6 @@ cmd_down() {
   echo "Done."
 }
 
-# ──────────────────────────────────────────────────────────────────────
-# build
-# ──────────────────────────────────────────────────────────────────────
-
 cmd_build_help() {
   cat <<'EOF'
 usage: dev-compose.sh build [--instance NAME] [--env-file PATH] <target>
@@ -1174,8 +1082,6 @@ Targets:
   authenticator        Rust authenticator binary only.
   identity-resolution  Rust identity-resolution binary only.
   connectors           connectors image.
-  insight-v3-core      insight-v3-core image (it runs from an image, not a
-                       bind-mounted binary like the three above).
   frontend             pnpm build → dist/.
   rust                 All Rust services.
   all                  Everything (Rust + frontend).
@@ -1236,36 +1142,26 @@ cmd_build() {
     "
   }
 
-  # Accept MULTIPLE targets, e.g. `build authenticator identity-resolution`.
-  # Rust bins are batched into one build; frontend runs once if requested.
-  local rust_bins="" want_frontend=false want_v3_image=false want_connectors_image=false t
+  local rust_bins="" want_frontend=false want_connectors_image=false t
   for t in "$@"; do
     case "$t" in
       analytics)           rust_bins="$rust_bins analytics" ;;
       authenticator)       rust_bins="$rust_bins authenticator" ;;
       identity-resolution) rust_bins="$rust_bins identity-resolution" ;;
-      insight-v3-core)     want_v3_image=true ;;
       connectors)          want_connectors_image=true ;;
-      rust)                rust_bins="$rust_bins analytics authenticator identity-resolution"; want_v3_image=true; want_connectors_image=true ;;
+      rust)                rust_bins="$rust_bins analytics authenticator identity-resolution"; want_connectors_image=true ;;
       frontend)            want_frontend=true ;;
-      all)                 rust_bins="$rust_bins analytics authenticator identity-resolution"; want_v3_image=true; want_connectors_image=true; want_frontend=true ;;
+      all)                 rust_bins="$rust_bins analytics authenticator identity-resolution"; want_connectors_image=true; want_frontend=true ;;
       *) echo "ERROR: unknown target: $t" >&2; cmd_build_help; return 2 ;;
     esac
   done
   rust_bins="$(trim "$rust_bins")"
   # shellcheck disable=SC2086 # word-split the bin list intentionally
   [[ -n "$rust_bins" ]] && build_rust_bins $rust_bins
-  # insight-v3-core runs from its image (unlike the bind-mounted binaries
-  # above), so rebuilding it is a compose image build.
   [[ "$want_connectors_image" == true ]] && "${compose_cmd[@]}" build connectors
-  [[ "$want_v3_image" == true ]] && "${compose_cmd[@]}" build insight-v3-core
   [[ "$want_frontend" == true ]] && "${compose_cmd[@]}" run --rm build-frontend
   echo "Done. If a runtime container has ENABLE_AUTO_RELOAD=true it will restart automatically."
 }
-
-# ──────────────────────────────────────────────────────────────────────
-# seed
-# ──────────────────────────────────────────────────────────────────────
 
 cmd_seed_help() {
   cat <<'EOF'
@@ -1313,21 +1209,42 @@ seed_identity_projection() {
   local env_file="$1"; shift
   local compose_cmd=("$@")
 
-  # Explicit tenant: the cross-tenant fixture makes inference ambiguous.
-  # Same default as docker-compose.yml's seed-sample.
-  local tenant
-  tenant="$(env_file_value "$env_file" TENANT_DEFAULT_ID)"
-  tenant="${tenant:-00000000-df51-5b42-9538-d2b56b7ee953}"
-
-  echo "=== identity projection: persons-seed (as the k8s CronJob runs it) ==="
-  "${compose_cmd[@]}" exec -T \
-      -e "APP__gears__identity_resolution__config__tenant_default_id=${tenant}" \
-      identity-resolution /app/identity-resolution -c /app/config/insight.yaml seed || {
-    local status=$?
-    echo "ERROR: persons-seed failed (exit ${status}; 2 = another run holds the lock," >&2
-    echo "       3 = input guard refused — see the container log above)." >&2
-    return "$status"
+  # The seed step just wrote the manifest: it names every tenant with activity.
+  # INVARIANT: the lead tenants (`tenants.leads`) get no run here. They hold no
+  # activity, and a data-path batch runs persons-seed for each lead tenant it uses.
+  local manifest_in_container manifest
+  manifest_in_container="$(env_file_value "$env_file" SEED_MANIFEST_PATH)"
+  manifest="$ROOT_DIR/src/ingestion/${manifest_in_container#/ingestion/}"
+  [[ -n "$manifest_in_container" ]] || manifest="$ROOT_DIR/src/ingestion/tools/seed/manifest.json"
+  local tenants=()
+  local listed
+  listed="$(python3 -c '
+import json, sys
+tenants = json.load(open(sys.argv[1]))["tenants"]
+print(tenants["default"])
+if tenants.get("other"):
+    print(tenants["other"])
+' "$manifest")" || {
+    echo "ERROR: cannot read the seeded tenants from ${manifest}." >&2
+    return 1
   }
+  local line
+  while IFS= read -r line; do
+    tenants+=("$line")
+  done <<< "$listed"
+
+  local t
+  for t in "${tenants[@]}"; do
+    echo "=== identity projection: persons-seed for tenant ${t} (as the k8s CronJob runs it) ==="
+    "${compose_cmd[@]}" exec -T \
+        -e "APP__gears__identity_resolution__config__tenant_default_id=${t}" \
+        identity-resolution /app/identity-resolution -c /app/config/insight.yaml seed || {
+      local status=$?
+      echo "ERROR: persons-seed failed for tenant ${t} (exit ${status}; 2 = another run holds the lock," >&2
+      echo "       3 = input guard refused — see the container log above)." >&2
+      return "$status"
+    }
+  done
 }
 
 seed_connector_schedules() {
@@ -1428,7 +1345,7 @@ cmd_seed() {
   esac
 
   # Run the seed step itself. NOT `exec` — we still want to bounce
-  # analytics after silver/all completes (see cf/insight#1307).
+  # analytics after silver/all completes.
   #
   # --build: `compose run` reuses whatever image the tag currently holds, and a
   # seed image left over from an older checkout runs the wrong entrypoint from
@@ -1463,10 +1380,6 @@ cmd_seed() {
   esac
 }
 
-# ──────────────────────────────────────────────────────────────────────
-# prune
-# ──────────────────────────────────────────────────────────────────────
-
 cmd_prune_help() {
   cat <<'EOF'
 usage: dev-compose.sh prune [--instance NAME]
@@ -1490,7 +1403,7 @@ The main pass removes:
   • .env.compose
 
 You will then be asked separately whether to also remove pulled
-ghcr.io/hello1101n/insight-* images (slow to re-pull; kept by
+ghcr.io/constructorfabric/insight-* images (slow to re-pull; kept by
 default).
 EOF
 }
@@ -1538,8 +1451,6 @@ EOF
     return 1
   fi
 
-  # We don't know which env file users picked; fall back to the example
-  # if .env.compose is gone (e.g. after a partial prune).
   local env_file
   if [[ -f .env.compose ]]; then
     env_file=".env.compose"
@@ -1595,7 +1506,7 @@ EOF
   fi
 
   # Image removal is a separate question — re-pulling is slow.
-  if ask_yes_no "Also remove pulled ghcr.io/hello1101n/insight-* images?" "n"; then
+  if ask_yes_no "Also remove pulled ghcr.io/constructorfabric/insight-* images?" "n"; then
     local imgs
     # A pull whose tag was since taken over by a newer image is listed as
     # `repo:<none>` — not a valid reference for `docker rmi`. Address those as
@@ -1603,7 +1514,7 @@ EOF
     # ID, it leaves any other tag on the same image (the e2e rig's
     # `*:e2e-prebuilt` retags) in place. Tagged pulls keep the repo:tag form.
     imgs=$(docker images --digests --format '{{.Repository}}:{{.Tag}} {{.Repository}}@{{.Digest}}' 2>/dev/null \
-           | awk '$1 ~ /^ghcr\.io\/hello1101n\/insight-/ {
+           | awk '$1 ~ /^ghcr\.io\/constructorfabric\/insight-/ {
                if ($1 !~ /:<none>$/)      print $1
                else if ($2 !~ /@<none>$/) print $2
              }' || true)
@@ -1621,12 +1532,6 @@ EOF
   echo "Done. Next ./dev-compose.sh up will re-run the first-run wizard."
 }
 
-# ──────────────────────────────────────────────────────────────────────
-# Dispatcher
-# ──────────────────────────────────────────────────────────────────────
-
-# ─── test-stand ────────────────────────────────────────────────────────
-#
 # The automated-test face of the same stack. Every verb DELEGATES to the
 # cmd_* functions above — this block owns policy (which knobs are forced,
 # when the stand is considered ready), never mechanism.
@@ -1654,7 +1559,6 @@ TEST_STAND_PUBLISHED_PORTS=(
   AUTHENTICATOR_TOKEN_PORT=8093
   KEYCLOAK_PORT=8085
   IDENTITY_RESOLUTION_PORT=8086
-  INSIGHT_V3_CORE_PORT=8087
   CONNECTORS_PORT=8088
   FRONTEND_PORT=3000
   MARIADB_PORT=3306
@@ -1767,7 +1671,7 @@ instead, which is CI's mode.
           and every backend service reports ready on /health.
 
           By default the Rust services (analytics, authenticator,
-          identity-resolution, gateway, insight-v3-core) are compiled from
+          identity-resolution, gateway) are compiled from
           this tree (~28 min, measured across CI's build-path runs) and the
           SPA is built from it with pnpm, served by the front-built nginx.
           So a stand raised by hand runs the checkout it was raised from.
@@ -1788,10 +1692,9 @@ instead, which is CI's mode.
           --skip-build       With a source-built backend: mount binaries
                              already in deploy/compose/build/ instead of
                              compiling, over runtime images taken from the
-                             chart pins. The gateway and insight-v3-core run a
-                             locally loaded image named by GATEWAY_IMAGE /
-                             INSIGHT_V3_CORE_IMAGE, or bake from this tree when
-                             those are unset. The caller owns the binaries'
+                             chart pins. The gateway runs a locally
+                             loaded image named by GATEWAY_IMAGE, or bakes
+                             from this tree when it is unset. The caller owns the binaries'
                              and images' freshness.
   minimal Bring the stand up seeded with identity and the Keycloak realm
           only, and gate on the services answering rather than on gold
@@ -1851,7 +1754,7 @@ test_stand_pinned_image() {
   [[ -f "$chart" ]] || { echo "ERROR: $chart not found — cannot pin $name." >&2; return 1; }
   version="$(awk -F'"' '/^appVersion:/ {print $2; exit}' "$chart")"
   [[ -n "$version" ]] || { echo "ERROR: no appVersion in $chart — cannot pin $name." >&2; return 1; }
-  printf 'ghcr.io/hello1101n/insight-%s:%s' "$name" "$version"
+  printf 'ghcr.io/constructorfabric/insight-%s:%s' "$name" "$version"
 }
 
 TEST_STAND_FRONTEND_CHART=src/frontend/helm/Chart.yaml
@@ -1873,11 +1776,8 @@ TEST_STAND_PINNED_BACKENDS=(
   "AUTHENTICATOR_IMAGE|src/backend/services/authenticator/helm/Chart.yaml|authenticator"
   "IDENTITY_RESOLUTION_IMAGE|src/backend/services/identity-resolution/helm/Chart.yaml|identity-resolution"
   "GATEWAY_IMAGE|src/backend/services/gateway/helm/Chart.yaml|gateway"
-  "INSIGHT_V3_CORE_IMAGE|src/backend/services/insight-v3-core/helm/Chart.yaml|v3-core"
 )
 
-# Pin and pull every backend image, or fail.
-#
 # Fails rather than falling back to a build on purpose: a silent fallback is how
 # a 26-minute compile comes back invisibly.
 test_stand_pull_backends() {
@@ -1905,16 +1805,16 @@ test_stand_pull_backends() {
 # With --skip-build the caller supplies the binaries, and compose must not
 # bake the dev images just to produce a compiled-in binary the bind-mount
 # shadows. Tag the chart-pinned images under the compose default names so
-# `up` finds them and skips the build. Gateway and insight-v3-core run from
-# their images rather than bind-mounted binaries, so a source change to either
-# is only exercised by an image built from this tree: they take a caller-loaded
-# image named by GATEWAY_IMAGE / INSIGHT_V3_CORE_IMAGE, or bake from source.
+# `up` finds them and skips the build. The gateway runs from its image rather
+# than a bind-mounted binary, so a source change to it is only exercised by an
+# image built from this tree: it takes a caller-loaded image named by
+# GATEWAY_IMAGE, or bakes from source.
 test_stand_prime_dev_images() {
   local entry var chart name image local_tag
   for entry in "${TEST_STAND_PINNED_BACKENDS[@]}"; do
     IFS='|' read -r var chart name <<<"$entry"
     case "$name" in
-      gateway|v3-core|connectors)
+      gateway|connectors)
         # INVARIANT: cmd_up sources the env file over the process env, so a
         # caller-supplied image only reaches compose written into the file.
         image="${!var:-}"
@@ -2018,7 +1918,6 @@ test_stand_build_flag() {
   esac
 }
 
-# Settle the trees no flag named: pulled under --pinned, built otherwise.
 test_stand_resolve_build_modes() {
   local backend=source frontend=true
   if [[ "$TEST_STAND_PINNED" == true ]]; then backend=pinned; frontend=false; fi
@@ -2084,9 +1983,17 @@ test_stand_write_env() {
   update_env_var "$TEST_STAND_ENV_FILE" SEEDED_LOCAL_MARIA ""
   update_env_var "$TEST_STAND_ENV_FILE" SEEDED_LOCAL_CH    ""
   update_env_var "$TEST_STAND_ENV_FILE" ANALYTICS_PERIODIC_VALIDATION_ENABLED "false"
+  # INVARIANT: `up` sources this file over the caller's environment, so an
+  # exported limit takes effect only when it is written here.
+  if [[ -n "${CLICKHOUSE_MEM_LIMIT:-}" ]]; then
+    # SAFETY: update_env_var empties the file on a value sed cannot substitute.
+    [[ "$CLICKHOUSE_MEM_LIMIT" =~ ^[0-9]+([bBkKmMgG]|[kKmMgG][bB])?$ ]] || {
+      echo "ERROR: CLICKHOUSE_MEM_LIMIT='$CLICKHOUSE_MEM_LIMIT' is not a docker memory size (e.g. 8g)." >&2
+      return 1; }
+    update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MEM_LIMIT "$CLICKHOUSE_MEM_LIMIT"
+  fi
   if [[ "${SQL_API_ENABLED:-false}" == "true" ]]; then
     update_env_var "$TEST_STAND_ENV_FILE" SQL_API_ENABLED "true"
-    update_env_var "$TEST_STAND_ENV_FILE" SQL_API_TOKEN "${SQL_API_TOKEN:?SQL_API_TOKEN is required with SQL_API_ENABLED=true}"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
   fi
   # INVARIANT: on by default; the scoring tests read the v3 MCP discovery path.
@@ -2190,7 +2097,6 @@ TEST_STAND_SERVICE_PROBES=(
   "analytics|ANALYTICS_PORT"
   "authenticator|AUTHENTICATOR_PORT"
   "identity-resolution|IDENTITY_RESOLUTION_PORT"
-  "insight-v3-core|INSIGHT_V3_CORE_PORT"
 )
 
 # A published port as the running stand has it: the env file where it names one,
@@ -2297,15 +2203,12 @@ TEST_STAND_GATEWAY_CONTAINER=insight-gateway
 # --output flag to keep in step.
 TEST_STAND_ARTIFACT_DIR="test-results"
 
-# Run the suite inside a browser runner image against the running stand.
-#
 # Network namespace, not the compose network. The session cookie is
 # `__Host-`-prefixed, so the browser stores it only from a trustworthy origin,
 # and over plain http `localhost` is the only host name that qualifies. Joining
 # the gateway's namespace means one URL — http://localhost:8080 — serves the
 # browser and the HTTP clients alike, with no Chromium flags (which do not lift
 # the restriction anyway — measured, see tests/stand/ui/conftest.py).
-#
 test_stand_test_in_image() {
   local image="$1" gw_port="$2"
   shift 2
@@ -2374,9 +2277,6 @@ test_stand_test_in_image() {
   [[ -n "${INSIGHT_STAND_PERSONA_PASSWORD:-}" ]] && run_args+=(-e INSIGHT_STAND_PERSONA_PASSWORD)
   # A personal API token makes the UI journeys sign in at /auth/token-login.
   [[ -n "${INSIGHT_STAND_LOGIN_TOKEN:-}" ]] && run_args+=(-e INSIGHT_STAND_LOGIN_TOKEN)
-  local sql_api_token="${INSIGHT_SQL_API_TOKEN:-}"
-  [[ -n "$sql_api_token" ]] || sql_api_token="$(env_file_value "$TEST_STAND_ENV_FILE" SQL_API_TOKEN)"
-  [[ -n "$sql_api_token" ]] && run_args+=(-e INSIGHT_SQL_API_TOKEN)
 
   # Service-principal tests need the `testclient` private key to sign their
   # assertion with, and two IN-NETWORK addresses: this runner shares the
@@ -2403,7 +2303,6 @@ test_stand_test_in_image() {
   done
 
   echo "=== running the suite in ${image} (namespace: ${TEST_STAND_GATEWAY_CONTAINER}) ==="
-  INSIGHT_SQL_API_TOKEN="$sql_api_token" \
   docker run "${run_args[@]}" "$image" sh -ceu '
     python -m pip install --user --no-cache-dir "uv==0.12.0"
     export PATH="$HOME/.local/bin:$PATH"
@@ -2570,8 +2469,7 @@ cmd_test_stand() {
       # An in-namespace runner reaches the gateway at its CONTAINER port, but a
       # named instance pins the authenticator's redirect to its shifted HOST
       # port, so the login would come back to an address nothing in that
-      # namespace answers. Not a limitation worth engineering around: --image
-      # exists for a locally built runner against the default stand.
+      # namespace answers.
       if [[ -n "$image" && -n "$TEST_STAND_INSTANCE" ]]; then
         echo "ERROR: --image cannot be aimed at --instance=$TEST_STAND_INSTANCE." >&2
         echo "       The authenticator redirects the login to the instance's shifted HOST port," >&2

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { nextOrder, orderedThenCapped, type RowOrder } from "./row-order";
+import {
+  nextOrder,
+  orderFromSort,
+  orderedThenCapped,
+  sortFromOrder,
+  type RowOrder,
+} from "./row-order";
 
 describe("nextOrder", () => {
   it("cycles one column through up, down and back as it came", () => {
@@ -69,5 +75,32 @@ describe("orderedThenCapped", () => {
     const kept = orderedThenCapped(rows, undefined, 2);
 
     expect(kept.map((row) => row[1])).toEqual([2, 10]);
+  });
+});
+
+describe("a table sort in the URL", () => {
+  it.each([
+    ["a name", ["author", "lines"], 1, "lines"],
+    ["a name that starts with a digit", ["author", "90th"], 1, "90th"],
+    ["a name that the URL cannot hold", ["author", "odd name"], 1, "c1"],
+    ["a name that starts with a minus", ["author", "-lines"], 1, "c1"],
+    ["the second column of one name", ["lines", "lines"], 1, "c1"],
+    ["a name that looks like a position", ["c1", "author"], 0, "c0"],
+  ])("holds %s in both directions", (_case, columns, column, key) => {
+    const up: RowOrder = { column, direction: "ascending" };
+    const down: RowOrder = { column, direction: "descending" };
+
+    expect(sortFromOrder(up, columns)).toBe(key);
+    expect(sortFromOrder(down, columns)).toBe(`-${key}`);
+    expect(orderFromSort(key, columns)).toEqual(up);
+    expect(orderFromSort(`-${key}`, columns)).toEqual(down);
+  });
+
+  it.each([undefined, "gone", "c9", "-"])("reads %s as the order of the metric", (sort) => {
+    expect(orderFromSort(sort, ["author", "lines"])).toBeUndefined();
+  });
+
+  it("has no sort for the order of the metric", () => {
+    expect(sortFromOrder(undefined, ["author", "lines"])).toBeUndefined();
   });
 });

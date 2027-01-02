@@ -10,6 +10,11 @@ from delete_connector_schedule import run as delete
 from read_connector_schedules import ScheduleReadError
 from schedule_database import connect, install_tenant
 
+EMPTY_LISTING = (
+    "The connector Secret listing is empty, but it held a Secret at the start of this tick. "
+    "This pass deletes no schedule."
+)
+
 
 def secret_instances(secrets_tsv: str, tenant: str) -> set[tuple[str, str]]:
     instances = set()
@@ -28,6 +33,11 @@ def connectors_without_tenant(secrets_tsv: str) -> set[str]:
 def run(env: Mapping[str, str], secrets_tsv: str, connector: str = "") -> int:
     if not any(key.startswith("CONNECTOR_SCHEDULES_DB_") for key in env):
         return 0
+    # SAFETY: a tenant pass runs only when the listing of the tick held a Secret,
+    # so an empty listing here is a failed read, not the removal of every instance.
+    if not any(len(fields) >= 3 and fields[2] for fields in (line.split("\t") for line in secrets_tsv.splitlines())):
+        print(EMPTY_LISTING, file=sys.stderr)
+        return 1
     configured = secret_instances(secrets_tsv, env.get("INSIGHT_TENANT_ID", ""))
     kept = connectors_without_tenant(secrets_tsv)
     with connect(env) as connection, connection.cursor() as cursor:

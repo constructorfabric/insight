@@ -1,3 +1,4 @@
+{{- define "insight-analytics.deployment" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -36,6 +37,7 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      {{- $v3 := include "insight-analytics.v3Enabled" . }}
       containers:
         - name: analytics
           image: "{{ required "image.repository is required" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -58,6 +60,11 @@ spec:
               mountPath: {{ .Values.reports.tempDir | quote }}
             - name: tmp
               mountPath: /tmp
+            {{- if and $v3 .Values.v3.serviceKey.secret }}
+            - name: v3-service-key
+              mountPath: /keys
+              readOnly: true
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
@@ -67,13 +74,20 @@ spec:
               containerPort: {{ .Values.mcp.port }}
               protocol: TCP
             {{- end }}
-          {{- $sqlExplorer := or .Values.global.mcp.enabled .Values.global.sqlApi.enabled }}
+          {{- $sqlExplorer := or (and .Values.global.mcp.enabled .Values.global.mcp.querySql) .Values.global.sqlApi.enabled }}
           {{- $aiAssistSecret := .Values.aiAssist.credentialsSecret }}
           {{- $clickhouseLogin := include "insight-analytics.clickhouseLoginEnv" . }}
-          {{- if or $sqlExplorer $aiAssistSecret $clickhouseLogin }}
+          {{- $v3Env := "" }}
+          {{- if $v3 }}
+          {{- $v3Env = include "insight-analytics.v3Env" . }}
+          {{- end }}
+          {{- if or $sqlExplorer $aiAssistSecret $clickhouseLogin $v3Env }}
           env:
             {{- with $clickhouseLogin }}
             {{- . | nindent 12 }}
+            {{- end }}
+            {{- with $v3Env }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
             {{- if $sqlExplorer }}
             - name: APP__gears__analytics__config__mcp__clickhouse_password
@@ -81,13 +95,6 @@ spec:
                 secretKeyRef:
                   name: {{ required "mcp.credentialsSecret is required when a SQL explorer is enabled" .Values.mcp.credentialsSecret | quote }}
                   key: {{ required "mcp.clickhousePasswordKey is required when a SQL explorer is enabled" .Values.mcp.clickhousePasswordKey | quote }}
-            {{- end }}
-            {{- if .Values.global.sqlApi.enabled }}
-            - name: APP__gears__analytics__config__sql_api__token
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "sqlApi.tokenSecret is required when SQL API is enabled" .Values.sqlApi.tokenSecret | quote }}
-                  key: {{ required "sqlApi.tokenKey is required when SQL API is enabled" .Values.sqlApi.tokenKey | quote }}
             {{- end }}
             {{- if $aiAssistSecret }}
             - name: APP__gears__analytics__config__ai_assist__token_encryption_key
@@ -113,6 +120,14 @@ spec:
                 optional: true
             - secretRef:
                 name: {{ required "existingSecret is required (umbrella provides `insight-analytics-config`; standalone installs supply their own)" .Values.existingSecret | quote }}
+            {{- if $v3 }}
+            - secretRef:
+                name: {{ required "v3.existingSecret is required when insight-v3-core runs in analytics" .Values.v3.existingSecret | quote }}
+            {{- if and .Values.v3.alerts.enabled .Values.v3.alerts.existingSecret }}
+            - secretRef:
+                name: {{ .Values.v3.alerts.existingSecret | quote }}
+            {{- end }}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -139,6 +154,15 @@ spec:
             sizeLimit: {{ .Values.reports.storageSizeLimit | quote }}
         - name: tmp
           emptyDir: {}
+        {{- if and $v3 .Values.v3.serviceKey.secret }}
+        - name: v3-service-key
+          secret:
+            secretName: {{ .Values.v3.serviceKey.secret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ required "v3.serviceKey.key is required with v3.serviceKey.secret" .Values.v3.serviceKey.key | quote }}
+                path: insight-v3.key.pem
+        {{- end }}
         {{- if .Values.gateway.caCertSecret }}
         - name: authn-ca
           secret:
@@ -147,3 +171,7 @@ spec:
               - key: ca.crt
                 path: ca.crt
         {{- end }}
+{{- end }}
+{{- if not .Values.renderedByUmbrella }}
+{{ include "insight-analytics.deployment" . }}
+{{- end }}

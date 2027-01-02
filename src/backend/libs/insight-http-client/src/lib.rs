@@ -7,7 +7,7 @@
 //! reqwest TLS features Cargo unified for the binary.
 //!
 //! Trust anchors are the system store (`/etc/ssl/certs` in the runtime
-//! images), the same store the previous native-tls backend used on Linux.
+//! images).
 
 use std::sync::Arc;
 

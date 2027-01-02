@@ -72,12 +72,7 @@ class Hubspot:
             "hubspot_api", logger, session=self.session, error_handler=HubspotErrorHandler("hubspot_api")
         )
 
-        # Per-entity describe cache: {object_type: (descriptor, ...)}.
-        # Populated by ``properties_for()`` so repeated lookups share a single
-        # describe call per object.
         self._properties_cache: dict[str, tuple[PropertyDescriptor, ...]] = {}
-
-    # ------- Check connection (scope validation) -----------------------------
 
     def check_connection(self) -> str | None:
         """Verify the token works. Returns None on success, reason string on failure.
@@ -98,8 +93,6 @@ class Hubspot:
             return None
         return f"HubSpot connectivity check failed: HTTP {resp.status_code} {resp.text[:500]}"
 
-    # ------- Property discovery ---------------------------------------------
-
     def properties_for(self, object_type: str) -> tuple[PropertyDescriptor, ...]:
         """Return the list of property descriptors for ``object_type``.
 
@@ -112,7 +105,6 @@ class Hubspot:
         if cached is not None:
             return cached
 
-        # HubSpot v3 properties endpoint — v2 still works but is deprecated.
         url = f"{BASE_URL}/crm/v3/properties/{object_type}"
         _, resp = self._http_client.send_request("GET", url, headers={}, request_kwargs={})
         if not resp.ok:

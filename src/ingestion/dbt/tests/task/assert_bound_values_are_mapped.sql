@@ -34,13 +34,20 @@ WITH authored AS (
 
 -- INVARIANT: the same built-in Jira roles as gold task_field_roles_current; an
 -- authored row for the field, `ignored` included, wins over the built-in one.
+-- WORKAROUND: ClickHouse inlines a CTE at each read, and `bound` reads this one
+-- four times. A scalar subquery runs once per query, so the history scan runs once.
 jira_sources AS (
-    SELECT DISTINCT
-        insight_tenant_id,
-        insight_source_id,
-        data_source
-    FROM silver.class_task_field_history
-    WHERE data_source = 'jira'
+    SELECT
+        source.1 AS insight_tenant_id,
+        source.2 AS insight_source_id,
+        source.3 AS data_source
+    FROM (
+        SELECT arrayJoin((
+            SELECT groupUniqArray((insight_tenant_id, insight_source_id, data_source))
+            FROM silver.class_task_field_history
+            WHERE data_source = 'jira'
+        )) AS source
+    )
 ),
 
 jira_builtin AS (

@@ -16,15 +16,12 @@ pub(super) fn response() -> ConnectorHealthResponse {
         ConnectorHealthResponse::from_facts(LedgerFacts::default(), DateTime::UNIX_EPOCH);
     for source in [Some("main"), Some("second"), Some("unrequested"), None] {
         response.connectors.push(ConnectorHealth {
-            connector: "example-tracker".to_owned(),
-            source_id: source.map(str::to_owned),
-            tenant_id: "example-tenant".to_owned(),
             configured: true,
-            schedule: None,
-            schedule_request: None,
-            last_sync: None,
-            latest_run: None,
-            last_successful_run: None,
+            ..ConnectorHealth::unrecorded(
+                "example-tracker".to_owned(),
+                "example-tenant".to_owned(),
+                source.map(str::to_owned),
+            )
         });
     }
     response
@@ -58,6 +55,55 @@ async fn unconfigured_rows_have_no_schedule_or_request_even_with_a_leftover_sync
             "{case}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn invalid_resource_settings_are_logged_once_with_the_connector() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut result: R = Ok(());
+    let output = insight_log_context::test_support::capture_output(|| {
+        result = runtime.block_on(async {
+            let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
+            let mut object = stub.object().await;
+            object["metadata"]["annotations"]["insight.cyberfabric.com/deployment-resources"] =
+                json!("not json");
+            stub.set_object(object).await;
+            let db = MockDatabase::new(DatabaseBackend::MySql)
+                .append_query_results([
+                    Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new(),
+                ])
+                .into_connection();
+            let mut response = response();
+
+            enrich(&db, &stub.cluster, TENANT, &mut response).await?;
+
+            assert!(response.connectors[0].schedule.is_some());
+            Ok(())
+        });
+    });
+    result?;
+
+    let problems = output
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|line| line["level"] == "ERROR" || line["level"] == "WARN")
+        .map(|mut line| line["fields"].take())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        problems,
+        [json!({
+            "message": "Resource settings read of the sync job failed. The status of the resource settings is not known.",
+            "error": "stored resource settings are invalid",
+            "connector": "example-tracker",
+            "source_id": "main",
+        })],
+        "{output}"
+    );
     Ok(())
 }
 
@@ -201,7 +247,7 @@ async fn summary_status_compares_current_jobs_and_stored_requests() -> R {
         }
         let row = stored(crons.clone());
         let object = serde_json::from_value(object)?;
-        let (result, live) = request(Some(&row), Some(&object))?;
+        let (result, live) = request(Some(&row), apply::observation(Some(&object))?)?;
         assert_eq!(
             result.last_observation.ok_or("status")?.status,
             expected,
@@ -209,7 +255,10 @@ async fn summary_status_compares_current_jobs_and_stored_requests() -> R {
         );
         assert_eq!(live.ok_or("live")?.crons, [live_cron]);
     }
-    let (missing, _) = request(Some(&stored(json!(["0 6 * * *"]))), None)?;
+    let (missing, _) = request(
+        Some(&stored(json!(["0 6 * * *"]))),
+        apply::Observation::default(),
+    )?;
     assert_eq!(
         missing.last_observation.ok_or("status")?.status,
         ScheduleStatus::Pending
@@ -271,13 +320,11 @@ async fn invalid_instances_only_hide_their_own_schedule_status() -> R {
             .as_ref()
             .ok_or("invalid row")?;
         assert!(bad.last_observation.is_none(), "{invalid}");
-        let reason = bad.read_error.as_deref().ok_or("reason")?;
-        let expected = match invalid {
-            "bad_source" => "source_id",
-            "identity" => "identity",
-            _ => "52",
-        };
-        assert!(reason.contains(expected), "{invalid}: {reason}");
+        assert_eq!(
+            bad.read_error.as_deref(),
+            Some(apply::LIVE_UNREADABLE),
+            "{invalid}"
+        );
         let good = rows.connectors[1]
             .schedule_request
             .as_ref()

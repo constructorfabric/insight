@@ -10,7 +10,7 @@
     }
 ) }}
 
--- API-to-Bronze completeness (#2419): a worklog with an authoritative
+-- API-to-Bronze completeness: a worklog with an authoritative
 -- /worklog/deleted tombstone must be flagged is_deleted in the class contract.
 -- A violation means the staging model's deletion signals regressed and gold
 -- metrics are counting time logged on worklogs Jira no longer has.

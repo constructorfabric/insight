@@ -1,4 +1,5 @@
 name: m365
+title: "Microsoft 365"
 # 1.0.0 (semver migration): adopted strict MAJOR.MINOR.PATCH (ADR-0015) from the
 # legacy "2026.05.04". Classified as `migration` (republish + re-discover, NO
 # full-refresh) — established the semver baseline only.
@@ -42,7 +43,7 @@ name: m365
 # 5.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "5.2.0"
+version: "5.2.1"
 schedule: 0 2 * * *
 dbt_select: tag:m365+
 workflow: sync
@@ -53,3 +54,6 @@ secret:
     - azure_tenant_id
     - azure_client_id
     - azure_client_secret
+credential_route_fields:
+  - azure_tenant_id
+  - azure_client_id

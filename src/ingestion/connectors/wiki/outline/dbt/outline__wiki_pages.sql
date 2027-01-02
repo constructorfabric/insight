@@ -1,5 +1,3 @@
--- Bronze → Silver step 1: Outline documents → class_wiki_pages
---
 -- One row per (tenant, source, document). Dedupe by taking the latest
 -- extraction per unique_key via QUALIFY row_number() (ReplacingMergeTree
 -- parts may not yet be merged at read time).
@@ -7,19 +5,14 @@
 -- Identity resolution: emails come from the connector's own wiki_users
 -- stream (users.list is the only Outline endpoint that exposes emails —
 -- embedded `createdBy`/`updatedBy` objects omit the email field on
--- self-hosted instances, verified on wiki.constr.dev 2026-06-12). The
--- bronze author_email/last_editor_email columns are kept as a first
--- choice via COALESCE in case a cloud instance does embed them. No
--- cross-connector JOIN is needed — Silver Step 2 (Identity Resolution)
--- maps emails to person_id.
+-- self-hosted instances). The bronze author_email/last_editor_email columns
+-- are kept as a first choice via COALESCE in case a cloud instance does embed
+-- them. No cross-connector JOIN is needed — Silver Step 2 (Identity
+-- Resolution) maps emails to person_id.
 --
 -- Column order MUST match confluence__wiki_pages exactly: class_wiki_pages
 -- unions all `silver:class_wiki_pages` staging models positionally
 -- (union_by_tag emits `SELECT * ... UNION ALL`).
---
--- Scaling note: materialized as view with a LEFT JOIN to spaces. Fine for
--- MVP (thousands of documents). Promote to materialized='table' or
--- 'incremental' once wiki_pages crosses ~100K rows per tenant.
 {{ config(
     materialized='view',
     schema='staging',

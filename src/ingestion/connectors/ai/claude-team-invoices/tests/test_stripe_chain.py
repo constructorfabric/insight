@@ -183,7 +183,6 @@ def test_the_projection_digest_covers_every_field_a_line_row_carries() -> None:
 def test_category_comes_from_the_parent_not_the_description() -> None:
     assert classify_line(SUBSCRIPTION_LINE) == CATEGORY_SUBSCRIPTIONS
     assert classify_line(EXTRA_USAGE_LINE) == CATEGORY_OVERUSAGE
-    # A subscription-looking description under an invoice-item parent stays overusage.
     disguised = EXTRA_USAGE_LINE.model_copy(update={"description": "3 x Example plan - Standard"})
     assert classify_line(disguised) == CATEGORY_OVERUSAGE
 

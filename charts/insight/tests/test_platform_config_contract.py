@@ -14,7 +14,7 @@ CHART = Path(__file__).resolve().parents[1]
     [
         ("true", [], "insight_v3"),
         ("false", [], "insight_v3"),
-        pytest.param("true", ["--set", "insightV3Core.databaseName=example_v3"], "example_v3", id="custom-database"),
+        pytest.param("true", ["--set", "analytics.v3.databaseName=example_v3"], "example_v3", id="custom-database"),
     ],
 )
 def test_platform_config_names_the_v3_database_whether_or_not_v3_core_is_deployed(

@@ -22,6 +22,9 @@ import sys
 import uuid
 
 AUDIENCE = "git-cli-proxy"
+URL_FIELD = "git_proxy_url"
+TOKEN_FIELD = "git_proxy_token"
+GIT_PROXY_FIELDS = frozenset({URL_FIELD, TOKEN_FIELD})
 
 
 def _b64(raw: bytes) -> str:
@@ -60,8 +63,8 @@ def main() -> int:
         return 1
 
     injected = {
-        "git_proxy_url": os.environ["GIT_PROXY_URL"],
-        "git_proxy_token": source_token(os.environ["GIT_PROXY_TOKEN"], tenant_id, source_id),
+        URL_FIELD: os.environ["GIT_PROXY_URL"],
+        TOKEN_FIELD: source_token(os.environ["GIT_PROXY_TOKEN"], tenant_id, source_id),
     }
     sys.stdout.write(json.dumps(injected))
     return 0

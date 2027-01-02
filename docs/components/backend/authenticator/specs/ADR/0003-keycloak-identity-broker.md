@@ -9,6 +9,13 @@ date: 2026-08-04
 
 **Status history**:
 
+- 2026-12-16: AMENDED -- an install has no install-wide source type (#4459). The authenticator
+  ignores `idp.source_type` and `idp.external_id_claim` and logs them as retired keys. A login
+  through a brokered IdP reads `idp.brokered_idps[tenant][idp_alias]`. A realm user has no
+  `idp_alias` claim, so its login reads `idp.local_login[tenant]`. The authenticator refuses a
+  token with `idp_sub_alias` but no `idp_alias`, and a token whose tenant has no entry. The
+  tenant is always the `tenant_id` claim of the token. With `idp.resolve_by` set to `email`,
+  both maps stay empty.
 - 2026-12-09: AMENDED -- the tenant list moves to the top-level chart value `tenants` (#4384).
   Each identity provider of a tenant takes its own `sourceType` and `externalIdClaim`, so the
   chart derives the brokered-IdP map from `tenants`. The chart refuses

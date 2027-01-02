@@ -166,21 +166,60 @@ fn malformed_config_errors_never_echo_secrets() -> R {
 
 #[test]
 fn cluster_configuration_requires_identity() {
+    let identified = || {
+        let mut raw = valid_config();
+        raw["cluster"] = serde_json::json!({"enabled": true});
+        raw["namespace"] = serde_json::json!("example");
+        raw["tenant_id"] = serde_json::json!("tenant01");
+        raw
+    };
+    assert!(
+        crate::gear::check_config(&app(identified())).is_ok(),
+        "should accept a cluster with its identity"
+    );
+
     for (key, value) in [
         ("namespace", serde_json::json!("")),
         ("tenant_id", serde_json::json!("")),
         ("namespace", serde_json::json!("INVALID")),
     ] {
-        let mut raw = valid_config();
-        raw["cluster"] = serde_json::json!({"enabled": true});
-        raw["namespace"] = serde_json::json!("example");
-        raw["tenant_id"] = serde_json::json!("tenant01");
+        let mut raw = identified();
         raw[key] = value;
         assert!(
             crate::gear::check_config(&app(raw)).is_err(),
             "should reject {key}"
         );
     }
+}
+
+#[test]
+fn the_connector_secrets_namespace_is_a_cluster_identifier_or_empty() -> R {
+    for (namespace, accepted) in [
+        ("", true),
+        ("example-connector-secrets", true),
+        ("Example_Secrets", false),
+        ("example/secrets", false),
+    ] {
+        let mut raw = valid_config();
+        raw["cluster"] = serde_json::json!({"enabled": true});
+        raw["namespace"] = serde_json::json!("example");
+        raw["tenant_id"] = serde_json::json!("tenant01");
+        raw["connector_secrets_namespace"] = serde_json::json!(namespace);
+
+        let result = crate::gear::check_config(&app(raw));
+
+        match (result, accepted) {
+            (Ok(()), true) => {}
+            (Err(error), false) => assert!(
+                error
+                    .to_string()
+                    .contains("APP__gears__connectors__config__connector_secrets_namespace"),
+                "{error}"
+            ),
+            (result, _) => return Err(format!("{namespace:?}: {result:?}").into()),
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -200,5 +239,23 @@ fn the_audit_section_of_the_chart_loads_and_an_absent_one_keeps_the_producer_off
 
     config["audit"]["unknown"] = serde_json::json!(true);
     assert!(extract_gear_config(&app(config)).is_err());
+    Ok(())
+}
+
+#[test]
+fn the_mock_connector_stays_hidden_unless_the_config_turns_it_on() -> R {
+    for (flag, shown) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let mut config = valid_config();
+        if let Some(flag) = flag {
+            config["show_mock_connector"] = serde_json::json!(flag);
+        }
+
+        let gear = extract_gear_config(&app(config))?;
+
+        assert_eq!(
+            gear.show_mock_connector, shown,
+            "show_mock_connector={flag:?}"
+        );
+    }
     Ok(())
 }

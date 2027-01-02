@@ -16,7 +16,7 @@
 -- the only way to the exact current document. An empty field has no row.
 --
 -- MEMORY. The issue JSON streams on the left of every join, and the planner
--- may not swap it to the build side (#4370); the dedup is an `IN` filter.
+-- may not swap it to the build side; the dedup is an `IN` filter.
 
 WITH long_text_fields AS (
     SELECT insight_tenant_id, insight_source_id, field_id
@@ -38,7 +38,6 @@ current_bodies AS (
        AND f.insight_source_id = CAST(i.insight_source_id AS String)
        AND f.field_id = kv.1
     WHERE kv.2 NOT IN ('', 'null', '""', '{}')
-      -- Read-time dedup by the issue's stable key within a tenant's source.
       AND i._airbyte_raw_id IN (
           SELECT argMax(_airbyte_raw_id, _airbyte_extracted_at)
           FROM {{ source('bronze_jira', 'jira_issue') }}

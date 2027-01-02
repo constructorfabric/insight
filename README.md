@@ -34,10 +34,12 @@ Compose does not run Airbyte or Argo Workflows. For ingestion work, use the [Kub
 Insight ships as one Helm chart:
 
 ```bash
-helm install insight oci://ghcr.io/hello1101n/charts/insight \
+helm install insight oci://ghcr.io/constructorfabric/charts/insight \
   --namespace insight --create-namespace \
   -f values.yaml
 ```
+
+The chart creates the `<namespace>-connector-secrets` namespace for connector Secrets. `helm uninstall` keeps it, so the Secrets survive a reinstall.
 
 Add `--version <x.y.z>` to pin a release. Values, credentials and OIDC setup: [charts/insight/README.md](charts/insight/README.md).
 
@@ -48,7 +50,7 @@ Add `--version <x.y.z>` to pin a release. Values, credentials and OIDC setup: [c
 | Path | Contents |
 |---|---|
 | [`src/frontend`](src/frontend/README.md) | Web app: React, TanStack, Vite |
-| [`src/backend/services`](src/backend/services) | Rust services (`analytics`, `authenticator`, `identity-resolution`, `insight-v3-core`, `git-cli-proxy`), the nginx `gateway`, and the Keycloak chart used for local sign-in |
+| [`src/backend/services`](src/backend/services) | Rust services (`analytics`, `authenticator`, `identity-resolution`, `git-cli-proxy`) and the `insight-v3-core` gear that analytics runs, the nginx `gateway`, and the Keycloak chart used for local sign-in |
 | [`src/ingestion`](src/ingestion/README.md) | Connectors, dbt models, and the reconcile loop that registers connectors in Airbyte |
 | [`charts/insight`](charts/insight/README.md) | Umbrella Helm chart |
 | [`deploy`](deploy/gitops/README.md) | Compose wizard and configs, sample GitOps layout |

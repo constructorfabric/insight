@@ -225,8 +225,6 @@ class ServiceTokenSession:
     _token: str | None = field(default=None, init=False, repr=False)
     _acquired_at: float = field(default=0.0, init=False, repr=False)
 
-    # -- what a request carries --------------------------------------------
-
     def headers(self) -> dict[str, str]:
         if self._token is None or self._is_stale():
             self.exchange()
@@ -237,8 +235,6 @@ class ServiceTokenSession:
 
     def _is_stale(self) -> bool:
         return (time.monotonic() - self._acquired_at) > self.max_token_age_s
-
-    # -- the exchange ------------------------------------------------------
 
     def assertion(self) -> str:
         """One short-lived, single-use RFC 7523 assertion.

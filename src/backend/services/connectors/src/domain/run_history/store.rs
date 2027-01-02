@@ -86,6 +86,9 @@ pub(super) async fn save(
         ],
     ))
     .await?;
+    if let (Some("coalesced"), Some(end)) = (run.status, run.finished_at) {
+        close_coalesced_bronze(&tx, run, end).await?;
+    }
     tx.commit().await
 }
 
@@ -370,21 +373,50 @@ async fn close_superseded_bronze(
     Ok(())
 }
 
+async fn close_coalesced_bronze(
+    tx: &DatabaseTransaction,
+    run: &RunSnapshot,
+    end: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    let open = OpenAttempt::find_by_statement(sql(
+        "SELECT s.id,s.stage,s.status,s.attempt,s.airbyte_job_id,s.execution_key,CAST(s.waits AS CHAR) AS waits
+         FROM ingestion_stage_attempts s JOIN ingestion_runs r ON r.sync_id=s.sync_id
+         WHERE s.sync_id=? AND r.execution<=? AND r.status='coalesced' AND s.stage='bronze' AND s.finished_at IS NULL",
+        vec![run.uid.clone().into(), run.execution.into()],
+    ))
+    .all(tx)
+    .await?;
+    for attempt in open {
+        finish_attempt(tx, &attempt, end, "coalesced", None).await?;
+    }
+    Ok(())
+}
+
 async fn close_attempt(
     tx: &DatabaseTransaction,
     attempt: &OpenAttempt,
     now: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    let (status, reason) = match attempt.status.as_str() {
+        "checking_start" => ("unknown", "workflow_not_found"),
+        "wait_timeout" => ("wait_timeout", "wait_timeout"),
+        _ => ("cancelled", "workflow_not_found"),
+    };
+    finish_attempt(tx, attempt, now, status, Some(reason)).await
+}
+
+async fn finish_attempt(
+    tx: &DatabaseTransaction,
+    attempt: &OpenAttempt,
+    now: DateTime<Utc>,
+    status: &str,
+    reason: Option<&str>,
 ) -> Result<(), DbErr> {
     let mut waits = stored_waits(&attempt.waits).map_err(|error| DbErr::Json(error.to_string()))?;
     for wait in waits.iter_mut().filter(|wait| wait.ended_at.is_none()) {
         wait.ended_at = Some(now.max(wait.started_at));
     }
     let waits = serde_json::to_string(&waits).map_err(|error| DbErr::Json(error.to_string()))?;
-    let (status, reason) = match attempt.status.as_str() {
-        "checking_start" => ("unknown", "workflow_not_found"),
-        "wait_timeout" => ("wait_timeout", "wait_timeout"),
-        _ => ("cancelled", "workflow_not_found"),
-    };
     tx.execute_raw(sql(
         "UPDATE ingestion_stage_attempts SET status=?,reason=?,finished_at=?,waits=? WHERE id=?",
         vec![

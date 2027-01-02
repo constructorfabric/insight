@@ -13,7 +13,7 @@
 
 -- A multi-value element must never be an unsplit list.
 --
--- The failure this hunts is real: Jira serializes some multi-value fields as one
+-- Jira serializes some multi-value fields as one
 -- item carrying the whole list, and pushing that item through as a single
 -- element yields `value_ids = ['8066, 8363']` — one element that is actually
 -- two. The arrays stay parallel and carry no duplicate, so neither
@@ -28,9 +28,7 @@
 --     which is its own id, cannot contain a space at all, so it cannot contain
 --     `", "` either.
 --   * a DISPLAY legitimately contains `", "`. Component and customer names do
---     it routinely, and so do sprint names. Checking displays reported every
---     such name as a defect — it passed before only because the fields carrying
---     those names were missing from the modelled history altogether.
+--     it routinely, and so do sprint names.
 
 SELECT
     insight_tenant_id,

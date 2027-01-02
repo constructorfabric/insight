@@ -1,9 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
 
-import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
+import type { ScoreDetail, ScoreList, ScoreMetricSource } from "@/api/scoring-client";
 import { ScoreDetailView, ScoreListView } from "@/components/portal/scoring-view";
 import { roleChoices } from "@/lib/portal/score-role-choices";
 import i18n from "@/i18n";
+import { handlers } from "@/mocks/handlers";
+import { expectHorizontallyContained } from "@/test/storybook/layout";
 
 void i18n.changeLanguage("en");
 
@@ -19,7 +22,7 @@ const LIST: ScoreList = {
   to: "2026-12-10",
   compare_from: "2026-06-13",
   compare_to: "2026-09-11",
-  formula_version: "2.0",
+  formula_version: "2.1",
   show_ranks: true,
   has_reports: true,
   scored: 3,
@@ -77,7 +80,7 @@ const DETAIL: ScoreDetail = {
   to: "2026-12-10",
   compare_from: "2026-06-13",
   compare_to: "2026-09-11",
-  formula_version: "2.0",
+  formula_version: "2.1",
   show_ranks: true,
   has_reports: true,
   winsor_low: 5,
@@ -314,6 +317,156 @@ export const AdditionalRole: ListStory = {
       onBack={() => undefined}
     />
   ),
+};
+
+function withMetric(
+  label: string,
+  patch: Partial<ScoreDetail["person"]["pillars"][number]["metrics"][number]>,
+): ScoreDetail {
+  const detail: ScoreDetail = structuredClone(DETAIL);
+  const metric = detail.person.pillars[0]!.metrics[0]!;
+  detail.person.pillars = [
+    {
+      ...detail.person.pillars[0]!,
+      metrics: [{ ...metric, label, ...patch }],
+    },
+  ];
+  return detail;
+}
+
+const METRIC_KEYS: Record<string, string> = {
+  closed: "tasks.closed",
+  bugs: "tasks.bugs_fixed",
+  merged: "git.prs_merged",
+  merge_rate: "git.merge_rate",
+  stale: "tasks.stale_in_progress",
+  reopened: "tasks.reopen_rate",
+  reviews: "git.reviews_performed",
+  comments: "git.pr_comments_on_others",
+  logged_time: "tasks.logged_hours",
+};
+
+function builtinSource(metricId: string): ScoreMetricSource | null {
+  const key = METRIC_KEYS[metricId];
+  return key ? { kind: "builtin", metric_key: key } : null;
+}
+
+const PHONE_DETAIL: ScoreDetail = {
+  ...DETAIL,
+  person: {
+    ...DETAIL.person,
+    pillars: DETAIL.person.pillars.map((item) => ({
+      ...item,
+      metrics: item.metrics.map((metric) => ({
+        ...metric,
+        share: metric.metric_id === "ai_days" ? 9.1 : metric.weight,
+        source: builtinSource(metric.metric_id),
+      })),
+    })),
+  },
+};
+
+export const PersonScoreOnPhone: ListStory = {
+  tags: ["test"],
+  globals: { viewport: { value: "mobile1", isRotated: false } },
+  parameters: { layout: "fullscreen", frameFill: true, msw: { handlers } },
+  render: () => (
+    <ScoreDetailView detail={PHONE_DETAIL} pending={false} error={false} onBack={() => undefined} />
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    for (const name of [/Delivery/, /Quality/, /Engagement/, "How it was calculated"]) {
+      await userEvent.click(canvas.getByRole("button", { name }));
+    }
+
+    await canvas.findAllByRole("button", { name: "About Comments on others" });
+
+    for (const section of canvasElement.querySelectorAll("section")) {
+      const drawn = [...section.querySelectorAll("*")].filter((element) => element.getClientRects().length > 0);
+
+      expectHorizontallyContained(section, drawn, (element) => element.textContent ?? "");
+    }
+  },
+};
+
+export const ZeroAtZero: ListStory = {
+  tags: ["test"],
+  render: () => (
+    <ScoreDetailView
+      detail={withMetric("Stories delivered", {
+        raw: 0,
+        median: 0,
+        percentile: 0,
+        better: "more",
+        applicable: true,
+        share: 100,
+        unit: "stories",
+        no_value: "zero",
+      })}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: /Delivery/ }));
+    const value = within(canvas.getByTestId("scoring-metric-row")).getByText("0 stories");
+    await expect(value).not.toHaveClass("bg-amber-100");
+  },
+};
+
+export const NotApplicableMetric: ListStory = {
+  tags: ["test"],
+  render: () => (
+    <ScoreDetailView
+      detail={withMetric("PR merge rate", {
+        raw: null,
+        percentile: null,
+        applicable: false,
+        share: null,
+      })}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: /Delivery/ }));
+    const value = canvas.getByRole("button", { name: "n/a" });
+    const describedBy = value.getAttribute("aria-describedby");
+    await expect(describedBy).toBeTruthy();
+    await expect(canvasElement.querySelector(`[id="${describedBy}"]`)).toHaveTextContent(
+      "Nothing to measure in this period. This metric gives no score. Its share goes to the other metrics of the pillar.",
+    );
+  },
+};
+
+export const NotApplicablePillar: ListStory = {
+  tags: ["test"],
+  render: () => {
+    const detail = withMetric("PR merge rate", { raw: null, applicable: false, share: null, percentile: null });
+    detail.person.pillars[0] = { ...detail.person.pillars[0]!, applicable: false, share: null, points: 0, band: null };
+    return <ScoreDetailView detail={detail} pending={false} error={false} onBack={() => undefined} />;
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("button", { name: /Delivery/ })).toHaveTextContent("n/a · 1 metric");
+  },
+};
+
+export const NoData: ListStory = {
+  tags: ["test"],
+  render: () => {
+    const detail = structuredClone(DETAIL);
+    detail.person = { ...detail.person, scored: false, score: null, band: null, rank: null, change: null, no_data: true };
+    return <ScoreDetailView detail={detail} pending={false} error={false} onBack={() => undefined} />;
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("No data")).toBeInTheDocument();
+    await expect(canvas.queryByText("Not scored")).not.toBeInTheDocument();
+  },
 };
 
 export const NotScored: ListStory = {

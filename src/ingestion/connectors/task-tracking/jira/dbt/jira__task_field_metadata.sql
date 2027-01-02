@@ -11,8 +11,7 @@
 -- 'staging' tag is required: the staging phase selects `tag:staging,tag:jira`
 -- (intersection), and the class union skips an arm whose table is absent.
 
--- Jira field metadata → `staging.jira__task_field_metadata` → unioned into
--- `silver.class_task_field_metadata`. Classifies every field by cardinality / id-ness.
+-- Classifies every field by cardinality / id-ness.
 -- Bronze `jira_fields` stores schema as three flat columns: schema_type, schema_items, schema_custom.
 --   is_multi  = (schema_type == 'array')
 --   has_id    = multi+items!='string' OR single+items is present (structured field)
@@ -43,6 +42,3 @@ SELECT
     toDateTime64(f._airbyte_extracted_at, 3)      AS observed_at,
     toUnixTimestamp64Milli(f._airbyte_extracted_at) AS _version
 FROM {{ source('bronze_jira', 'jira_fields') }} f FINAL
--- FINAL: `jira_fields` is ReplacingMergeTree keyed by `unique_key` and the
--- stream is append-only, so an unmerged read returns one row per emission of
--- the same field.

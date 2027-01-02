@@ -85,16 +85,23 @@ _RESOLUTION_DIM = {
     "Duplicate": ("3", "duplicate"),
 }
 
+_STATUS_KIND_DIM = {
+    # status_name: (status_id, status_kind)
+    "To Do": ("1", "unknown"),
+    "In Review": ("10002", "verification"),
+}
+
 # Status dimension. The task_issue_state gold model resolves a status to a
 # lifecycle category by joining class_task_statuses on
 # (insight_source_id, status_id), and gold detects a closed task via
-# status_category = 'done' (never a localized name — see issue #1541). So
+# status_category = 'done' (never a localized name). So
 # status field-history events MUST carry a status_id (value_ids[1]) that
 # matches a class_task_statuses row, and that dimension must be seeded.
 # status_category values are the reconciled set: new / in_progress / done.
 _STATUS_DIM = {
     # status_name: (status_id, status_category)
     "To Do": ("1", "new"),
+    "In Review": ("10002", "in_progress"),
     "Closed": ("6", "done"),
     "Resolved": ("5", "done"),
     "Verified": ("10001", "done"),
@@ -176,6 +183,13 @@ def _fh_row(
 
 
 @dataclass(frozen=True)
+class StatusChange:
+    at: _dt.datetime
+    source: str
+    target: str
+
+
+@dataclass(frozen=True)
 class IssuePlan:
     """One issue's whole deterministic lifecycle, as the day's rng draws it.
 
@@ -198,6 +212,35 @@ class IssuePlan:
     def issue_kind(self) -> str:
         """The reconciled kind gold classifies this issue as ('bug' / 'task')."""
         return _ISSUE_TYPE_DIM[self.issue_type][1]
+
+    @property
+    def status_changes(self) -> tuple[StatusChange, ...]:
+        """How the issue reaches its close: most directly, a quarter through a
+        review that passes, an eighth through a review that sends it back.
+
+        INVARIANT: the path comes from the issue id, never from the rng, so
+        the draw order of `plan_issues` stays as it is. A close is at least
+        three days after the creation, so both review steps fit between them.
+        """
+        if self.close_at is None or self.close_status is None:
+            return ()
+
+        review_at = self.close_at - _dt.timedelta(days=2)
+        sent_back_at = self.close_at - _dt.timedelta(days=1)
+        path = deterministic_int("task.review", self.issue_id) % 8
+
+        if path == 0:
+            return (
+                StatusChange(review_at, "To Do", "In Review"),
+                StatusChange(sent_back_at, "In Review", "To Do"),
+                StatusChange(self.close_at, "To Do", self.close_status),
+            )
+        if path <= 2:
+            return (
+                StatusChange(review_at, "To Do", "In Review"),
+                StatusChange(self.close_at, "In Review", self.close_status),
+            )
+        return (StatusChange(self.close_at, "To Do", self.close_status),)
 
 
 def plan_issues(
@@ -232,7 +275,6 @@ def plan_issues(
         spent_seconds = float(est_seconds * rng.uniform(0.5, 1.5))
         due_date = (created_day + _dt.timedelta(days=rng.randint(7, 30))).isoformat()
 
-        # ~55% of issues get closed before the anchor.
         close_status: str | None = None
         close_at: _dt.datetime | None = None
         if rng.random() < 0.55:
@@ -268,9 +310,7 @@ AIRBYTE_COLS = [
     "_airbyte_generation_id",
 ]
 
-#: One Jira instance serves the install, as a real one does. The previous
-#: generator gave every person their own `insight_source_id`; nothing read it
-#: and no connector works that way.
+#: One Jira instance serves the install, as a real one does.
 JIRA_SOURCE_ID = deterministic_uuid("task.source", "jira")
 
 #: Jira's own priority ids are numeric, and the stream types them so.
@@ -607,6 +647,7 @@ def seed_jira_issues(
         "insight_source_id",
         "collected_at",
         "jira_id",
+        "id_readable",
         "project_key",
     ]
     issue_rows: list[tuple[object, ...]] = []
@@ -661,7 +702,8 @@ def seed_jira_issues(
                 {
                     **shared,
                     "_airbyte_raw_id": deterministic_uuid("task.census.raw", plan.issue_id),
-                    "unique_key": f"{tenant_uuid}:{JIRA_SOURCE_ID}:census:{issue_id}",
+                    # INVARIANT: the connector's census key. Staging merges it with the issue row by key.
+                    "unique_key": f"{tenant_uuid}-{JIRA_SOURCE_ID}-{issue_id}",
                     "project_key": PROJECT_KEY,
                 },
             )
@@ -684,11 +726,10 @@ def seed_jira_issue_history(
     issues: Sequence[PlannedIssue],
     tenant_uuid: str,
 ) -> int:
-    """The changelog entry that closes an issue.
+    """The changelog of each closed issue: one entry per status change.
 
-    One entry per closed issue, flipping `status` from To Do to its close
-    status. Gold reads the close from the status category the id resolves to,
-    never the name, so the `to` id is what matters.
+    Gold reads the close from the status category the id resolves to, never
+    the name, so the `to` id is what matters.
     """
     truncate(client, "bronze_jira", "jira_issue_history")
     cols = [
@@ -707,37 +748,38 @@ def seed_jira_issue_history(
     rows: list[tuple[object, ...]] = []
     for planned in issues:
         plan = planned.plan
-        if plan.close_at is None or plan.close_status is None:
-            continue
-        changelog_id = deterministic_int("task.changelog", plan.issue_id)
-        rows.append(
-            _positioned(
-                cols,
-                {
-                    **_envelope(tenant_uuid),
-                    "_airbyte_raw_id": deterministic_uuid("task.changelog.raw", str(changelog_id)),
-                    "unique_key": f"{tenant_uuid}:{JIRA_SOURCE_ID}:{changelog_id}",
-                    "jira_id": planned.issue_id,
-                    "id_readable": planned.id_readable,
-                    "changelog_id": changelog_id,
-                    "author_account_id": _account_id(planned.person),
-                    "created_at": plan.close_at.isoformat(),
-                    "items": json.dumps(
-                        [
-                            {
-                                "field": "status",
-                                "fieldId": "status",
-                                "fieldtype": "jira",
-                                "from": _STATUS_DIM["To Do"][0],
-                                "fromString": "To Do",
-                                "to": _STATUS_DIM[plan.close_status][0],
-                                "toString": plan.close_status,
-                            }
-                        ]
-                    ),
-                },
+        for change in plan.status_changes:
+            changelog_id = deterministic_int("task.changelog", plan.issue_id, change.at.isoformat())
+            rows.append(
+                _positioned(
+                    cols,
+                    {
+                        **_envelope(tenant_uuid),
+                        "_airbyte_raw_id": deterministic_uuid(
+                            "task.changelog.raw", str(changelog_id)
+                        ),
+                        "unique_key": f"{tenant_uuid}:{JIRA_SOURCE_ID}:{changelog_id}",
+                        "jira_id": planned.issue_id,
+                        "id_readable": planned.id_readable,
+                        "changelog_id": changelog_id,
+                        "author_account_id": _account_id(planned.person),
+                        "created_at": change.at.isoformat(),
+                        "items": json.dumps(
+                            [
+                                {
+                                    "field": "status",
+                                    "fieldId": "status",
+                                    "fieldtype": "jira",
+                                    "from": _STATUS_DIM[change.source][0],
+                                    "fromString": change.source,
+                                    "to": _STATUS_DIM[change.target][0],
+                                    "toString": change.target,
+                                }
+                            ]
+                        ),
+                    },
+                )
             )
-        )
     return bulk_insert(client, "bronze_jira", "jira_issue_history", cols, rows)
 
 
@@ -834,8 +876,8 @@ def seed_field_value_map(
     roster: Sequence[Person],
     tenant_uuid: str,
 ) -> int:
-    """Operator issue-type decisions: one config.field_value_map row per
-    (source, issue type) binding the type id to its issue kind. Gold resolves
+    """Operator decisions: one config.field_value_map row per issue type,
+    resolution and open status, binding the vendor id to its kind. Gold resolves
     issue_kind from these rows at its own build; without them every closed
     issue reads as `unknown` and the bug / non-bug measures stay empty. The
     matching `config.field_value_defaults` rows are seeded alongside — see
@@ -862,7 +904,11 @@ def seed_field_value_map(
     # One pass: every task person shares the single Jira instance, so a loop
     # over the roster would write the same binding once per person.
     for src_id, data_source in ((JIRA_SOURCE_ID, _DEFAULT_TASK_DATA_SOURCE),):
-        for field, dim in (("issue_type", _ISSUE_TYPE_DIM), ("resolution", _RESOLUTION_DIM)):
+        for field, dim in (
+            ("issue_type", _ISSUE_TYPE_DIM),
+            ("resolution", _RESOLUTION_DIM),
+            ("status_kind", _STATUS_KIND_DIM),
+        ):
             for name, (source_key, kind) in dim.items():
                 rows.append(
                     (
@@ -873,7 +919,9 @@ def seed_field_value_map(
                         source_key,
                         epoch,
                         now,
-                        deterministic_uuid("task.fieldvaluemap", src_id, field, source_key),
+                        deterministic_uuid(
+                            "task.fieldvaluemap", tenant_uuid, src_id, field, source_key
+                        ),
                         kind,
                         name,
                         0,
@@ -923,7 +971,7 @@ def seed_field_value_defaults(
                     field,
                     epoch,
                     now,
-                    deterministic_uuid("task.fieldvaluedefault", src_id, field),
+                    deterministic_uuid("task.fieldvaluedefault", tenant_uuid, src_id, field),
                     "unknown",
                     0,
                     "",

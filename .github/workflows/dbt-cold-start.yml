@@ -32,6 +32,11 @@ on:
       - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
+      - deploy/gitops/system/grafana/values.yaml
+      - src/ingestion/reconcile-connectors/python/connector_removals.py
+      - src/ingestion/reconcile-connectors/python/sweep/ledger.py
+      - src/ingestion/reconcile-connectors/tests/test_connector_removals.py
+      - src/ingestion/scripts/migrations/*_connector-removals.sql
       - src/ingestion/scripts/bootstrap-db/run-dbt.sh
       - src/ingestion/scripts/bootstrap-db/pins.env
       - .github/workflows/dbt-cold-start.yml
@@ -55,6 +60,11 @@ on:
       - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
+      - deploy/gitops/system/grafana/values.yaml
+      - src/ingestion/reconcile-connectors/python/connector_removals.py
+      - src/ingestion/reconcile-connectors/python/sweep/ledger.py
+      - src/ingestion/reconcile-connectors/tests/test_connector_removals.py
+      - src/ingestion/scripts/migrations/*_connector-removals.sql
       - src/ingestion/scripts/bootstrap-db/run-dbt.sh
       - src/ingestion/scripts/bootstrap-db/pins.env
       - .github/workflows/dbt-cold-start.yml
@@ -71,10 +81,14 @@ permissions:
 # Routing: .github/runners/README.md.
 jobs:
   cold-start:
-    name: builds what it can, skips what it cannot
+    name: builds what it can, skips what it cannot (${{ matrix.suite }})
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     # Three dbt parses and two near-empty runs; the pip install dominates.
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cold_start, absent_bronze]
     env:
       CLICKHOUSE_CONTAINER: dbt-cold-start-clickhouse
       CLICKHOUSE_USER: insight
@@ -116,6 +130,7 @@ jobs:
             -r src/ingestion/dbt/tests/cold_start/requirements.txt
 
       - name: ClickHouse sync account tests
+        if: matrix.suite == 'cold_start'
         env:
           SYNC_TEST_CLICKHOUSE_URL: http://127.0.0.1:8123
         run: |
@@ -140,6 +155,7 @@ jobs:
           PY
 
       - name: ClickHouse service user tests
+        if: matrix.suite == 'cold_start'
         # The suite starts and removes its own ClickHouse container.
         run: |
           set -euo pipefail
@@ -155,13 +171,29 @@ jobs:
               sys.exit("All ClickHouse service user tests must run.")
           PY
 
-      - name: Cold-start tests
-        run: src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q src/ingestion/dbt/tests/cold_start
+      - name: Connector removal record tests
+        if: matrix.suite == 'cold_start'
+        run: |
+          set -euo pipefail
+          src/ingestion/scripts/bootstrap-db/.venv/bin/pip install --quiet "PyMySQL==${PYMYSQL_VERSION}"
+          export SWEEP_TEST_CH_URL="http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
+          export SWEEP_TEST_CH_USER="$CLICKHOUSE_USER" SWEEP_TEST_CH_PASSWORD="$CLICKHOUSE_PASSWORD"
+          report="$RUNNER_TEMP/connector-removal-tests.xml"
+          src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q --junitxml="$report" \
+            src/ingestion/reconcile-connectors/tests/test_connector_removals.py
+          python - "$report" <<'PY'
+          import sys
+          from xml.etree import ElementTree
 
-      # Same rig and warehouse: absent and empty bronze are left out with a
-      # reason, and bronze with rows a model cannot read still fails.
-      - name: Absent-bronze tests
-        run: src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q src/ingestion/dbt/tests/absent_bronze
+          report = ElementTree.parse(sys.argv[1])
+          if not report.findall(".//testcase") or report.findall(".//skipped"):
+              sys.exit("All connector removal record tests must run.")
+          PY
+
+      # absent_bronze: absent and empty bronze are left out with a reason, and
+      # bronze with rows a model cannot read still fails.
+      - name: dbt tests
+        run: src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q "src/ingestion/dbt/tests/${{ matrix.suite }}"
 
       - name: ClickHouse logs
         if: failure()

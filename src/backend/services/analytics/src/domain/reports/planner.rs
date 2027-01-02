@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::infra::identity::IdentityProfile;
+use insight_identity::Profile;
 
 use super::columns::{PlannedColumn, plan_columns};
 use super::period::{PlannedPeriod, ReportBucket, count_periods, enumerate_periods};
@@ -97,7 +97,7 @@ impl ReportSize {
 
 pub(crate) fn plan_report(
     recipe: &ValidatedReportRecipe,
-    profiles: &[IdentityProfile],
+    profiles: &[Profile],
     limits: ReportPlannerLimits,
 ) -> Result<ReportPlan, ReportPlanningError> {
     validate_profiles(&recipe.subject, profiles)?;
@@ -163,7 +163,7 @@ fn plan_period_batches(
 
 fn validate_profiles(
     subject: &ReportSubjectSelection,
-    profiles: &[IdentityProfile],
+    profiles: &[Profile],
 ) -> Result<(), ReportPlanningError> {
     let matches = match subject {
         ReportSubjectSelection::People { ids } => {

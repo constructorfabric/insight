@@ -1,11 +1,15 @@
 import type {
+  ConnectorHealth,
   ConnectorRun,
   ConnectorRunStage,
+  SyncFact,
 } from "@/api/connector-health-client";
 import i18n from "@/i18n";
 import {
   elapsedMs,
   formatDuration,
+  formatStarted,
+  isActiveSync,
   parseStamp,
   UNMEASURED,
   type ConnectorTone,
@@ -25,9 +29,7 @@ const steps = new Map<string, RunStep>([
 
 export const stepForStage = (stage: string) => steps.get(stage);
 export const stepLabel = (step: RunStep) =>
-  i18n.t(`connectors.runs.step.${step}.label`);
-export const stepDetail = (step: RunStep) =>
-  i18n.t(`connectors.runs.step.${step}.detail`);
+  i18n.t(`connectors.runs.step.${step}`);
 
 const states = {
   running: ["running", "active"],
@@ -52,11 +54,7 @@ export function describeRun(status: string) {
     ? (status as keyof typeof states)
     : "unknown";
   const [kind, tone] = states[state];
-  const label =
-    state === "loading"
-      ? stepLabel("bronze")
-      : i18n.t(`connectors.runs.${kind}`);
-  return { state, kind, tone, label };
+  return { state, kind, tone, label: i18n.t(`connectors.runs.${kind}`) };
 }
 
 const failures = new Set(["failed", "not_started", "wait_timeout"]);
@@ -64,38 +62,15 @@ const terminal = new Set(["succeeded", "cancelled", "coalesced", ...failures]);
 export const isTerminalRunStatus = (status: string) => terminal.has(status);
 const HOUR_MS = 3_600_000;
 
-const queryError = (stage: ConnectorRunStage) =>
-  /^clickhouse_query_error:(\d+):([A-Z0-9_]+)$/.exec(stage.reason ?? "");
-
-export function stageFailureReason(stage: ConnectorRunStage): string {
-  const error = queryError(stage);
-  if (error)
-    return i18n.t(
-      error[2] === "UNKNOWN_IDENTIFIER"
-        ? "connectors.runs.reason.unknown_identifier"
-        : "connectors.runs.reason.query_error"
-    );
+export function stageFailureReason(stage: ConnectorRunStage): string | null {
+  if (/^clickhouse_query_error:\d+:[A-Z0-9_]+$/.test(stage.reason ?? ""))
+    return i18n.t("connectors.runs.reason.query_error");
   if (stage.status === "wait_timeout")
     return i18n.t("connectors.runs.reason.wait_timeout");
   return stage.reason
-    ? i18n.t(`connectors.runs.reason.${stage.reason}`, {
-        defaultValue: i18n.t("connectors.runs.unfamiliar_failure_reason"),
-      })
-    : i18n.t("connectors.runs.no_failure_reason");
-}
-
-export function stageFailureDetails(stage: ConnectorRunStage): string[] {
-  const error = queryError(stage);
-  const details = [stage.stage];
-  if (error)
-    details.push(
-      i18n.t("connectors.runs.query_error_detail", {
-        code: error[1],
-        name: error[2],
-      })
-    );
-  else if (stage.reason) details.push(stage.reason);
-  return details;
+    ? i18n.t(`connectors.runs.reason.${stage.reason}`, { defaultValue: "" }) ||
+        null
+    : null;
 }
 
 function latestStageAttempts(stages: ConnectorRunStage[]): ConnectorRunStage[] {
@@ -111,6 +86,18 @@ function latestStageAttempts(stages: ConnectorRunStage[]): ConnectorRunStage[] {
 export function stepFailure(stages: ConnectorRunStage[]) {
   return latestStageAttempts(stages).findLast((stage) =>
     failures.has(stage.status)
+  );
+}
+
+function hasUnobservedBronze(stages: ConnectorRunStage[]) {
+  return latestStageAttempts(stages).some(
+    (stage) =>
+      stage.stage === "bronze" &&
+      stage.started_at == null &&
+      (["succeeded", "failed", "loading", "transforming"].includes(
+        stage.status
+      ) ||
+        (stage.status === "cancelled" && !stage.waits?.length))
   );
 }
 
@@ -133,9 +120,7 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
 
   if (failure?.status === "not_started" || failure?.status === "wait_timeout") {
     const finished_at = failure.finished_at ?? run.finished_at;
-    const duration_ms =
-      elapsedMs(finished_at ?? "", run.started_at) ?? run.duration_ms;
-    return { ...run, stages, status: failure.status, finished_at, duration_ms };
+    return { ...run, stages, status: failure.status, finished_at };
   }
 
   const goldCompleted =
@@ -150,18 +135,11 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
   );
   if (Number.isFinite(ready)) {
     const finished_at = new Date(ready).toISOString();
-    const duration_ms = elapsedMs(finished_at, run.started_at);
-    return { ...run, stages, status: "succeeded", finished_at, duration_ms };
+    return { ...run, stages, status: "succeeded", finished_at };
   }
 
   if (run.status === "succeeded") return { ...run, stages };
-  return {
-    ...run,
-    stages,
-    status: "succeeded",
-    finished_at: null,
-    duration_ms: null,
-  };
+  return { ...run, stages, status: "succeeded", finished_at: null };
 }
 
 export function queueTone(
@@ -174,26 +152,18 @@ export function queueTone(
   return "idle";
 }
 
-export function queueReason(
-  wait: NonNullable<ConnectorRunStage["waits"]>[number]
-): string {
-  if (wait.kind === "lock" && wait.holder)
-    return i18n.t("connectors.runs.queue_reason.lock_holder", {
-      holder: wait.holder,
-    });
-  if (wait.kind === "placement") {
-    const { blocked_by_sync, reason } = wait;
-    if (blocked_by_sync && reason)
-      return i18n.t("connectors.runs.queue_reason.placement_blocked_reason", {
-        reason,
-      });
-    if (blocked_by_sync)
-      return i18n.t("connectors.runs.queue_reason.placement_blocked");
-    if (reason)
-      return i18n.t("connectors.runs.queue_reason.placement_reason", {
-        reason,
-      });
+type StageWait = NonNullable<ConnectorRunStage["waits"]>[number];
+export type ConnectionWait = Extract<StageWait, { kind: "connection" }>;
+
+export function queueReason(wait: StageWait): string {
+  if (wait.kind === "connection") {
+    const started = formatStarted(wait.holder_started_at);
+    return started === UNMEASURED
+      ? i18n.t("connectors.runs.queue_reason.connection")
+      : i18n.t("connectors.runs.queue_reason.connection_holder", { started });
   }
+  if (wait.kind === "placement" && wait.blocked_by_sync)
+    return i18n.t("connectors.runs.queue_reason.placement_blocked");
   return i18n.t(`connectors.runs.queue_reason.${wait.kind}`);
 }
 
@@ -223,13 +193,83 @@ export function isActiveRun(run: ConnectorRun): boolean {
   return run.finished_at == null && !isTerminalRunStatus(run.status);
 }
 
+export function hasActiveSync({
+  latest_run,
+  last_sync,
+}: Pick<ConnectorHealth, "latest_run" | "last_sync">): boolean {
+  if (latest_run) return isActiveRun(projectRun(latest_run));
+  return last_sync != null && isActiveSync(last_sync);
+}
+
+export function isRunningSync(record: ConnectorRun | SyncFact) {
+  return "sync_id" in record
+    ? isActiveRun(record) && describeRun(record.status).kind === "running"
+    : record.status === "running";
+}
+
+export function connectionWait(run: ConnectorRun): ConnectionWait | undefined {
+  return run.stages
+    .flatMap((stage) => stage.waits ?? [])
+    .find(
+      (wait): wait is ConnectionWait =>
+        wait.kind === "connection" && !wait.ended_at
+    );
+}
+
+export function historyPriority(record: ConnectorRun | SyncFact) {
+  if ("sync_id" in record) {
+    if (!isActiveRun(record)) return 3;
+    if (connectionWait(record)) return 2;
+    return isRunningSync(record) ? 0 : 1;
+  }
+  if (record.status === "running") return 0;
+  return record.status === "pending" ? 1 : 3;
+}
+
+export function compareHistory(
+  a: ConnectorRun | SyncFact,
+  b: ConnectorRun | SyncFact
+) {
+  const priority = historyPriority(a);
+  const difference = priority - historyPriority(b);
+  if (difference) return difference;
+  const byStart =
+    (parseStamp(a.started_at) ?? 0) - (parseStamp(b.started_at) ?? 0);
+  return priority === 3 ? -byStart : byStart;
+}
+
+const isQueuedRun = (run: ConnectorRun) =>
+  isActiveRun(run) && describeRun(run.status).kind === "queued";
+
+const isWaitingToStart = (run: ConnectorRun) =>
+  isQueuedRun(run) &&
+  !run.stages.some((stage) => parseStamp(stage.started_at) != null) &&
+  !hasUnobservedBronze(run.stages);
+
+export function describeQueued(
+  { latest_run, last_sync }: Pick<ConnectorHealth, "latest_run" | "last_sync">,
+  asOf: string
+): string | null {
+  const run = latest_run && projectRun(latest_run);
+  if (run ? !isQueuedRun(run) : last_sync?.status !== "pending") return null;
+
+  const since = !run || isWaitingToStart(run) ? (run ?? last_sync) : null;
+  const waited = elapsedMs(asOf, since?.started_at);
+  return waited === null
+    ? i18n.t("connectors.runs.queued")
+    : i18n.t("connectors.runs.queued_duration", {
+        duration: formatDuration(waited),
+      });
+}
+
 export function runDuration(run: ConnectorRun, asOf: string): string {
-  const duration =
-    run.duration_ms ??
-    (isActiveRun(run) && describeRun(run.status).state !== "unknown"
-      ? elapsedMs(asOf, run.started_at)
-      : null);
-  const text = formatDuration(duration);
-  if (!isActiveRun(run) || text === UNMEASURED) return text;
+  const active = isActiveRun(run);
+  const state = describeRun(run.status);
+  if (isWaitingToStart(run)) return UNMEASURED;
+
+  const end =
+    run.finished_at ?? (active && state.kind !== "unknown" ? asOf : null);
+  const text = formatDuration(end ? elapsedMs(end, run.started_at) : null);
+  if (!active || text === UNMEASURED) return text;
   return i18n.t("connectors.so_far", { duration: text });
 }

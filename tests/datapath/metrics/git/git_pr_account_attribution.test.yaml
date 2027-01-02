@@ -37,7 +37,7 @@ bronze:
   bronze_github.pull_requests:
     # Squash-merged, source branch deleted: none of its commits were ever
     # collected and the profile email is private — only the account id can
-    # attribute it. Pre-account-first this row vanished from every PR measure.
+    # attribute it.
     - {$ref: ../templates/git_activity.yaml#/templates/pull_request, unique_key: pr-squash, id: 11, number: 11, author_login: alice-gh, closed_at: "2026-10-01T09:00:00Z", merged_at: "2026-10-01T09:00:00Z", merge_commit_sha: squash-11}
     # Ghost author: the account was deleted at the source, so no diff-stats
     # row exists at all — the linked commit's email is the only signal. That

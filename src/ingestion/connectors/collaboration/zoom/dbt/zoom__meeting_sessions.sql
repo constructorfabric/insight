@@ -8,16 +8,11 @@
     tags=['zoom']
 ) }}
 
--- Zoom meeting-session stitching (issue #258) — extracted into its own
--- incremental staging model so that the downstream
--- `zoom__collab_meeting_activity` can stay `materialized='incremental'`
--- per DESIGN.md §3.7 (CR feedback on PR #284).
---
 -- Grain: one row per `(tenant, source, uuid)`. Output column
 -- `logical_meeting_id = concat(id, '#', cluster_idx)` collapses consecutive
 -- sessions of the same Zoom Meeting ID whose end-of-prev → start-of-next
 -- gap is ≤ `session_gap_seconds` (5 min) into a single logical meeting.
--- Host-drop rejoins (observed 11–147 s) thus map to the same logical
+-- Host-drop rejoins thus map to the same logical
 -- meeting; legitimate recurring meetings reusing the ID end up in
 -- different clusters because their gaps are hours/days, not minutes.
 --
@@ -39,7 +34,7 @@
 -- `dateDiff` over `lagInFrame(end_ts)` returns NULL. The CASE below
 -- treats NULL gap as "new cluster", which conservatively SPLITS the chain
 -- at that boundary. We intentionally do not fall back to
--- `lagInFrame(start_ts)` (a CodeRabbit suggestion on this PR): when
+-- `lagInFrame(start_ts)`: when
 -- the previous session's end is unknown it may still be in progress,
 -- and start-to-start could collapse two overlapping meetings. For
 -- `meetings_attended`, over-splitting is the safer error than

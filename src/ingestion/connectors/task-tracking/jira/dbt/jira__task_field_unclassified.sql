@@ -15,9 +15,6 @@
 -- carries one best-effort `unclassified_field` row per (issue, field) with the
 -- last value as it arrived.
 --
--- A view: it is a small aggregate over staging, and the current state of the
--- changelog is the current state of the answer.
---
 -- What to do with a row here depends on `newest_event`, which is why the column
 -- exists. Bronze is append-only with dedup per field, so the catalogue never
 -- forgets a field it has seen once:

@@ -15,10 +15,10 @@ export function useHomeSubject(): {
   subject: HomeSubject;
   isPending: boolean;
 } {
-  const { canSeeOthers, isPending, isError } = useViewerReach();
+  const { canSeeOthers, isPending } = useViewerReach();
 
   return {
     subject: homeSubject(canSeeOthers),
-    isPending: isPending && !isError,
+    isPending,
   };
 }

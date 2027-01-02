@@ -9,8 +9,8 @@ use crate::domain::metric_definitions::error_code::{MetricSchemaErrorCode, Schem
 use crate::domain::metric_definitions::evidence_presentation::StoredPresentation;
 
 use crate::domain::metric_definitions::definition::{
-    AliasCollapse, ComputationSpec, CustomObservationSql, MetricBase, MetricComputation,
-    MetricDefinition, MetricDirection, MetricFormat, MetricInput, MetricInputRole,
+    AliasCollapse, ComputationSpec, MetricBase, MetricComputation, MetricDefinition,
+    MetricDirection, MetricFormat, MetricInput, MetricInputRole, MissingNumerator,
     ObservationRelation, ObservationSource, RatioDenominatorAggregation, SourceKind,
     ValueTransform,
 };
@@ -18,7 +18,6 @@ use crate::domain::metric_definitions::definition::{
 #[derive(Debug, FromQueryResult)]
 struct DefinitionRow {
     definition_id: Uuid,
-    insight_tenant_id: Option<Uuid>,
     metric_key: String,
     label: String,
     short_label: Option<String>,
@@ -31,6 +30,7 @@ struct DefinitionRow {
     computation_type: String,
     scale: Option<f64>,
     denominator_aggregation: String,
+    missing_numerator: String,
     transform_multiplier: Option<f64>,
     transform_offset: Option<f64>,
     transform_clamp_min: Option<f64>,
@@ -51,7 +51,6 @@ struct InputRow {
     source_key: String,
     source_kind: String,
     source_ref: String,
-    observation_sql: Option<String>,
     source_enabled: bool,
     source_schema_status: String,
 }
@@ -93,10 +92,9 @@ struct ValidationDefinitionRow {
 
 pub async fn load_definitions(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
     metric_keys: &[String],
 ) -> Result<HashMap<String, MetricDefinition>, CanonicalError> {
-    load_definitions_with_ids(db, tenant_id, metric_keys)
+    load_definitions_with_ids(db, metric_keys)
         .await
         .map(|definitions| {
             definitions
@@ -108,14 +106,13 @@ pub async fn load_definitions(
 
 pub async fn load_definitions_with_ids(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
     metric_keys: &[String],
 ) -> Result<HashMap<String, (Uuid, MetricDefinition)>, CanonicalError> {
     if metric_keys.is_empty() {
         return Ok(HashMap::new());
     }
 
-    let rows = fetch_definition_rows(db, tenant_id, metric_keys)
+    let rows = fetch_definition_rows(db, metric_keys)
         .await
         .map_err(|error| db_error(&error))?;
     let all_ids = rows.iter().map(|row| row.definition_id).collect::<Vec<_>>();
@@ -196,7 +193,8 @@ async fn fetch_validation_definition_rows(
          FROM metric_definitions d \
          INNER JOIN metric_definition_inputs i ON i.metric_definition_id = d.id \
          INNER JOIN metric_source_measures m ON m.id = i.source_measure_id \
-         WHERE d.is_enabled = TRUE \
+         WHERE d.insight_tenant_id IS NULL \
+           AND d.is_enabled = TRUE \
            AND m.is_enabled = TRUE \
            AND m.source_id = ? \
          ORDER BY d.metric_key",
@@ -208,14 +206,12 @@ async fn fetch_validation_definition_rows(
 
 async fn fetch_definition_rows(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
     metric_keys: &[String],
 ) -> Result<Vec<DefinitionRow>, sea_orm::DbErr> {
     let placeholders = vec!["?"; metric_keys.len()].join(", ");
     let sql = format!(
         "SELECT \
             d.id AS definition_id, \
-            d.insight_tenant_id AS insight_tenant_id, \
             d.metric_key AS metric_key, \
             d.label AS label, \
             d.short_label AS short_label, \
@@ -228,6 +224,7 @@ async fn fetch_definition_rows(
             d.computation_type AS computation_type, \
             CAST(d.scale AS DOUBLE) AS scale, \
             d.denominator_aggregation AS denominator_aggregation, \
+            d.missing_numerator AS missing_numerator, \
             CAST(d.transform_multiplier AS DOUBLE) AS transform_multiplier, \
             CAST(d.transform_offset AS DOUBLE) AS transform_offset, \
             CAST(d.transform_clamp_min AS DOUBLE) AS transform_clamp_min, \
@@ -237,11 +234,10 @@ async fn fetch_definition_rows(
             d.schema_status AS definition_schema_status \
          FROM metric_definitions d \
          WHERE d.metric_key IN ({placeholders}) \
-           AND (d.insight_tenant_id IS NULL OR d.insight_tenant_id = ?)"
+           AND d.insight_tenant_id IS NULL"
     );
 
-    let mut values = metric_keys.iter().map(Value::from).collect::<Vec<_>>();
-    values.push(Value::Bytes(Some(tenant_id.as_bytes().to_vec())));
+    let values = metric_keys.iter().map(Value::from).collect::<Vec<_>>();
 
     DefinitionRow::find_by_statement(Statement::from_sql_and_values(
         db.get_database_backend(),
@@ -272,7 +268,6 @@ async fn fetch_input_rows(
             s.source_key AS source_key, \
             s.source_kind AS source_kind, \
             s.source_ref AS source_ref, \
-            s.observation_sql AS observation_sql, \
             s.is_enabled AS source_enabled, \
             s.schema_status AS source_schema_status \
          FROM metric_definition_inputs i \
@@ -309,16 +304,6 @@ fn classify_inputs(rows: Vec<InputRow>) -> HashMap<Uuid, ClassifiedInputs> {
                 ObservationRelation::parse(&row.source_ref)
                     .map(|relation| (role, ObservationSource::Managed(relation)))
             }
-            (Some(role), Some(SourceKind::CustomObservationSql)) => row
-                .observation_sql
-                .clone()
-                .and_then(|sql| match CustomObservationSql::new(sql) {
-                    Ok(sql) => Some((role, ObservationSource::Custom(sql))),
-                    Err(reason) => {
-                        tracing::error!(%reason, "stored custom observation SQL fails the gate");
-                        None
-                    }
-                }),
             _ => None,
         };
         let Some((role, observation)) = observation else {
@@ -387,49 +372,27 @@ fn select_available_row(
     rows: Vec<DefinitionRow>,
     inputs: &HashMap<Uuid, ClassifiedInputs>,
 ) -> Result<Option<DefinitionRow>, CanonicalError> {
-    let tenant_rows = rows
-        .iter()
-        .filter(|row| row.insight_tenant_id.is_some())
-        .count();
-    if tenant_rows > 1 {
+    let mut rows = rows.into_iter();
+    let Some(row) = rows.next() else {
+        return Ok(None);
+    };
+    if rows.next().is_some() {
         return Err(config_error(&format!(
-            "multiple tenant metric definitions for {metric_key}"
-        )));
-    }
-    let product_rows = rows
-        .iter()
-        .filter(|row| row.insight_tenant_id.is_none())
-        .count();
-    if product_rows > 1 {
-        return Err(config_error(&format!(
-            "multiple product metric definitions for {metric_key}"
+            "multiple metric definitions for {metric_key}"
         )));
     }
 
-    let mut candidates = rows;
-    candidates.sort_by_key(|row| row.insight_tenant_id.is_none());
-
-    for row in candidates {
-        if matches!(
-            inputs.get(&row.definition_id),
-            Some(ClassifiedInputs::Corrupt)
-        ) {
-            return Err(config_error(&format!(
-                "corrupt inputs for metric definition {metric_key}"
-            )));
-        }
-        let inputs_available = !matches!(
-            inputs.get(&row.definition_id),
-            Some(ClassifiedInputs::Unavailable)
-        );
-        if row.definition_enabled
-            && !schema_status_blocks(&row.definition_schema_status)
-            && inputs_available
-        {
-            return Ok(Some(row));
+    match inputs.get(&row.definition_id) {
+        Some(ClassifiedInputs::Corrupt) => Err(config_error(&format!(
+            "corrupt inputs for metric definition {metric_key}"
+        ))),
+        Some(ClassifiedInputs::Unavailable) => Ok(None),
+        Some(ClassifiedInputs::Available(_)) | None => {
+            let available =
+                row.definition_enabled && !schema_status_blocks(&row.definition_schema_status);
+            Ok(available.then_some(row))
         }
     }
-    Ok(None)
 }
 
 pub(super) async fn fetch_dimensions(
@@ -553,11 +516,19 @@ fn build_definition(
                     row.metric_key
                 ))
             })?;
+            let missing_numerator =
+                MissingNumerator::from_db(&row.missing_numerator).ok_or_else(|| {
+                    config_error(&format!(
+                        "unknown ratio missing numerator for {}",
+                        row.metric_key
+                    ))
+                })?;
             ComputationSpec::Ratio {
                 numerator,
                 denominator,
                 scale,
                 denominator_aggregation,
+                missing_numerator,
             }
         }
         MetricComputation::Median => ComputationSpec::Median {
@@ -664,7 +635,7 @@ pub async fn all_managed_sources(
         "SELECT id, source_key, source_kind, source_ref, evidence_ref, \
                 DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS config_revision \
          FROM metric_sources \
-         WHERE is_enabled = TRUE",
+         WHERE insight_tenant_id IS NULL AND is_enabled = TRUE",
     ))
     .all(db)
     .await
@@ -903,15 +874,9 @@ fn db_error(error: &sea_orm::DbErr) -> CanonicalError {
 mod tests {
     use super::*;
 
-    fn definition_row(
-        metric_key: &str,
-        tenant: Option<Uuid>,
-        enabled: bool,
-        schema_status: &str,
-    ) -> DefinitionRow {
+    fn definition_row(metric_key: &str, enabled: bool, schema_status: &str) -> DefinitionRow {
         DefinitionRow {
             definition_id: Uuid::now_v7(),
-            insight_tenant_id: tenant,
             metric_key: metric_key.to_owned(),
             label: "Label".to_owned(),
             short_label: None,
@@ -924,6 +889,7 @@ mod tests {
             computation_type: "sum".to_owned(),
             scale: None,
             denominator_aggregation: "sum".to_owned(),
+            missing_numerator: "null".to_owned(),
             transform_multiplier: None,
             transform_offset: None,
             transform_clamp_min: None,
@@ -945,7 +911,6 @@ mod tests {
             source_key: "ai_usage".to_owned(),
             source_kind: "managed_observation".to_owned(),
             source_ref: "ai_metric_observations".to_owned(),
-            observation_sql: None,
             source_enabled: true,
             source_schema_status: "ok".to_owned(),
         }
@@ -956,127 +921,58 @@ mod tests {
     }
 
     #[test]
-    fn selects_tenant_row_over_product() {
-        let tenant = Uuid::now_v7();
-        let tenant_row = definition_row("ai.x", Some(tenant), true, "ok");
-        let product_row = definition_row("ai.x", None, true, "ok");
-        let tenant_id = tenant_row.definition_id;
-        let mut inputs = available_inputs(tenant_id);
-        inputs.extend(available_inputs(product_row.definition_id));
+    fn an_available_definition_is_selected() {
+        let row = definition_row("ai.x", true, "ok");
+        let id = row.definition_id;
+        let inputs = available_inputs(id);
 
-        let Ok(Some(selected)) =
-            select_available_row("ai.x", vec![product_row, tenant_row], &inputs)
-        else {
+        let Ok(Some(selected)) = select_available_row("ai.x", vec![row], &inputs) else {
             panic!("expected selected row");
         };
-        assert_eq!(selected.definition_id, tenant_id);
+        assert_eq!(selected.definition_id, id);
     }
 
     #[test]
-    fn disabled_tenant_row_falls_back_to_product() {
-        let tenant = Uuid::now_v7();
-        let tenant_row = definition_row("ai.x", Some(tenant), false, "ok");
-        let product_row = definition_row("ai.x", None, true, "ok");
-        let product_id = product_row.definition_id;
-        let mut inputs = available_inputs(tenant_row.definition_id);
-        inputs.extend(available_inputs(product_id));
+    fn an_unusable_definition_is_not_selected() {
+        let cases = [
+            ("disabled", false, "ok", true),
+            ("schema error", true, "error", true),
+            ("unavailable inputs", true, "ok", false),
+        ];
+        for (case, enabled, status, inputs_enabled) in cases {
+            let row = definition_row("ai.x", enabled, status);
+            let inputs = classify_inputs(vec![input_row(
+                row.definition_id,
+                "value",
+                inputs_enabled,
+                "ok",
+            )]);
 
-        let Ok(Some(selected)) =
-            select_available_row("ai.x", vec![tenant_row, product_row], &inputs)
-        else {
-            panic!("expected selected row");
-        };
-        assert_eq!(selected.definition_id, product_id);
+            let Ok(selected) = select_available_row("ai.x", vec![row], &inputs) else {
+                panic!("expected ok selection: {case}");
+            };
+            assert!(selected.is_none(), "should not select: {case}");
+        }
     }
 
     #[test]
-    fn schema_error_tenant_row_falls_back_to_product() {
-        let tenant = Uuid::now_v7();
-        let tenant_row = definition_row("ai.x", Some(tenant), true, "error");
-        let product_row = definition_row("ai.x", None, true, "ok");
-        let product_id = product_row.definition_id;
-        let mut inputs = available_inputs(tenant_row.definition_id);
-        inputs.extend(available_inputs(product_id));
-
-        let Ok(Some(selected)) =
-            select_available_row("ai.x", vec![tenant_row, product_row], &inputs)
-        else {
-            panic!("expected selected row");
-        };
-        assert_eq!(selected.definition_id, product_id);
-    }
-
-    #[test]
-    fn unavailable_inputs_fall_back_to_product() {
-        let tenant = Uuid::now_v7();
-        let tenant_row = definition_row("ai.x", Some(tenant), true, "ok");
-        let product_row = definition_row("ai.x", None, true, "ok");
-        let product_id = product_row.definition_id;
-        let mut inputs = classify_inputs(vec![input_row(
-            tenant_row.definition_id,
-            "value",
-            false,
-            "ok",
-        )]);
-        inputs.extend(available_inputs(product_id));
-
-        let Ok(Some(selected)) =
-            select_available_row("ai.x", vec![tenant_row, product_row], &inputs)
-        else {
-            panic!("expected selected row");
-        };
-        assert_eq!(selected.definition_id, product_id);
-    }
-
-    #[test]
-    fn no_available_row_yields_none() {
-        let tenant = Uuid::now_v7();
-        let tenant_row = definition_row("ai.x", Some(tenant), false, "ok");
-        let product_row = definition_row("ai.x", None, true, "error");
-        let mut inputs = available_inputs(tenant_row.definition_id);
-        inputs.extend(available_inputs(product_row.definition_id));
-
-        let Ok(selected) = select_available_row("ai.x", vec![tenant_row, product_row], &inputs)
-        else {
-            panic!("expected ok selection");
-        };
-        assert!(selected.is_none());
-    }
-
-    #[test]
-    fn product_only_selection_works() {
-        let product_row = definition_row("ai.x", None, true, "ok");
-        let product_id = product_row.definition_id;
-        let inputs = available_inputs(product_id);
-
-        let Ok(Some(selected)) = select_available_row("ai.x", vec![product_row], &inputs) else {
-            panic!("expected selected row");
-        };
-        assert_eq!(selected.definition_id, product_id);
-    }
-
-    #[test]
-    fn duplicate_tenant_rows_are_config_errors() {
-        let tenant = Uuid::now_v7();
+    fn duplicate_definitions_are_config_errors() {
         let rows = vec![
-            definition_row("ai.x", Some(tenant), true, "ok"),
-            definition_row("ai.x", Some(tenant), true, "ok"),
+            definition_row("ai.x", true, "ok"),
+            definition_row("ai.x", true, "ok"),
         ];
         assert!(select_available_row("ai.x", rows, &HashMap::new()).is_err());
     }
 
     #[test]
-    fn corrupt_inputs_are_config_errors_not_fallback() {
-        let tenant = Uuid::now_v7();
-        let tenant_row = definition_row("ai.x", Some(tenant), true, "ok");
-        let product_row = definition_row("ai.x", None, true, "ok");
-        let mut inputs = classify_inputs(vec![InputRow {
+    fn corrupt_inputs_are_config_errors() {
+        let row = definition_row("ai.x", true, "ok");
+        let inputs = classify_inputs(vec![InputRow {
             input_role: "nonsense".to_owned(),
-            ..input_row(tenant_row.definition_id, "value", true, "ok")
+            ..input_row(row.definition_id, "value", true, "ok")
         }]);
-        inputs.extend(available_inputs(product_row.definition_id));
 
-        assert!(select_available_row("ai.x", vec![tenant_row, product_row], &inputs).is_err());
+        assert!(select_available_row("ai.x", vec![row], &inputs).is_err());
     }
 
     #[test]
@@ -1111,45 +1007,10 @@ mod tests {
     }
 
     #[test]
-    fn classify_corrupt_is_not_downgraded_by_later_custom_sql_row() {
-        let id = Uuid::now_v7();
-        let corrupt = InputRow {
-            input_role: "nonsense".to_owned(),
-            ..input_row(id, "value", true, "ok")
-        };
-        let mut custom = input_row(id, "value", true, "ok");
-        custom.source_kind = "custom_observation_sql".to_owned();
-        custom.observation_sql = Some("SELECT 1".to_owned());
-        let classified = classify_inputs(vec![corrupt, custom]);
-        assert!(matches!(
-            classified.get(&id),
-            Some(ClassifiedInputs::Corrupt)
-        ));
-    }
-
-    #[test]
-    fn classify_builds_custom_sql_source_from_observation_sql() {
+    fn classify_marks_a_retired_custom_sql_source_corrupt() {
         let id = Uuid::now_v7();
         let mut row = input_row(id, "value", true, "ok");
         row.source_kind = "custom_observation_sql".to_owned();
-        row.source_ref = "custom_ai_usage".to_owned();
-        row.observation_sql = Some("SELECT * FROM x".to_owned());
-        let classified = classify_inputs(vec![row]);
-        match classified.get(&id) {
-            Some(ClassifiedInputs::Available(inputs)) => match &inputs[0].observation {
-                ObservationSource::Custom(sql) => assert_eq!(sql.as_str(), "SELECT * FROM x"),
-                ObservationSource::Managed(_) => panic!("expected a custom observation source"),
-            },
-            other => panic!("expected available custom input, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn classify_marks_custom_sql_without_observation_sql_corrupt() {
-        let id = Uuid::now_v7();
-        let mut row = input_row(id, "value", true, "ok");
-        row.source_kind = "custom_observation_sql".to_owned();
-        row.observation_sql = None;
         let classified = classify_inputs(vec![row]);
         assert!(matches!(
             classified.get(&id),
@@ -1212,7 +1073,7 @@ mod tests {
             alias_collapse: AliasCollapse::Sum,
         };
 
-        let mut row = definition_row("ci.run_duration_min_p90", None, true, "ok");
+        let mut row = definition_row("ci.run_duration_min_p90", true, "ok");
         row.computation_type = "percentile".to_owned();
         row.scale = Some(0.9);
         let built = build_definition(&row, std::slice::from_ref(&value), vec![])
@@ -1228,13 +1089,13 @@ mod tests {
             other => panic!("expected a percentile spec, got {other:?}"),
         }
 
-        let mut row = definition_row("ci.run_duration_min_p90", None, true, "ok");
+        let mut row = definition_row("ci.run_duration_min_p90", true, "ok");
         row.computation_type = "percentile".to_owned();
         assert!(build_definition(&row, std::slice::from_ref(&value), vec![]).is_err());
         row.scale = Some(1.5);
         assert!(build_definition(&row, std::slice::from_ref(&value), vec![]).is_err());
 
-        let mut row = definition_row("ci.run_duration_min_stddev", None, true, "ok");
+        let mut row = definition_row("ci.run_duration_min_stddev", true, "ok");
         row.computation_type = "stddev".to_owned();
         let built = build_definition(&row, std::slice::from_ref(&value), vec![])
             .unwrap_or_else(|_| panic!("a stddev row builds"));
@@ -1247,7 +1108,7 @@ mod tests {
 
     #[test]
     fn build_base_maps_short_label_and_full_fields() {
-        let mut row = definition_row("git.commits", None, true, "ok");
+        let mut row = definition_row("git.commits", true, "ok");
         row.short_label = Some("Commits".to_owned());
         let base = build_base(&row, vec!["repository".to_owned()])
             .unwrap_or_else(|_| panic!("valid row maps to a base"));

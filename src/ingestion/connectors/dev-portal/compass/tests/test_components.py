@@ -82,10 +82,7 @@ def test_transformations_flatten_nested_collections(http_mocker: HttpMocker):
     assert rec["links"][0]["url"] == "https://github.com/example-org/billing-api"
     assert [src["eventType"] for src in rec["event_sources"]] == ["DEPLOYMENT"]
     assert [rel["relationshipType"] for rel in rec["relationships"]] == ["DEPENDS_ON"]
-    # The nested relationship list cannot be paginated, so the truncation flag is
-    # the only signal that edges were dropped. It must never be silently absent.
     assert rec["relationships_truncated"] is False
-    # The raw nested object is removed rather than duplicated alongside the flat columns.
     assert "component" not in rec
 
 

@@ -28,7 +28,6 @@ const METRIC: MetricDefinition = {
   direction: "higher_is_better",
   dimensions: ["repo"],
   is_enabled: true,
-  origin: "builtin" as const,
   schema_status: "ok",
   schema_error_code: null,
   first_observed_date: "2026-01-04",

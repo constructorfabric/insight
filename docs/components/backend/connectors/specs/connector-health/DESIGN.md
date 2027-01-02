@@ -47,8 +47,9 @@ metadata-only grant is not a reachable permission state. Widening the read-only 
 role to see bronze is not acceptable for a page that reports on it.
 
 What remains is a ledger: the reconcile loop reads the mover's job history on its own cadence
-and records what it found. The request path then touches one relation and nothing else, and
-the page stays up when everything above it is down.
+and records what it found. The request path then reads the sync history from the ledger alone, and
+the page keeps that history when the mover is down. The page also keeps it when only the read of the
+CronWorkflows fails. A failed read of the ledger or of the instance list fails the summary.
 
 The ledger buys a second thing the mover cannot: **history that outlives its source.** Delete
 a connection in the mover and its job history goes with it; the ledger keeps six months.
@@ -71,7 +72,7 @@ a connection in the mover and its job history goes with it; the ledger keeps six
 
 #### NFR Allocation
 
-- **NFR-1 interactive read** — one relation, a sort key whose leading column every read
+- **NFR-1 interactive read** — sync history from one relation, a sort key whose leading column every read
   filters on, aggregates rather than sorts, and no measurement taken while the operator waits.
   Measured at 42 ms and 5 MiB over two million recorded syncs.
 - **NFR-2 recording never breaks reconciliation** — the sweep's own entry point reports a
@@ -169,13 +170,17 @@ rather than any recorded figure.
 
 ### 3.1 Domain Model
 
-One table holds three kinds of row, told apart by `event`.
+One table holds four kinds of row, told apart by `event` and `secret_revision`.
 
 | Event | Written when | Carries |
 |---|---|---|
 | `sync.completed` | the sweep sees a job in the mover's history | job identity, connector, outcome, timestamps, duration, reported records |
 | `connector.configured` | each tick, one row per configured connector instance | the instance identity, tick identity, applied schedules, timezone, schedule origin and suspension read from its live CronWorkflow |
 | `sweep.completed` | each tick, last | tick identity — the marker that seals the snapshot |
+| `connector.configured` or `connector.check_failed` with a `secret_revision` | each reconcile run that holds the instance lock and owes a result (management SPEC section 7.1) | the instance identity, the `resourceVersion` of the connector Secret that the run read, and for `connector.check_failed` the reason |
+
+A result row has an empty `tick_id`. The configured set of a tick is the
+`connector.configured` rows under its sealed tick id, so a result row never joins it.
 
 **Configured is what it means to the reconcile loop: a shipped descriptor that has a
 Kubernetes Secret on this install.** The two differ by most of the list — descriptors are
@@ -187,9 +192,11 @@ neither in nor out: the tick records nothing at all, because dropping it would s
 saying it is no longer configured and the read surface takes a sealed snapshot as
 authoritative.
 
-**What each event writes.** One table serving three row classes means every column needs a
+**What each event writes.** One table serving four row classes means every column needs a
 defined value on every one of them. A column left to the implementation's judgement is a
-column the reader and the writer will disagree about.
+column the reader and the writer will disagree about. A result row writes the columns of a
+`connector.configured` snapshot row with an empty `tick_id`, empty schedule columns, its
+`secret_revision` and its `reason`.
 
 | Column | `sync.completed` | `connector.configured` | `sweep.completed` |
 |---|---|---|---|
@@ -207,6 +214,8 @@ column the reader and the writer will disagree about.
 | `schedule_timezone` | empty | live CronWorkflow `spec.timezone`; empty if absent, unreadable or missing | empty |
 | `schedule_origin` | empty | live CronWorkflow annotation `insight.cyberfabric.com/schedule-origin` (`annotation`, `descriptor`, `default`); empty if absent, unreadable or missing | empty |
 | `schedule_suspended` | false | live CronWorkflow `spec.suspend`; false if absent, unreadable or missing | false |
+| `secret_revision` | empty | empty | empty |
+| `reason` | empty | empty | empty |
 
 Reconcile writes `spec.timezone: UTC` on every connector CronWorkflow, so the recorded
 cron expressions read in UTC. The sweep still reads the live value: a CronWorkflow
@@ -399,14 +408,17 @@ instance of it — which is domain logic that belongs in one tested module, not 
 
 Ledger reads provide sync history and the configured set. Schedule enrichment reads saved requests
 from MariaDB and lists CronWorkflows once per summary request. It verifies instance identity and
-computes status and the row schedule from the live object. A database or list failure sets
-`schedule_read_error` and clears schedule fields while preserving history. A source id rejected
+computes status and the row schedule from the live object. A failed read of the ledger or
+of the instance list fails the summary. The instance list includes the pauses, which are in the same
+database as the saved requests. So a MariaDB outage answers 503. When only the read of the
+CronWorkflows fails, the summary sets `schedule_read_error` and clears schedule fields while
+preserving history. A source id rejected
 by the service, an excessive job-name length, an identity mismatch or an invalid schedule clears
 only that row's schedule and observation and sets `schedule_request.read_error`; the page shows
 Unavailable with its reason while the other rows retain their statuses. A job with `spec.suspend`
 reports `paused` (Paused), regardless of the saved request, and shows no next runs. Pure functions merge them into
-connector summaries, resolve the quiet states from the configured set, order rows by
-attention (FR-8), and mark unknowns explicitly (FR-7). Serves the bounded sync history for
+connector summaries, resolve the quiet states from the instance list, order the rows
+(FR-8; section 7.4 of the [management spec](../management/SPEC.md)), and mark unknowns explicitly (FR-7). Serves the bounded sync history for
 the expansion (FR-6), and measures the interval between the recent sealed ticks so the pane
 can date the picture it is showing (FR-12). The configured-set read identifies the instances; live enrichment supplies the applied schedule,
 timezone, origin and suspension (FR-13).
@@ -414,7 +426,7 @@ timezone, origin and suspension (FR-13).
 ##### Responsibility boundaries
 
 Holds no bronze access; never calls the mover; never classifies freshness; ships no verdict
-enum — the attention order sorts the rows and is not serialised, and neither is the judgement
+enum — the rank that sorts the rows is not serialised, and neither is the judgement
 that recording has stopped. A missing ledger table leaves nothing to serve: the endpoint
 answers an empty list rather than erroring (FR-10).
 
@@ -448,16 +460,14 @@ The page does not display the schedule origin; the API still serves it.
 A null schedule renders as `—` without a tooltip (FR-13). Header text may wrap onto two
 lines in this table; body cells retain their existing wrapping.
 
-A non-null schedule has a focusable button with `aria-describedby` linking to a tooltip
-on hover or keyboard focus. The tooltip shows the recorded cron expressions, one per line
-in monospace, with a muted line below: the timezone or `controller time`. When `suspended`
-is true the muted line appends ` · suspended`. Column text and tooltip explanations follow
-this precedence:
+A start time is plain text and takes no keyboard focus. A tooltip on hover gives the exact start
+time in UTC. `Unknown` takes keyboard focus, and its tooltip on hover or focus gives the reason. The schedule section of the expanded row states the schedule and the next starts.
+Column text and tooltip explanations follow this precedence:
 
-1. Suspended: `Suspended`, with `Suspended: no run is scheduled.` in the tooltip.
-2. Null timezone: `Unknown`, with `Next run unknown: this schedule runs in the Argo controller's timezone, which is not recorded.` in the tooltip.
-3. Any unreadable expression: `Unknown`, with `Next run unknown: a recorded expression cannot be read.` in the tooltip.
-4. Otherwise: the approximate relative interval, with the recorded schedule in the tooltip.
+1. Suspended, Checking, or Failing because of the settings: `—` without a tooltip.
+2. Null timezone: `Unknown`, with `The time zone of the schedule is unknown.` in the tooltip.
+3. Any unreadable expression: `Unknown`, with `The schedule cannot be read.` in the tooltip.
+4. Otherwise: the approximate relative interval, with the exact start time in UTC in the tooltip.
 
 Croner uses five fields and day-of-month/day-of-week OR semantics to match Argo's
 robfig/cron v3, including `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly`.
@@ -500,8 +510,12 @@ design.
   "connectors": [
     {
       "connector": "example-tracker",
+      "title": "Example Tracker",
       "tenant_id": "example-tenant",
       "source_id": "example-tracker-main",
+      "display_name": "Example team",
+      "read_only": false,
+      "included_with": null,
       "configured": true,
       "schedule": {
         "crons": ["0 22 * * *"],
@@ -524,8 +538,10 @@ design.
 `GET /v1/connector-health/{connector}/syncs` — one connector's recent syncs, newest first,
 bounded. The window holds only the syncs of the caller's tenant. The service takes the tenant
 from the caller's session. `source_id` is an optional query parameter. It narrows the window to
-one installation in that tenant. The answer echoes the tenant and the source id, so a caller can
-tell a window about one installation from a window about all of them:
+one installation in that tenant. When the ledger read fails, the answer holds the stored runs.
+Without stored runs, it answers 503, or 429 for a spent ClickHouse quota. The answer echoes the
+tenant and the source id, so a caller can tell a window about one installation from a window about
+all of them:
 
 ```json
 {
@@ -573,7 +589,7 @@ Shape rules that the generated contract enforces:
   knows what cadence was intended, and reading one from chart values would assert a schedule
   the surface cannot verify.
 - **No field says recording has stopped.** The service ships the two clocks and the interval;
-  the pane words the conclusion. Same rule as the attention order, which sorts the rows and is
+  the pane words the conclusion. Same rule as the rank that sorts the rows, which is
   never serialised — a verdict on the wire is a verdict some other client will read
   differently (FR-7).
 - `history_available` is false when nothing has been recorded at all, so the page can say so
@@ -717,7 +733,8 @@ sequenceDiagram
     A->>L: gaps between the recent sealed ticks
     A->>L: newest sync per connector instance
     A->>L: configured set at that tick
-    A-->>P: one row per connector instance, ordered by attention
+    A->>L: removal records
+    A-->>P: one row per connector instance, in the order of FR-8
     P->>A: GET /v1/connector-health/{connector}/syncs (optionally scoped to one instance)
     A->>L: that connector's recent syncs, narrowed to the instance when one was named
     A-->>P: bounded window, newest first, echoing the scope it answered for
@@ -749,7 +766,7 @@ customer extracts, which must never carry service rows.
 | `connector` | `LowCardinality(String)` | hyphenated connector name; empty on the seal row |
 | `insight_tenant_id` | `LowCardinality(String)` | the instance's tenant; empty on the seal row, and on history no instance can be shown to own |
 | `source_id` | `LowCardinality(String)` | the instance's own id within that tenant; empty on the same rows |
-| `event` | `LowCardinality(String)` | `sync.completed` \| `connector.configured` \| `sweep.completed` |
+| `event` | `LowCardinality(String)` | `sync.completed` \| `connector.configured` \| `connector.check_failed` \| `sweep.completed` |
 | `status` | `LowCardinality(String)` | on a sync row, the mover's own word or `unknown`; empty elsewhere |
 | `started_at` | `Nullable(DateTime64(3, 'UTC'))` | when the mover says the sync began; NULL for a job it has not started |
 | `job_updated_at` | `Nullable(DateTime64(3, 'UTC'))` | the mover's last word about the job — its last update, or its start while it is still in flight. The axis the watermark moves along and the field the listing is ordered and filtered by; never NULL on a sync row |
@@ -759,6 +776,8 @@ customer extracts, which must never carry service rows.
 | `schedule_timezone` | `LowCardinality(String) DEFAULT ''` | on configured rows, the live CronWorkflow's `spec.timezone`; empty otherwise or when absent, unreadable or missing |
 | `schedule_origin` | `LowCardinality(String) DEFAULT ''` | on configured rows, the live CronWorkflow's `insight.cyberfabric.com/schedule-origin` annotation; empty otherwise or when absent, unreadable or missing |
 | `schedule_suspended` | `Bool DEFAULT false` | on configured rows, the live CronWorkflow's `spec.suspend`; false otherwise or when absent, unreadable or missing |
+| `secret_revision` | `String DEFAULT ''` | on a result row, the `resourceVersion` of the connector Secret that the run read; empty on every other row |
+| `reason` | `String DEFAULT ''` | on a `connector.check_failed` result row, why the check or the provisioning failed, without the value of a secret field of 4 or more characters; empty otherwise |
 
 `ENGINE = /*@@REPLICATED@@*/MergeTree` (`MergeTree` on a single node, `ReplicatedMergeTree` on a
 cluster), `PARTITION BY toYYYYMM(ts)`,
@@ -770,7 +789,7 @@ read locality rather than identity, and `connector` already narrows a per-instan
 handful of rows the aggregate then groups — while rewriting the key on an install that already
 holds months of history would buy that install nothing.
 
-`event` leads the sort key because every read filters on it first and the three row classes
+`event` leads the sort key because every read filters on it first and the row classes
 have nothing to say to each other:
 
 | Read | Narrowed by |

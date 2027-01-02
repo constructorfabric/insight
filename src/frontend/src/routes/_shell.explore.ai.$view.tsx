@@ -6,7 +6,7 @@ import { aiItem } from "@/lib/portal/portal-routes";
 
 export const Route = createFileRoute("/_shell/explore/ai/$view")({
   beforeLoad: ({ params }) => {
-    if (!aiItem(params.view)) throw redirect({ to: "/explore/ai", replace: true });
+    if (!aiItem(params.view)) throw redirect({ to: "/explore/ai", search: true, replace: true });
   },
   staticData: { zone: "aicost" },
   component: AiView,

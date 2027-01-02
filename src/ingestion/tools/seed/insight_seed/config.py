@@ -211,11 +211,11 @@ def parse_flag(env: Mapping[str, str], name: str, *, default: bool) -> bool:
 
 
 def cross_tenant_fixture_enabled(env: Mapping[str, str]) -> bool:
-    """Whether to write the second tenant's cross-tenant refusal fixture.
+    """Whether to write the second tenant: its caller and the twins.
 
     On by default, because the compose stand's test suite asserts against it. A
-    cluster stand turns it off: the fixture trips identity-resolution's
-    tenant-mismatch guard, which then aborts every scheduled projection run.
+    cluster stand turns it off: its chart has one tenant, so the caller has no
+    realm to sign in to.
     """
     return parse_flag(env, CROSS_TENANT_FIXTURE_ENV, default=True)
 
@@ -375,7 +375,7 @@ def parse_dev_user_email(env: Mapping[str, str]) -> str:
 def v3_core_present(env: Mapping[str, str]) -> bool:
     """Whether the stand runs insight-v3-core.
 
-    False by default. Compose always runs the service and sets the flag;
-    `seed-stand.sh` sets it when the release holds an insight-v3-core Deployment.
+    False by default. Compose always runs the gear and sets the flag;
+    `seed-stand.sh` sets it when the analytics ConfigMap has the insight-v3-core gear.
     """
     return parse_flag(env, V3_CORE_ENV, default=False)

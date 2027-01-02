@@ -91,3 +91,4 @@ gears:
       clickhouse_url: ""
       clickhouse_database: "insight"
       identity_url: ""
+      show_mock_connector: true

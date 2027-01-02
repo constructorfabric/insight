@@ -65,7 +65,8 @@ import { EvidenceDialogContext } from "@/components/metric-evidence-context";
 
 import { roleChoices } from "@/lib/portal/score-role-choices";
 
-import { ScoreListView, ScoringScreen } from "./scoring-view";
+import { ScoringScreen } from "./scoring-screen";
+import { ScoreListView } from "./scoring-view";
 
 const MANAGER = "00000000-0000-4000-8000-000000000001";
 const REPORT = "00000000-0000-4000-8000-000000000002";
@@ -301,7 +302,7 @@ describe("ScoreListView role chips", () => {
 
 describe("ScoringScreen", () => {
   beforeEach(async () => {
-    portalRouter.reset("/people/manager/team/score");
+    portalRouter.reset("/people/work-profiles");
     mocks.list = { data: list(), isPending: false, isError: false, error: null };
     mocks.roster = null;
     mocks.filtered = null;
@@ -318,9 +319,8 @@ describe("ScoringScreen", () => {
 
   it("explains what a metric is and how it is calculated in the score pillars and the calculation", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
@@ -355,7 +355,7 @@ describe("ScoringScreen", () => {
       <EvidenceDialogContext.Provider
         value={{ openEvidence: vi.fn(), openEvidenceTargets, openEvidencePeople: vi.fn() }}
       >
-        <ScoringScreen person={MANAGER} />
+        <ScoringScreen person={REPORT} />
       </EvidenceDialogContext.Provider>,
     );
 
@@ -364,7 +364,6 @@ describe("ScoringScreen", () => {
 
   it("opens the evidence dialog of a built-in metric for the person and the score window", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.definitions["git.review_wait_share"] = {
       ...mocks.definitions["git.review_wait_share"]!,
       metric_key: "git.review_wait_share",
@@ -395,7 +394,6 @@ describe("ScoringScreen", () => {
 
   it("opens the personal records dialog of a personal metric for the person and the score window", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.personal = [
       {
         metric_key: "personal.7b0c3d1e-0000-4000-8000-000000000009",
@@ -418,7 +416,6 @@ describe("ScoringScreen", () => {
 
   it("opens no records panel of its own from a metric value", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.definitions["git.review_wait_share"]!.drilldown = { granularity: ["event"] };
     mocks.detail = loaded(detail());
     withEvidence();
@@ -452,10 +449,9 @@ describe("ScoringScreen", () => {
     ],
   ])("keeps the value of %s as plain text", async (_name, build, provided) => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = loaded(build());
     if (provided) withEvidence();
-    else render(<ScoringScreen person={MANAGER} />);
+    else render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
@@ -465,7 +461,6 @@ describe("ScoringScreen", () => {
 
   it("explains a personal metric with its own description", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     const personal = detail();
     personal.person.pillars[0].metrics[0] = {
       ...personal.person.pillars[0].metrics[0],
@@ -479,7 +474,7 @@ describe("ScoringScreen", () => {
       },
     ];
     mocks.detail = loaded(personal);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     await user.click(screen.getByRole("button", { name: "About Review wait" }));
@@ -490,11 +485,10 @@ describe("ScoringScreen", () => {
 
   it("shows no metric info for a run saved without metric sources", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     const old = detail();
     old.person.pillars[0].metrics[0] = { ...old.person.pillars[0].metrics[0], source: null };
     mocks.detail = loaded(old);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
@@ -511,7 +505,7 @@ describe("ScoringScreen", () => {
       ],
     );
     mocks.list = { data, isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     await user.click(screen.getByRole("tab", { name: "IC" }));
     expect(portalRouter.search.role).toBe("00000000-0000-4000-8000-0000000000a1");
@@ -524,7 +518,6 @@ describe("ScoringScreen", () => {
     const user = userEvent.setup();
     const manager = "00000000-0000-4000-8000-0000000000a2";
     const reviewer = "00000000-0000-4000-8000-0000000000a3";
-    portalRouter.set({ focus: REPORT });
     mocks.detail = {
       data: {
         ...detail(),
@@ -537,7 +530,7 @@ describe("ScoringScreen", () => {
       isError: false,
       error: null,
     };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     const pillars = screen.getByRole("heading", { name: "Score pillars" });
     const extra = screen.getByRole("heading", { name: "Additional roles" });
@@ -564,7 +557,7 @@ describe("ScoringScreen", () => {
     const manager = "00000000-0000-4000-8000-0000000000a2";
     const reviewer = "00000000-0000-4000-8000-0000000000a3";
     const ic = "00000000-0000-4000-8000-0000000000a1";
-    portalRouter.set({ focus: REPORT, role: manager });
+    portalRouter.set({ role: manager });
     mocks.detail = {
       data: {
         ...detail(),
@@ -580,7 +573,7 @@ describe("ScoringScreen", () => {
       isError: false,
       error: null,
     };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     const pillars = screen.getByRole("heading", { name: "Score pillars" });
     const others = screen.getByRole("heading", { name: "Other roles" });
@@ -599,16 +592,68 @@ describe("ScoringScreen", () => {
     expect(portalRouter.search.role).toBeUndefined();
   });
 
-  it("shows a missing metric as a plain 0 with a highlight and a dash when the median is absent", async () => {
+  it("shows an n/a metric without a highlight and with the share tooltip", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
+    const missing = detail();
+    missing.person.pillars[0].metrics[0] = {
+      ...missing.person.pillars[0].metrics[0],
+      raw: null,
+      median: null,
+      percentile: null,
+      applicable: false,
+      share: null,
+    };
+    mocks.detail = loaded(missing);
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    const value = within(screen.getByTestId("scoring-metric-row")).getByRole("button", { name: "n/a" });
+    expect(value).not.toHaveClass("bg-amber-100");
+    expect(value).toHaveAttribute("aria-describedby");
+    expect(value).toHaveClass("underline");
+    expect(document.getElementById(value.getAttribute("aria-describedby") ?? "")).toHaveTextContent(
+      "Nothing to measure in this period. This metric gives no score. Its share goes to the other metrics of the pillar.",
+    );
+    expect(screen.getByTestId("scoring-metric-weight")).toHaveTextContent("—");
+    expect(screen.getByText("Median —")).toBeInTheDocument();
+  });
+
+  it("shows a less-is-better count with no source data as n/a with no share", async () => {
+    const user = userEvent.setup();
+    const sourceless = detail();
+    sourceless.person.pillars[0].metrics[0] = {
+      ...sourceless.person.pillars[0].metrics[0],
+      label: "Stale in progress",
+      unit: "tasks",
+      better: "less",
+      no_value: "zero",
+      raw: null,
+      percentile: 0,
+      applicable: false,
+      share: null,
+    };
+    mocks.detail = loaded(sourceless);
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    const row = screen.getByTestId("scoring-metric-row");
+    expect(within(row).getByRole("button", { name: "n/a" })).toBeInTheDocument();
+    expect(within(row).queryByText("0")).not.toBeInTheDocument();
+    expect(screen.getByTestId("scoring-metric-weight")).toHaveTextContent("—");
+  });
+
+  it("keeps a stored run's missing value as 0 with its weight share", async () => {
+    const user = userEvent.setup();
     const missing = detail();
     missing.person.pillars[0].metrics[0] = {
       ...missing.person.pillars[0].metrics[0],
       raw: null,
       median: null,
     };
-    mocks.definitions["git.review_wait_share"]!.drilldown = { granularity: ["event"] };
+    mocks.definitions["git.review_wait_share"] = {
+      ...mocks.definitions["git.review_wait_share"]!,
+      drilldown: { granularity: ["event"] },
+    };
     mocks.detail = loaded(missing);
     withEvidence();
 
@@ -616,33 +661,33 @@ describe("ScoringScreen", () => {
     const value = within(screen.getByTestId("scoring-metric-row")).getByText("0");
     expect(value).toHaveClass("bg-amber-100");
     expect(screen.queryByRole("button", { name: /^Records behind/ })).not.toBeInTheDocument();
-    expect(screen.getByText("Median —")).toBeInTheDocument();
+    expect(screen.getByTestId("scoring-metric-weight")).toHaveTextContent(/^100% of pillar$/);
   });
 
   it("opens the caller's own profile when the caller has no reports", () => {
     mocks.list = { data: { ...list(), has_reports: false }, isPending: false, isError: false, error: null };
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /All profiles/ })).not.toBeInTheDocument();
   });
 
   it("lists the people identity returned and opens one score", async () => {
     const user = userEvent.setup();
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByText("Ada Manager")).toBeInTheDocument();
     expect(screen.getByText("Bea Report")).toBeInTheDocument();
     expect(screen.queryByText("Cyd Stranger")).not.toBeInTheDocument();
 
     await user.click(screen.getByText("Bea Report"));
-    expect(portalRouter.search.focus).toBe(REPORT);
+    expect(portalRouter.pathname).toBe(`/people/${REPORT}/work-profile`);
   });
 
   it("shows the person score, the split, and the unscored context", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getAllByText("40").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Developing").length).toBeGreaterThan(0);
@@ -653,18 +698,16 @@ describe("ScoringScreen", () => {
   });
 
   it("closes the pillar list with a total row instead of an equation", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByTestId("scoring-total")).toHaveTextContent(/^Total40 pts$/);
     expect(screen.queryByText(/40 = 40/)).not.toBeInTheDocument();
   });
 
   it("shows no rank and no person ahead on a person's score", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.queryByText(/Rank \d+ of/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Ada Manager/)).not.toBeInTheDocument();
@@ -672,17 +715,16 @@ describe("ScoringScreen", () => {
   });
 
   it("keeps the Rank column in the list of scores", () => {
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByRole("columnheader", { name: "Rank" })).toBeInTheDocument();
   });
 
   it("does not call a scored person unscored when the run has no comparison", () => {
-    portalRouter.set({ focus: REPORT });
     const scored = detail();
     scored.person.change = null;
     mocks.detail = loaded(scored);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
     expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
@@ -691,7 +733,7 @@ describe("ScoringScreen", () => {
   it("labels the period like the period bar", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 6, 10));
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByText(/Formula 1\.2 · 11 Sept? – 9 Dec/)).toBeInTheDocument();
     expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
@@ -701,9 +743,8 @@ describe("ScoringScreen", () => {
   it("names the exact scored window on a person's score", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 6, 10));
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByText(/11 Sept? – 9 Dec/)).toBeInTheDocument();
     expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
@@ -714,9 +755,8 @@ describe("ScoringScreen", () => {
   it("labels the comparison window like the period bar", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 6, 10));
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByText(/13 Jun – 10 Sept?/)).toBeInTheDocument();
     expect(screen.queryByText("6 May – 5 Jun")).not.toBeInTheDocument();
@@ -724,18 +764,16 @@ describe("ScoringScreen", () => {
   });
 
   it("shows no Experimental badge on a person's score", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.queryByText("Experimental")).not.toBeInTheDocument();
   });
 
   it("explains the team part of the change", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: "About From the peers" }));
 
@@ -744,9 +782,8 @@ describe("ScoringScreen", () => {
 
   it("explains the person's own part of the change", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: "About From this person" }));
 
@@ -754,25 +791,23 @@ describe("ScoringScreen", () => {
   });
 
   it("adds no line under the first-ranked person's score", () => {
-    portalRouter.set({ focus: REPORT });
     const first = detail();
     first.person.rank = 1;
     mocks.detail = loaded(first);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.queryByText(/First of/)).not.toBeInTheDocument();
   });
 
   it("titles the list Work profiles, without the formula version", () => {
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByRole("heading", { name: "Work profiles" })).toBeInTheDocument();
   });
 
   it("titles a person's page with the person's name", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
     expect(screen.queryByText("Bea Report")).not.toBeInTheDocument();
@@ -780,18 +815,16 @@ describe("ScoringScreen", () => {
   });
 
   it("shows the formula version on a person's score", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByText("Formula 1.2")).toBeInTheDocument();
     expect(screen.queryByText("Scoring 1.2")).not.toBeInTheDocument();
   });
 
   it("keeps the calculation closed at the end of the page until it is opened", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     const toggle = screen.getByRole("button", { name: "How it was calculated" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -800,9 +833,8 @@ describe("ScoringScreen", () => {
 
   it("explains a metric, a pillar and the points in three short steps", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
@@ -818,15 +850,22 @@ describe("ScoringScreen", () => {
     );
     expect(steps[2]).toHaveTextContent("Pillar points = pillar value × pillar weight. The score is the sum of the points.");
     expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
-    expect(screen.getByText("No value stays, counts as 0, and lowers the score.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "A count with no data is 0. Where more is better, 0 gives no points. Where less is better and the source of the metric has no data for the person, the count is n/a.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("n/a gives no score. Its share goes to the other metrics of the pillar."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No value stays, counts as 0, and lowers the score.")).not.toBeInTheDocument();
     expect(screen.queryByText(/Score: 40 = 40/)).not.toBeInTheDocument();
   });
 
   it("shows no 'factor' or 'level' anywhere on a person's score", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
@@ -835,22 +874,20 @@ describe("ScoringScreen", () => {
   });
 
   it("names the change column in words in the list and on a person's score", () => {
-    const { unmount } = render(<ScoringScreen person={MANAGER} />);
+    const { unmount } = render(<ScoringScreen />);
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
     expect(screen.queryByText("Δ")).not.toBeInTheDocument();
     unmount();
 
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
     expect(screen.getByRole("columnheader", { name: "Change" })).toBeInTheDocument();
     expect(screen.queryByText("Δ")).not.toBeInTheDocument();
   });
 
   it("names the section Score pillars and keeps a gap under the title", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByRole("heading", { name: "Score pillars" })).toBeInTheDocument();
     expect(screen.queryByText("Score ingredients")).not.toBeInTheDocument();
@@ -859,9 +896,8 @@ describe("ScoringScreen", () => {
 
   it("keeps an open pillar open when another pillar opens", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: twoPillars(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     await user.click(screen.getByRole("button", { name: /Care/ }));
@@ -879,30 +915,30 @@ describe("ScoringScreen", () => {
 
   it("shows the weight of each metric in an open pillar", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
-    mocks.detail = { data: twoPillars(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    const opened = twoPillars();
+    opened.person.pillars[1]!.metrics[0] = { ...opened.person.pillars[1]!.metrics[0]!, weight: 75, share: 80 };
+    opened.person.pillars[1]!.metrics[1] = { ...opened.person.pillars[1]!.metrics[1]!, weight: 25, share: 20 };
+    mocks.detail = { data: opened, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Care/ }));
 
     const rows = within(screen.getByRole("list", { name: "Care metrics" })).getAllByTestId("scoring-metric-row");
-    expect(within(rows[0]!).getByTestId("scoring-metric-weight")).toHaveTextContent(/^75% of pillar$/);
-    expect(within(rows[1]!).getByTestId("scoring-metric-weight")).toHaveTextContent(/^25% of pillar$/);
+    expect(within(rows[0]!).getByTestId("scoring-metric-weight")).toHaveTextContent("80% of pillar (was 75%)");
+    expect(within(rows[1]!).getByTestId("scoring-metric-weight")).toHaveTextContent("20% of pillar (was 25%)");
     expect(screen.queryByTestId("scoring-metric-weight-header")).not.toBeInTheDocument();
   });
 
   it("counts the metrics of each pillar in the score pillars", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("100% · 1 metric");
   });
 
   it("centres each band name under its range on the bar", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     const bands = within(screen.getByTestId("scoring-bands"));
     expect(bands.getByText("Building")).toHaveStyle({ width: "30%" });
@@ -914,11 +950,10 @@ describe("ScoringScreen", () => {
 
   it("draws each pillar as metric boxes, its value of 100, and its points", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     const percent = detail();
     percent.person.pillars[0].metrics[0] = { ...percent.person.pillars[0].metrics[0], unit: "%", raw: 25.08 };
     mocks.detail = loaded(percent);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
@@ -936,9 +971,8 @@ describe("ScoringScreen", () => {
 
   it("ends the scheme with the score and its band range", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
@@ -949,9 +983,8 @@ describe("ScoringScreen", () => {
 
   it("shows no config version in the calculation", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
@@ -962,11 +995,10 @@ describe("ScoringScreen", () => {
 
   it("shows each metric's share of its pillar and how they make the pillar value", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     const partial = detail();
     partial.person.pillars[0].level = 48;
     partial.person.pillars[0].metrics = [
-      { ...partial.person.pillars[0].metrics[0], weight: 30 },
+      { ...partial.person.pillars[0].metrics[0], weight: 10, share: 60 },
       {
         metric_id: "pickup",
         label: "Pickup time",
@@ -974,12 +1006,13 @@ describe("ScoringScreen", () => {
         raw: 2,
         percentile: 60,
         median: 3,
-        weight: 20,
+        weight: 90,
+        share: 40,
         better: "less",
       },
     ];
     mocks.detail = loaded(partial);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
@@ -998,18 +1031,16 @@ describe("ScoringScreen", () => {
   });
 
   it("hides the calculation section for a person who is not scored", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: notScored(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.queryByRole("button", { name: "How it was calculated" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "How it works" })).not.toBeInTheDocument();
   });
 
   it("hides the formula line and the band bar of a not-scored person and keeps the window", () => {
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: notScored(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.queryByText(/Formula/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("scoring-bands")).not.toBeInTheDocument();
@@ -1018,11 +1049,10 @@ describe("ScoringScreen", () => {
   });
 
   it("says there is no previous score when a scored person has no change", () => {
-    portalRouter.set({ focus: REPORT });
     const first = detail();
     first.person.change = null;
     mocks.detail = loaded(first);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByRole("heading", { name: /What's changed/ })).toBeInTheDocument();
     expect(screen.getByText("No previous score")).toBeInTheDocument();
@@ -1036,7 +1066,7 @@ describe("ScoringScreen", () => {
     empty.formula_version = null;
     empty.roles = [IC, MANAGER_CHIP];
     mocks.list = loaded(empty);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByText("Nobody is scored in this role.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -1058,7 +1088,7 @@ describe("ScoringScreen", () => {
     mocks.roster = loaded(full);
     mocks.filtered = loaded(narrowed);
     portalRouter.set({ role: IC_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(chipLabels()).toEqual(["All", "IC", "Manager", "PM"]);
     expect(screen.getByRole("tab", { name: "IC" })).toHaveAttribute("aria-selected", "true");
@@ -1080,7 +1110,7 @@ describe("ScoringScreen", () => {
     mocks.filtered = loaded(narrowed);
     mocks.roster = { data: null, isPending: true, isError: false, error: null };
     portalRouter.set({ role: IC_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(chipLabels()).toEqual(["All", "IC"]);
     expect(screen.getByText("Ada Example")).toBeInTheDocument();
@@ -1099,7 +1129,7 @@ describe("ScoringScreen", () => {
     mocks.roster = loaded(full);
     mocks.filtered = loaded(empty);
     portalRouter.set({ role: PM_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByText("Ada Example")).toBeInTheDocument();
     expect(screen.getByText("Bea Example")).toBeInTheDocument();
@@ -1115,7 +1145,7 @@ describe("ScoringScreen", () => {
     mocks.filtered = loaded(empty);
     mocks.roster = { data: null, isPending: true, isError: false, error: null };
     portalRouter.set({ role: IC_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByText("Loading scores.")).toBeInTheDocument();
     expect(screen.queryByText("Nobody is scored in this role.")).not.toBeInTheDocument();
@@ -1139,7 +1169,7 @@ describe("ScoringScreen", () => {
     mocks.roster = loaded(full);
     mocks.filtered = loaded(narrowed);
     portalRouter.set({ role: MANAGER_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(chipLabels()).toEqual(["All", "IC", "Manager"]);
     expect(screen.getByRole("tab", { name: "Manager" })).toHaveAttribute("aria-selected", "true");
@@ -1167,7 +1197,7 @@ describe("ScoringScreen", () => {
     mocks.roster = loaded(full);
     mocks.filtered = loaded(narrowed);
     portalRouter.set({ role: MANAGER_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     const cells = (name: string) => within(screen.getByText(name).closest("tr")!).getAllByRole("cell");
 
@@ -1189,7 +1219,7 @@ describe("ScoringScreen", () => {
         ],
       ),
     );
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByRole("columnheader", { name: "Main role" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Role" })).not.toBeInTheDocument();
@@ -1212,7 +1242,7 @@ describe("ScoringScreen", () => {
     mocks.roster = loaded(full);
     mocks.filtered = loaded(narrowed);
     portalRouter.set({ role: MANAGER_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(chipLabels()).toEqual(["All", "Manager"]);
   });
@@ -1223,7 +1253,7 @@ describe("ScoringScreen", () => {
     mocks.filtered = loaded(narrowed);
     mocks.roster = { data: null, isPending: false, isError: true, error: new Error("boom") };
     portalRouter.set({ role: IC_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(chipLabels()).toEqual(["All", "IC"]);
     expect(screen.getByText("Ada Example")).toBeInTheDocument();
@@ -1258,7 +1288,7 @@ describe("ScoringScreen", () => {
     mocks.roster = loaded(full);
     mocks.filtered = loaded(holders);
     portalRouter.set({ role: MANAGER_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByRole("tab", { name: "Manager" })).toHaveAttribute("aria-selected", "true");
     const holder = screen.getByRole("row", { name: /Bea Example/ });
@@ -1280,7 +1310,7 @@ describe("ScoringScreen", () => {
     mocks.roster = loaded(full);
     mocks.filtered = loaded({ ...full, role: PM, people: [], scored: 0 });
     portalRouter.set({ role: PM_ROLE });
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     await waitFor(() => expect(portalRouter.search.role).toBeUndefined());
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
@@ -1288,7 +1318,7 @@ describe("ScoringScreen", () => {
 
   it("shows the load error and no empty text when the list fails", () => {
     mocks.list = { data: null, isPending: false, isError: true, error: new Error("boom") };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByText("The scores could not be loaded.")).toBeInTheDocument();
     expect(screen.queryByText("Nobody is scored in this role.")).not.toBeInTheDocument();
@@ -1296,16 +1326,59 @@ describe("ScoringScreen", () => {
 
   it("shows a role that does not exist as not found, not as an empty role", () => {
     mocks.list = { data: null, isPending: false, isError: true, error: new CustomApiError(404, {}) };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
 
     expect(screen.getByText("This role was not found.")).toBeInTheDocument();
     expect(screen.queryByText("Nobody is scored in this role.")).not.toBeInTheDocument();
     expect(screen.queryByText(/No score yet/)).not.toBeInTheDocument();
   });
 
+  it("drops a role UUID that the list does not know and shows the visible set", async () => {
+    const dead = "00000000-0000-4000-8000-00000000dead";
+    const full = visibleSet(
+      [IC, MANAGER_CHIP],
+      [
+        [MANAGER, "Ada Example", IC],
+        [REPORT, "Bea Example", MANAGER_CHIP],
+      ],
+    );
+    mocks.roster = loaded(full);
+    mocks.filtered = { data: null, isPending: false, isError: true, error: new CustomApiError(404, {}) };
+    portalRouter.set({ role: dead });
+    render(<ScoringScreen />);
+
+    await waitFor(() => expect(portalRouter.search.role).toBeUndefined());
+    expect(screen.getByText("Ada Example")).toBeInTheDocument();
+    expect(screen.queryByText("This role was not found.")).not.toBeInTheDocument();
+  });
+
+  it("shows the no-access page when a work profile score is denied", () => {
+    mocks.detail = {
+      data: undefined,
+      isPending: false,
+      isError: true,
+      error: new CustomApiError(403, {}),
+    };
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByText("You cannot open this page.")).toBeInTheDocument();
+  });
+
+  it("says that the score was not found when the last run has no score of the person", () => {
+    mocks.detail = {
+      data: undefined,
+      isPending: false,
+      isError: true,
+      error: new CustomApiError(404, {}),
+    };
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByText("This score was not found.")).toBeInTheDocument();
+    expect(screen.queryByText("You cannot open this page.")).not.toBeInTheDocument();
+  });
+
   it("shows a percent metric as a whole percent in the score pillars", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     const percent = detail();
     percent.person.pillars[0].metrics[0] = {
       ...percent.person.pillars[0].metrics[0],
@@ -1314,7 +1387,7 @@ describe("ScoringScreen", () => {
       median: 19.6,
     };
     mocks.detail = loaded(percent);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
@@ -1323,9 +1396,8 @@ describe("ScoringScreen", () => {
 
   it("opens a pillar's metrics as plain lines, not a table", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     const flow = screen.getByRole("button", { name: /Flow/ });
     expect(flow).toHaveAttribute("aria-expanded", "false");
@@ -1340,29 +1412,27 @@ describe("ScoringScreen", () => {
 
   it("colours a metric value by whether it is better than the median", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     const better = detail();
     better.person.pillars[0].metrics[0] = { ...better.person.pillars[0].metrics[0], raw: 0.1, median: 0.2 };
     mocks.detail = loaded(better);
-    const { unmount } = render(<ScoringScreen person={MANAGER} />);
+    const { unmount } = render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     expect(screen.getByText("0.1 share")).toHaveClass("text-success");
     unmount();
 
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     expect(screen.getByText("0.43 share")).toHaveClass("text-destructive");
   });
 
   it("shows a median without trailing zeros", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     const half = detail();
     half.person.pillars[0].metrics[0] = { ...half.person.pillars[0].metrics[0], unit: "PRs", raw: 66, median: 68.5 };
     mocks.detail = loaded(half);
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
@@ -1371,22 +1441,341 @@ describe("ScoringScreen", () => {
 
   it("compares each metric with the median of the people the viewer can see", async () => {
     const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen person={REPORT} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
     expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 0.43 share · Median 0.2 share100% of pillar$/);
     expect(
-      screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people you can see."),
+      screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people in the role."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/team median/)).not.toBeInTheDocument();
   });
 
   it("says when a score has not been published", () => {
     mocks.list = { data: null, isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
+    render(<ScoringScreen />);
     expect(screen.getByText(/No score yet/)).toBeInTheDocument();
+  });
+
+  it("shows a zero count in normal text and no points in the calculation", async () => {
+    const user = userEvent.setup();
+    const zero = detail();
+    zero.person.pillars[0].metrics[0] = {
+      ...zero.person.pillars[0].metrics[0],
+      label: "Stories delivered",
+      unit: "stories",
+      raw: 0,
+      median: 0,
+      percentile: 0,
+      better: "more",
+      applicable: true,
+      share: 100,
+      no_value: "zero",
+    };
+    mocks.detail = loaded(zero);
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    const value = within(screen.getByTestId("scoring-metric-row")).getByText("0 stories");
+    expect(value).not.toHaveClass("bg-amber-100");
+
+    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+    expect(screen.getByText("0 · no points")).toBeInTheDocument();
+  });
+
+  it("shows a redistributed share with one decimal and the old weight", async () => {
+    const user = userEvent.setup();
+    const flow = detail();
+    const base = flow.person.pillars[0].metrics[0]!;
+    flow.person.pillars[0].applicable = true;
+    flow.person.pillars[0].share = 10;
+    flow.person.pillars[0].metrics = [
+      { ...base, metric_id: "merge", label: "PR merge rate", raw: null, applicable: false, share: null, weight: 45 },
+      { ...base, metric_id: "stale", label: "Stale in progress", weight: 25, share: 45.5, applicable: true },
+      { ...base, metric_id: "cycle", label: "PR cycle time p75", weight: 25, share: 45.5, applicable: true },
+      { ...base, metric_id: "logged", label: "Logged time", weight: 5, share: 9.1, applicable: true, unit: "h", raw: 20 },
+    ];
+    mocks.detail = loaded(flow);
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    const rows = screen.getAllByTestId("scoring-metric-row");
+    expect(within(rows[1]!).getByTestId("scoring-metric-weight")).toHaveTextContent("45.5% of pillar (was 25%)");
+    expect(within(rows[2]!).getByTestId("scoring-metric-weight")).toHaveTextContent("45.5% of pillar (was 25%)");
+    expect(within(rows[3]!).getByTestId("scoring-metric-weight")).toHaveTextContent("9.1% of pillar (was 5%)");
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("· 4 metrics");
+  });
+
+  it("rounds a share of 83.3 and 16.7 and drops a trailing zero", async () => {
+    const user = userEvent.setup();
+    const flow = detail();
+    const base = flow.person.pillars[0].metrics[0]!;
+    flow.person.pillars[0].metrics = [
+      { ...base, metric_id: "stale", label: "Stale in progress", weight: 25, share: 83.333, applicable: true },
+      { ...base, metric_id: "logged", label: "Logged time", weight: 5, share: 16.666, applicable: true },
+    ];
+    mocks.detail = loaded(flow);
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    const rows = screen.getAllByTestId("scoring-metric-row");
+    expect(within(rows[0]!).getByTestId("scoring-metric-weight")).toHaveTextContent("83.3% of pillar (was 25%)");
+    expect(within(rows[1]!).getByTestId("scoring-metric-weight")).toHaveTextContent("16.7% of pillar (was 5%)");
+  });
+
+  it("leaves an n/a metric out of the pillar sum", async () => {
+    const user = userEvent.setup();
+    const flow = detail();
+    const base = flow.person.pillars[0].metrics[0]!;
+    flow.person.pillars[0].level = 70;
+    flow.person.pillars[0].metrics = [
+      { ...base, metric_id: "merge", label: "PR merge rate", applicable: false, share: null, raw: null, percentile: null },
+      { ...base, metric_id: "stale", label: "Stale in progress", weight: 25, share: 83.3, percentile: 70, applicable: true },
+      { ...base, metric_id: "logged", label: "Logged time", weight: 5, share: 16.7, percentile: 40, applicable: true },
+    ];
+    mocks.detail = loaded(flow);
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+    expect(screen.getByText("PR merge rate: n/a")).toBeInTheDocument();
+    const share = screen.getByText("n/a · no share");
+    expect(share).toBeInTheDocument();
+    expect(share).not.toHaveClass("first-letter:uppercase");
+    expect(screen.getByText("70 × 83.3% + 40 × 16.7% ≈ 70")).toBeInTheDocument();
+  });
+
+  it("shows an n/a pillar and gives its weight to the other pillars", () => {
+    const profile = detail();
+    const base = profile.person.pillars[0]!;
+    const metric = base.metrics[0]!;
+    profile.person.pillars = [
+      {
+        ...base,
+        id: "flow",
+        name: "Flow",
+        weight: 10,
+        applicable: false,
+        share: null,
+        points: 0,
+        band: null,
+        metrics: [{ ...metric, applicable: false, share: null, raw: null }],
+      },
+      {
+        ...base,
+        id: "delivery",
+        name: "Delivery",
+        weight: 45,
+        applicable: true,
+        share: 50,
+        metrics: [{ ...metric, metric_id: "stories", applicable: true, share: 100 }],
+      },
+    ];
+    mocks.detail = loaded(profile);
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("n/a · 1 metric");
+    expect(within(screen.getByRole("button", { name: /Flow/ })).getByTestId("scoring-pillar-dot")).toHaveClass(
+      "bg-muted",
+    );
+    expect(screen.getByRole("button", { name: /Delivery/ })).toHaveTextContent("50% (was 45%)");
+    const changed = screen.getByRole("table");
+    expect(changed).toHaveTextContent("n/a");
+    expect(changed).toHaveTextContent("50% (was 45%)");
+    expect(changed).not.toHaveTextContent("10%");
+  });
+
+  it("shows the current share of every pillar when one pillar is n/a", () => {
+    const profile = detail();
+    const base = profile.person.pillars[0]!;
+    const metric = base.metrics[0]!;
+    profile.person.pillars = [
+      { ...base, id: "delivery", name: "Delivery", weight: 45, applicable: true, share: 50, points: 10, metrics: [metric] },
+      { ...base, id: "quality", name: "Quality", weight: 25, applicable: true, share: 27.777, points: 8, metrics: [{ ...metric, metric_id: "stale" }] },
+      { ...base, id: "flow", name: "Flow", weight: 20, applicable: true, share: 22.222, points: 4, metrics: [{ ...metric, metric_id: "hours" }] },
+    ];
+    profile.person.change = {
+      was: 20,
+      now: 22,
+      total: 2,
+      from_this_person: 1,
+      from_peers: 1,
+      pillars: [
+        { id: "delivery", was: 8, now: 10, delta: 2 },
+        { id: "quality", was: 7, now: 8, delta: 1 },
+        { id: "flow", was: 5, now: 4, delta: -1 },
+      ],
+    };
+    mocks.detail = loaded(profile);
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByRole("button", { name: /Delivery/ })).toHaveTextContent("50% (was 45%)");
+    expect(screen.getByRole("button", { name: /Quality/ })).toHaveTextContent("27.8% (was 25%)");
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("22.2% (was 20%)");
+    const changed = screen.getByRole("table");
+    expect(changed).toHaveTextContent("50% (was 45%)");
+    expect(changed).toHaveTextContent("27.8% (was 25%)");
+    expect(changed).toHaveTextContent("22.2% (was 20%)");
+  });
+
+  it("does not call a stored zero no points when the percentile is not zero", async () => {
+    const user = userEvent.setup();
+    const opened = detail();
+    opened.person.pillars[0].metrics[0] = {
+      ...opened.person.pillars[0].metrics[0]!,
+      raw: 0,
+      percentile: 40,
+      better: "more",
+      no_value: "zero",
+      applicable: true,
+    };
+    mocks.detail = loaded(opened);
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+    expect(screen.queryByText("0 · no points")).not.toBeInTheDocument();
+  });
+
+  it("shows No data in place of the score and keeps the pillars", () => {
+    const profile = detail();
+    profile.person = {
+      ...profile.person,
+      scored: false,
+      score: null,
+      band: null,
+      rank: null,
+      change: null,
+      no_data: true,
+    };
+    profile.scored = 0;
+    profile.person.pillars[0].applicable = false;
+    profile.additional_roles = [{ id: "manager", name: "Manager", score: null, band: null, no_data: true }];
+    mocks.detail = loaded(profile);
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByText("No data")).toBeInTheDocument();
+    expect(screen.queryByText("Not scored")).not.toBeInTheDocument();
+    expect(screen.queryByText("No main role, or this role has no formula.")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Score pillars" })).toBeInTheDocument();
+    expect(screen.getByText("Manager · No data")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open the Manager role profile. No data" })).toBeInTheDocument();
+    expect(screen.getByText("What the score is made of.")).toBeInTheDocument();
+    expect(screen.queryByText(/scored people in the role/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("scoring-total")).not.toBeInTheDocument();
+  });
+
+  it("shows No data and an n/a pillar on the list of one role", () => {
+    const people = list();
+    people.role = { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" };
+    people.pillars = [{ id: "flow", name: "Flow", weight: 10 }];
+    people.people = [
+      {
+        ...row(REPORT, "Bea Report", 0, 1, 0),
+        scored: false,
+        score: null,
+        band: null,
+        rank: null,
+        no_data: true,
+        pillars: [{ id: "flow", name: "Flow", points: 0, level: 0, band: null, applicable: false }],
+      },
+    ];
+    mocks.list = { data: people, isPending: false, isError: false, error: null };
+    render(<ScoringScreen />);
+
+    expect(screen.getByText("No data")).toBeInTheDocument();
+    expect(screen.queryByText("Not scored")).not.toBeInTheDocument();
+    expect(screen.getByText("n/a")).toBeInTheDocument();
+  });
+
+  it("shows pillar points and a dash when a person has no column", () => {
+    const people = list();
+    people.role = { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" };
+    people.pillars = [
+      { id: "flow", name: "Flow", weight: 10 },
+      { id: "care", name: "Care", weight: 90 },
+    ];
+    people.people = [
+      {
+        ...row(REPORT, "Bea Report", 12, 1, 0),
+        pillars: [{ id: "flow", name: "Flow", points: 12, level: 40, band: "Building" }],
+      },
+    ];
+    mocks.list = { data: people, isPending: false, isError: false, error: null };
+    render(<ScoringScreen />);
+
+    const cells = within(screen.getByRole("row", { name: /Bea Report/ })).getAllByRole("cell");
+    expect(cells.at(-2)).toHaveTextContent("12");
+    expect(cells.at(-1)).toHaveTextContent("—");
+  });
+
+  it("does not call a zero of a less-is-better metric no points", async () => {
+    const user = userEvent.setup();
+    const opened = detail();
+    opened.person.pillars = [
+      {
+        id: "flow",
+        name: "Flow",
+        weight: 100,
+        share: 100,
+        level: 100,
+        points: 100,
+        band: "Excellent",
+        metrics: [
+          {
+            ...opened.person.pillars[0]!.metrics[0]!,
+            label: "Stale in progress",
+            raw: 0,
+            better: "less",
+            percentile: 100,
+            applicable: true,
+            share: 100,
+          },
+        ],
+      },
+    ];
+    mocks.detail = { data: opened, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: /How it was calculated/ }));
+
+    expect(screen.getByText("Less is better")).toBeInTheDocument();
+    expect(screen.queryByText("0 · no points")).not.toBeInTheDocument();
+  });
+
+  it("does not call a real zero of a not applicable metric no points", async () => {
+    const user = userEvent.setup();
+    const opened = detail();
+    opened.person.pillars = [
+      {
+        id: "flow",
+        name: "Flow",
+        weight: 100,
+        share: 100,
+        level: 40,
+        points: 40,
+        band: "Developing",
+        metrics: [
+          {
+            ...opened.person.pillars[0]!.metrics[0]!,
+            label: "PR merge rate",
+            raw: 0,
+            better: "more",
+            percentile: 0,
+            applicable: true,
+            share: 100,
+            no_value: "not_applicable",
+            unit: "%",
+          },
+        ],
+      },
+    ];
+    mocks.detail = { data: opened, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={REPORT} />);
+
+    await user.click(screen.getByRole("button", { name: /How it was calculated/ }));
+
+    expect(screen.getByText("More is better")).toBeInTheDocument();
+    expect(screen.queryByText("0 · no points")).not.toBeInTheDocument();
   });
 });

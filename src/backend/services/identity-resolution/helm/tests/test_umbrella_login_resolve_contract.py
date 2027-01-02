@@ -8,10 +8,16 @@ because they would deploy cleanly and then deny every sign-in.
 
 from __future__ import annotations
 
+import json
+
 import yaml
 from conftest import TENANT, UMBRELLA_BASE, render
 
 ROSTER = ("--set", "identityResolution.rosterSourceType=bamboohr")
+NO_PROVIDER_SOURCE = (
+    "--set", "tenants[0].identityProviders[0].sourceType=null",
+    "--set", "tenants[0].identityProviders[0].externalIdClaim=null",
+)  # fmt: skip
 
 
 def _authenticator_secret(manifests: str) -> dict:
@@ -34,7 +40,9 @@ def test_logins_resolve_by_external_id_unless_an_install_says_otherwise(umbrella
 
     secret = _authenticator_secret(out)
     assert secret["APP__gears__authenticator__config__idp__resolve_by"] == "external_id"
-    assert secret["APP__gears__authenticator__config__idp__source_type"] == "ms-entra"
+    assert json.loads(secret["APP__gears__authenticator__config__idp__brokered_idps"]) == {
+        TENANT: {"entra": {"source_type": "ms-entra", "external_id_claim": "idp_sub"}}
+    }
 
 
 def test_email_mode_carries_the_mode_and_stops_demanding_a_source_type(umbrella_deps) -> None:
@@ -51,14 +59,13 @@ def test_email_mode_carries_the_mode_and_stops_demanding_a_source_type(umbrella_
         *ROSTER,
         "--set",
         "authenticator.oidc.resolveBy=email",
-        "--set",
-        "authenticator.oidc.sourceType=",
+        *NO_PROVIDER_SOURCE,
     )
     assert code == 0, err
 
     secret = _authenticator_secret(out)
     assert secret["APP__gears__authenticator__config__idp__resolve_by"] == "email"
-    assert secret["APP__gears__authenticator__config__idp__source_type"] == ""
+    assert json.loads(secret["APP__gears__authenticator__config__idp__brokered_idps"]) == {}
 
 
 def test_email_mode_without_a_roster_is_refused_at_render(umbrella_deps) -> None:
@@ -75,6 +82,7 @@ def test_email_mode_without_a_roster_is_refused_at_render(umbrella_deps) -> None
         f"authenticator.oidc.defaultTenantId={TENANT}",
         "--set",
         "authenticator.oidc.resolveBy=email",
+        *NO_PROVIDER_SOURCE,
     )
     assert code != 0, "render must fail"
     assert "rosterSourceType" in err
@@ -104,15 +112,10 @@ def test_external_id_mode_still_demands_a_source_type(umbrella_deps) -> None:
     its own config at boot.
     """
     code, _, err = render(
-        umbrella_deps,
-        *UMBRELLA_BASE,
-        "--set",
-        f"authenticator.oidc.defaultTenantId={TENANT}",
-        "--set",
-        "authenticator.oidc.sourceType=",
+        umbrella_deps, *UMBRELLA_BASE, "--set", f"authenticator.oidc.defaultTenantId={TENANT}", *NO_PROVIDER_SOURCE
     )
     assert code != 0, "render must fail"
-    assert "sourceType" in err
+    assert "needs sourceType and externalIdClaim" in err
 
 
 def test_email_mode_accepts_a_scope_list_that_does_not_name_email(umbrella_deps) -> None:
@@ -132,6 +135,7 @@ def test_email_mode_accepts_a_scope_list_that_does_not_name_email(umbrella_deps)
         *ROSTER,
         "--set",
         "authenticator.oidc.resolveBy=email",
+        *NO_PROVIDER_SOURCE,
         "--set",
         "authenticator.oidc.scopes={openid,offline_access}",
     )
@@ -152,6 +156,7 @@ def test_email_mode_refuses_provisioning_rather_than_ignoring_it(umbrella_deps) 
         *ROSTER,
         "--set",
         "authenticator.oidc.resolveBy=email",
+        *NO_PROVIDER_SOURCE,
         "--set",
         "authenticator.oidc.provisionOnLogin=true",
     )

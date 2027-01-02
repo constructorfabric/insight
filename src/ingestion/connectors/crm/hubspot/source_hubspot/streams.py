@@ -111,8 +111,6 @@ class HubspotStream(Stream, ABC):
         self._source_id = source_id
         self._start_date = start_date
         self._envelope_collisions_seen: set = set()
-        # Cursor state — populated by the state setter from prior sync output;
-        # advanced by read_records as records flow through.
         self._state: pendulum.DateTime | None = None
         # Stamped at construction so search streams have a stable upper bound
         # (records that arrive after ``_init_sync`` are picked up next run).
@@ -133,7 +131,6 @@ class HubspotStream(Stream, ABC):
             error_handler=HubspotErrorHandler(stream_name),
         )
 
-        # Association fetcher is wired only when the registry declares any.
         assoc_targets = list(self._registry.get("associations") or [])
         self._associations: AssociationFetcher | None = (
             AssociationFetcher(
@@ -142,8 +139,6 @@ class HubspotStream(Stream, ABC):
             if assoc_targets
             else None
         )
-
-    # ------- Stream identity ------------------------------------------------
 
     @property
     def name(self) -> str:
@@ -156,8 +151,6 @@ class HubspotStream(Stream, ABC):
     @property
     def cursor_field(self) -> str | None:
         return self._registry["cursor_field"]
-
-    # ------- State management ----------------------------------------------
 
     @property
     def state(self) -> Mapping[str, Any]:
@@ -204,8 +197,6 @@ class HubspotStream(Stream, ABC):
             return parsed
         return None
 
-    # ------- Schema ---------------------------------------------------------
-
     def get_json_schema(self) -> Mapping[str, Any]:
         """Advertise per-stream schema to the destination.
 
@@ -223,8 +214,6 @@ class HubspotStream(Stream, ABC):
         for to_type in self._registry.get("associations") or []:
             props[f"associations_{to_type}"] = {"type": ["array", "null"], "items": {"type": "string"}}
         return schema
-
-    # ------- Read pipeline --------------------------------------------------
 
     def read_records(
         self,
@@ -273,19 +262,12 @@ class HubspotStream(Stream, ABC):
             return frozenset()
         return self._hubspot.money_property_names(self._object_type)
 
-    # ------- Subclass contract ----------------------------------------------
-
     @abstractmethod
     def _generate_records(
         self, sync_mode: SyncMode, stream_slice: Mapping[str, Any] | None, stream_state: Mapping[str, Any] | None
     ) -> Iterable[Mapping[str, Any]]:
         """Yield raw (pre-envelope) HubSpot records."""
         ...
-
-
-# =============================================================================
-# CRM Search stream
-# =============================================================================
 
 
 class CrmSearchStream(HubspotStream):
@@ -377,7 +359,6 @@ class CrmSearchStream(HubspotStream):
             {"propertyName": cursor_prop, "operator": "LTE", "value": upper},
         ]
         if min_object_id is not None:
-            # Keyset restart — same time window, but start from the last-seen id.
             filters.append({"propertyName": "hs_object_id", "operator": "GT", "value": min_object_id})
         body: MutableMapping[str, Any] = {
             "filterGroups": [{"filters": filters}],
@@ -392,11 +373,6 @@ class CrmSearchStream(HubspotStream):
         if after is not None:
             body["after"] = after
         return body
-
-
-# =============================================================================
-# Owners stream
-# =============================================================================
 
 
 class OwnersStream(HubspotStream):
@@ -440,7 +416,7 @@ class OwnersStream(HubspotStream):
     def _generate_records(
         self, sync_mode: SyncMode, stream_slice: Mapping[str, Any] | None, stream_state: Mapping[str, Any] | None
     ) -> Iterable[Mapping[str, Any]]:
-        threshold = self._state  # None on first sync → emit all
+        threshold = self._state
         for record in self._paginate_owners(archived=False):
             if _record_cursor_passes(record, "updatedAt", threshold):
                 yield record
@@ -506,11 +482,6 @@ class OwnersArchivedStream(OwnersStream):
         for record in self._paginate_owners(archived=True):
             if _record_cursor_passes(record, "updatedAt", self._state):
                 yield record
-
-
-# =============================================================================
-# CRM archived list stream
-# =============================================================================
 
 
 class CrmArchivedListStream(HubspotStream):
@@ -614,11 +585,6 @@ class CrmArchivedListStream(HubspotStream):
         yield from parse_answer(RecordPage, resp.content, what=f"batch read answer on '{self._stream_name}'").results
 
 
-# =============================================================================
-# Pipelines stream
-# =============================================================================
-
-
 class PipelinesStream(HubspotStream):
     """``/crm/v3/pipelines/{type}`` — every pipeline with its stages.
 
@@ -654,11 +620,6 @@ class PipelinesStream(HubspotStream):
         page = parse_answer(RecordPage, resp.content, what=f"pipelines answer on '{self._stream_name}'")
         for pipeline in page.results:
             yield _with_cursor({**pipeline, "objectType": self._object_type}, self.cursor_field)
-
-
-# =============================================================================
-# Property definitions stream
-# =============================================================================
 
 
 class PropertyDefinitionsStream(HubspotStream):
@@ -722,11 +683,6 @@ class PropertyDefinitionsStream(HubspotStream):
         params = {"archived": "true" if archived else "false"}
         _, resp = self._http_client.send_request("GET", url, headers={}, params=params, request_kwargs={})
         return parse_answer(RecordPage, resp.content, what=f"properties answer on '{self._stream_name}'").results
-
-
-# =============================================================================
-# Property history stream
-# =============================================================================
 
 
 class PropertyHistoryStream(CrmSearchStream):
@@ -797,11 +753,6 @@ class PropertyHistoryStream(CrmSearchStream):
         page = parse_answer(HistoryPage, resp.content, what=f"history answer on '{self._stream_name}'")
         for obj in page.results:
             yield from _history_changes(self._object_type, obj)
-
-
-# =============================================================================
-# Helpers
-# =============================================================================
 
 
 def _property_descriptor(definition: Mapping[str, Any], stream_name: str) -> PropertyDescriptor:

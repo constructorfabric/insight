@@ -7,10 +7,10 @@
     tags=['github', 'silver:class_git_deployment_events']
 ) }}
 
--- GitHub deployment statuses -> the deployment event log. Kept as events
--- rather than folded into the deployment: a status can land syncs after its
--- deployment, and an incremental fold would never revisit the parent row.
--- Readers take the latest event per deployment_id (argMax on created_at).
+-- Kept as events rather than folded into the deployment: a status can land
+-- syncs after its deployment, and an incremental fold would never revisit the
+-- parent row. Readers take the latest event per deployment_id (argMax on
+-- created_at).
 SELECT
     {{ bronze_tenant() }} AS insight_tenant_id,
     insight_source_id,

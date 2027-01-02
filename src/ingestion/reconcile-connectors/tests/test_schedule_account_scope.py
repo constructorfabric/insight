@@ -83,6 +83,13 @@ def test_the_narrower_suspensions_grant_of_an_older_release_is_accepted() -> Non
         )
 
 
+@pytest.mark.parametrize("marks", ["", ", `settings_unapplied`"], ids=["no-mark", "settings_unapplied"])
+def test_the_suspensions_grant_of_a_release_before_the_last_mark_is_accepted(marks: str) -> None:
+    columns = f"(`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`{marks})"
+    older = f"GRANT SELECT, INSERT {columns}, UPDATE {columns} ON `example`.`connector_suspensions` TO `example_role`"
+    account.check_grants([older], "example", "example_role", "example", for_role=True)
+
+
 def test_the_role_grants_of_a_release_without_tenants_are_accepted() -> None:
     older = [
         "GRANT SELECT ON `example`.`connector_schedule_requests_v1` TO `example_role`",

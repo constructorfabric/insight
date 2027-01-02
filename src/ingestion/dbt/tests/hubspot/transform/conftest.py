@@ -27,6 +27,7 @@ sys.path.insert(0, str(INGESTION / "scripts"))
 
 from bronze import create_bronze  # noqa: E402
 from dbt_profiles import Connection, build_profile  # noqa: E402
+from removals import create_removals  # noqa: E402
 
 SOURCE = "synthetic-hubspot"
 TENANT = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -76,9 +77,20 @@ class Warehouse:
         )
         return result.success, "\n".join(messages)[-10000:]
 
-    def failing_tests(self, names: Sequence[str]) -> set[str]:
+    def failing_tests(self, names: Sequence[str], *args: str) -> set[str]:
+        # INVARIANT: pass the `--vars` of the build before; other vars make dbt parse the whole project again.
         result = dbtRunner().invoke(
-            ["test", "--project-dir", str(DBT), "--profiles-dir", str(self.profile), "--quiet", "--select", *names]
+            [
+                "test",
+                "--project-dir",
+                str(DBT),
+                "--profiles-dir",
+                str(self.profile),
+                "--quiet",
+                "--select",
+                *names,
+                *args,
+            ]
         )
         assert result.result is not None, f"dbt test did not run: {result.exception}"
         ran = {outcome.node.name for outcome in result.result.results if outcome.node.resource_type == "test"}
@@ -88,6 +100,17 @@ class Warehouse:
             for outcome in result.result.results
             if outcome.node.resource_type == "test" and outcome.status in {"fail", "error"}
         }
+
+    def stored_failures(self, name: str) -> list[dict[str, object]]:
+        """The violating rows that a `store_failures` check of any severity leaves in its audit table."""
+        result = dbtRunner().invoke(
+            ["test", "--project-dir", str(DBT), "--profiles-dir", str(self.profile), "--quiet", "--select", name]
+        )
+        assert result.result is not None, f"dbt test did not run: {result.exception}"
+        outcomes = [outcome for outcome in result.result.results if outcome.node.name == name]
+        assert len(outcomes) == 1, f"no such dbt test: {name}"
+        assert outcomes[0].status in {"pass", "warn", "fail"}, outcomes[0].message
+        return self.rows(f"SELECT * FROM {outcomes[0].node.relation_name}")
 
     def insert(self, table: str, tenant: str | None, key: str, row: Mapping[str, object], extracted: str) -> None:
         """One HubSpot bronze record, keyed the way the connector keys it."""
@@ -138,6 +161,7 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
         )
     for database in ("staging", "silver", "identity", "config"):
         client.command(f"CREATE DATABASE IF NOT EXISTS {database}")
+    create_removals(client.command)
     yield Warehouse(client, profile)
     client.close()
 

@@ -11,17 +11,33 @@ So the suite runs that creator, through the same `seed-connectors.sh` /
 dependency of these suites; both lanes already run ClickHouse in a container.
 
 A declarative connector costs two image pulls and two container runs; a CDK one is
-built from the working tree first.
+built from the working tree first. `replay_bronze` skips them when the data-path
+suite's bronze DDL cache holds a dump for this tree.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import shutil
 import subprocess
+import sys
+import time
+from collections.abc import Iterable
 from pathlib import Path
 
+import yaml
+from clickhouse_connect.driver.client import Client
+
 INGESTION = Path(__file__).resolve().parents[2]
+REPO_ROOT = INGESTION.parents[1]
+sys.path.insert(0, str(REPO_ROOT / "tests/lib"))
+
+from insight_datapath import bronze_cache  # noqa: E402
+
+LOG = logging.getLogger("transform.bronze")
+
 BOOTSTRAP = INGESTION / "scripts/bootstrap-db"
 CONNECTORS_CONFIG = BOOTSTRAP / "connectors-config.yaml"
 
@@ -33,6 +49,66 @@ _TOOLS = ("docker", "yq", "jq")
 
 class BronzeCreationError(RuntimeError):
     """The destination did not create the bronze layer this suite reads."""
+
+
+def replay_bronze(connectors: Iterable[str], client: Client) -> bool:
+    """Create the connectors' bronze from the cached DDL dump, and say whether there was one to use.
+
+    Never writes a dump: the data-path suite shares the key, and its dump covers every connector.
+    """
+    directory = bronze_cache.cache_dir()
+    if directory is None:
+        LOG.info("bronze DDL cache is off")
+        return False
+    started = time.monotonic()
+    key = bronze_cache.cache_key(REPO_ROOT)
+    path = bronze_cache.dump_path(directory, key)
+    text = bronze_cache.read_dump(path)
+    if text is None:
+        LOG.info("bronze DDL cache miss: no dump at %s", path)
+        return False
+    version = client.query("SELECT version()").result_rows[0][0]
+    namespaces = _namespaces(connectors)
+    try:
+        dump = json.loads(text)
+        fits = dump["key"] == key and dump["clickhouse_version"] == version
+        databases = {namespace: dump["databases"][namespace] for namespace in sorted(namespaces)}
+        relations = [
+            (relation["engine"].endswith("View"), relation["database"], relation["ddl"])
+            for relation in dump["relations"]
+            if relation["database"] in namespaces
+        ]
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        LOG.warning("bronze DDL dump %s is not valid (%r); the connectors run", path, error)
+        return False
+    empty = namespaces - {database for _, database, _ in relations}
+    if not fits or empty:
+        LOG.warning(
+            "bronze DDL dump %s does not fit (ClickHouse %s, databases without tables: %s); the connectors run",
+            path,
+            version,
+            sorted(empty),
+        )
+        return False
+
+    for namespace, ddl in databases.items():
+        client.command(f"DROP DATABASE IF EXISTS `{namespace}` SYNC")
+        client.command(ddl)
+    for _, _, ddl in sorted(relations):
+        client.command(ddl)
+    LOG.info("bronze replayed from cache %s: %d relations in %.1fs", path, len(relations), time.monotonic() - started)
+    return True
+
+
+def _namespaces(connectors: Iterable[str]) -> set[str]:
+    """The bronze databases the connectors write to. Two connectors can share one."""
+    paths = yaml.safe_load(CONNECTORS_CONFIG.read_text(encoding="utf-8"))["connectors"]
+    return {
+        yaml.safe_load((INGESTION / "connectors" / paths[connector]["path"] / "descriptor.yaml").read_text())[
+            "connection"
+        ]["namespace"]
+        for connector in connectors
+    }
 
 
 def container_host() -> str:

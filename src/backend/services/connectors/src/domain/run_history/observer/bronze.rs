@@ -261,13 +261,16 @@ pub(super) fn observation(
     if stage.wait.is_some() {
         return (stage, lookup);
     }
-    if stage.job.is_none()
-        && workflow_end.is_none()
-        && let Some(node) = trigger.or(resolve)
-        && let Some(at) = nodes::placement(node, node["id"].as_str().and_then(|id| pods.get(id)))
-    {
-        stage.wait = Some(nodes::wait(WaitKind::Placement, at, None));
-        stage.status = "queued";
+    if stage.job.is_none() && workflow_end.is_none() {
+        stage.wait = match trigger.or(resolve) {
+            Some(node) => nodes::placement(node, node["id"].as_str().and_then(|id| pods.get(id)))
+                .map(|at| nodes::wait(WaitKind::Placement, at, None)),
+            None if poll.is_none() => nodes::connection_wait(status, stage.queued_at),
+            None => None,
+        };
+        if stage.wait.is_some() {
+            stage.status = "queued";
+        }
     }
 
     (stage, lookup)

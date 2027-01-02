@@ -10,11 +10,12 @@ Prefixes come from `deploy/compose/gateway/routes.yaml`:
 
     /api/analytics  ->  http://analytics:8081   (strip_prefix: true)
     /api/identity   ->  http://identity-resolution:8082  (strip_prefix: true)
-    /api/v3         ->  http://insight-v3-core:8086  (strip_prefix: true)
+    /api/v3         ->  http://analytics:8081  (rewrite_prefix: /v3)
 
-`strip_prefix` means the service sees its own `/v1/...`, so a caller writes the
-full gateway path (`/api/analytics/v1/metrics`) and the rewrite is the
-gateway's business.
+`strip_prefix` means the service sees its own `/v1/...`, and `rewrite_prefix`
+gives the insight-v3-core gear its `/v3/v1/...`. A caller writes the full
+gateway path (`/api/analytics/v1/metrics`) and the rewrite is the gateway's
+business.
 
 Response bodies are read two ways. `ApiResponse.parse(Model)` validates against
 a pydantic model and is how a test that cares about a payload should read it;
@@ -55,8 +56,6 @@ class StandSession(Protocol):
     def headers(self) -> Mapping[str, str]: ...
 
 
-#: Anything `json.loads` can return. Recursive, so a caller indexing into a
-#: decoded body keeps a real type instead of falling off into `Any`.
 type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
 
 #: What httpx accepts in a query string: scalars, or a repeated key.
@@ -210,8 +209,6 @@ class ApiClient:
             atexit.register(self._http.close)
         return self._http
 
-    # -- construction ------------------------------------------------------
-
     def with_session(self, session: StandSession) -> ApiClient:
         """A sibling client at the same stand, authenticated as that session."""
         return ApiClient(
@@ -220,8 +217,6 @@ class ApiClient:
             timeout_s=self.timeout_s,
             edge_fronted=self.edge_fronted,
         )
-
-    # -- requests ----------------------------------------------------------
 
     def request(
         self,
@@ -273,12 +268,6 @@ class ApiClient:
             url=str(response.url),
         )
 
-    # The verbs spell their arguments out rather than forwarding `**kwargs`:
-    # `**kwargs: Any` would type-check `client.get(path, jsonbody=…)` and any
-    # other typo, and gives an editor nothing to complete. GET and DELETE take
-    # no body on purpose — a request that should not have one should not be
-    # able to express one.
-
     def get(
         self,
         path: str,
@@ -322,8 +311,6 @@ class ApiClient:
         return self.request(
             "PUT", path, json_body=json_body, content=content, params=params, headers=headers
         )
-
-    # -- guards ------------------------------------------------------------
 
     def _checked_path(self, path: str) -> str:
         """Reject anything the gateway does not front.

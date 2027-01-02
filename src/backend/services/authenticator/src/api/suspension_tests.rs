@@ -46,6 +46,13 @@ fn two_tenants() -> (AuthenticatorConfig, Uuid, Uuid) {
     (cfg, a, b)
 }
 
+fn on(host: &'static str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(HOST, HeaderValue::from_static(host));
+    headers.insert("x-gateway-host", HeaderValue::from_static(host));
+    headers
+}
+
 fn jar(token: &str) -> CookieJar {
     CookieJar::new().add(Cookie::new(COOKIE_NAME, token.to_owned()))
 }
@@ -83,7 +90,7 @@ async fn seeded(
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn a_suspended_tenant_session_is_refused_on_every_path_and_the_other_tenant_works() -> R {
     let (cfg, a, b) = two_tenants();
     let state = state(cfg).await?;
@@ -93,26 +100,34 @@ async fn a_suspended_tenant_session_is_refused_on_every_path_and_the_other_tenan
         let (in_b, token_b) = seeded(&state, b, HOST_B).await?;
         let (status_a, status_b) = match check {
             "authz" => (
-                authz(Extension(state.clone()), jar(&token_a))
+                authz(Extension(state.clone()), jar(&token_a), on(HOST_A))
                     .await
                     .status(),
-                authz(Extension(state.clone()), jar(&token_b))
+                authz(Extension(state.clone()), jar(&token_b), on(HOST_B))
                     .await
                     .status(),
             ),
             "me" => (
-                me(Extension(state.clone()), jar(&token_a)).await.status(),
-                me(Extension(state.clone()), jar(&token_b)).await.status(),
-            ),
-            "csrf" => (
-                csrf(Extension(state.clone()), jar(&token_a)).await.status(),
-                csrf(Extension(state.clone()), jar(&token_b)).await.status(),
-            ),
-            _ => (
-                refresh(Extension(state.clone()), jar(&token_a), HeaderMap::new())
+                me(Extension(state.clone()), jar(&token_a), on(HOST_A))
                     .await
                     .status(),
-                refresh(Extension(state.clone()), jar(&token_b), HeaderMap::new())
+                me(Extension(state.clone()), jar(&token_b), on(HOST_B))
+                    .await
+                    .status(),
+            ),
+            "csrf" => (
+                csrf(Extension(state.clone()), jar(&token_a), on(HOST_A))
+                    .await
+                    .status(),
+                csrf(Extension(state.clone()), jar(&token_b), on(HOST_B))
+                    .await
+                    .status(),
+            ),
+            _ => (
+                refresh(Extension(state.clone()), jar(&token_a), on(HOST_A))
+                    .await
+                    .status(),
+                refresh(Extension(state.clone()), jar(&token_b), on(HOST_B))
                     .await
                     .status(),
             ),
@@ -140,7 +155,7 @@ async fn a_suspended_tenant_session_is_refused_on_every_path_and_the_other_tenan
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn sign_in_on_the_host_of_a_suspended_tenant_never_reaches_its_idp() -> R {
     let (cfg, _, _) = two_tenants();
     let state = state(cfg).await?;
@@ -187,7 +202,7 @@ fn grant(tenant: Uuid) -> RefreshGrant {
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn boot_revokes_the_sessions_and_mcp_grants_of_the_suspended_tenant_only() -> R {
     let (cfg, a, b) = two_tenants();
     let state: Arc<AppState> = state(cfg).await?;

@@ -1,20 +1,12 @@
--- Bronze → Silver step 1: ChatGPT Team per-user per-day Codex usage → class_ai_dev_usage.
---
--- Source: bronze_chatgpt_team.chatgpt_team_codex_user_daily — daily aggregate
--- pulled via the customer-deployed chatgpt-team-proxy from chatgpt.com's
--- /backend-api/wham/analytics/usage-leaderboard. One row per (email, date).
---
 -- Column contract MUST match the other class_ai_dev_usage sources (cursor,
 -- claude_team, claude_enterprise, copilot) — union_by_tag does positional
 -- UNION ALL. Keep column order/names/types identical to claude_team__ai_dev_usage.
 --
 -- Mapping notes:
---   tool='codex'                  — dev-tool discriminator (cf. 'claude_code', 'cursor').
 --   session_count ← n_threads     — a Codex thread is the closest analogue to a coding session.
 --   conversation_count ← n_threads — the same thread count: a thread IS the
 --                                   unit of conversation, and no separate
 --                                   conversation counter exists upstream.
---   lines_added ← lines_added     — AI-accepted lines (from code_attribution.lines_of_code.added).
 --   cost_cents ← NULL             — `credits` are Codex usage credits, not a currency amount.
 --   Codex-only counters (credits, n_turns, text_tokens, current_streak) are
 --   preserved in tool_action_breakdown_json so nothing is lost. They do not
@@ -172,7 +164,6 @@ codex_sessions AS (
         toUInt64OrNull(toString(cached_text_input_tokens))   AS cached_text_input_tokens,
         toUInt64OrNull(toString(text_output_tokens))    AS text_output_tokens,
         toUInt64OrNull(toString(text_total_tokens))     AS text_total_tokens,
-        -- Per-surface breakdown, the reason this endpoint was added.
         credit_cli,
         credit_vscode,
         credit_exec,
@@ -239,14 +230,11 @@ SELECT
     CAST(NULL AS Nullable(UInt32))                      AS tool_use_accepted,
     CAST(NULL AS Nullable(UInt32))                      AS agent_sessions,
     CAST(NULL AS Nullable(UInt32))                      AS chat_requests,
-    -- `credits` are usage credits, not currency → cost_cents NULL (kept in JSON).
     CAST(NULL AS Nullable(UInt32))                      AS cost_cents,
     CAST(NULL AS Nullable(UInt32))                      AS commits_count,
     CAST(NULL AS Nullable(UInt32))                      AS pull_requests_count,
     CAST(NULL AS Nullable(UInt32))                      AS prs_with_cc_count,
     CAST(NULL AS Nullable(UInt32))                      AS prs_total_count,
-    -- Codex-specific counters not in the shared contract — preserved here.
-    --
     -- Every counter key reads '' unless it holds a whole non-negative number,
     -- and that one rule covers three different absences: the endpoint did not
     -- return the person-day, or it returned no value, or it returned one that
@@ -362,7 +350,6 @@ FROM (
         -- column that happens to be null.
         s.day IS NOT NULL                   AS seen_in_sessions
     FROM (
-    -- Bronze dedup: keep the latest ADMITTED extract per (email, date).
     -- INVARIANT: the gate runs inside this subquery. Deduping first would keep
     -- a short read's row and then reject it, dropping the day altogether
     -- instead of falling back to the last sound read.
@@ -405,7 +392,7 @@ WHERE email IS NOT NULL
      OR coalesce(toUInt32OrNull(toString(lines_added)), 0) > 0
   )
 {% if is_incremental() %}
-  -- INVARIANT: the read-time arm admits an older day a backfill re-reads (#4243);
+  -- INVARIANT: the read-time arm admits an older day a backfill re-reads;
   -- the day window keeps re-deriving recent days whose joined streams arrive late.
   AND (
       toDate(date) > {{ instance_incremental_watermark('day', ['insight_tenant_id', 'insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}

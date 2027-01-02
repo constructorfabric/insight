@@ -8,20 +8,144 @@ import {
 } from "@gears-frontx/ui-kit";
 
 const RELEASE_SECTIONS = [
-  { id: "people", itemKeys: ["metrics_view"] },
-  { id: "development", itemKeys: ["merged_prs"] },
-  { id: "delivery", itemKeys: ["unattributed"] },
-  { id: "connectors", itemKeys: ["hubspot"] },
+  { id: "connectors", itemKeys: ["set_up_connectors_administrators"] },
+  { id: "collaboration", itemKeys: ["calendar_meeting_hours"] },
 ] as const;
 
 const OTHER_CHANGES = [
-  "drilldown_records",
-  "reports_self",
-  "worth_a_look",
-  "folded_pages",
+  "added_verification_return_rate",
+  "changed_descriptions_git_ci",
+  "changed_what_happens_removed",
+  "fixed_reopen_rate_task",
 ] as const;
 
 const PAST_RELEASES = [
+  {
+    id: "release_2026_12_22",
+    sections: [
+      {
+        id: "identity",
+        itemKeys: ["account_review_one_table", "gitlab_accounts"],
+      },
+      { id: "delivery", itemKeys: ["stale_progress"] },
+      {
+        id: "what_stops_working",
+        itemKeys: [
+          "shared_api_tokens",
+          "old_custom_metrics_api",
+          "personal_ai_keys_portal",
+        ],
+      },
+    ],
+    otherChanges: [
+      "added_choice_columns_records",
+      "added_records_combined_widgets",
+      "changed_sync_history_put",
+      "fixed_youtrack_statuses_had",
+    ],
+  },
+  {
+    id: "release_2026_12_15",
+    sections: [
+      { id: "people", itemKeys: ["metrics_view_everyone"] },
+      { id: "identity", itemKeys: ["matches_stay"] },
+    ],
+    otherChanges: [
+      "added_choice_access_api",
+      "changed_documentation_files_test",
+      "fixed_records_behind_lines",
+    ],
+  },
+  {
+    id: "release_2026_12_08",
+    sections: [
+      {
+        id: "dashboards",
+        itemKeys: ["redrawn_dashboards", "records_behind_widget"],
+      },
+      { id: "collaboration", itemKeys: ["external_zoom_meetings"] },
+    ],
+    otherChanges: [
+      "added_sync_now_connectors",
+      "added_claude_team_chat",
+      "added_personal_tokens_sql",
+      "added_changing_widgets_width",
+      "added_distinct_counts_percentiles",
+      "added_description_metric_compare",
+      "changed_code_lines_count",
+      "changed_people_search_match",
+      "moved_my_team_behind",
+      "fixed_comparison_previous_month",
+      "fixed_toggles_light_theme",
+      "fixed_sidebar_phones_did",
+    ],
+  },
+  {
+    id: "release_2026_12_01",
+    sections: [
+      { id: "people", itemKeys: ["metrics_view", "team_over_time"] },
+      { id: "connectors", itemKeys: ["pause_resume_administrators"] },
+      { id: "what_stops_working", itemKeys: ["hubspot_deal_amounts"] },
+    ],
+    otherChanges: [
+      "added_custom_metrics_as",
+      "added_combining_two_four",
+      "added_bitbucket_cloud_pipelines",
+      "added_metric_pr_comments",
+      "added_installed_insight_version",
+      "changed_connectors_page_show",
+      "fixed_hour_metrics_minutes",
+      "fixed_sidebar_picking_section",
+    ],
+  },
+  {
+    id: "release_2026_11_24",
+    sections: [
+      { id: "collaboration", itemKeys: ["chat_active_days"] },
+      { id: "new_ui", itemKeys: ["refreshed_look"] },
+      { id: "identity", itemKeys: ["matching_by_employee_id"] },
+    ],
+    otherChanges: [
+      "changed_schedule_states_connectors",
+      "removed_people_using_ai",
+      "fixed_cost_claude_team",
+    ],
+  },
+  {
+    id: "release_2026_11_17",
+    sections: [
+      { id: "people", itemKeys: ["metrics_view_download"] },
+      {
+        id: "connectors",
+        itemKeys: ["connector_schedules_administrators", "slack_free_pro"],
+      },
+      { id: "what_stops_working", itemKeys: ["old_links_bookmarks"] },
+    ],
+    otherChanges: [
+      "added_bars_split_by",
+      "added_page_name_browser",
+      "added_button_at_foot",
+      "removed_pop_up_descriptions",
+      "fixed_microsoft_365_meetings",
+      "fixed_claude_code_usage",
+      "fixed_slack_activity_split",
+    ],
+  },
+  {
+    id: "release_2026_11_10",
+    sections: [
+      { id: "people", itemKeys: ["metrics_view"] },
+      { id: "development", itemKeys: ["merged_prs"] },
+      { id: "delivery", itemKeys: ["unattributed"] },
+      { id: "connectors", itemKeys: ["hubspot"] },
+    ],
+    otherChanges: [
+      "drilldown_records",
+      "reports_self",
+      "worth_a_look",
+      "folded_pages",
+    ],
+  },
   {
     id: "release_2026_11_08",
     sections: [

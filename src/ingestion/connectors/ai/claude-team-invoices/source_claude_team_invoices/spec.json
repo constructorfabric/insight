@@ -9,21 +9,18 @@
     "properties": {
       "proxy_url": {
         "type": "string",
-        "title": "Proxy base URL",
-        "description": "Base URL of the claude-team-proxy. The same proxy the claude-team connector uses; invoices are reached through its /api/* passthrough.",
+        "title": "Proxy URL",
         "order": 0
       },
       "proxy_auth_token": {
         "type": "string",
-        "title": "Proxy bearer token",
-        "description": "Shared bearer token the proxy expects.",
+        "title": "Proxy token",
         "airbyte_secret": true,
         "order": 1
       },
       "claude_org_id": {
         "type": "string",
-        "title": "claude.ai organisation id",
-        "description": "UUID of the claude.ai organisation. Equals the Stripe customer id in the invoices path.",
+        "title": "Organization ID",
         "order": 2
       },
       "insight_tenant_id": {

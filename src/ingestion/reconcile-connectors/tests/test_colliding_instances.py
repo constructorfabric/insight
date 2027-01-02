@@ -15,10 +15,11 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
-from reconcile_inputs import plan_row, sync_user
+from reconcile_inputs import NO_SYNC_SCHEDULES, plan_row, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,6 +38,7 @@ reconcile_gc_orphans()              { printf 'GC\\n' >> "$CALLS"; }
 reconcile_prune_removed_instances() { printf 'PRUNE\\n' >> "$CALLS"; }
 reconcile_sweep_orphan_schedules()   { :; }
 _reconcile_one_connector()          { printf 'RECONCILE %s %s\\n' "$1" "$8" >> "$CALLS"; }
+ab_workspace_id()                   { printf example-workspace; }
 """
 
 
@@ -57,12 +59,19 @@ def run_tick(rows: list[str], tmp_path: Path, stubs: str = "") -> tuple[int, lis
     export CALLS="{calls}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
+    {NO_SYNC_SCHEDULES}
     {stubs}
     {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ printf '%b\\n' '{plan}'; }}
     reconcile_run 0 1 0 "" ""
     """
-    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+    )
     recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
     return result.returncode, recorded, result.stderr
 
@@ -110,12 +119,11 @@ class TestDistinctInstancesAreLeftAlone:
         )
 
         assert code == 0, stderr
-        assert calls == [
+        assert sorted(calls[:2]) == [
             "RECONCILE claude-team claude-team-main",
             "RECONCILE claude-team claude-team-second",
-            "PRUNE",
-            "GC",
         ]
+        assert calls[2:] == ["PRUNE", "GC"]
 
     def test_a_source_id_that_repeats_the_connector_does_not_collide_with_main(self, tmp_path: Path) -> None:
         code, calls, stderr = run_tick(
@@ -124,12 +132,15 @@ class TestDistinctInstancesAreLeftAlone:
         )
 
         assert code == 0, stderr
-        assert calls == ["RECONCILE claude-team claude-team-main", "RECONCILE claude-team main", "PRUNE", "GC"]
+        assert sorted(calls[:2]) == ["RECONCILE claude-team claude-team-main", "RECONCILE claude-team main"]
+        assert calls[2:] == ["PRUNE", "GC"]
 
     def test_a_descriptor_with_no_secret_is_not_a_collision(self, tmp_path: Path) -> None:
         """Its three instance columns are empty, and two empty source ids are
         not two instances naming one schedule."""
-        code, calls, stderr = run_tick([plan_row("alpha"), plan_row("beta")], tmp_path)
+        code, calls, stderr = run_tick(
+            [plan_row("alpha"), plan_row("beta")], tmp_path, "ab_list_sources() { printf '[]'; }"
+        )
 
         assert code == 0, stderr
         assert calls == ["RECONCILE alpha ", "RECONCILE beta ", "PRUNE", "GC"]

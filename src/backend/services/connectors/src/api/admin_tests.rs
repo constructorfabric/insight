@@ -9,11 +9,11 @@ use serde_json::json;
 use toolkit_canonical_errors::CanonicalError;
 
 use super::{AppState, require_admin};
-use crate::infra::identity::IdentityClient;
+use insight_identity::IdentityClient;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
-fn state(url: &str) -> anyhow::Result<AppState> {
+pub(super) fn state(url: &str) -> anyhow::Result<AppState> {
     Ok(AppState {
         db: MockDatabase::new(DatabaseBackend::MySql).into_connection(),
         ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
@@ -23,7 +23,8 @@ fn state(url: &str) -> anyhow::Result<AppState> {
         identity: IdentityClient::new(url)?,
         cluster: crate::infra::cluster::Cluster::disabled(),
         schedule_slots: tokio::sync::Semaphore::new(4),
-        ingestion_read_slots: tokio::sync::Semaphore::new(4),
+        status_slots: tokio::sync::Semaphore::new(4),
+        schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
         audit: insight_audit::Emitter::disabled("connectors"),
     })
 }

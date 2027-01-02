@@ -210,7 +210,7 @@ describe("<WidgetDrilldown>", () => {
         { range: "P30D", bucket: false, limit: 100, cursor: undefined },
         expect.anything()
       );
-    }, { timeout: 5000 });
+    });
   });
 
   it("does not window a metric that carries no clock of its own", async () => {
@@ -228,7 +228,7 @@ describe("<WidgetDrilldown>", () => {
         { limit: 100, cursor: undefined },
         expect.anything()
       );
-    }, { timeout: 5000 });
+    });
   });
 
   it.each([
@@ -260,7 +260,7 @@ describe("<WidgetDrilldown>", () => {
         },
         expect.anything()
       );
-    }, { timeout: 5000 });
+    });
   });
 
   it("offers an admin the drawn metric and each metric of a detail list", async () => {
@@ -372,7 +372,7 @@ describe("<WidgetDrilldown>", () => {
         },
         expect.anything()
       );
-    }, { timeout: 5000 });
+    });
   });
 
   it("flips the column the service chose on the first click", async () => {
@@ -395,7 +395,7 @@ describe("<WidgetDrilldown>", () => {
         { sort: { key: "service", direction: "desc" }, limit: 100, cursor: undefined },
         expect.anything()
       );
-    }, { timeout: 5000 });
+    });
   });
 
   it("keeps the rows on screen while a new order is on its way, then follows the answer", async () => {

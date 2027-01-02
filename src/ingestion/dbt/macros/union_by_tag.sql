@@ -1,6 +1,6 @@
 -- @cpt-principle:cpt-dataflow-principle-staging-then-union:p1
 {#-
-  union_by_tag(tag_name, dedup_version_col='_version')
+  union_by_tag(tag_name, dedup_version_col='_version', source_id_column='insight_source_id')
 
   Builds a UNION ALL of every model tagged `tag_name` and deduplicates the
   result at read time to exactly one row per `unique_key`.
@@ -16,14 +16,16 @@
 
   How: `union_relations_latest` below finds the latest `dedup_version_col` per
   `unique_key` over those two columns alone and keeps the rows holding it
-  (`LIMIT 1 BY` breaks a tie, as ROW_NUMBER did). A window over `SELECT *`
-  sorted every whole row in memory instead: on dev, 5.7 GiB for the 1.07M rows
-  of class_crm_activities.
+  (`LIMIT 1 BY` breaks a tie).
 
   Args:
     dedup_version_col: version column for "latest wins" dedup (default
       `_version`). Pass `none` for versionless RMT sources (full-refresh
       `class_people`, `class_hr_working_hours`) where any row per key is fine.
+    source_id_column: the arms' column that holds the connector instance.
+
+  Each arm leaves out the rows of a removed connector instance
+  (`without_removed_instances`). The arm's tags name its connector.
 
   IMPORTANT — "any row per key is fine" holds only when `unique_key` is the
   ENTITY key and the staging views emit one row per entity. The versionless
@@ -36,7 +38,9 @@
   this: that keeps every version as a separate permanently-current row. See
   ADR-0001 and ADR-0004.
 -#}
-{% macro union_by_tag(tag_name, dedup_version_col='_version') %}
+{% macro union_by_tag(tag_name, dedup_version_col='_version', source_id_column='insight_source_id') %}
+  {#- INVARIANT: dbt records a source only where the parse reaches it, and the parse skips `if execute`. -#}
+  {%- do source('ingestion_history', 'connector_removals') -%}
   {%- if execute -%}
     {%- set bronze = bronze_tables() -%}
     {%- set models = [] -%}
@@ -74,7 +78,9 @@
            ~ " `dbt run-operation list_unbuildable_models` lists, or select a contributor too.") }}
     {%- else -%}
       {%- set relations = [] -%}
-      {%- for m in models -%}{%- do relations.append(ref(m.name)) -%}{%- endfor -%}
+      {%- for m in models -%}
+        {%- do relations.append(without_removed_instances(ref(m.name), m.tags, source_id_column)) -%}
+      {%- endfor -%}
       {#- A NULL unique_key (a NULL tenant or key part) would collapse into one row in the dedup. #}
       {{ union_relations_latest(
            relations, dedup_version_col,
@@ -144,7 +150,6 @@
       ))
       LIMIT 1 BY unique_key
       {% else %}
-      {# Versionless RMT (no _version column): any row per unique_key. #}
       LIMIT 1 BY unique_key
       {% endif %}
 {% endmacro %}

@@ -99,7 +99,6 @@ def test_full_refresh_single_page(http_mocker: HttpMocker) -> None:
     assert record["email"] == "dev-one@example.com"
     assert record["company"] == "Example Corp"
     assert record["org"] == ORG
-    # the GraphQL edge wrapper is flattened away
     assert "node" not in record
 
 

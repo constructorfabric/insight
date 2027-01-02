@@ -13,8 +13,8 @@ use super::validation::{
 };
 use super::view::Bucket;
 use crate::domain::metric_definitions::{
-    AliasCollapse, CohortSource, ComputationSpec, MetricDefinition, MetricInput, ObservationSource,
-    RatioDenominatorAggregation,
+    AliasCollapse, CohortSource, ComputationSpec, MetricDefinition, MetricInput, MissingNumerator,
+    ObservationSource, RatioDenominatorAggregation,
 };
 
 pub(crate) const UNKNOWN_DIMENSION_VALUE: &str = "__unknown__";
@@ -52,7 +52,6 @@ const EXCLUDED_PERSON_ID: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 /// `quantileExactInclusive` interpolates to the textbook definition and stays
 /// exact, so nothing is approximated by a sketch. A percentile keeps
 /// `quantileExact`: unlike the median it has no second definition to match.
-/// #3362
 const MEDIAN_AGGREGATE: &str = "quantileExactInclusiveIf";
 
 const MEDIAN_AGGREGATE_OR_NULL: &str = "quantileExactInclusiveIfOrNull";
@@ -125,6 +124,11 @@ pub struct BreakdownQueryRow {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct SourcePresenceQueryRow {
+    pub entity_id: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UnattributedQueryRow {
     pub value: Option<f64>,
 }
@@ -194,6 +198,39 @@ pub(crate) fn compile_period_batch_query(
         "
     );
     let sql = transformed_batch(defs, inner, req.compare_to.is_some());
+    CompiledQuery { sql, params }
+}
+
+pub(crate) fn compile_source_presence_query(
+    def: &MetricDefinition,
+    req: &ValidatedMetricResultsRequest,
+) -> CompiledQuery {
+    let mut params = Vec::new();
+    let read = resolved_observation_from(
+        def.observation_source(),
+        &PersonScope::Requested(req),
+        &[],
+        ScanScope::PrimaryOnly,
+        &mut params,
+    );
+    params.push(req.tenant_id().to_string());
+    params.push(def.source_key().to_owned());
+    params.push(req.entity.entity_type().to_owned());
+    let scan = scan_window_predicate(req, "metric_date", " ", ScanScope::PrimaryOnly, &mut params);
+    let entity_scope = read.entity_scope(req, &mut params);
+    let observation_table = &read.from;
+    let tenant = TENANT_PREDICATE;
+    let limit = query_row_limit();
+    let sql = format!(
+        r"
+        SELECT
+            entity_id
+        FROM {observation_table}
+        WHERE {tenant} AND source_key = ? AND entity_type = ? AND {scan}{entity_scope}
+        GROUP BY entity_id
+        LIMIT {limit}
+        "
+    );
     CompiledQuery { sql, params }
 }
 
@@ -833,6 +870,7 @@ fn grouped_value_expr(def: &MetricDefinition) -> String {
         ComputationSpec::Ratio {
             scale,
             denominator_aggregation,
+            missing_numerator,
             ..
         } => {
             let denominator = ratio_denominator_expr(
@@ -840,8 +878,11 @@ fn grouped_value_expr(def: &MetricDefinition) -> String {
                 "measure_key = ? AND value IS NOT NULL",
                 "measure_key = ? AND subject_key IS NOT NULL",
             );
-            format!(
-                "{scale} * sumIfOrNull(value, measure_key = ? AND value IS NOT NULL) / nullIf({denominator}, 0)"
+            ratio_value_sql(
+                *scale,
+                "sumIfOrNull(value, measure_key = ? AND value IS NOT NULL)",
+                &denominator,
+                *missing_numerator,
             )
         }
         ComputationSpec::Median { .. } => {
@@ -872,18 +913,24 @@ fn grouped_value_expr_within(
             denominator,
             scale,
             denominator_aggregation,
+            missing_numerator,
         } => {
             params.push(numerator.measure_key.clone());
             let numerator_window = window_term(window, params);
             params.push(denominator.measure_key.clone());
             let denominator_window = window_term(window, params);
-            let denominator = ratio_denominator_expr(
+            let denominator_sql = ratio_denominator_expr(
                 *denominator_aggregation,
                 &format!("measure_key = ? AND value IS NOT NULL{denominator_window}"),
                 &format!("measure_key = ? AND subject_key IS NOT NULL{denominator_window}"),
             );
-            format!(
-                "{scale} * sumIfOrNull(value, measure_key = ? AND value IS NOT NULL{numerator_window}) / nullIf({denominator}, 0)"
+            ratio_value_sql(
+                *scale,
+                &format!(
+                    "sumIfOrNull(value, measure_key = ? AND value IS NOT NULL{numerator_window})"
+                ),
+                &denominator_sql,
+                *missing_numerator,
             )
         }
         ComputationSpec::Median { .. } => {
@@ -1350,6 +1397,7 @@ fn item_value_expr(
             denominator,
             scale,
             denominator_aggregation,
+            missing_numerator,
         } => {
             params.push(numerator.source_key.clone());
             params.push(numerator.measure_key.clone());
@@ -1357,7 +1405,7 @@ fn item_value_expr(
             params.push(numerator.source_key.clone());
             params.push(denominator.measure_key.clone());
             let denominator_window = window_term(window, params);
-            let denominator = ratio_denominator_expr(
+            let denominator_sql = ratio_denominator_expr(
                 *denominator_aggregation,
                 &format!(
                     "source_key = ? AND measure_key = ? AND value IS NOT NULL{denominator_window}"
@@ -1366,8 +1414,13 @@ fn item_value_expr(
                     "source_key = ? AND measure_key = ? AND subject_key IS NOT NULL{denominator_window}"
                 ),
             );
-            format!(
-                "{scale} * sumIfOrNull(value, source_key = ? AND measure_key = ? AND value IS NOT NULL{numerator_window}) / nullIf({denominator}, 0)"
+            ratio_value_sql(
+                *scale,
+                &format!(
+                    "sumIfOrNull(value, source_key = ? AND measure_key = ? AND value IS NOT NULL{numerator_window})"
+                ),
+                &denominator_sql,
+                *missing_numerator,
             )
         }
         ComputationSpec::Median { value } => {
@@ -1425,6 +1478,19 @@ fn ratio_denominator_expr_over(
             format!("uniqExactIf({distinct_column}, {distinct_condition})")
         }
     }
+}
+
+fn ratio_value_sql(
+    scale: f64,
+    numerator: &str,
+    denominator: &str,
+    missing: MissingNumerator,
+) -> String {
+    let numerator = match missing {
+        MissingNumerator::Null => numerator.to_owned(),
+        MissingNumerator::Zero => format!("ifNull({numerator}, 0)"),
+    };
+    format!("{scale} * {numerator} / nullIf({denominator}, 0)")
 }
 
 fn ratio_denominator_expr(
@@ -1653,6 +1719,7 @@ fn ratio_sides_expr(def: &MetricDefinition) -> (String, Vec<String>) {
         numerator,
         denominator,
         denominator_aggregation,
+        missing_numerator,
         ..
     } = &def.spec
     else {
@@ -1680,14 +1747,35 @@ fn ratio_sides_expr(def: &MetricDefinition) -> (String, Vec<String>) {
     // aggregates resolves to the ratio expression and ClickHouse rejects the
     // whole query with ILLEGAL_AGGREGATION. The drilldown qualifies for the
     // same reason.
+    let numerator_agg =
+        format!("sumIfOrNull({OBS}.value, {OBS}.measure_key = ? AND {OBS}.value IS NOT NULL)");
+    let (numerator_sql, params) = match missing_numerator {
+        MissingNumerator::Null => (
+            numerator_agg,
+            vec![
+                numerator.measure_key.clone(),
+                denominator.measure_key.clone(),
+            ],
+        ),
+        // INVARIANT: the denominator predicate is the first placeholder. A missing
+        // numerator is 0 only when that denominator is not 0, matching nullIf.
+        MissingNumerator::Zero => (
+            format!(
+                "if(toFloat64({denominator_expr}) != 0, ifNull({numerator_agg}, 0), {numerator_agg})"
+            ),
+            vec![
+                denominator.measure_key.clone(),
+                numerator.measure_key.clone(),
+                numerator.measure_key.clone(),
+                denominator.measure_key.clone(),
+            ],
+        ),
+    };
     (
         format!(
-            ",\n            sumIfOrNull({OBS}.value, {OBS}.measure_key = ? AND {OBS}.value IS NOT NULL) AS numerator,\n            toFloat64({denominator_expr}) AS denominator"
+            ",\n            {numerator_sql} AS numerator,\n            toFloat64({denominator_expr}) AS denominator"
         ),
-        vec![
-            numerator.measure_key.clone(),
-            denominator.measure_key.clone(),
-        ],
+        params,
     )
 }
 
@@ -1771,10 +1859,11 @@ enum EntityResolution {
 impl EntityResolution {
     fn of(source: &ObservationSource, entity: &ValidatedEntitySelection) -> Self {
         match (source, entity) {
-            (ObservationSource::Custom(_), _)
-            | (ObservationSource::Managed(_), ValidatedEntitySelection::Tenant { .. }) => {
+            (ObservationSource::Managed(_), ValidatedEntitySelection::Tenant { .. }) => {
                 Self::Canonical
             }
+            #[cfg(test)]
+            (ObservationSource::Fixture(_), _) => Self::Canonical,
             (ObservationSource::Managed(_), ValidatedEntitySelection::Person { .. }) => {
                 Self::QueryTime
             }
@@ -2153,8 +2242,8 @@ mod tests {
     use chrono::NaiveDate;
 
     use crate::domain::metric_definitions::definition::{
-        AliasCollapse, CustomObservationSql, MetricBase, MetricDirection, MetricFormat,
-        MetricInput, MetricInputRole, ObservationRelation, ObservationSource,
+        AliasCollapse, MetricBase, MetricDirection, MetricFormat, MetricInput, MetricInputRole,
+        ObservationRelation, ObservationSource,
     };
 
     fn base(dimensions: Vec<&str>) -> MetricBase {
@@ -2236,6 +2325,7 @@ mod tests {
                 denominator: input(MetricInputRole::Denominator, "tool_use_offered"),
                 scale: 100.0,
                 denominator_aggregation: RatioDenominatorAggregation::Sum,
+                missing_numerator: MissingNumerator::Null,
             },
         }
     }
@@ -2624,11 +2714,7 @@ mod tests {
             spec: ComputationSpec::Sum {
                 value: MetricInput {
                     role: MetricInputRole::Value,
-                    observation: ObservationSource::Custom(
-                        CustomObservationSql::new(CUSTOM_SQL.to_owned()).unwrap_or_else(|reason| {
-                            panic!("fixture SQL must pass the gate: {reason}")
-                        }),
-                    ),
+                    observation: ObservationSource::Fixture(CUSTOM_SQL.to_owned()),
                     source_key: "custom_ai_usage".to_owned(),
                     measure_key: "accepted_lines".to_owned(),
                     alias_collapse: AliasCollapse::Sum,
@@ -2977,6 +3063,39 @@ mod tests {
                 .any(|param| param.ends_with("00000000000a")),
             "the requested people do not scope the reading"
         );
+        assert_eq!(tenant_binds(&query), 1);
+        assert_eq!(query.sql.matches('?').count(), query.params.len());
+    }
+
+    #[test]
+    fn source_presence_reads_any_measure_of_the_source_in_the_primary_window_only() {
+        let mut req = request();
+        req.compare_to = Some(DateWindow {
+            from: NaiveDate::from_ymd_opt(2025, 12, 1).unwrap_or_default(),
+            to: NaiveDate::from_ymd_opt(2025, 12, 31).unwrap_or_default(),
+        });
+
+        let query = compile_source_presence_query(&ratio_metric(), &req);
+
+        assert_eq!(
+            values_bound_by(&query.sql, &query.params, "source_key = ?"),
+            vec!["ai_usage"]
+        );
+        for measure in ["accepted_edit_actions", "tool_use_offered"] {
+            assert!(
+                !query.params.iter().any(|param| param == measure),
+                "a measure scopes the read: {measure}"
+            );
+        }
+        assert!(
+            !query
+                .params
+                .iter()
+                .any(|param| param.starts_with("2025-12")),
+            "the comparison window scopes the read"
+        );
+        assert!(query.sql.contains("WHERE resolved_person_id IN (?, ?)"));
+        assert!(query.sql.contains("GROUP BY entity_id"));
         assert_eq!(tenant_binds(&query), 1);
         assert_eq!(query.sql.matches('?').count(), query.params.len());
     }
@@ -3423,6 +3542,127 @@ mod tests {
         }
     }
 
+    fn ratio_with_zero_missing_numerator() -> MetricDefinition {
+        let mut metric = ratio_metric();
+        let ComputationSpec::Ratio {
+            missing_numerator, ..
+        } = &mut metric.spec
+        else {
+            panic!("fixture must be a ratio");
+        };
+        *missing_numerator = MissingNumerator::Zero;
+        metric
+    }
+
+    #[test]
+    fn a_zero_missing_numerator_is_zero_only_when_the_denominator_has_rows() {
+        let metric = ratio_with_zero_missing_numerator();
+        let batched = compile_period_batch_query(&[&metric], &request(), &[]);
+        let peer = compile_peer_batch_query(
+            &[&metric],
+            &request(),
+            "org_unit",
+            PeerPopulation::DeclaredCohort,
+            &[],
+        );
+        let ts = compile_timeseries_query(&metric, &request(), QueryBucket::Week, &[], &[], None);
+        let within = compile_breakdown_query(&metric, &request(), &["tool".to_owned()], &[]);
+        for query in [&batched, &peer] {
+            assert!(
+                query
+                    .sql
+                    .contains("100 * ifNull(sumIfOrNull(value, source_key = ?"),
+                "period and peer views turn a missing numerator into 0"
+            );
+            assert!(query.sql.contains("/ nullIf("));
+            assert_eq!(query.sql.matches('?').count(), query.params.len());
+        }
+        for query in [&ts, &within] {
+            assert!(
+                query
+                    .sql
+                    .contains("100 * ifNull(sumIfOrNull(value, measure_key = ?"),
+                "timeseries and breakdown views turn a missing numerator into 0"
+            );
+            assert!(query.sql.contains("/ nullIf("));
+            assert_eq!(query.sql.matches('?').count(), query.params.len());
+        }
+        assert!(
+            ts.sql.contains(
+                "if(toFloat64(sumIf(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL)) != 0, ifNull(sumIfOrNull(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL), 0), sumIfOrNull(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL)) AS numerator"
+            ),
+            "the numerator column is 0 only when the denominator has rows"
+        );
+    }
+
+    fn reopen_rate_from_the_seed() -> MetricDefinition {
+        use crate::domain::metric_definitions::builtin::{SeedComputation, builtin_metrics};
+
+        let seed = builtin_metrics()
+            .iter()
+            .find(|metric| metric.metric_key == "tasks.reopen_rate")
+            .unwrap_or_else(|| panic!("tasks.reopen_rate must be in the registry"));
+        let SeedComputation::Ratio {
+            scale,
+            denominator_aggregation,
+            missing_numerator,
+        } = seed.computation
+        else {
+            panic!("tasks.reopen_rate must be a ratio");
+        };
+        let numerator = seed
+            .inputs
+            .iter()
+            .find(|item| item.input_role == MetricInputRole::Numerator)
+            .unwrap_or_else(|| panic!("the seed names a numerator"));
+        let denominator = seed
+            .inputs
+            .iter()
+            .find(|item| item.input_role == MetricInputRole::Denominator)
+            .unwrap_or_else(|| panic!("the seed names a denominator"));
+        let dimensions: Vec<&str> = seed.dimensions.iter().map(String::as_str).collect();
+        MetricDefinition {
+            transform: seed.transform,
+            base: base(dimensions),
+            spec: ComputationSpec::Ratio {
+                numerator: input(MetricInputRole::Numerator, &numerator.measure_key),
+                denominator: input(MetricInputRole::Denominator, &denominator.measure_key),
+                scale,
+                denominator_aggregation,
+                missing_numerator,
+            },
+        }
+    }
+
+    #[test]
+    fn reopen_rate_registry_value_reaches_the_compiled_query() {
+        let metric = reopen_rate_from_the_seed();
+        let ComputationSpec::Ratio {
+            missing_numerator,
+            numerator,
+            denominator,
+            ..
+        } = &metric.spec
+        else {
+            panic!("the seed must compile as a ratio");
+        };
+        assert_eq!(*missing_numerator, MissingNumerator::Zero);
+        let query = compile_period_batch_query(&[&metric], &request(), &[]);
+        assert!(query.sql.contains("ifNull(sumIfOrNull"));
+        assert!(
+            !query.sql.contains("100 * sumIfOrNull"),
+            "the registry value must change the compiled ratio"
+        );
+        assert!(
+            query.params.contains(&numerator.measure_key),
+            "the seed numerator must reach the query"
+        );
+        assert!(
+            query.params.contains(&denominator.measure_key),
+            "the seed denominator must reach the query"
+        );
+    }
+
     #[test]
     fn distinct_count_single_views_count_distinct_subject_key() {
         let ts = compile_timeseries_query(
@@ -3629,6 +3869,7 @@ mod tests {
                 ),
                 scale: 1.0,
                 denominator_aggregation: RatioDenominatorAggregation::Sum,
+                missing_numerator: MissingNumerator::Null,
             },
         }
     }

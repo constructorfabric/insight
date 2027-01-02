@@ -8,6 +8,7 @@ use super::observation_slot::SlotAllocator;
 use super::provenance::{Provenance, ROSTER_MINT_REASON};
 use super::resolution::{BINDING_VALUE_TYPE, EXCLUDED_PERSON};
 use super::roster::RosterSource;
+use super::tenant_admin_seed::{TENANT_ADMIN_SEED_LINK_REASON, seeded_admin_person};
 
 pub const MAX_VALUE_ID_CHARS: usize = 320;
 
@@ -114,6 +115,8 @@ pub enum AssignmentKind {
     LinkedByEmail,
     /// The group has no address match, and its employee ID names one roster person.
     LinkedByEmployeeId,
+    /// The account has the source type and external ID of a seeded admin.
+    LinkedToSeededAdmin,
     Minted,
     MintedFromRoster,
 }
@@ -131,6 +134,7 @@ pub struct ResolveOutcome {
     pub reused_known: usize,
     pub linked_by_email: usize,
     pub linked_by_employee_id: usize,
+    pub linked_to_seeded_admin: usize,
     pub minted: usize,
     pub skipped_closed: usize,
     pub skipped_no_email: usize,
@@ -163,6 +167,61 @@ pub(crate) enum AddressClaim {
     Contested(Vec<Uuid>),
 }
 
+impl AddressClaim {
+    fn of(persons: BTreeSet<Uuid>) -> Option<Self> {
+        let persons: Vec<Uuid> = persons.into_iter().collect();
+        match persons.as_slice() {
+            [] => None,
+            [person] => Some(Self::Person(*person)),
+            _ => Some(Self::Contested(persons)),
+        }
+    }
+
+    fn persons(&self) -> &[Uuid] {
+        match self {
+            Self::Person(person) => std::slice::from_ref(person),
+            Self::Contested(persons) => persons,
+        }
+    }
+}
+
+#[must_use]
+pub(crate) fn carried_claim<'a>(
+    addresses: impl IntoIterator<Item = &'a NormalizedEmail>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
+) -> Option<AddressClaim> {
+    let persons = addresses
+        .into_iter()
+        .filter_map(|address| claims.get(address))
+        .flat_map(AddressClaim::persons)
+        .copied()
+        .collect();
+    AddressClaim::of(persons)
+}
+
+#[must_use]
+pub(crate) fn group_claim<'a>(
+    members: impl IntoIterator<Item = &'a [NormalizedEmail]>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
+) -> Option<AddressClaim> {
+    let mut persons = BTreeSet::new();
+    let mut a_member_names_nobody = false;
+    for addresses in members {
+        match carried_claim(addresses, claims) {
+            Some(claim) => persons.extend(claim.persons()),
+            None if addresses.is_empty() => {}
+            None => a_member_names_nobody = true,
+        }
+    }
+
+    if a_member_names_nobody && !persons.is_empty() {
+        return Some(AddressClaim::Contested(persons.into_iter().collect()));
+    }
+    AddressClaim::of(persons)
+}
+
+/// An unbound account of a seeded admin carries its addresses for the person
+/// that the persons seed links it to.
 #[must_use]
 pub(crate) fn address_claims<'a>(
     accounts: impl IntoIterator<Item = (&'a SourceAccountKey, &'a [NormalizedEmail])>,
@@ -170,27 +229,21 @@ pub(crate) fn address_claims<'a>(
 ) -> HashMap<NormalizedEmail, AddressClaim> {
     let mut carriers: HashMap<&NormalizedEmail, BTreeSet<Uuid>> = HashMap::new();
     for (account, emails) in accounts {
-        let Some(binding) = known
-            .get(account)
-            .filter(|binding| binding.person_id != EXCLUDED_PERSON)
-        else {
+        let person = match known.get(account) {
+            Some(binding) => Some(binding.person_id),
+            None => seeded_admin_person(account, known),
+        };
+        let Some(person) = person.filter(|person| *person != EXCLUDED_PERSON) else {
             continue;
         };
         for email in emails {
-            carriers.entry(email).or_default().insert(binding.person_id);
+            carriers.entry(email).or_default().insert(person);
         }
     }
 
     carriers
         .into_iter()
-        .map(|(email, persons)| {
-            let persons: Vec<Uuid> = persons.into_iter().collect();
-            let claim = match persons.as_slice() {
-                [person] => AddressClaim::Person(*person),
-                _ => AddressClaim::Contested(persons),
-            };
-            (email.clone(), claim)
-        })
+        .filter_map(|(email, persons)| Some((email.clone(), AddressClaim::of(persons)?)))
         .collect()
 }
 
@@ -232,17 +285,19 @@ pub(crate) fn merge_journal_claims(
 }
 
 #[must_use]
+pub(crate) fn group_key(current: Option<&str>) -> Option<NormalizedEmail> {
+    current
+        .map(casefold_email)
+        .filter(|e| !e.as_str().trim().is_empty())
+}
+
+#[must_use]
 pub fn group_by_email(profiles: Vec<SeedProfile>) -> Vec<ProfileGroup> {
     let mut by_email: HashMap<NormalizedEmail, Vec<SeedProfile>> = HashMap::new();
     let mut singletons: Vec<ProfileGroup> = Vec::new();
 
     for profile in profiles {
-        match profile
-            .latest_email
-            .as_deref()
-            .map(casefold_email)
-            .filter(|e| !e.as_str().trim().is_empty())
-        {
+        match group_key(profile.latest_email.as_deref()) {
             Some(email) => by_email.entry(email).or_default().push(profile),
             None => singletons.push(ProfileGroup {
                 profiles: vec![profile],
@@ -362,6 +417,28 @@ fn link_by_own_employee_ids(
     rest
 }
 
+fn link_to_seeded_admins(
+    unbound: Vec<SeedProfile>,
+    known: &HashMap<SourceAccountKey, KnownBinding>,
+    out: &mut ResolveOutcome,
+) -> Vec<SeedProfile> {
+    let mut rest = Vec::new();
+    for profile in unbound {
+        let Some(person_id) = seeded_admin_person(&profile.account, known) else {
+            rest.push(profile);
+            continue;
+        };
+
+        out.linked_to_seeded_admin += 1;
+        out.assignments.push(PersonAssignment {
+            person_id,
+            kind: AssignmentKind::LinkedToSeededAdmin,
+            profiles: vec![profile],
+        });
+    }
+    rest
+}
+
 fn resolve_group(
     group: ProfileGroup,
     known: &HashMap<SourceAccountKey, KnownBinding>,
@@ -382,21 +459,17 @@ fn resolve_group(
         .into_iter()
         .partition(|p| known.contains_key(&p.account));
     keep_own_persons(bound, known, out);
+    let unbound = link_to_seeded_admins(unbound, known, out);
     if unbound.is_empty() {
         return;
     }
 
-    let email = unbound
-        .first()
-        .and_then(|p| p.latest_email.as_deref())
-        .map(casefold_email)
-        .filter(|e| !e.as_str().trim().is_empty());
-    let claim = match email.as_ref().and_then(|e| claims.get(e)) {
+    let claim = match group_claim(unbound.iter().map(|p| p.emails.as_slice()), claims) {
         Some(AddressClaim::Contested(_)) => {
             resolve_contested(unbound, employee_ids, roster, out);
             return;
         }
-        Some(AddressClaim::Person(person)) => Some(Claim::Address(*person)),
+        Some(AddressClaim::Person(person)) => Some(Claim::Address(person)),
         None => employee_id_claim(&unbound, employee_ids, roster).map(Claim::EmployeeId),
     };
     let group = ProfileGroup { profiles: unbound };
@@ -421,7 +494,7 @@ fn resolve_group(
         return;
     }
 
-    if email.is_none() {
+    if group.profiles.iter().all(|p| p.emails.is_empty()) {
         record_addressless_group(group, roster, mint, out);
         return;
     }
@@ -475,6 +548,7 @@ fn reason_for(assignment: &PersonAssignment, kept: Option<&KnownBinding>) -> &'s
     match assignment.kind {
         AssignmentKind::LinkedByEmail => AUTO_SEED_LINK_REASON,
         AssignmentKind::LinkedByEmployeeId => EMPLOYEE_ID_LINK_REASON,
+        AssignmentKind::LinkedToSeededAdmin => TENANT_ADMIN_SEED_LINK_REASON,
         AssignmentKind::MintedFromRoster => ROSTER_MINT_REASON,
         AssignmentKind::ReusedKnown | AssignmentKind::Minted => "",
     }
@@ -1949,6 +2023,10 @@ mod tests {
             (AssignmentKind::Minted, ""),
             (AssignmentKind::LinkedByEmail, AUTO_SEED_LINK_REASON),
             (AssignmentKind::MintedFromRoster, ROSTER_MINT_REASON),
+            (
+                AssignmentKind::LinkedToSeededAdmin,
+                TENANT_ADMIN_SEED_LINK_REASON,
+            ),
         ] {
             let rows = assignments_to_rows(
                 &[PersonAssignment {
@@ -2199,5 +2277,383 @@ mod tests {
 
         assert_eq!(out.minted_from_roster, 0);
         assert_eq!(out.skipped_no_email, 1);
+    }
+
+    const ANN: u128 = 0xA1;
+    const BOB: u128 = 0xB0;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Decision {
+        Person(Uuid, AssignmentKind),
+        Contested,
+        NoAddress,
+        NoSourceId,
+    }
+
+    fn linked(person: u128) -> Decision {
+        Decision::Person(Uuid::from_u128(person), AssignmentKind::LinkedByEmail)
+    }
+
+    fn first_mint() -> Decision {
+        Decision::Person(Uuid::from_u128(1), AssignmentKind::Minted)
+    }
+
+    fn account_carrying(source_type: &str, account_id: &str, addresses: &[&str]) -> SeedProfile {
+        let newest = epoch() + TimeDelta::days(30);
+        let mut rows = vec![input(
+            source_type,
+            account_id,
+            BINDING_VALUE_TYPE,
+            account_id,
+            false,
+            newest,
+        )];
+        for (age, address) in (0..).zip(addresses) {
+            let synced = newest - TimeDelta::days(age);
+            rows.push(input(
+                source_type,
+                account_id,
+                "email",
+                address,
+                false,
+                synced,
+            ));
+        }
+        build_profiles(rows).remove(0)
+    }
+
+    fn resolve_beside_ann_and_bob(accounts: Vec<SeedProfile>) -> ResolveOutcome {
+        let ann = prof("directory", "D1", Some("ann@example.com"), false);
+        let bob = prof("directory", "D2", Some("bob@example.com"), false);
+        let known = HashMap::from([
+            (ann.account.clone(), seed_bound(ANN)),
+            (bob.account.clone(), seed_bound(BOB)),
+        ]);
+        let mut profiles = vec![ann, bob];
+        profiles.extend(accounts);
+        let claims = claims_of(&profiles, &known);
+
+        resolve_without_roster(group_by_email(profiles), &known, &claims, counter())
+    }
+
+    fn decision_of(out: &ResolveOutcome, account_id: &str) -> Decision {
+        let assigned = out.assignments.iter().find(|a| {
+            a.profiles
+                .iter()
+                .any(|p| p.account.account_id == account_id)
+        });
+        if let Some(assignment) = assigned {
+            return Decision::Person(assignment.person_id, assignment.kind);
+        }
+
+        match (
+            out.skipped_contested_email,
+            out.skipped_no_email,
+            out.skipped_no_source_id,
+        ) {
+            (1.., 0, 0) => Decision::Contested,
+            (0, 1.., 0) => Decision::NoAddress,
+            (0, 0, 1..) => Decision::NoSourceId,
+            counts => panic!("no one reason skips {account_id}: {counts:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unbound_account_is_decided_by_every_address_it_carries() {
+        let cases = [
+            (
+                "an older address names a person",
+                &["noreply@example.com", "ann@example.com"][..],
+                linked(ANN),
+            ),
+            (
+                "the newest address is blank",
+                &["  ", "ann@example.com"],
+                linked(ANN),
+            ),
+            (
+                "the addresses name two persons",
+                &["ann@example.com", "bob@example.com"],
+                Decision::Contested,
+            ),
+            (
+                "no address names a person",
+                &["noreply@example.com", "old@example.com"],
+                first_mint(),
+            ),
+            ("no address at all", &[], Decision::NoAddress),
+        ];
+
+        let decided: Vec<(&str, Decision)> = cases
+            .iter()
+            .map(|(case, addresses, _)| {
+                let out =
+                    resolve_beside_ann_and_bob(vec![account_carrying("gitlab", "G1", addresses)]);
+                (*case, decision_of(&out, "G1"))
+            })
+            .collect();
+
+        let expected: Vec<(&str, Decision)> = cases
+            .into_iter()
+            .map(|(case, _, decision)| (case, decision))
+            .collect();
+        assert_eq!(decided, expected);
+    }
+
+    #[test]
+    fn a_group_of_unbound_accounts_links_only_when_each_names_the_same_person() {
+        const ACCOUNTS: [(&str, &str); 3] = [("gitlab", "G1"), ("jira", "J1"), ("slack", "S1")];
+        let cases = [
+            (
+                "one account names a person, the others only share its newest address",
+                vec![
+                    &["team@example.com", "ann@example.com"][..],
+                    &["team@example.com"],
+                    &["team@example.com"],
+                ],
+                vec![
+                    Decision::Contested,
+                    Decision::Contested,
+                    Decision::Contested,
+                ],
+            ),
+            (
+                "each account names the same person",
+                vec![
+                    &["team@example.com", "ann@example.com"][..],
+                    &["team@example.com", "ann@example.com"],
+                ],
+                vec![linked(ANN), linked(ANN)],
+            ),
+            (
+                "the accounts name two persons",
+                vec![
+                    &["team@example.com", "ann@example.com"][..],
+                    &["team@example.com", "bob@example.com"],
+                ],
+                vec![Decision::Contested, Decision::Contested],
+            ),
+            (
+                "one account is contested, the other names a person",
+                vec![
+                    &["team@example.com", "ann@example.com", "bob@example.com"][..],
+                    &["team@example.com", "ann@example.com"],
+                ],
+                vec![Decision::Contested, Decision::Contested],
+            ),
+            (
+                "no account names a person",
+                vec![
+                    &["team@example.com", "old@example.com"][..],
+                    &["team@example.com"],
+                ],
+                vec![first_mint(), first_mint()],
+            ),
+        ];
+
+        let decided: Vec<(&str, Vec<Decision>)> = cases
+            .iter()
+            .map(|(case, addresses, _)| {
+                let out = resolve_beside_ann_and_bob(
+                    ACCOUNTS
+                        .iter()
+                        .zip(addresses)
+                        .map(|((source, id), carried)| account_carrying(source, id, carried))
+                        .collect(),
+                );
+                let decisions = ACCOUNTS
+                    .iter()
+                    .take(addresses.len())
+                    .map(|(_, id)| decision_of(&out, id))
+                    .collect();
+                (*case, decisions)
+            })
+            .collect();
+
+        let expected: Vec<(&str, Vec<Decision>)> = cases
+            .into_iter()
+            .map(|(case, _, decisions)| (case, decisions))
+            .collect();
+        assert_eq!(decided, expected);
+    }
+
+    fn closed_account_on_team_address(account_id: &str, address_deleted: bool) -> SeedProfile {
+        let closed_at = epoch() + TimeDelta::days(30);
+        build_profiles(vec![
+            input(
+                "chat",
+                account_id,
+                BINDING_VALUE_TYPE,
+                account_id,
+                true,
+                closed_at,
+            ),
+            input(
+                "chat",
+                account_id,
+                "email",
+                "team@example.com",
+                address_deleted,
+                closed_at - TimeDelta::days(1),
+            ),
+        ])
+        .remove(0)
+    }
+
+    #[test]
+    fn a_closed_account_counts_in_the_agreement_of_its_group_only_by_an_address_it_carries() {
+        let cases = [
+            (
+                "it carries the shared address",
+                false,
+                [Decision::Contested, Decision::Contested],
+            ),
+            (
+                "its only address is deleted",
+                true,
+                [linked(ANN), linked(ANN)],
+            ),
+        ];
+
+        let decided: Vec<(&str, [Decision; 2])> = cases
+            .iter()
+            .map(|(case, address_deleted, _)| {
+                let out = resolve_beside_ann_and_bob(vec![
+                    account_carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    closed_account_on_team_address("C1", *address_deleted),
+                ]);
+                (*case, [decision_of(&out, "G1"), decision_of(&out, "C1")])
+            })
+            .collect();
+
+        let expected: Vec<(&str, [Decision; 2])> = cases
+            .into_iter()
+            .map(|(case, _, decisions)| (case, decisions))
+            .collect();
+        assert_eq!(decided, expected);
+    }
+
+    #[test]
+    fn an_account_that_states_no_id_is_never_minted_whatever_its_addresses_name() {
+        let cases = [
+            (
+                "no address names a person",
+                &["noreply@example.com", "old@example.com"][..],
+                Decision::NoSourceId,
+            ),
+            (
+                "an older address names a person",
+                &["noreply@example.com", "ann@example.com"],
+                linked(ANN),
+            ),
+        ];
+
+        let decided: Vec<(&str, Decision)> = cases
+            .iter()
+            .map(|(case, addresses, _)| {
+                let mut id_less = account_carrying("gitlab-commit-email", "C1", addresses);
+                id_less
+                    .observations
+                    .retain(|o| o.value_type != BINDING_VALUE_TYPE);
+                let out = resolve_beside_ann_and_bob(vec![id_less]);
+                (*case, decision_of(&out, "C1"))
+            })
+            .collect();
+
+        let expected: Vec<(&str, Decision)> = cases
+            .into_iter()
+            .map(|(case, _, decision)| (case, decision))
+            .collect();
+        assert_eq!(decided, expected);
+    }
+
+    fn seeded_admin(source_type: &str, account_id: &str) -> SourceAccountKey {
+        SourceAccountKey {
+            source_type: source_type.to_owned(),
+            source_id: crate::domain::tenant_admin_seed::TENANT_ADMIN_SEED_SOURCE_ID,
+            account_id: account_id.to_owned(),
+        }
+    }
+
+    fn resolve_seed(
+        profiles: Vec<SeedProfile>,
+        known: &HashMap<SourceAccountKey, KnownBinding>,
+    ) -> ResolveOutcome {
+        let claims = address_claims(
+            profiles.iter().map(|p| (&p.account, p.emails.as_slice())),
+            known,
+        );
+        resolve_without_roster(group_by_email(profiles), known, &claims, counter())
+    }
+
+    #[test]
+    fn an_account_of_a_seeded_admin_joins_the_seeded_person_with_its_address() {
+        let known = HashMap::from([(seeded_admin("ms-entra", "oid-1"), seed_bound(7))]);
+
+        let out = resolve_seed(
+            vec![
+                prof("ms-entra", "oid-1", Some("admin@example.com"), false),
+                prof("github", "gh-1", Some("admin@example.com"), false),
+            ],
+            &known,
+        );
+
+        assert_eq!(
+            persons_by_account(&out),
+            vec![
+                ("gh-1", Uuid::from_u128(7), AssignmentKind::LinkedByEmail),
+                (
+                    "oid-1",
+                    Uuid::from_u128(7),
+                    AssignmentKind::LinkedToSeededAdmin
+                ),
+            ]
+        );
+        assert_eq!(out.linked_to_seeded_admin, 1);
+        assert_eq!(out.minted, 0);
+    }
+
+    #[test]
+    fn only_an_unbound_account_with_the_admin_source_type_and_id_joins_the_seeded_person() {
+        let account = prof("ms-entra", "oid-1", Some("user@example.com"), false);
+        for (case, seed, bound, expected) in [
+            (
+                "a seed decided as not a person",
+                (seeded_admin("ms-entra", "oid-1"), excluded_bound()),
+                None,
+                (Uuid::from_u128(1), AssignmentKind::Minted),
+            ),
+            (
+                "a seed of another source type",
+                (seeded_admin("okta", "oid-1"), seed_bound(7)),
+                None,
+                (Uuid::from_u128(1), AssignmentKind::Minted),
+            ),
+            (
+                "a seed of another external id",
+                (seeded_admin("ms-entra", "oid-2"), seed_bound(7)),
+                None,
+                (Uuid::from_u128(1), AssignmentKind::Minted),
+            ),
+            (
+                "an account already bound",
+                (seeded_admin("ms-entra", "oid-1"), seed_bound(7)),
+                Some(seed_bound(9)),
+                (Uuid::from_u128(9), AssignmentKind::ReusedKnown),
+            ),
+        ] {
+            let mut known = HashMap::from([seed]);
+            if let Some(binding) = bound {
+                known.insert(account.account.clone(), binding);
+            }
+
+            let out = resolve_seed(vec![account.clone()], &known);
+
+            assert_eq!(
+                persons_by_account(&out),
+                vec![("oid-1", expected.0, expected.1)],
+                "case: {case}"
+            );
+        }
     }
 }

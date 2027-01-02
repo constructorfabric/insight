@@ -95,7 +95,7 @@ Two failure classes are invisible today even to a diligent operator reading dash
 | **Sync** | one execution of the data mover for one connector's connection |
 | **Sync ledger** | the append-only record of sync outcomes this PRD introduces |
 | **Sweep** | the periodic reconciliation that copies sync outcomes from the mover's job history into the ledger, and records which connectors the install has configured |
-| **Configured connector** | a connector the install has supplied credentials for — which is the criterion the controller itself acts on — and which is present in its newest COMPLETE snapshot; absence from that snapshot means no longer configured. A snapshot still being written is not one. Every connector the build ships is a wider set and is not this one |
+| **Configured connector** | a connector in the instance list of the connectors service, or one bundled with it. Section 7.4 of the [management spec](../management/SPEC.md) gives the rule. Every connector the build ships is a wider set and is not this one |
 | **Reported records** | the record count the mover states for a sync. It describes what the mover sent, not what storage kept |
 
 ## 2. Actors
@@ -153,8 +153,9 @@ connector's recent syncs.
 Facts flow one way. On a fixed cadence the reconcile loop reads the mover's job history and
 records each sync's outcome into the sync ledger, alongside a snapshot of the connectors it
 manages. At read time the service reads sync history from the ledger and enriches schedules
-from saved requests and live sync jobs. Mover availability does not affect these reads; a failed
-cluster read leaves history available and explicitly marks schedules unavailable.
+from saved requests and live sync jobs. Mover availability does not affect these reads. When
+only the read of the sync jobs fails, history stays available and the page explicitly marks schedules
+unavailable. A failed read of the ledger or of the instance list fails the summary.
 
 ### 3.1 Module-Specific Environment Constraints
 
@@ -245,9 +246,9 @@ picked up by a later one.
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-configured-set`
 
-Each tick records which connectors the controller manages, as one complete snapshot. A
-connector present in the newest complete snapshot is configured; one absent from it but
-holding sync history is no longer configured. A snapshot still being written is never read as
+Each tick records which connectors the controller manages, as one complete snapshot.
+The page takes the configured set from the instance list of the connectors service. Section 7.4 of
+the [management spec](../management/SPEC.md) gives the rule. A snapshot still being written is never read as
 a complete one. A tick that cannot read its inputs records nothing rather than recording an
 empty set, because an empty set is indistinguishable from "everything was removed".
 
@@ -257,19 +258,23 @@ empty set, because an empty set is indistinguishable from "everything was remove
 
 - [ ] `p1` - **ID**: `cpt-insightspec-connhealth-fr-summary-row`
 
-Each connector occupies one row carrying: its name, whether it is configured now, when its
+Each connector occupies one row carrying: its title, the name of its instance, whether an admin
+can change it, the connector it is included with, whether it is configured now, when its
 last sync started, how long that sync took, how it ended, and the record count the mover
-reported for it. It also shows the applied schedule of FR-13. Values the ledger does not
+reported for it. One answer carries all of these values. It also shows the applied schedule of FR-13. Values the ledger does not
 hold render as unknown.
 
 #### FR-6 — A row expands to its recent syncs
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-sync-history`
 
-Expanding a row lists that connector's recent syncs newest first — each with its start time,
-duration, outcome and reported record count — so a one-off failure is distinguishable from a
-repeating one, and a shrinking record count is visible. The list is a bounded window and the
-page says so; it is not the full retained history.
+Expand a row to see the connector's recent syncs.
+Active syncs without a connection wait come first, with running syncs first in that group.
+Syncs that wait for the connection come next. Finished syncs follow, newest first.
+The page selects the first run by default and keeps a user selection while the run stays in the list.
+Each entry shows the UTC start time, duration, outcome and reported record count.
+Before the first stage starts, the page shows wait time in place of duration.
+The page shows the number of entries in the limited history.
 
 #### FR-7 — Facts, not verdicts
 
@@ -284,9 +289,10 @@ unknown; it never substitutes zero, and never lets an unreadable value read as h
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-attention-order`
 
-Rows sort by what needs acting on: failing syncs first, then states the page cannot read,
-then everything quiet, with never-ran and never-configured connectors last. Within a band the
-most recent activity comes first.
+Rows sort by what needs acting on: a failed connection first, then a failed sync, then the other
+syncs. Connectors that never ran and connectors that are no longer configured come last. Bundled
+connectors stay with their main connector. Within a band the most recent activity comes first.
+Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
 
 #### FR-9 — Operator-only, in the caller's tenant
 
@@ -308,20 +314,20 @@ restores the saved request. A paused sync job shows Paused regardless of its sav
 and its schedule strip shows no next runs. If one instance cannot be evaluated, its badge shows
 Unavailable with the reason while other instances keep their badges. If live jobs cannot be read,
 the API reports that failure explicitly.
-The sync history and last-checked stamp continue to describe the recorded sweep facts.
+The sync history and the "Updated" stamp continue to describe the recorded sweep facts.
 
 The Next sync column shows approximately how long until the earliest next scheduled start,
 computed from the live cron expressions and timezone against the viewer's clock when
 the row renders. It has no live timer and does not refresh when its tooltip opens. It rounds
 to the nearest whole minute below an hour, hour below a day, or day otherwise, marking the
 interval approximate (`in ~2 h`); below one minute it reads `in < 1 min`.
-The tooltip shows each recorded cron expression in monospace, the timezone and suspension,
-and explains an unknown next start. Its button is keyboard focusable and exposes the
-tooltip through `aria-describedby`. This is a forecast from
+A start time is plain text and takes no keyboard focus. On hover, a tooltip gives the exact start
+time in UTC. `Unknown` takes keyboard focus. On hover or focus, a tooltip gives the reason. The expanded row lists the next starts. This is a forecast from
 recorded facts, never a measured fact or a late, fresh or stale verdict. The next start is
 unknown when the timezone is not recorded or an expression cannot be read; there is none
 when the CronWorkflow is suspended. The column reads `Unknown` for an unknown next start,
-`Suspended` for suspension, or `—` without a tooltip when no schedule was recorded.
+or `—` without a tooltip when no sync is due: no schedule was recorded, the schedule is
+suspended, or the status is Checking or Failing because of the settings.
 Argo skips a start while the previous run of that
 CronWorkflow is still going (`concurrencyPolicy: Forbid`), so a forecast start may not
 happen.
@@ -351,12 +357,12 @@ A cluster read failure is reported explicitly instead of serving a guessed sched
 Recording failures are swallowed so they cannot disturb reconciliation (NFR-2), which means a
 recorder that stops leaves the page showing its last picture indefinitely. So the page states
 when the mover was last read, dating the sync history; and when that read is far older
-than the interval between the reads before it, the page says recording appears to have
-stopped and the connector states shown may no longer be current.
+than the interval between the reads before it, the page says that the
+list may be out of date.
 
 Both the age and the interval are recorded facts about the recorder, independent of the
 connector's sync history. Live schedule observations carry their own read time (FR-13). Where too few reads establish an interval,
-the page shows the age and says the cadence is unmeasured — it does not conclude that
+the page shows the age only — it does not conclude that
 recording stopped, because with no cadence recorded there is nothing for the age to be late
 against.
 
@@ -454,13 +460,13 @@ intended schedule.
 
 On a new install the operator configures a subset of connectors. The page lists configured
 connectors with their first recorded syncs, and sorts a connector that has dropped out of
-configuration — one holding sync history but absent from the newest snapshot — to the bottom
+configuration — one holding sync history but absent from the instance list — to the bottom
 rather than reporting it as a failure (FR-4). Before the first controller cadence completes,
 the page says nothing has been read from the mover yet rather than implying anything.
 
-A connector that was never configured and has never synced is not listed at all. FR-11 gives
-the read surface one relation and nothing else, and such a connector has left no record in
-it; listing it would mean reading storage the reader deliberately holds no access to.
+A connector that was never configured and has never synced is not listed at all. A
+configured connector is listed before its first sync, and a removed connector leaves the list.
+Section 7.4 of the [management spec](../management/SPEC.md) gives the rules.
 
 ## 9. Acceptance Criteria
 
@@ -470,16 +476,15 @@ it; listing it would mean reading storage the reader deliberately holds no acces
       ends (FR-1).
 - [ ] A connector present in the snapshot with no syncs renders as configured and never ran;
       removed from configuration, it stops rendering configured within one controller cadence;
-      one that has left no record at all is not listed, because the reader holds one relation
-      with live schedule enrichment (FR-4, FR-11).
+      one that was never configured and has left no record is not listed (FR-4, FR-11).
 - [ ] A tick whose inputs are unreadable records nothing rather than recording an empty
       configured set (FR-4).
 - [ ] Deleting a connection in the mover does not remove already-recorded history (FR-2).
 - [ ] On a ledger-less install the first sweep populates history from the mover's retained
       jobs (FR-3).
 - [ ] The page renders one row per connector with the fields of FR-5, expandable per FR-6.
-- [ ] Each instance shows its live applied schedule, timezone and suspension
-      in a tooltip; an absent schedule renders as
+- [ ] Each instance shows its live applied schedule and suspension
+      in its expanded row; an absent schedule renders as
       `—` without a tooltip. The Next sync column shows an approximate interval until the
       earliest next start, computed against the viewer's clock when the row renders with no
       live updates or refresh on tooltip opening, never a

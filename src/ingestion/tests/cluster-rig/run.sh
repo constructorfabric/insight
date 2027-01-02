@@ -14,7 +14,7 @@
 #
 #   RIG_TOPOLOGY=standalone|replicated  run.sh
 #   RIG_DBT_VENV=<venv>                 reuse a venv with the pinned dbt
-#   RIG_SERVICES_BIN=<dir>              reuse built identity-resolution + insight-v3-core
+#   RIG_SERVICES_BIN=<dir>              reuse built identity-resolution + analytics
 #   RIG_KEEP=1                          leave the containers up
 #
 # Needs Docker, helm, jq, yq, curl, a python3.12 (or the venv) and cargo (or
@@ -74,7 +74,7 @@ refuse_standalone_flag() {
 }
 
 # A bronze table from before clusterMode was turned on: plain engine, on one
-# replica, which the destination's IF NOT EXISTS never converts (#3899). The
+# replica, which the destination's IF NOT EXISTS never converts. The
 # deploy hook must refuse it by name, whichever replica the proxy hands its
 # probe to; with the table gone it deploys again.
 refuse_plain_bronze_table() {

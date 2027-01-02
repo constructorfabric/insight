@@ -61,8 +61,16 @@ from .generators import (
     wiki,
 )
 from .generators.base import seed_days
+from .generators.insert import keep_existing_rows
 from .generators.snapshots import existing_snapshots, prune_seeded_snapshots, sources_to_rebuild
-from .profiles import build_seeded_roster, get_dev_user_email
+from .profiles import (
+    TENANT_OTHER,
+    Person,
+    activity_tenants,
+    build_other_tenant_org,
+    build_seeded_roster,
+    get_dev_user_email,
+)
 
 LOG = logging.getLogger("seed.silver")
 
@@ -187,11 +195,12 @@ COLLAB_CHAIN_SELECT = (
     "m365__collab_chat_activity+",
     "m365__collab_email_activity+",
     "m365__collab_meeting_activity+",
-    # No row is emitted for these two, but the class they feed has to exist:
-    # gold's collab evidence reads it, and an unbuilt relation fails the model
+    # No row is emitted for these, but the classes they feed have to exist:
+    # gold's collab evidence reads them, and an unbuilt relation fails the model
     # rather than contributing nothing.
     "m365__collab_document_activity_onedrive+",
     "m365__collab_document_activity_sharepoint+",
+    "m365__collab_calendar_activity+",
     "slack__collab_chat_activity+",
     # Named before the activity model, which reads it by raw name rather than
     # ref() — so dbt cannot infer the dependency and would build neither.
@@ -234,7 +243,6 @@ AI_CHAIN_SELECT = (
 # forever. `tag:jira+` is what a connector sync itself selects.
 TASK_CHAIN_SELECT = ("tag:jira+",)
 
-# The bronze-derived CRM chain.
 CRM_CHAIN_SELECT = (
     "hubspot__crm_users+",
     "hubspot__crm_deals+",
@@ -244,7 +252,6 @@ CRM_CHAIN_SELECT = (
     "hubspot__crm_tickets",
 )
 
-# The bronze-derived git chain.
 GIT_CHAIN_SELECT = (
     "github__account_emails+",
     "github__commits+",
@@ -256,6 +263,10 @@ GIT_CHAIN_SELECT = (
     # an unbuilt relation fails the model.
     "github__pull_requests_reviewers+",
 )
+
+# Classes gold reads that a stand seeded before they existed lacks: a gold-only
+# rebuild over that retained dataset builds them first, empty where no bronze is.
+GOLD_PREREQUISITE_SELECT = ("m365__collab_calendar_activity+",)
 
 CI_CHAIN_SELECT = (
     "github__ci_runs+",
@@ -342,7 +353,8 @@ def reset_seeded_snapshots(client: clickhouse_connect.driver.client.Client) -> N
     sources = sources_to_rebuild(present)
     if sources:
         build_gold(dbt_select=" ".join(f"+{model}" for model in sources), full_refresh=True)
-    prune_seeded_snapshots(client, config.parse_tenant_id(os.environ), present)
+    for tenant in activity_tenants(os.environ):
+        prune_seeded_snapshots(client, tenant, present)
 
 
 def generate_rows(
@@ -368,6 +380,25 @@ def generate_rows(
         len(roster),
     )
 
+    _log_totals(_generate_tenant_rows(client, roster, tenant_uuid, days))
+
+    if config.cross_tenant_fixture_enabled(os.environ):
+        other_org = build_other_tenant_org(roster)
+        LOG.info(
+            "generating bronze rows: tenant=%s persons=%d (reader and twins, same sources)",
+            TENANT_OTHER,
+            len(other_org),
+        )
+        with keep_existing_rows():
+            _log_totals(_generate_tenant_rows(client, other_org, TENANT_OTHER, days))
+
+
+def _generate_tenant_rows(
+    client: clickhouse_connect.driver.client.Client,
+    roster: list[Person],
+    tenant_uuid: str,
+    days: int,
+) -> dict[str, int]:
     totals: dict[str, int] = {}
     totals.update(people.generate(client, roster, tenant_uuid))
     history = git_history.build_history(roster, days)
@@ -380,7 +411,10 @@ def generate_rows(
     totals.update(ai_cost.generate(client, roster, tenant_uuid, days))
     totals.update(task.generate(client, roster, tenant_uuid, days))
     totals.update(wiki.generate(client, roster, tenant_uuid, days))
+    return totals
 
+
+def _log_totals(totals: dict[str, int]) -> None:
     for table, n in sorted(totals.items()):
         LOG.info("  %-46s %6d rows", table, n)
     LOG.info("bronze rows: %d total across %d relations", sum(totals.values()), len(totals))
@@ -442,7 +476,7 @@ def run_gold() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     apply_ch_migrations()
-    build_gold()
+    build_gold(dbt_select=" ".join(("tag:gold", *GOLD_PREREQUISITE_SELECT)))
     LOG.info("DONE: gold models rebuilt over the current identity map.")
 
 

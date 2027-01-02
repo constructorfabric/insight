@@ -1,7 +1,7 @@
 # Keycloak auth (compose stack)
 
 The compose stack always authenticates against a real
-[Keycloak](https://www.keycloak.org/) 26.7 container: full cookie/BFF auth
+[Keycloak](https://www.keycloak.org/) 26.8.3 container: full cookie/BFF auth
 (NGINX_BFF #1583) — the nginx `gateway` `auth_request`s the `authenticator`,
 which does the OIDC login server-side against Keycloak (real login form,
 **confidential** client, real token claims) and mints the ES256 gateway JWT.
@@ -66,7 +66,7 @@ Every seeded user's tokens (id / access / userinfo) carry these claims, on both 
 | Claim | Source | Consumed by |
 |-------|--------|-------------|
 | `tenant_id` | static seed tenant UUID (string) | **the authenticator** — becomes the gateway JWT's `tenant_id` |
-| `idp_sub` | user attribute holding the roster UUID | **the authenticator** wherever `externalIdClaim` names it (compose uses `sub`) |
+| `idp_sub` | user attribute holding the roster UUID | **the authenticator** wherever the `external_id_claim` of `idp.local_login` names it (compose uses `sub`) |
 | `org_unit` | user attribute = team (`executive` for CEO) | — |
 | `groups` | `/development /sales /hr /support /executive` | — |
 | `roles` | realm role (`insight-admin`/`insight-lead`/`insight-member`) | — |

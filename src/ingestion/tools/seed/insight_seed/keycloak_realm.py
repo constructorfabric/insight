@@ -12,9 +12,14 @@ feeds precisely because of that shared roster: a realm and a person table that
 disagree produce a login that authenticates and then resolves to nobody. One
 module owns the roster; everything derived from it imports it normally.
 
+It also writes the same roster as a chart values overlay (`--values-out`):
+the `localLoginUsers` of one realm. The chart then renders those users in the
+tenant realm. The overlay holds no password.
+
 Usage, from the tool directory (`src/ingestion/tools/seed`):
 
     python3 -m insight_seed.keycloak_realm --out <path>/realm-insight.generated.json
+    python3 -m insight_seed.keycloak_realm --values-out <path>/local-login-users.yaml
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +35,8 @@ from . import config
 from .profiles import (
     TENANT_OTHER,
     Person,
+    build_lead_tenant_operator_roster,
+    build_lead_tenant_roster,
     build_other_tenant_roster,
     build_seeded_roster,
     get_dev_user_email,
@@ -308,6 +316,45 @@ def _user_profile() -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class LocalLoginUser:
+    """One entry of the chart's `localLoginUsers.<realm>` list."""
+
+    id: str
+    email: str
+    first_name: str
+    last_name: str
+    org_unit: str
+
+    def to_values(self) -> dict[str, str]:
+        return {
+            "id": self.id,
+            "email": self.email,
+            "firstName": self.first_name,
+            "lastName": self.last_name,
+            "orgUnit": self.org_unit,
+        }
+
+
+def build_local_login_users(dev_user_email: str, headcount: int) -> list[LocalLoginUser]:
+    """The main-tenant roster as chart realm users. The second tenant is not in it."""
+    roster = build_seeded_roster(dev_user_email, headcount)
+    return [
+        LocalLoginUser(
+            id=person.uuid,
+            email=person.email,
+            first_name=person.first_name,
+            last_name=person.last_name,
+            org_unit=_org_unit(person),
+        )
+        for person in roster
+    ]
+
+
+def build_values_overlay(realm: str, users: list[LocalLoginUser]) -> dict[str, Any]:
+    return {"localLoginUsers": {realm: [user.to_values() for user in users]}}
+
+
 def build_realm(
     dev_user_email: str,
     tenant_id: str,
@@ -340,6 +387,8 @@ def build_realm(
         "users": [
             *(_user(person, tenant_id) for person in roster),
             *(_user(person, TENANT_OTHER) for person in other_roster),
+            *(_user(person, tenant) for tenant, person in build_lead_tenant_roster()),
+            *(_user(person, tenant) for tenant, person in build_lead_tenant_operator_roster()),
         ],
         "clients": [
             _client_insight(tenant_id),
@@ -350,7 +399,17 @@ def build_realm(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", required=True, help="Output path for the realm JSON")
+    parser.add_argument("--out", default=None, help="Output path for the compose realm JSON")
+    parser.add_argument(
+        "--values-out",
+        default=None,
+        help="Output path for the chart values overlay with localLoginUsers.<realm>",
+    )
+    parser.add_argument(
+        "--realm",
+        default=REALM_NAME,
+        help="Realm name the values overlay keys its users by (default: %(default)s).",
+    )
     parser.add_argument(
         "--dev-email",
         default=None,
@@ -377,9 +436,9 @@ def main() -> None:
         help="Confidential client secret for insight-authenticator (dev default).",
     )
     args = parser.parse_args()
+    if args.out is None and args.values_out is None:
+        parser.error("give --out, --values-out, or both")
 
-    # Explicit --dev-email wins; otherwise fall back to DEV_USER_EMAIL via
-    # get_dev_user_email() (which fail-fasts if that is also unset).
     dev_user_email = args.dev_email if args.dev_email else get_dev_user_email()
     # Required, exactly as the seeder requires it — and read through the same
     # parser. A default here could mint realm users whose tenant claim matches
@@ -387,17 +446,27 @@ def main() -> None:
     # nobody, which is the failure this whole roster-sharing exists to avoid.
     # INVARIANT: the realm must describe the same roster the seed writes.
     try:
-        tenant_id = config.parse_tenant_id(os.environ)
         headcount = config.parse_org_headcount(os.environ)
+        tenant_id = config.parse_tenant_id(os.environ) if args.out is not None else ""
     except config.EnvContractError as exc:
         raise SystemExit(f"ERROR: cannot generate the realm.\n{exc}") from exc
 
-    redirects = args.authenticator_redirects or DEFAULT_AUTHENTICATOR_REDIRECTS
-    realm = build_realm(dev_user_email, tenant_id, redirects, args.authenticator_secret, headcount)
+    if args.out is not None:
+        redirects = args.authenticator_redirects or DEFAULT_AUTHENTICATOR_REDIRECTS
+        realm = build_realm(
+            dev_user_email, tenant_id, redirects, args.authenticator_secret, headcount
+        )
+        _write_json(Path(args.out), realm)
 
-    out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(realm, indent=2, sort_keys=True) + "\n")
+    if args.values_out is not None:
+        users = build_local_login_users(dev_user_email, headcount)
+        # JSON is a subset of YAML, so helm reads this file as a values file.
+        _write_json(Path(args.values_out), build_values_overlay(args.realm, users))
+
+
+def _write_json(path: Path, document: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":

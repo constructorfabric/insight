@@ -12,9 +12,11 @@ use toolkit_canonical_errors::{CanonicalError, Http};
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::connector_instances::{StatusUnread, Store, instance_status};
 use super::{ADMIN_ONLY, AppState, error::ConnectorSyncError, require_admin};
+use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::{
-    connector_schedules::{self, Instance, Tenant},
+    connector_schedules::{self, Instance, Tenant, validation::Violation},
     sync_actions::{self, CancelRequest, Error, Receipt},
 };
 
@@ -41,7 +43,11 @@ pub(super) fn register(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
             "The sync run is accepted",
         )
         .standard_errors(openapi)
-        .error_409(openapi)
+        .problem_response(
+            openapi,
+            StatusCode::CONFLICT,
+            "The actions of the instance do not hold sync_now, or a sync of the instance runs",
+        )
         .error_503(openapi)
         .handler(start)
         .register(router, openapi);
@@ -69,20 +75,25 @@ pub(super) fn register(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
 async fn start(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(catalog): Extension<Arc<ConnectorCatalog>>,
+    Extension(store): Extension<Store>,
     headers: HeaderMap,
     Path((connector, source)): Path<(String, String)>,
 ) -> Result<(StatusCode, Json<Receipt>), CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
-    let instance = Instance::parse(&connector, &source).map_err(schedule_error)?;
+    let instance = Instance::parse(&connector, &source).map_err(invalid_path)?;
     let id = headers
         .get(IDEMPOTENCY_KEY)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or_else(|| invalid(IDEMPOTENCY_KEY))?;
-    let tenant = require_hosted_tenant(&state, &ctx)?;
-    let receipt = sync_actions::start(&state, tenant, &instance, id)
+    let tenant = require_hosted_tenant(&state, &ctx, &instance)?;
+    let decision = instance_status(&state, &catalog, store.as_deref(), &ctx, &instance)
         .await
-        .map_err(domain_error)?;
+        .map_err(|StatusUnread| domain_error(&instance, Error::Unavailable))?;
+    let receipt = sync_actions::start(&state, tenant, &instance, id, decision.as_ref())
+        .await
+        .map_err(|error| domain_error(&instance, error))?;
     super::audit_instance(
         &state,
         &ctx,
@@ -102,12 +113,12 @@ async fn cancel(
     Json(request): Json<CancelRequest>,
 ) -> Result<(StatusCode, Json<Receipt>), CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
-    let instance = Instance::parse(&connector, &source).map_err(schedule_error)?;
+    let instance = Instance::parse(&connector, &source).map_err(invalid_path)?;
     let id = Uuid::parse_str(&run).map_err(|_| invalid("run_id"))?;
-    let tenant = require_hosted_tenant(&state, &ctx)?;
+    let tenant = require_hosted_tenant(&state, &ctx, &instance)?;
     let receipt = sync_actions::cancel(&state, tenant, &instance, id, request)
         .await
-        .map_err(domain_error)?;
+        .map_err(|error| domain_error(&instance, error))?;
     super::audit_instance(
         &state,
         &ctx,
@@ -122,9 +133,10 @@ async fn cancel(
 fn require_hosted_tenant(
     state: &AppState,
     ctx: &SecurityContext,
+    instance: &Instance,
 ) -> Result<Tenant, CanonicalError> {
     if state.cluster.client.is_none() {
-        return Err(domain_error(Error::Unavailable));
+        return Err(domain_error(instance, Error::Unavailable));
     }
     Tenant::parse(ctx.subject_tenant_id()).ok_or_else(|| {
         ConnectorSyncError::permission_denied()
@@ -145,31 +157,30 @@ fn invalid(field: &str) -> CanonicalError {
         .create()
 }
 
-fn schedule_error(error: connector_schedules::Error) -> CanonicalError {
-    match error {
-        connector_schedules::Error::Invalid(problem) => ConnectorSyncError::invalid_argument()
-            .with_field_violation(&problem.field, problem.problem, "INVALID")
-            .create(),
-        other => domain_error(Error::Schedule(other)),
-    }
+fn invalid_path(problem: Violation) -> CanonicalError {
+    ConnectorSyncError::invalid_argument()
+        .with_field_violation(&problem.field, problem.problem, "INVALID")
+        .create()
 }
 
-fn domain_error(error: Error) -> CanonicalError {
+fn domain_error(instance: &Instance, error: Error) -> CanonicalError {
     match error {
         Error::NotFound | Error::Schedule(connector_schedules::Error::NotFound { .. }) => {
             ConnectorSyncError::not_found("The connector or sync run was not found.")
                 .with_resource("connector sync")
                 .create()
         }
-        Error::Paused | Error::Active | Error::Stale => ConnectorSyncError::failed_precondition()
-            .with_precondition_violation("sync", error.to_string(), "SYNC_UNAVAILABLE")
-            .with_override(Http::status_code(409))
-            .create(),
+        Error::Paused | Error::NotReady | Error::Active | Error::Stale => {
+            ConnectorSyncError::failed_precondition()
+                .with_precondition_violation("sync", error.to_string(), "SYNC_UNAVAILABLE")
+                .with_override(Http::status_code(409))
+                .create()
+        }
         Error::Kubernetes(kube::Error::Api(ref response)) if response.code == 409 => {
             ConnectorSyncError::failed_precondition()
                 .with_precondition_violation(
                     "sync",
-                    "The sync changed. Reload the connection and try again.",
+                    "The sync changed. Reload the page and try again.",
                     "SYNC_CHANGED",
                 )
                 .with_override(Http::status_code(409))
@@ -179,9 +190,14 @@ fn domain_error(error: Error) -> CanonicalError {
             if let Some(refusal) = super::error::quota_refusal("connector sync", &other) {
                 return refusal;
             }
-            tracing::warn!(error = %other, "The connector sync operation did not complete.");
+            tracing::warn!(
+                error = %other,
+                connector = instance.connector(),
+                source_id = instance.source_id(),
+                "The connector sync operation did not complete."
+            );
             CanonicalError::service_unavailable()
-                .with_detail("The sync operation is unavailable.")
+                .with_detail("Syncs cannot be started or stopped now. Try again later.")
                 .create()
         }
     }

@@ -8,6 +8,7 @@ a real ClickHouse when INGESTION_SCRIPTS_TEST_CH_URL is set.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import urllib.error
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from load_field_value_map import (
     CLUSTER_SESSION_SETTINGS,
     DEFAULT_TIMEOUT,
+    TSV_ESCAPES,
     Default,
     Mapping,
     MappingFileError,
@@ -30,6 +32,7 @@ from load_field_value_map import (
     deduplicate,
     defaults_insert_statement,
     insert_statement,
+    load,
     load_roles,
     main,
     parse_bundle,
@@ -136,12 +139,17 @@ class TestParsing:
             parse(line)
 
     def test_a_field_outside_the_supported_set_is_rejected_naming_the_set(self):
-        expected = "field 'status' is not supported; supported fields: issue_type, resolution"
+        expected = "field 'status' is not supported; supported fields: issue_type, resolution, status_kind"
         with pytest.raises(MappingFileError, match=expected):
             parse(f"{TENANT}\tsrc-1\tjira\tstatus\tdone\tDone\ttask")
 
     def test_a_resolution_decision_is_accepted(self):
         assert parse(RESOLUTION_ROW) == [Mapping(TENANT, "src-1", "jira", "resolution", "1", "Fixed", "fixed")]
+
+    def test_a_status_kind_decision_is_accepted(self):
+        assert parse(f"{TENANT}\tsrc-1\tjira\tstatus_kind\t7\tRejected\tcancelled") == [
+            Mapping(TENANT, "src-1", "jira", "status_kind", "7", "Rejected", "cancelled")
+        ]
 
     @pytest.mark.parametrize(
         ("value", "problem"),
@@ -275,7 +283,7 @@ class TestDefaultsParsing:
         assert str(error.value) == f"defaults.tsv:2: {problem}"
 
     def test_a_field_outside_the_supported_set_is_rejected_naming_the_set(self):
-        expected = "field 'status' is not supported; supported fields: issue_type, resolution"
+        expected = "field 'status' is not supported; supported fields: issue_type, resolution, status_kind"
         with pytest.raises(MappingFileError, match=expected):
             parse_default(f"{TENANT}\tsrc-1\tstatus\ttask")
 
@@ -418,6 +426,114 @@ class TestTsvEscaping:
         ]
         body = insert_statement(mappings, recorded_by="gitops").partition("FORMAT TSV\n")[2]
         assert body.count("\n") == 2
+
+
+STORED_KEYS = [
+    ("apostrophe", "Won't Do"),
+    ("backslash", "Won\\Do"),
+    ("tab", "Won\tDo"),
+    ("newline", "Won\nDo"),
+    ("carriage-return", "Won\rDo"),
+    ("backspace", "Won\bDo"),
+    ("form-feed", "Won\fDo"),
+    ("nul", "Won\0Do"),
+    ("backslash-then-apostrophe", "Won\\'t Do"),
+    ("line-separator", "Won\u2028Do"),
+    ("paragraph-separator", "Won\u2029Do"),
+    ("next-line", "Won\u0085Do"),
+    ("vertical-tab", "Won\vDo"),
+    ("file-separator", "Won\x1cDo"),
+    ("group-separator", "Won\x1dDo"),
+    ("record-separator", "Won\x1eDo"),
+]
+
+
+def json_compact_row(values: list[object]) -> str:
+    return json.dumps(values, ensure_ascii=False) + "\n"
+
+
+class TestHttpJsonRead:
+    """fetch_rows reads JSONCompactEachRow, so a stored key arrives as the bundle wrote it."""
+
+    @pytest.fixture(autouse=True)
+    def _credentials(self, monkeypatch):
+        monkeypatch.setenv("CLICKHOUSE_URL", "http://ch:8123")
+        monkeypatch.setenv("CLICKHOUSE_USER", "insight")
+        monkeypatch.setenv("CLICKHOUSE_PASSWORD", "secret")
+        monkeypatch.delenv("CLICKHOUSE_CLUSTER_MODE", raising=False)
+
+    @staticmethod
+    def _client(stored_key: str, written: list[str], seen: list[str] | None = None):
+        class Response:
+            def __init__(self, body: bytes):
+                self._body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return self._body
+
+        def urlopen(request, timeout=None):
+            sql = request.data.decode("utf-8")
+            if seen is not None:
+                seen.append(sql)
+            if sql.startswith("INSERT"):
+                written.append(sql)
+                return Response(b"")
+            if "system.tables" in sql:
+                return Response(b"[1]\n")
+            row = json_compact_row([TENANT, "src-1", "jira", "resolution", stored_key])
+            return Response(row.encode("utf-8"))
+
+        return _http_client(urlopen=urlopen)
+
+    def test_fetch_rows_asks_clickhouse_for_json_compact_each_row(self):
+        seen: list[str] = []
+        _, fetch_rows = self._client("Won't Do", [], seen)
+        fetch_rows("SELECT 1")
+        assert seen == ["SELECT 1 FORMAT JSONCompactEachRow"]
+
+    def test_table_exists_reads_the_json_count_as_text(self):
+        written: list[str] = []
+        seen: list[str] = []
+        execute, fetch_rows = self._client("Won't Do", written, seen)
+        exists = fetch_rows("SELECT count() FROM system.tables WHERE database = 'config' AND name = 'field_value_map'")
+        stored = Mapping(TENANT, "src-1", "jira", "resolution", "Won't Do", "Won't Do", "wontfix")
+        missing = Mapping(TENANT, "src-1", "jira", "resolution", "Fixed", "Fixed", "fixed")
+        inserted = load([stored, missing], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+        assert exists == [["1"]], f"the existence query must return the count as text, got {exists!r}"
+        assert any("FROM config.field_value_map" in sql for sql in seen), "the stored-key query must run"
+        assert inserted == 1, f"only the unstored key must be written, inserted {inserted}"
+        assert len(written) == 1
+        assert "\tFixed\t" in written[0]
+        assert "Won't Do" not in written[0] and "Won\\'t Do" not in written[0]
+
+    @pytest.mark.parametrize("stored_key", [key for _, key in STORED_KEYS], ids=[name for name, _ in STORED_KEYS])
+    def test_a_stored_decision_whose_key_holds_a_special_character_is_not_written_again(self, stored_key):
+        written: list[str] = []
+        seen: list[str] = []
+        execute, fetch_rows = self._client(stored_key, written, seen)
+        stored = fetch_rows(
+            "SELECT DISTINCT insight_tenant_id, insight_source_id, data_source, field, source_key "
+            "FROM config.field_value_map"
+        )
+        mapping = Mapping(TENANT, "src-1", "jira", "resolution", stored_key, "Display", "wontfix")
+        missing = Mapping(TENANT, "src-1", "jira", "resolution", "Fixed", "Fixed", "fixed")
+        inserted = load([mapping, missing], recorded_by="gitops", execute=execute, fetch_rows=fetch_rows)
+        assert stored == [[TENANT, "src-1", "jira", "resolution", stored_key]], (
+            f"should keep {stored_key!r} in one row, got {stored!r}"
+        )
+        assert any("FROM config.field_value_map" in sql for sql in seen), "the stored-key query must run"
+        assert inserted == 1, f"should write only the unstored key beside {stored_key!r}, inserted {inserted}"
+        assert len(written) == 1
+        assert "\tFixed\t" in written[0]
+        assert f"\t{stored_key.translate(TSV_ESCAPES)}\t" not in written[0], (
+            f"the INSERT must not rewrite {stored_key!r}"
+        )
 
 
 class TestHttpTopology:
@@ -697,3 +813,28 @@ class TestTwoTenantsLive:
             [OTHER_TENANT, "97-1", "done"],
             [OTHER_TENANT, "97-2", "done"],
         ]
+
+    def test_a_reload_of_escaped_and_line_separator_keys_adds_no_row(self, client, monkeypatch, tmp_path):
+        execute, fetch_rows = client
+        execute("DROP TABLE IF EXISTS config.field_value_map SYNC")
+        execute(
+            "CREATE TABLE config.field_value_map (insight_tenant_id String, insight_source_id String, "
+            "data_source String, field String, source_key String, valid_from DateTime64(3), "
+            "recorded_at DateTime64(3), target_value String, display_name String, is_deleted UInt8 DEFAULT 0, "
+            "note String, recorded_by String) ENGINE = MergeTree ORDER BY tuple()"
+        )
+        monkeypatch.setenv("FIELD_VALUE_MAP_DIR", str(tmp_path))
+        keys = ["Won't Do", "Won\\Do", "Won\u2028Do"]
+        bundle = "\n".join(f"{TENANT}\tsrc-1\tjira\tresolution\t{key}\tDisplay\twontfix" for key in keys) + "\n"
+        (tmp_path / "jira.tsv").write_text(bundle)
+
+        assert main() == 0
+        first = fetch_rows("SELECT count() FROM config.field_value_map")
+        assert first == [["3"]], f"the first load must write the three keys, got {first!r}"
+
+        assert main() == 0
+        second = fetch_rows("SELECT count() FROM config.field_value_map")
+        stored = fetch_rows("SELECT source_key FROM config.field_value_map ORDER BY source_key")
+        execute("DROP TABLE IF EXISTS config.field_value_map SYNC")
+        assert second == first, f"the second load must add no row, count went from {first!r} to {second!r}"
+        assert [row[0] for row in stored] == sorted(keys)

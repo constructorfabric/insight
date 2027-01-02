@@ -28,3 +28,38 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{- define "insight-analytics.v3Enabled" -}}
+{{- with ((.Values.global).insightV3Core) }}{{ if .deploy }}true{{ end }}{{ end }}
+{{- end }}
+
+{{- define "insight-analytics.v3Env" -}}
+{{- with .Values.v3.clickhouseLogin }}
+{{- if .user }}
+- name: APP__gears__insight_v3_core__config__clickhouse_user
+  value: {{ .user | quote }}
+- name: APP__gears__insight_v3_core__config__clickhouse_password
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "v3.clickhouseLogin.passwordSecret is required with v3.clickhouseLogin.user" .passwordSecret | quote }}
+      key: {{ required "v3.clickhouseLogin.passwordKey is required with v3.clickhouseLogin.user" .passwordKey | quote }}
+{{- end }}
+{{- end }}
+{{- with .Values.v3.alerts }}
+{{- if .enabled }}
+{{- $redis := required "v3.alerts.redis is required when alerts are enabled" .redis }}
+{{- $host := required "v3.alerts.redis.host is required when alerts are enabled" $redis.host }}
+- name: APP__gears__insight_v3_core__config__alerts__enabled
+  value: "true"
+- name: APP__gears__insight_v3_core__config__alerts__redis_url
+  value: {{ printf "redis://%s:%v" $host $redis.port | quote }}
+{{- if $redis.passwordSecret }}
+- name: APP__gears__insight_v3_core__config__alerts__redis_password
+  valueFrom:
+    secretKeyRef:
+      name: {{ $redis.passwordSecret | quote }}
+      key: {{ required "v3.alerts.redis.passwordKey is required with v3.alerts.redis.passwordSecret" $redis.passwordKey | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

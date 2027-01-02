@@ -13,9 +13,9 @@
 
 -- A synthetic_initial row must be stamped with the issue's creation time.
 --
--- That is the property the pipeline owns, and it is what this test asserts. The
--- earlier form compared the initial row against the field's earliest changelog
--- event instead, which conflates two different things:
+-- That is the property the pipeline owns, and it is what this test asserts.
+-- Comparing the initial row against the field's earliest changelog event
+-- instead conflates two different things:
 --
 --   * the reconstruct step stamping an initial row wrongly — a pipeline fault,
 --     and what we want to catch;
@@ -32,10 +32,7 @@
 -- mismatch here, because every initial row is stamped from one value.
 --
 -- Jira-only: the comparison needs the vendor's own creation timestamp, so it
--- reads the Jira model rather than the class. Reading silver would compare
--- against whichever arm currently populates it — during the cutover that is
--- still the Rust binary, so the test would be asserting the thing being
--- replaced instead of the replacement.
+-- reads the Jira model rather than the class.
 
 WITH issue_created AS (
     SELECT

@@ -4,7 +4,8 @@ use uuid::Uuid;
 use crate::domain::metric_definitions::error_code::SchemaStatus;
 use crate::domain::metric_definitions::listing::list_definition_views;
 use crate::domain::metric_definitions::repository::{
-    OldestObservation, update_definition_status, update_evidence_status, update_source_status,
+    OldestObservation, load_definitions_with_ids, update_definition_status, update_evidence_status,
+    update_source_status,
 };
 use crate::domain::metric_definitions::test_fixture::DrilldownFixture;
 use crate::domain::metric_definitions::validator::MetricDefinitionValidator;
@@ -32,7 +33,9 @@ async fn a_product_metric_key(db: &DatabaseConnection) -> Result<String, sea_orm
     let row = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
-            "SELECT metric_key FROM metric_definitions WHERE insight_tenant_id IS NULL LIMIT 1",
+            "SELECT metric_key FROM metric_definitions \
+             WHERE insight_tenant_id IS NULL AND entity_type = 'person' \
+             ORDER BY metric_key LIMIT 1",
         ))
         .await?
         .ok_or_else(|| sea_orm::DbErr::Custom("no seeded product definitions".to_owned()))?;
@@ -94,16 +97,16 @@ async fn stored_first_observed(
 
 #[tokio::test]
 #[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
-async fn listing_resolves_tenant_override_over_product() -> anyhow::Result<()> {
+async fn listing_serves_the_built_in_row_and_ignores_a_tenant_row() -> anyhow::Result<()> {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
     let tenant = Uuid::now_v7();
     let metric_key = a_product_metric_key(&db).await?;
-    let label = format!("override-{}", Uuid::now_v7().simple());
+    let label = format!("tenant-row-{}", Uuid::now_v7().simple());
     insert_definition(&db, tenant, &metric_key, &label).await?;
 
-    let response = list_definition_views(&db, tenant, false).await?;
+    let response = list_definition_views(&db, false).await?;
 
     let keys = response
         .metrics
@@ -116,14 +119,14 @@ async fn listing_resolves_tenant_override_over_product() -> anyhow::Result<()> {
     assert_eq!(
         keys.iter().filter(|k| **k == metric_key).count(),
         1,
-        "override collapses onto the product key"
+        "a tenant row adds no second entry for the key"
     );
     let row = response
         .metrics
         .iter()
         .find(|m| m.metric_key == metric_key)
-        .ok_or_else(|| anyhow::anyhow!("overridden key present"))?;
-    assert_eq!(row.label, label, "tenant override label wins");
+        .ok_or_else(|| anyhow::anyhow!("built-in key present"))?;
+    assert_ne!(row.label, label, "the built-in row wins over a tenant row");
     Ok(())
 }
 
@@ -239,25 +242,87 @@ async fn drilldown_capabilities_follow_healthy_evidence_metadata() -> anyhow::Re
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits", "tasks.closed"], &[]).await?;
-    let keys = vec![
-        "git.commits".to_owned(),
-        "tasks.closed".to_owned(),
-        "missing.metric".to_owned(),
-    ];
+    let commits = fixture.key("git.commits");
+    let closed = fixture.key("tasks.closed");
+    let keys = vec![commits.clone(), closed.clone(), "missing.metric".to_owned()];
     let result = async {
-        let capabilities = load_capabilities(&db, fixture.tenant_id, &keys).await?;
-        anyhow::ensure!(capabilities.contains_key("git.commits"));
-        anyhow::ensure!(capabilities.contains_key("tasks.closed"));
+        let capabilities = load_capabilities(&db, &keys).await?;
+        anyhow::ensure!(capabilities.contains_key(&commits));
+        anyhow::ensure!(capabilities.contains_key(&closed));
         anyhow::ensure!(!capabilities.contains_key("missing.metric"));
-        anyhow::ensure!(
-            load_capabilities(&db, fixture.tenant_id, &[])
-                .await?
-                .is_empty()
-        );
+        anyhow::ensure!(load_capabilities(&db, &[]).await?.is_empty());
         Ok(())
     }
     .await;
     fixture.delete(&db).await?;
+    result
+}
+
+async fn bind_to_source(
+    db: &DatabaseConnection,
+    definition_id: Uuid,
+    source_id: Uuid,
+) -> Result<(), sea_orm::DbErr> {
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE metric_definitions SET schema_status = 'ok' WHERE id = ?",
+        [Value::Bytes(Some(definition_id.as_bytes().to_vec()))],
+    ))
+    .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO metric_definition_inputs \
+            (id, metric_definition_id, input_role, source_measure_id) \
+         SELECT ?, ?, 'value', id FROM metric_source_measures WHERE source_id = ?",
+        [
+            Value::Bytes(Some(Uuid::now_v7().as_bytes().to_vec())),
+            Value::Bytes(Some(definition_id.as_bytes().to_vec())),
+            Value::Bytes(Some(source_id.as_bytes().to_vec())),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
+async fn a_tenant_row_does_not_change_the_definition_or_drilldown_of_a_built_in_key()
+-> anyhow::Result<()> {
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let other_source = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
+    let commits = fixture.key("git.commits");
+    let tenant_row = insert_definition(&db, Uuid::now_v7(), &commits, "tenant row").await?;
+    let result = async {
+        bind_to_source(&db, tenant_row, other_source.source_id).await?;
+        let keys = vec![commits.clone()];
+
+        let definitions = load_definitions_with_ids(&db, &keys)
+            .await
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let (definition_id, _) = definitions
+            .get(&commits)
+            .ok_or_else(|| anyhow::anyhow!("the built-in definition loads"))?;
+        anyhow::ensure!(*definition_id != tenant_row, "the tenant row is not loaded");
+
+        let capabilities = load_capabilities(&db, &keys).await?;
+        anyhow::ensure!(
+            capabilities.contains_key(&commits),
+            "the tenant row on another source does not break the drilldown"
+        );
+        Ok(())
+    }
+    .await;
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "DELETE FROM metric_definitions WHERE id = ?",
+        [Value::Bytes(Some(tenant_row.as_bytes().to_vec()))],
+    ))
+    .await?;
+    fixture.delete(&db).await?;
+    other_source.delete(&db).await?;
     result
 }
 

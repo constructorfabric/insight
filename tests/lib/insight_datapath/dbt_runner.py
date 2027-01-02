@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -44,6 +46,25 @@ LOG = logging.getLogger("datapath.dbt")
 # clears and be emptied under it.
 PROFILE_SCHEMA = "default"
 
+# INVARIANT: every model these threads run at once shares the stand's
+# CLICKHOUSE_MEM_LIMIT. Lower the count when a build fails with MEMORY_LIMIT_EXCEEDED.
+THREADS_ENV = "INSIGHT_DATAPATH_DBT_THREADS"
+DEFAULT_THREADS = 1
+
+
+def dbt_threads(environ: Mapping[str, str] | None = None) -> int:
+    env = os.environ if environ is None else environ
+    raw = (env.get(THREADS_ENV) or "").strip()
+    if not raw:
+        return DEFAULT_THREADS
+    try:
+        threads = int(raw)
+    except ValueError as exc:
+        raise DbtError(f"{THREADS_ENV}={raw!r} is not a whole number") from exc
+    if threads < 1:
+        raise DbtError(f"{THREADS_ENV}={raw!r} must be 1 or more")
+    return threads
+
 
 class DbtError(RuntimeError):
     pass
@@ -57,7 +78,6 @@ class DbtRunner:
         self.dbt_project_dir = project_dir
         self.target_dir = target_dir
         self.profiles_dir = target_dir / "profiles"
-        # One runner reused for every invocation; created in setup().
         self._runner: dbtRunner | None = None
 
     def setup(self) -> None:
@@ -164,6 +184,23 @@ class DbtRunner:
                 self._failure_message(f"dbt run failed for selector {selector!r}", res.exception)
             )
         self._require_parsed_models(f"dbt run for selector {selector!r}")
+
+    def compile(self, selector: str) -> dict[str, dict[str, Any]]:
+        """Compile the selected nodes over the relations present now, by unique id."""
+        if self._runner is None:
+            raise DbtError("dbt_runner.setup() must be called before compile()")
+        LOG.info("dbt compile --select %s", selector)
+        res = self._runner.invoke(
+            ["compile", "--select", selector, *self._base_flags(), *self._warm_parse_flags()]
+        )
+        if not res.success:
+            raise DbtError(
+                self._failure_message(
+                    f"dbt compile failed for selector {selector!r}", res.exception
+                )
+            )
+        self._require_parsed_models(f"dbt compile for selector {selector!r}")
+        return {r.node.unique_id: r.node.to_dict() for r in res.result.results}
 
     def derive_selectors(self, tables: set[tuple[str, str]]) -> tuple[list[str], list[str]]:
         """From the seeded bronze tables, find the dbt models to build.
@@ -280,10 +317,6 @@ class DbtRunner:
             out.add((schema, identifier))
         return sorted(out)
 
-    # ----------------------------------------------------------------------
-    # internals
-    # ----------------------------------------------------------------------
-
     def _warm_parse_flags(self) -> list[str]:
         """Skip the project file walk when the parse cache can supply the file set.
 
@@ -338,6 +371,7 @@ class DbtRunner:
                 schema=PROFILE_SCHEMA,
             ),
             correlated_subqueries=True,
+            threads=dbt_threads(),
         )
         (self.profiles_dir / "profiles.yml").write_text(yaml.safe_dump(profiles))
         LOG.debug("wrote test profiles.yml to %s", self.profiles_dir)

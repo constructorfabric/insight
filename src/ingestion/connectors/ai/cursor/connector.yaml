@@ -1,12 +1,4 @@
-# CDK manifest version: pinned to 6.60.9. On 7.0.4 the
-# BasicHttpAuthenticator's `{{ config['cursor_api_key'] }}` template is not
-# interpolated when only the `username` field is provided (no `password`) —
-# the resulting Authorization header is `Basic Og==` (empty user:password)
-# and every request returns 401. 6.60.9 evaluates the template correctly.
-# Adding an explicit `password: ""` did not work around the bug. Confluence
-# (CDK 6.60.9) and Claude Admin/Enterprise (CDK 7.0.4 but with
-# ApiKeyAuthenticator, not BasicHttpAuthenticator) are unaffected.
-version: "6.60.9"
+version: "7.0.4"
 type: DeclarativeSource
 
 check:
@@ -60,7 +52,6 @@ definitions:
       field_name: pageSize
 
 streams:
-  # ── Stream 1: cursor_members (full refresh) ──
   - type: DeclarativeStream
     name: cursor_members
     primary_key:
@@ -114,7 +105,6 @@ streams:
           - path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['id'] }}"
 
-  # ── Stream 2: cursor_audit_logs (incremental, GET) ──
   - type: DeclarativeStream
     name: cursor_audit_logs
     primary_key:
@@ -193,7 +183,6 @@ streams:
         field_name: endTime
         inject_into: request_parameter
 
-  # ── Stream 3: cursor_usage_events (hourly incremental, POST) ──
   - type: DeclarativeStream
     name: cursor_usage_events
     primary_key:
@@ -289,7 +278,6 @@ streams:
         datetime: "{{ day_delta(-30, format='%Y-%m-%d') }}"
         datetime_format: "%Y-%m-%d"
 
-  # ── Stream 4: cursor_usage_events_daily_resync (daily, POST, fixed window) ──
   - type: DeclarativeStream
     name: cursor_usage_events_daily_resync
     primary_key:
@@ -389,7 +377,6 @@ streams:
         datetime: "{{ day_delta(0, format='%Y-%m-%dT12:08:04Z') }}"
         datetime_format: "%Y-%m-%dT%H:%M:%SZ"
 
-  # ── Stream 5: cursor_daily_usage (incremental, POST) ──
   - type: DeclarativeStream
     name: cursor_daily_usage
     primary_key:
@@ -535,8 +522,7 @@ spec:
         order: 1
       cursor_api_key:
         type: string
-        title: Cursor API Key
-        description: Cursor team API key
+        title: Team API key
         airbyte_secret: true
         order: 2
     additionalProperties: true

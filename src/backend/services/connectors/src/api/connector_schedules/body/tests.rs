@@ -124,9 +124,7 @@ async fn request_parsing_refuses_cron_count_boundaries_and_unknown_fields() -> R
             let crons =
                 crate::domain::connector_schedules::validation::Crons::parse(&request.crons)
                     .map_err(|problem| {
-                        super::super::error::domain_error(
-                            crate::domain::connector_schedules::Error::Invalid(problem),
-                        )
+                        super::super::error::invalid(&problem.field, problem.problem)
                     })?;
             Ok::<_, super::super::error::ScheduleError>(Json(json!({"crons": crons.into_vec()})))
         }),

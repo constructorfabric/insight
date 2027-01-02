@@ -19,7 +19,7 @@ routes:
     upstream: http://analytics:8086
     auth: bearer
   - prefix: /mcp/v3
-    upstream: http://insight-v3-core:8087
+    upstream: http://analytics:8086
     auth: bearer
     mcp_scope: "mcp:author"
 "#
@@ -109,11 +109,21 @@ fn a_session_route_may_not_borrow_an_mcp_prefix() {
 version: 1
 routes:
   - prefix: /mcp/v3
-    upstream: http://insight-v3-core:8087
+    upstream: http://analytics:8086
 ";
 
     assert!(
         generate(yaml, &settings_with_origin()).is_err(),
         "a session route must live under /api/"
     );
+}
+
+#[test]
+fn a_bearer_route_tells_its_service_the_host_the_token_must_name() {
+    let conf = generate(two_mcp_routes(), &settings_with_origin()).expect("the document is valid");
+
+    let forwarded = conf
+        .matches("proxy_set_header X-Forwarded-Host $host;")
+        .count();
+    assert_eq!(forwarded, 2, "{conf}");
 }

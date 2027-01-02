@@ -6,8 +6,7 @@
     tags=['zendesk', 'staging', 'silver:class_support_satisfaction']
 ) }}
 
--- Both CSAT generations in one vocabulary (DESIGN.md §5 "Satisfaction"). A
--- survey response names no owner, so assignee and group are the ticket's
+-- A survey response names no owner, so assignee and group are the ticket's
 -- values at the moment it was rated.
 
 WITH legacy AS (

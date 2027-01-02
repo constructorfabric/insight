@@ -9,15 +9,13 @@ FROM airbyte/python-connector-base:4.1.1@sha256:a268b44c733ae699a60f5fbc06a32494
 # The base digest is pinned and ships no apt layer, so bookworm-security updates
 # only reach the image if this stage applies them. Runs before the USER switch.
 # Bump to re-run the upgrade when a fix lands without the base digest moving.
-ARG SECURITY_EPOCH=2026-12-11
+ARG SECURITY_EPOCH=2026-12-22
 RUN echo "security epoch ${SECURITY_EPOCH}" \
     && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=lock /requirements.txt /tmp/requirements.txt
-# INVARIANT: uv.lock replaces flagged base packages: nltk (override of the CDK pin), cryptography, urllib3.
-# WORKAROUND: pip cannot apply the nltk override, so the full closure installs with --no-deps.
 RUN pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
@@ -27,12 +25,9 @@ COPY . /airbyte/integration_code
 # virtualenv (CVE-2026-113718 and 10 more), filelock (CVE-2026-112940; the CDK's
 # pyrate-limiter wants it only as an extra) and msgpack (CVE-2026-114613), with
 # CacheControl and poetry-plugin-export that hold them.
-# pip check accepts only the nltk override conflict; any other line fails the build.
 RUN pip install --no-cache-dir --no-deps --no-build-isolation /airbyte/integration_code \
     && pip uninstall -y poetry dulwich poetry-plugin-export cachecontrol virtualenv filelock msgpack \
-    && ! pip check --no-cache-dir 2>&1 | grep -v \
-        -e '^No broken requirements found\.$' \
-        -e '^airbyte-cdk [^ ]* has requirement nltk==3\.9\.4, but you have nltk 3\.10\.4\.$'
+    && pip check --no-cache-dir
 
 RUN useradd --create-home --no-log-init --shell /bin/bash airbyte_user
 USER airbyte_user

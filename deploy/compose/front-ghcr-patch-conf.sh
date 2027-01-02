@@ -6,8 +6,7 @@
 # never sees those requests. The docker-compose stack has nothing in front of
 # the FE container, so /api has to land locally.
 #
-# Rather than maintain a parallel config (drift risk every time the upstream
-# changes), we insert just the /api location block at a known marker. The patch
+# We insert just the /api location block at a known marker. The patch
 # is idempotent, so container restarts do not stack copies.
 #
 # If the upstream config ever drops the marker line, this script is a no-op and
@@ -16,7 +15,7 @@
 #
 # This runs as the container's COMMAND, not its entrypoint, and patches the
 # SERVED config rather than the template it is copied from. Both details are
-# load-bearing and both were learned the hard way:
+# load-bearing:
 #
 #   * The image runs as the user in src/frontend/Dockerfile and ships /etc/nginx/templates
 #     root-owned 0755. Patching the template in place worked only while the
@@ -48,8 +47,8 @@ elif ! grep -q "snippets/security-headers\.conf" "$CONF"; then
 else
   # Insert immediately after the first `include …/security-headers.conf`
   # line (the one inside the server block, before any location blocks).
-  # awk lets us touch only the first occurrence; sed -i with multi-line
-  # inserts is painful and not portable across busybox/GNU.
+  # awk touches only the first occurrence; a multi-line `sed -i` insert is not
+  # portable across busybox and GNU sed.
   awk '
     /snippets\/security-headers\.conf/ && !done {
       print

@@ -791,7 +791,6 @@ mod tests {
                  fatal: unable to access 'https://x/': The requested URL returned error: 403",
                 |e| matches!(e, GitError::OriginUnavailable),
             ),
-            // A branch replaced by one nested under its name, either way round.
             (
                 "error: 'refs/heads/feature' exists; cannot create 'refs/heads/feature/x'",
                 |e| matches!(e, GitError::RefNameConflict(_)),

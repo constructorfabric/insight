@@ -8,7 +8,7 @@
     tags=['hubspot', 'silver:class_crm_activities']
 ) }}
 
-{#- One arm per engagement object. Meetings and communications have no archived
+{#- Meetings and communications have no archived
     sibling: HubSpot answers HTTP 400 when paging their deleted records. -#}
 {%- set null_string = 'CAST(NULL AS Nullable(String))' -%}
 {%- set null_int = 'CAST(NULL AS Nullable(Int64))' -%}

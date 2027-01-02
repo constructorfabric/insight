@@ -7,8 +7,6 @@
     tags=['gitlab', 'silver:class_git_ci_runs']
 ) }}
 
--- GitLab pipelines -> the vendor-neutral CI-run class.
---
 -- A project has one pipeline definition (.gitlab-ci.yml), so the project path
 -- is the pipeline key; GitLab gives the pipeline no name of its own on the
 -- versions this query supports. A retry re-runs jobs inside the same

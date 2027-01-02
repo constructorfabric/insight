@@ -49,7 +49,6 @@ definitions:
       request_parameters:
         $format: application/json
         $top: "999"
-        # Explicit allowlist — fetch ONLY identity-resolution fields.
         # Privacy by default (DESIGN nfr-privacy): never collect birthday,
         # aboutMe, mobilePhone, streetAddress, schools, interests, etc.,
         # even though User.Read.All would allow it.
@@ -221,28 +220,20 @@ spec:
       azure_client_id:
         type: string
         order: 2
-        title: Azure Client ID
-        description: >-
-          Application (client) ID of the Entra App Registration. The app must
-          have Microsoft Graph 'User.Read.All' as an APPLICATION permission
-          with admin consent granted.
+        title: Application (client) ID
       azure_tenant_id:
         type: string
         order: 3
-        title: Azure Tenant ID
-        description: Microsoft Entra tenant (directory) ID.
+        title: Directory (tenant) ID
       azure_client_secret:
         type: string
         order: 4
-        title: Azure Client Secret
+        title: Client secret
+        description: Needs the application permission User.Read.All, with admin consent.
         airbyte_secret: true
-        description: Client secret for the App Registration.
     additionalProperties: true
 
 metadata:
-  # Schema verified against real Microsoft Graph /v1.0/users responses
-  # — `discover` returns this inline schema unmodified, and 1.5k real
-  # records read locally match the declared field set and nullability.
   autoImportSchema:
     users: true
 

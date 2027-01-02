@@ -139,7 +139,7 @@ def sweep_package(package: str, live: set[str], dry_run: bool) -> int:
     for version in versions:
         tags: list[str] = version["metadata"]["container"]["tags"]
         # SAFETY: untagged versions include per-arch digests of an in-flight
-        # multi-arch publish (tagged only once the manifest list lands, #3020).
+        # multi-arch publish (tagged only once the manifest list lands).
         if not tags:
             kept += 1
             continue

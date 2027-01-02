@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
-use sqlparser::ast::{Expr, ObjectName, Query, Statement, TableFactor, Visit as _, Visitor};
+use sqlparser::ast::{
+    Expr, InTarget, ObjectName, Query, Statement, TableFactor, Visit as _, Visitor,
+};
 
 use super::parse::parse_read_statements;
 
@@ -28,8 +30,11 @@ const IN_FUNCTIONS: &[&str] = &[
 
 // SAFETY: an inline SETTINGS clause overrides the request's settings for the
 // reads under it, `additional_table_filters` among them. Only resource limits
-// and join semantics pass: they cannot widen the rows a read returns.
+// and join semantics pass: they cannot widen the rows a read returns. The
+// `asterisk_include_*` pair only adds the computed columns of those rows to `*`.
 const INLINE_SETTINGS: &[&str] = &[
+    "asterisk_include_alias_columns",
+    "asterisk_include_materialized_columns",
     "join_use_nulls",
     "max_bytes_to_read",
     "max_execution_time",
@@ -136,8 +141,10 @@ impl Visitor for TenantBoundReads {
             }
             // ClickHouse reads `x IN t`, `x IN (t)` and `x IN ((t))` as a set
             // built from table `t`.
-            Expr::InList { list, .. } if matches!(list.as_slice(), [only] if names_a_table(only)) =>
-            {
+            Expr::In {
+                target: InTarget::List(list),
+                ..
+            } if matches!(list.as_slice(), [only] if names_a_table(only)) => {
                 return ControlFlow::Break(
                     "`IN` over a table name is not allowed; use `IN (SELECT ...)`".to_owned(),
                 );

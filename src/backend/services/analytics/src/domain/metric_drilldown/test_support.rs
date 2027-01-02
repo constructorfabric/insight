@@ -7,7 +7,8 @@ use crate::domain::metric_definitions::definition::{
 };
 use crate::domain::metric_definitions::{
     ComputationSpec, EvidenceColumnType, EvidenceDetailColumn, EvidenceGranularity,
-    EvidencePresentation, EvidenceRelation, MetricDefinition, RatioDenominatorAggregation,
+    EvidencePresentation, EvidenceRelation, MetricDefinition, MissingNumerator,
+    RatioDenominatorAggregation,
 };
 
 use super::cursor::selection_fingerprint;
@@ -93,6 +94,7 @@ pub(crate) fn ratio_over(
             denominator: denominator.clone(),
             scale: 100.0,
             denominator_aggregation,
+            missing_numerator: MissingNumerator::Null,
         },
         vec![
             inputs(MetricInputRole::Numerator, &numerator.measure_key),

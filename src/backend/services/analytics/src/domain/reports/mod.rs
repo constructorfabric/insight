@@ -13,6 +13,8 @@ mod executor_test_fixtures;
 #[cfg(test)]
 mod executor_tests;
 pub(crate) mod export;
+#[cfg(test)]
+mod neighbour_clickhouse_tests;
 pub(crate) mod period;
 pub(crate) mod planner;
 #[cfg(test)]

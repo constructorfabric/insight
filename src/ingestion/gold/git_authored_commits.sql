@@ -8,15 +8,14 @@
     query_settings=metric_serving_query_settings()
 ) }}
 
--- One row per authored commit, with the dimensions every git commit measure
--- carries. Materialized so the FINAL read of the commit class and the hash
--- collapse run once per build in their own query budget, and so the file
--- change models attach to the surviving commit row without repeating it.
+-- Materialized so the FINAL read of the commit class and the hash collapse run
+-- once per build in their own query budget, and so the file change models
+-- attach to the surviving commit row without repeating it.
 --
 -- The same hash can sit in more than one connected repository (a fork and its
 -- upstream), each copy with its own `is_default_branch`. Branch scope belongs
 -- to the commit: it landed if any copy did, by flag or by membership, and the
--- default branch of any connected repository counts. #3354
+-- default branch of any connected repository counts.
 
 SELECT
     insight_tenant_id,
@@ -30,7 +29,7 @@ SELECT
     date AS observed_at,
     -- INVARIANT: kept beside observed_at, not instead of it. A rebase copy and
     -- its original share an author date, so a reader ranking carriers of the
-    -- same work has nothing to compare until this column. #3153
+    -- same work has nothing to compare until this column.
     committer_date,
     lower(trimBoth(author_email)) AS entity_id,
     toDate(date) AS metric_date,

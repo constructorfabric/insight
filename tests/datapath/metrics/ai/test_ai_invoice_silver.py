@@ -296,7 +296,7 @@ def _read_class(cfg: InstanceConfig, source_id: str, order_by: str = "unique_key
     return [dict(zip(COLUMNS, row, strict=True)) for row in rows]
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def invoice_silver(
     instance_cfg: InstanceConfig, ch_seeder: CHSeeder, dbt_runner: DbtRunner, tenant: str
 ) -> list[dict]:

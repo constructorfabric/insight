@@ -49,6 +49,8 @@ mod roster_live_tests;
 #[cfg(test)]
 mod seed_journal_live_tests;
 #[cfg(test)]
+mod seeded_admin_sync_live_tests;
+#[cfg(test)]
 mod tenant_admin_seed_live_tests;
 #[cfg(test)]
 mod tenant_guard_live_tests;

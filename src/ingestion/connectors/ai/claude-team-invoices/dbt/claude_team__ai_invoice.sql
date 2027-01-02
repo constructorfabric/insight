@@ -1,9 +1,3 @@
--- Bronze → Silver: Claude Team vendor invoices → class_ai_invoice
---
--- Source: bronze_claude_team_invoices.claude_team_invoice_lines — one row per
--- invoice plus one per invoice line, produced by the CDK connector that walks the
--- claude.ai invoice wrapper and follows the Stripe hosted chain behind it.
---
 -- This is the FIRST contributor to class_ai_invoice and therefore DEFINES its
 -- positional contract (consumed by union_by_tag('silver:class_ai_invoice')).
 -- Vendor-specific extras go into invoice_metrics_json, never new columns.
@@ -32,7 +26,7 @@
 -- them, which makes the replacement unobservable — the `unique` test reads
 -- without FINAL. The models this convention was written for restate a value
 -- under a key that never moves, which union_by_tag already resolves by
--- _version; that is not this case. See #2668.
+-- _version; that is not this case.
 {{ config(
     materialized='incremental',
     incremental_strategy='delete+insert',

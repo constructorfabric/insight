@@ -5,7 +5,10 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kube::api::{ApiResource, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use kube::api::{
+    ApiResource, DynamicObject, GroupVersionKind, ListParams, ObjectList, Patch, PatchParams,
+};
 use kube::{Api, Client};
 use serde_json::Value;
 
@@ -13,6 +16,8 @@ const SAVE_CALL_TIMEOUT: Duration = Duration::from_secs(3);
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const PAGE_SIZE: u32 = 100;
 const MAX_OBJECTS: usize = 10_000;
+const MAX_TENANT_OBJECTS: u32 = 1_000;
+const SYNC_SELECTOR: &str = "app.kubernetes.io/component=connector-sync";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -22,7 +27,7 @@ pub(crate) enum Error {
     Timeout(#[from] tokio::time::error::Elapsed),
     #[error("cluster connection is unavailable")]
     Disabled,
-    #[error("too many CronWorkflows")]
+    #[error("the list has more objects than its limit")]
     Limit,
     #[error("node allocatable resources are unavailable")]
     NodeCapacity,
@@ -36,6 +41,11 @@ impl Error {
 
     pub(crate) fn conflict(&self) -> bool {
         matches!(self, Self::Api(kube::Error::Api(response)) if response.code == 409)
+    }
+
+    pub(crate) fn refused_for_good(&self) -> bool {
+        let retry_can_pass = matches!(self, Self::Api(kube::Error::Api(response)) if matches!(response.code, 409 | 429));
+        self.refused() && !retry_can_pass
     }
 
     pub(crate) fn server_error(&self) -> bool {
@@ -55,7 +65,7 @@ pub(crate) struct Cluster {
     call_timeout: Duration,
     pub(crate) namespace: String,
     pub(crate) reconcile_workflow_name: String,
-    /// Tenants with `tenants[].suspended` in the chart (#4390): their schedules stay paused.
+    /// Tenants with `tenants[].suspended` in the chart: their schedules stay paused.
     pub(crate) suspended_tenants: Arc<HashSet<uuid::Uuid>>,
 }
 
@@ -117,9 +127,7 @@ impl Cluster {
         let Some(api) = &self.api else {
             return Err(Error::Disabled);
         };
-        let mut params = ListParams::default()
-            .labels("app.kubernetes.io/component=connector-sync")
-            .limit(PAGE_SIZE);
+        let mut params = ListParams::default().labels(SYNC_SELECTOR).limit(PAGE_SIZE);
         let mut objects = Vec::new();
         loop {
             let page = tokio::time::timeout(self.call_timeout, api.list(&params)).await??;
@@ -132,6 +140,15 @@ impl Cluster {
             };
             params = params.continue_token(&token);
         }
+    }
+
+    pub(crate) async fn list_sync_jobs(&self, labels: &str) -> Result<Vec<DynamicObject>, Error> {
+        let Some(api) = &self.api else {
+            return Err(Error::Disabled);
+        };
+        let params = tenant_page(&format!("{SYNC_SELECTOR},{labels}"));
+        let page = tokio::time::timeout(self.call_timeout, api.list(&params)).await??;
+        whole(page)
     }
 
     pub(crate) async fn patch(&self, name: &str, patch: &Value) -> Result<(), Error> {
@@ -150,10 +167,60 @@ impl Cluster {
     }
 }
 
+pub(crate) async fn list_tenant_metadata(
+    api: &Api<DynamicObject>,
+    selector: &str,
+    timeout: Duration,
+) -> Result<Vec<ObjectMeta>, Error> {
+    let page = tokio::time::timeout(timeout, api.list_metadata(&tenant_page(selector))).await??;
+    Ok(whole(page)?.into_iter().map(|item| item.metadata).collect())
+}
+
+fn tenant_page(selector: &str) -> ListParams {
+    ListParams::default()
+        .labels(selector)
+        .limit(MAX_TENANT_OBJECTS)
+}
+
+fn whole<T: Clone>(page: ObjectList<T>) -> Result<Vec<T>, Error> {
+    if page
+        .metadata
+        .continue_
+        .is_some_and(|token| !token.is_empty())
+    {
+        return Err(Error::Limit);
+    }
+    Ok(page.items)
+}
+
 impl std::fmt::Debug for Cluster {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Cluster")
             .field("namespace", &self.namespace)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn a_refusal_is_for_good_only_when_a_retry_cannot_pass() {
+        let api = |code| {
+            let status = kube::core::Status::failure("example", "Example").with_code(code);
+            Error::Api(kube::Error::Api(status.boxed()))
+        };
+        for (error, for_good) in [
+            (api(403), true),
+            (api(404), true),
+            (api(422), true),
+            (Error::Disabled, true),
+            (api(409), false),
+            (api(429), false),
+            (api(500), false),
+        ] {
+            assert_eq!(error.refused_for_good(), for_good, "{error:?}");
+        }
     }
 }

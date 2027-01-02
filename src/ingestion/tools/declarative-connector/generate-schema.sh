@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ---------------------------------------------------------------------------
 # Generate JSON schema files from a declarative connector manifest.
 #
 # Runs the Airbyte `discover` command via Docker to obtain the catalog,
@@ -11,7 +10,6 @@ set -euo pipefail
 # Usage:
 #   ./tools/declarative-connector/generate-schema.sh m365
 #   ./tools/declarative-connector/generate-schema.sh collaboration/m365
-# ---------------------------------------------------------------------------
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INGESTION_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -27,7 +25,6 @@ if [[ -z "${connector_input}" ]]; then
   exit 1
 fi
 
-# --- Resolve connector directory ---
 if [[ "${connector_input}" == */* ]]; then
   connector_path="${connector_input}"
   connector_dir="${CONNECTORS_DIR}/${connector_path}"
@@ -49,7 +46,6 @@ fi
 
 echo "Discovering streams for ${connector_path}..." >&2
 
-# --- Run discover via source.sh ---
 discover_args=("${TOOLS_DIR}/source.sh" discover "${connector_path}")
 [[ -n "${tenant}" ]] && discover_args+=("${tenant}")
 
@@ -59,7 +55,6 @@ discover_output=$("${discover_args[@]}" 2>/dev/null) || {
   exit 1
 }
 
-# --- Parse catalog and save schemas ---
 schemas_dir="${connector_dir}/schemas"
 mkdir -p "${schemas_dir}"
 

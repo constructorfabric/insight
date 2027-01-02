@@ -86,7 +86,6 @@ def test_the_seat_lifecycle_fields_reach_bronze(http_mocker: HttpMocker) -> None
     assert row["deactivated_time"] == "2026-08-30T12:00:00Z"
     assert row["pending_seat_type"] == "prolite"
     assert row["account_user_id"] == "account-user-leaver"
-    # The join date is `created_time` upstream; the column is named added_at.
     assert row["added_at"] == "2026-01-05T09:00:00Z"
     # A null tier is the case the staging model resolves from the roster
     # first and the usage row second — it has to arrive as null, not ''.

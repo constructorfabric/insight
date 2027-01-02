@@ -7,7 +7,6 @@
 -#}
 
 
-{#- Every key-shaped token of a plain text, in order of appearance. -#}
 {% macro task_issue_keys(text) %}
     extractAll({{ text }}, '(?:^|[^A-Za-z0-9_])([A-Z][A-Z0-9_]+-[0-9]+)\\b')
 {% endmacro %}

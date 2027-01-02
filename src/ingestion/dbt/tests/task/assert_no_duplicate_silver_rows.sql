@@ -15,7 +15,7 @@
 -- (FINAL forces merge — if >1 row appears, our key is wrong or writes race something we missed.)
 -- Grouping mirrors the silver key: (insight_tenant_id, insight_source_id, data_source, issue_id, field_id, event_id).
 -- The issue is keyed by `issue_id`, not by the readable key, which changes when
--- a repository is renamed or an issue moves between projects (#2741). Rows
+-- a repository is renamed or an issue moves between projects. Rows
 -- written under the previous key formula stay until the class is rebuilt, so
 -- this reports a moved issue's history twice until the next full refresh.
 

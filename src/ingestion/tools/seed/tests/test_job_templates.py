@@ -18,7 +18,6 @@ import pytest
 SEED_DIR = Path(__file__).resolve().parents[1]
 SEED_STAND = SEED_DIR / "seed-stand.sh"
 
-#: template file -> the render function in seed-stand.sh that substitutes it.
 TEMPLATES = {
     "seed-job.yaml.tpl": "render_seed_manifest",
     "bronze-job.yaml.tpl": "render_bronze_manifest",

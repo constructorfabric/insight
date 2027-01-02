@@ -2,7 +2,7 @@
 ## Redpanda Console — shared base values for the L2 system layer.
 ##
 ## Chart: redpanda/console (repo: https://charts.redpanda.com)
-## Pin in Makefile: REDPANDA_CONSOLE_VERSION (3.7.0 at time of writing)
+## Pin in Makefile: REDPANDA_CONSOLE_VERSION
 ## Release: `redpanda-console` in the infra namespace (inventory
 ## `namespaces.infra`, `insight-infra` by default).
 ##

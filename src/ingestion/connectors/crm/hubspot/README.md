@@ -172,7 +172,7 @@ Put it in a settings ConfigMap, not in the Secret. Set `ingestion.reconcile.conn
 | `unreviewed` | in no list, and the instance has decisions | no |
 | `conflict` | holds money and is in `collect` | no |
 
-The check `assert_hubspot_properties_have_a_decision` (`connector_quality`, tier `error`) reports each live property with the status `unreviewed` or `conflict`. Add the property to `collect` or `ignore` to clear it.
+The check `assert_hubspot_properties_have_a_decision` (`connector_quality`, tier `error`) reports each live property with the status `unreviewed` or `conflict`. Add the property to `collect` or `ignore` to clear it. The check skips a property that the newest sync of its object type did not return, because the portal no longer defines it.
 
 A property moved to `collect` arrives only with records that change after the move. To fill older records, refresh the stream in Airbyte. A property moved to `ignore` keeps its old values in bronze until its record changes.
 

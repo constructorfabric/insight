@@ -3,25 +3,28 @@ replicaCount: 1
 global:
   sqlApi:
     enabled: false
+  # deploy runs insight-v3-core in this pod.
+  insightV3Core:
+    deploy: false
   mcp:
     enabled: false
+    # The query_sql tool. It reads the rows of every tenant.
+    querySql: true
     publicUrl: ""
     jwksUrl: ""
 
 podAnnotations: {}
+# The umbrella renders the Deployment itself to add its own pod annotations.
+renderedByUmbrella: false
 
 image:
-  repository: ghcr.io/hello1101n/insight-analytics
+  repository: ghcr.io/constructorfabric/insight-analytics
   tag: "" # MUST be set by the operator. No `:latest` default.
   pullPolicy: IfNotPresent
 
 service:
   type: ClusterIP
   port: 8081
-
-sqlApi:
-  tokenSecret: insight-sql-api-creds
-  tokenKey: token
 
 aiAssist:
   enabled: false
@@ -88,7 +91,7 @@ migrateEnvSecret: ""
 
 visibilityPolicy: "org_chart"
 
-# Gateway-JWT verification (cf-gears-oidc-authn-plugin, NGINX_BFF R1). These
+# Gateway-JWT verification (cf-gears-oidc-authn-plugin). These
 # render into the plugin's `jwt.trusted_issuers` / `expected_audience` in the
 # ConfigMap (nested/list-shaped, so not env-injectable). The plugin resolves the
 # JWKS via OIDC discovery on the issuer over https ONLY.
@@ -111,7 +114,6 @@ gateway:
   # `/etc/insight/authn-ca/ca.crt`. The umbrella wires both automatically.
   caCertSecret: ""
 
-# Health probes
 livenessProbe:
   httpGet:
     path: /health
@@ -132,6 +134,35 @@ clickhouseLogin:
   user: ""
   passwordSecret: ""
   passwordKey: ""
+
+# insight-v3-core as a second gear, served under /v3 on the service port.
+v3:
+  # Pre-created Secret carrying the APP__gears__insight_v3_core__config__*
+  # leaf overrides (ClickHouse, MariaDB, identity and analytics URLs).
+  existingSecret: ""
+  # Optional Secret read only by the migrate hook, after existingSecret.
+  migrateEnvSecret: ""
+  # The gear's own ClickHouse login, read by secretKeyRef. Empty keeps the
+  # login in existingSecret.
+  clickhouseLogin:
+    user: ""
+    passwordSecret: ""
+    passwordKey: ""
+  # Secret with the private key of the `insight-v3` service principal.
+  serviceKey:
+    secret: ""
+    key: key.pem
+  # Metric alerts. The Redis must persist (AOF or RDB on a volume).
+  alerts:
+    enabled: false
+    redis:
+      host: ""
+      port: 6379
+      passwordSecret: insight-db-creds
+      passwordKey: redis-password
+    # Optional Secret carrying
+    # APP__gears__insight_v3_core__config__alerts__destinations__<name>__<field>.
+    existingSecret: ""
 
 # Bounds of each ClickHouse query: timeoutSecs, maxThreads, maxMemoryBytes.
 # A key left out keeps the default of the insight-clickhouse library

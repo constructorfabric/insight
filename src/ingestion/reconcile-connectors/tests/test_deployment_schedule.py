@@ -60,10 +60,14 @@ def test_callers_record_the_deployment_fallback_when_saved_schedules_win(
     source '{ROOT}/lib/connector-naming.sh'
     source '{ROOT}/lib/argo.sh'
     disc_instances_of() {{ printf 'main\texample-secret\thash\n'; }}
-    export ARGO_SERVICE_ACCOUNT=example-reconcile
     _CONNECTOR_SCHEDULES_STATUS=ok
     _CONNECTOR_SCHEDULES_RESULT={shlex.quote(json.dumps(snapshot))}
-    kubectl() {{ printf '%s' {shlex.quote(annotation)}; }}
+    kubectl() {{
+      case "$*" in
+        *' get secret '*' -o json') printf '%s' '{{"metadata": {{"resourceVersion": "1"}}, "data": {{}}}}' ;;
+        *) printf '%s' {shlex.quote(annotation)} ;;
+      esac
+    }}
     argo_apply_cronworkflow() {{ argo_render_cronworkflow "$@" > '{manifest}'; }}
     """
     result = run_caller(caller, tmp_path, overrides)
@@ -85,10 +89,16 @@ def test_callers_record_the_deployment_fallback_when_saved_schedules_win(
 
 
 @pytest.mark.parametrize(
-    ("connector", "expected"), [("example", "annotation\n0 5 * * *"), ("example-joined", "descriptor\n0 * * * *")]
+    ("connector", "named_by_secret", "expected"),
+    [
+        ("example", "example", "annotation\n0 5 * * *"),
+        ("example-joined", "example", "descriptor\n0 * * * *"),
+        ("example-joined", "example-joined", "annotation\n0 5 * * *"),
+    ],
+    ids=["own-secret", "borrowed-secret", "own-secret-of-a-borrower"],
 )
-def test_a_borrowed_secret_does_not_give_its_schedule_to_the_borrower(
-    connector: str, expected: str, tmp_path: Path
+def test_the_schedule_of_a_secret_applies_only_to_the_connector_that_the_secret_names(
+    connector: str, named_by_secret: str, expected: str, tmp_path: Path
 ) -> None:
     descriptors = {
         "example": "schedule: '0 3 * * *'\n",
@@ -101,7 +111,13 @@ def test_a_borrowed_secret_does_not_give_its_schedule_to_the_borrower(
     script = f"""
     export INSIGHT_NAMESPACE=example-namespace CONNECTORS_DIR='{tmp_path}'
     source '{ROOT}/lib/connector-naming.sh'
-    kubectl() {{ printf '0 5 * * *'; }}
+    kubectl() {{
+      case "$*" in
+        *'/connector}}') printf '%s' {named_by_secret} ;;
+        *'/schedule}}') printf '0 5 * * *' ;;
+        *) return 1 ;;
+      esac
+    }}
     reconcile_resolve_deployment_schedule {connector} insight-example
     """
 

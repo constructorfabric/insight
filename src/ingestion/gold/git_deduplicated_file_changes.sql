@@ -70,7 +70,7 @@ earliest_carriers AS (
         -- hash. observed_at is the AUTHOR date, which a rebase preserves — so
         -- the copy and its original tie there, and without this the survivor
         -- (and with it the repository and branch scope the lines are filed
-        -- under) would be decided by comparing hashes. #3153
+        -- under) would be decided by comparing hashes.
         --
         -- SAFETY: ONE argMin over a tuple, never one per column. Carriers can
         -- tie on all three ordering fields, and independent argMin calls are

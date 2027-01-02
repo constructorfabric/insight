@@ -1,10 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { ManageView } from "@/components/portal/manage-view";
-import { validateIdentitiesSearch } from "@/lib/portal/portal-search";
+import { redirectLegacyThing } from "@/lib/portal/legacy-route";
 
 export const Route = createFileRoute("/_shell/manage/identities/")({
-  validateSearch: validateIdentitiesSearch,
-  staticData: { zone: "manage", item: "identities" },
-  component: () => <ManageView item="identities" />,
+  beforeLoad: ({ search, location }) => {
+    redirectLegacyThing({ pathname: location.pathname, search });
+  },
 });

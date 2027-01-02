@@ -5,7 +5,7 @@ import yaml
 from conftest import TENANT, UMBRELLA_BASE, render
 
 
-def _analytics_config(manifests: str) -> dict:
+def _gears(manifests: str) -> dict:
     docs = [doc for doc in yaml.safe_load_all(manifests) if isinstance(doc, dict)]
     configs = [
         doc
@@ -14,21 +14,15 @@ def _analytics_config(manifests: str) -> dict:
     ]
     assert len(configs) == 1, f"expected one analytics gears ConfigMap, got {len(configs)}"
 
-    host = yaml.safe_load(configs[0]["data"]["analytics.yaml"])
-    return host["gears"]["analytics"]["config"]
+    return yaml.safe_load(configs[0]["data"]["analytics.yaml"])["gears"]
+
+
+def _analytics_config(manifests: str) -> dict:
+    return _gears(manifests)["analytics"]["config"]
 
 
 def _v3_core_config(manifests: str) -> dict:
-    docs = [doc for doc in yaml.safe_load_all(manifests) if isinstance(doc, dict)]
-    configs = [
-        doc
-        for doc in docs
-        if doc.get("kind") == "ConfigMap" and doc["metadata"]["name"].endswith("-v3-core-gears-config")
-    ]
-    assert len(configs) == 1, f"expected one insight-v3-core gears ConfigMap, got {len(configs)}"
-
-    host = yaml.safe_load(configs[0]["data"]["insight.yaml"])
-    return host["gears"]["insight-v3-core"]["config"]
+    return _gears(manifests)["insight-v3-core"]["config"]
 
 
 def _analytics_secret(manifests: str) -> dict:
@@ -80,13 +74,7 @@ def test_analytics_visibility_policy_reuses_identity_resolution_setting(umbrella
     assert _analytics_secret(out)[key] == "flat"
 
 
-EXPECTED_SOURCES = [
-    {
-        "id": "github-main",
-        "provider": "github",
-        "web_base_url": "https://github.example.com/",
-    }
-]
+EXPECTED_SOURCES = [{"id": "github-main", "provider": "github", "web_base_url": "https://github.example.com/"}]
 
 
 def _sources(prefix: str) -> list[str]:

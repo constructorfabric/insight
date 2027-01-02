@@ -46,8 +46,6 @@ class ActiveDirectoryUsersStream(Stream):
         self._tenant_id = config.insight_tenant_id
         self._source_id = config.insight_source_id
 
-    # ------------------------------------------------------------------ helpers
-
     @staticmethod
     def _scalar(attrs: Mapping[str, Any], key: str) -> Any | None:
         """Read a single-valued attribute, tolerating ldap3 returning a 1-element list."""
@@ -112,13 +110,10 @@ class ActiveDirectoryUsersStream(Stream):
             "whenChanged": ldap_client.generalized_time_to_iso(self._scalar(attrs, "whenChanged")),
         }
 
-        # Framework fields (Connector Spec principle: mandatory insight_tenant_id/insight_source_id/unique_key).
         record["insight_tenant_id"] = self._tenant_id
         record["insight_source_id"] = self._source_id
         record["unique_key"] = self._make_unique_key(object_guid)
         return record
-
-    # ------------------------------------------------------------------ CDK API
 
     def read_records(
         self,

@@ -44,99 +44,17 @@
 -- a stale version would skew the pivot.
 
 WITH
--- Operator issue-type decisions: bitemporal latest row per key FIRST, the
--- tombstone/domain filter AFTER. INVARIANT: unique_key includes recorded_at,
--- so a retraction (is_deleted=1) or a typo is a NEWER separate row — filtering
--- before LIMIT 1 BY would resurrect the older live decision. When the newest
--- row is a tombstone or outside the domain, the key classifies as unmapped;
--- `assert_field_values_are_canonical` reports the typo row itself.
 issue_type_map AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        source_key,
-        target_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            source_key,
-            target_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_map') }} FINAL
-        WHERE field = 'issue_type'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id, source_key
-    )
-    WHERE is_deleted = 0
-      AND target_value IN ('bug', 'task', 'unknown')
+    {{ field_value_map_decisions('issue_type') }}
 ),
--- Per (tenant, source) fallback for unmapped type ids; same shape, same guard.
 issue_type_default AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        default_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            default_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_defaults') }} FINAL
-        WHERE field = 'issue_type'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id
-    )
-    WHERE is_deleted = 0
-      AND default_value IN ('bug', 'task', 'unknown')
+    {{ field_value_default_decisions('issue_type') }}
 ),
--- Operator resolution decisions; same bitemporal shape and domain guard as
--- the issue-type pair above. INVARIANT: all four decision CTEs stay in
--- lockstep — latest row first, tombstone/domain filter after.
 resolution_map AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        source_key,
-        target_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            source_key,
-            target_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_map') }} FINAL
-        WHERE field = 'resolution'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id, source_key
-    )
-    WHERE is_deleted = 0
-      AND target_value IN ('fixed', 'duplicate', 'wontfix', 'unknown')
+    {{ field_value_map_decisions('resolution') }}
 ),
 resolution_default AS (
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        default_value
-    FROM (
-        SELECT
-            insight_tenant_id,
-            insight_source_id,
-            default_value,
-            is_deleted
-        FROM {{ source('config', 'field_value_defaults') }} FINAL
-        WHERE field = 'resolution'
-          AND valid_from <= now64(3)
-        ORDER BY valid_from DESC, recorded_at DESC
-        LIMIT 1 BY insight_tenant_id, insight_source_id
-    )
-    WHERE is_deleted = 0
-      AND default_value IN ('fixed', 'duplicate', 'wontfix', 'unknown')
+    {{ field_value_default_decisions('resolution') }}
 ),
 -- INVARIANT: no email filter, and the issue joins this LEFT. A deleted,
 -- deactivated or app account carries no email, an account the directory never
@@ -149,7 +67,8 @@ task_users AS (
         if(email LIKE '%@%', {{ normalized_email('email') }}, '') AS email
     FROM {{ ref('class_task_users') }} FINAL
 ),
--- Per-issue scalar pivot; created = first synthetic_initial event.
+-- INVARIANT: one reader only. ClickHouse inlines a CTE at each reference, so
+-- a second reader reads the field history again.
 history AS (
     SELECT
         fh.insight_tenant_id                                                          AS insight_tenant_id,
@@ -181,13 +100,28 @@ history AS (
         -- is not commensurable with time must produce nothing rather than a
         -- plausible number.
         if(r.value_unit IN ('seconds', 'minutes', 'hours', 'days', 'man_days'),
-           ifNull(r.unit_multiplier, 1), CAST(NULL AS Nullable(Float64)))     AS unit_multiplier
+           ifNull(r.unit_multiplier, 1), CAST(NULL AS Nullable(Float64)))     AS unit_multiplier,
+        -- Read only for status rows. A status the dimension does not know is
+        -- not done.
+        toUInt8(NOT (fh.data_source = 'youtrack' AND length(fh.value_ids) > 1)
+                AND ifNull(ds.is_done, 0) = 1)                                AS value_is_done
     FROM {{ ref('class_task_field_history') }} AS fh FINAL
     LEFT JOIN {{ ref('task_field_roles_current') }} AS r
         ON r.insight_tenant_id = fh.insight_tenant_id
         AND r.insight_source_id = fh.insight_source_id
         AND r.data_source = fh.data_source
         AND r.field_id = fh.field_id
+    -- SAFETY: a per-row flag, not an array of the done statuses per source.
+    -- A lambda copies a captured array once per element, so that array costs
+    -- events x done statuses of memory.
+    LEFT JOIN (
+        SELECT insight_tenant_id, insight_source_id, status_id, toUInt8(1) AS is_done
+        FROM {{ ref('class_task_statuses') }} FINAL
+        WHERE status_category = 'done'
+    ) AS ds
+        ON ds.insight_tenant_id = fh.insight_tenant_id
+        AND ds.insight_source_id = fh.insight_source_id
+        AND ds.status_id = fh.value_ids[1]
     -- `availability` carries its role directly (above), so it must survive this
     -- filter too — r.role is NULL for it, being a contract sentinel with no
     -- vendor binding row.
@@ -241,53 +175,33 @@ issue_pivot AS (
         -- (synthetic 'availability' events; see the jira deletion spec).
         argMaxIf(value_ids[1], event_order,
                  role = 'availability')                                      AS availability,
-        any(data_source)                                                     AS data_source
+        any(data_source)                                                     AS data_source,
+        -- `event_order` is unique per (issue, field), so the sort is total.
+        arraySort(groupArrayIf(
+            (event_order, event_at, value_is_done,
+             toUInt8(multiIf(event_kind = 'synthetic_initial', 1, event_kind = 'snapshot_diff', 2, 0))),
+            role = 'status' AND delta_action = 'set'))                       AS status_events
     FROM history
     GROUP BY insight_tenant_id, insight_source_id, issue_id
-),
--- One row per status event, flagged done and whether the event before it (in
--- `event_order`) was done. A status the dimension does not know is not done.
-status_steps AS (
-    SELECT
-        fh.insight_tenant_id                                                         AS insight_tenant_id,
-        fh.insight_source_id                                                 AS insight_source_id,
-        fh.issue_id                                                          AS issue_id,
-        fh.event_at                                                          AS event_at,
-        toUInt8(ifNull(st.status_category, '') = 'done')                     AS is_done,
-        lagInFrame(toUInt8(ifNull(st.status_category, '') = 'done'), 1, toUInt8(0)) OVER (
-            PARTITION BY fh.insight_tenant_id, fh.insight_source_id, fh.issue_id
-            ORDER BY fh.event_order
-            ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-        )                                                                    AS was_done,
-        toUInt8(
-            fh.event_kind = 'snapshot_diff'
-            AND lagInFrame(toString(fh.event_kind), 1, '') OVER (
-                PARTITION BY fh.insight_tenant_id, fh.insight_source_id, fh.issue_id
-                ORDER BY fh.event_order
-                ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-            ) = 'synthetic_initial'
-        )                                                                    AS dates_seeded_value
-    FROM history AS fh
-    LEFT JOIN {{ ref('class_task_statuses') }} AS st FINAL
-        ON st.insight_tenant_id = fh.insight_tenant_id
-        AND st.insight_source_id = fh.insight_source_id
-        AND st.status_id = fh.value_ids[1]
-    WHERE fh.role = 'status' AND fh.delta_action = 'set'
 ),
 -- Close time: the last ENTRY into a done-category status from a non-done one
 -- (or from nothing, for an issue created done). A move between two done
 -- statuses is not a close. A `snapshot_diff` right after the creation seed is
 -- the date the source gives for a value no event ever recorded, so it is the
--- entry. OrNull so a never-closed issue is NULL, not the epoch default —
+-- entry. NULL for a never-closed issue, not the epoch default —
 -- `final_close_at IS NOT NULL` gates the closed-issue measures.
-issue_close AS (
+issues AS (
     SELECT
-        insight_tenant_id,
-        insight_source_id                                                    AS insight_source_id,
-        issue_id                                                             AS issue_id,
-        maxIfOrNull(event_at, is_done = 1 AND (was_done = 0 OR dates_seeded_value = 1)) AS final_close_at
-    FROM status_steps
-    GROUP BY insight_tenant_id, insight_source_id, issue_id
+        p.*,
+        arrayMap(e -> e.3, p.status_events)                                  AS status_is_done,
+        arrayShiftRight(status_is_done, 1, 0)                                AS status_was_done,
+        arrayShiftRight(arrayMap(e -> e.4, p.status_events), 1, 0)          AS previous_event_kind,
+        arrayFilter(
+            (e, is_done, was_done, previous_kind) -> is_done = 1
+                AND (was_done = 0 OR (e.4 = 2 AND previous_kind = 1)),
+            p.status_events, status_is_done, status_was_done, previous_event_kind) AS close_entries,
+        if(empty(close_entries), NULL, arrayMax(arrayMap(e -> e.2, close_entries))) AS final_close_at
+    FROM issue_pivot AS p
 )
 SELECT
     p.insight_tenant_id                                                              AS insight_tenant_id,
@@ -331,17 +245,13 @@ SELECT
     p.time_estimate_seconds                                                  AS time_estimate_seconds,
     p.time_spent_seconds                                                     AS time_spent_seconds,
     p.created_at                                                             AS created_at,
-    c.final_close_at                                                         AS final_close_at,
+    p.final_close_at                                                         AS final_close_at,
     p.last_status_event_at                                                   AS last_status_event_at
-FROM issue_pivot AS p
+FROM issues AS p
 LEFT JOIN task_users AS u
     ON u.insight_tenant_id = p.insight_tenant_id
     AND u.insight_source_id = p.insight_source_id
     AND u.user_id = p.assignee_account_id
-LEFT JOIN issue_close AS c
-    ON c.insight_tenant_id = p.insight_tenant_id
-    AND c.insight_source_id = p.insight_source_id
-    AND c.issue_id = p.issue_id
 LEFT JOIN {{ ref('class_task_statuses') }} AS cur FINAL
     ON cur.insight_tenant_id = p.insight_tenant_id
     AND cur.insight_source_id = p.insight_source_id

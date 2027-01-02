@@ -9,7 +9,7 @@ import yaml
 CHART = Path(__file__).resolve().parents[1]
 
 
-def render() -> list[dict]:
+def render(*overrides: str) -> list[dict]:
     result = subprocess.run(
         [
             "helm",
@@ -20,6 +20,7 @@ def render() -> list[dict]:
             "synthetic",
             "-f",
             str(CHART / "tests/values.yaml"),
+            *(arg for override in overrides for arg in ("--set", override)),
         ],
         capture_output=True,
         text=True,

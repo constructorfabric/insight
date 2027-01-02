@@ -8,15 +8,18 @@ import sys
 from pathlib import Path
 
 import pytest
+from reconcile_inputs import PROVISION_ONLY
 
 ROOT = Path(__file__).resolve().parents[1]
 REASON = "example renderer refused the schedule"
 
-STUBS = """
+STUBS = (
+    """
 reconcile_resolve_deployment_schedule() { printf 'default\n0 0 * * *'; }
 disc_instances_of() { printf 'main\texample-secret\thash\n'; }
 valsec_check_secret() { return 0; }
 reconcile_definitions() { printf 'noop\tnone\texample-definition\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_sources() { printf 'noop\texample-source\n'; }
 reconcile_connections() { printf 'noop\texample-connection\tcatalog:example\n'; }
 reconcile_catalog_tag() { printf 'catalog:example'; }
@@ -35,9 +38,11 @@ kubectl() {
     return 1
   fi
   [[ "$*" != *' get cronworkflow.argoproj.io/'* ]] || return 0
-  printf '{"stringData": {}}'
+  printf '{"metadata": {"resourceVersion": "1"}, "data": {}}'
 }
 """
+    + PROVISION_ONLY
+)
 
 
 def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.CompletedProcess[str]:
@@ -50,7 +55,7 @@ def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.C
     calls = {
         "reconcile": f"""
           _reconcile_one_connector example-connector {shlex.quote(str(tmp_path))} 1 nocode '' '' \\
-            bronze_example main example-secret hash 0 1 '' ''
+            bronze_example main example-secret 0 1 '' '' example-workspace
         """,
         "adopt": f"""
           _adopt_one_connector example-connector {shlex.quote(str(tmp_path))} 1 nocode '' '' \\
@@ -172,7 +177,7 @@ def test_argo_passes_the_manifest_and_options_to_the_schedule_helper(
 ) -> None:
     script = f"""
     set -euo pipefail
-    export INSIGHT_NAMESPACE=example-namespace CONNECTOR_SCHEDULES_DB_NAME=example ARGO_SERVICE_ACCOUNT=example-account
+    export INSIGHT_NAMESPACE=example-namespace CONNECTOR_SCHEDULES_DB_NAME=example
     source "{ROOT}/lib/argo.sh"
     python3() {{
       if [[ "$1" == "${{ARGO_PY_DIR}}/apply_connector_schedule.py" ]]; then
@@ -186,6 +191,7 @@ def test_argo_passes_the_manifest_and_options_to_the_schedule_helper(
     }}
     _argo_delete_cronworkflow_named() {{ return 0; }}
     _argo_cronworkflow_tenant() {{ :; }}
+    argo_waiting_sync_trigger() {{ :; }}
     {action}
     """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)

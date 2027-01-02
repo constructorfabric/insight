@@ -16,7 +16,7 @@ import re
 import yaml
 from conftest import TENANT, UMBRELLA, UMBRELLA_BASE, render
 
-GEARS_SERVICES = {"analytics", "connectors", "authenticator", "gitCliProxy", "identityResolution", "insightV3Core"}
+GEARS_SERVICES = {"analytics", "connectors", "authenticator", "gitCliProxy", "identityResolution"}
 
 INGESTION_TEMPLATES = {
     "insight/templates/ingestion/reconcile-cron.yaml": 1,

@@ -9,8 +9,7 @@
 
 -- reviews_given intentionally excluded: fct_git_review.person_key lives in
 -- the reviewer-login namespace (GitHub login, Bitbucket display_name), which
--- does not match the email-based person_key used by commits/PRs. Returns
--- once identity resolution bridges the two namespaces.
+-- does not match the email-based person_key used by commits/PRs.
 --
 -- Why anchor + LEFT JOINs instead of FULL OUTER JOIN ... USING:
 -- ClickHouse 25.3 fills unmatched per-side columns with the column's default

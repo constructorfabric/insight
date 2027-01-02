@@ -18,7 +18,8 @@ accepts it.
 
 from __future__ import annotations
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import event, field, issue, item
 
 LABELS = "labels"
@@ -48,9 +49,6 @@ ASSISTING_FIELD = field(
     schema_items="user",
     schema_custom="com.atlassian.jira.plugin.system.customfieldtypes:people",
 )
-
-
-# ── string_array: the family with no id side ────────────────────────────────
 
 
 @case(
@@ -112,9 +110,6 @@ def test_labels_cleared_to_empty_is_an_ordinary_event(scenario: Scenario) -> Non
     still names what was removed."""
     assert scenario.states(LABELS) == [["alpha", "beta"], []]
     assert scenario.round_trip_holds()
-
-
-# ── option_array: the bracketed-id family ──────────────────────────────────
 
 
 @case(
@@ -186,10 +181,18 @@ def test_an_id_repeated_by_jira_counts_once(scenario: Scenario) -> None:
     assert scenario.round_trip_holds()
 
 
-# No `case`, so this scenario gets a warehouse of its own: it is the one whose
-# round trip cannot reconcile — the event names people the issue's own JSON
-# identifies by account id — and sharing a build would report that as a defect
-# in every neighbour that asserts the round trip holds.
+@case(
+    fields=[ASSISTING_FIELD],
+    issues=[issue("TST-1", fields={ASSISTING: [{"accountId": "alice-acct", "displayName": "Alice Alpha"}]})],
+    events=[
+        event(
+            "TST-1",
+            101,
+            "2026-01-06T10:00:00",
+            [item(ASSISTING, frm=None, frm_str=None, to=None, to_str="Alice Alpha,Bob Beta")],
+        )
+    ],
+)
 def test_a_display_only_item_keeps_the_event(scenario: Scenario) -> None:
     """Not every field of this family supplies ids: an app field can send items
     whose id side is empty and whose display holds the value. Falling back to
@@ -200,27 +203,10 @@ def test_a_display_only_item_keeps_the_event(scenario: Scenario) -> None:
     account id while the changelog names them, so the two sides are different id
     spaces by construction.
     """
-    scenario.seed(
-        fields=[ASSISTING_FIELD],
-        issues=[issue("TST-1", fields={ASSISTING: [{"accountId": "alice-acct", "displayName": "Alice Alpha"}]})],
-        events=[
-            event(
-                "TST-1",
-                101,
-                "2026-01-06T10:00:00",
-                [item(ASSISTING, frm=None, frm_str=None, to=None, to_str="Alice Alpha,Bob Beta")],
-            )
-        ],
-    )
-    scenario.build()
-
     # The issue holds Alice alone, so a `snapshot_diff` row follows the event.
     changed = [r for r in scenario.journal(field=ASSISTING) if r["event_kind"] == "changelog"][-1]
     assert changed["value_ids"] == ["Alice Alpha", "Bob Beta"]
     assert changed["value_displays"] == ["Alice Alpha", "Bob Beta"]
-
-
-# ── legacy_list: the one named exception ───────────────────────────────────
 
 
 @case(

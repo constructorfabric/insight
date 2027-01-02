@@ -26,8 +26,9 @@ use crate::domain::review_queue::{
     self, EvidenceAccount, EvidenceReach, KindFilter, QueueItem, Review,
 };
 use crate::domain::seed::{
-    Author, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_address,
+    Author, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims,
 };
+use crate::domain::tenant_admin_seed::with_seed_keys;
 use crate::infra::db::{ops_repo, persons_repo, resolution_repo};
 use crate::infra::identity_evidence::{
     AccountEvidence, AfterAccount, CarrierRead, ClickHouseEvidenceReader, EvidenceSnapshot,
@@ -957,9 +958,9 @@ pub struct AccountMatchResponse {
     /// The person holding it, hydrated. Absent means nobody holds it yet —
     /// except when `excluded` is set, which is a different fact entirely.
     pub person: Option<PersonSummaryResponse>,
-    /// The person that the address of an unbound account names, by the rule
-    /// that the seed links with. Absent when the account has a binding or
-    /// when the address is contested.
+    /// The person that the addresses of an unbound account name. Absent when
+    /// the account has a binding, or when its addresses name two or more
+    /// persons.
     pub address_holder: Option<PersonSummaryResponse>,
     /// The account is deliberately excluded from person metrics (a bot, CI, a
     /// service account). Without this an exclusion — an operator's recorded
@@ -1104,7 +1105,7 @@ async fn address_holders(
     let addresses: Vec<NormalizedEmail> = found
         .iter()
         .filter(|account| !bindings.contains_key(&account.account))
-        .filter_map(|account| account.email.as_deref().and_then(carried_address))
+        .flat_map(|account| account.emails.iter().cloned())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -1117,9 +1118,10 @@ async fn address_holders(
     };
 
     let carrier_keys: Vec<SourceAccountKey> = carriers.iter().map(|c| c.account.clone()).collect();
-    let carrier_bindings = resolution_repo::current_bindings(&state.db, ctx, &carrier_keys)
-        .await
-        .map_err(|e| internal(&e, "failed to read the bindings of the address carriers"))?;
+    let carrier_bindings =
+        resolution_repo::current_bindings(&state.db, ctx, &with_seed_keys(&carrier_keys))
+            .await
+            .map_err(|e| internal(&e, "failed to read the bindings of the address carriers"))?;
     let claims = address_claims(
         carriers.iter().map(|c| (&c.account, c.emails.as_slice())),
         &carrier_bindings,
@@ -1129,7 +1131,7 @@ async fn address_holders(
         .iter()
         .filter_map(|account| {
             let holder = review_queue::address_holder(
-                account.email.as_deref(),
+                &account.emails,
                 bindings.get(&account.account),
                 &claims,
             )?;
@@ -1454,7 +1456,7 @@ async fn build_review(
         EvidenceReach::Whole
     };
 
-    let observed = evidence
+    let observed: Vec<EvidenceAccount> = evidence
         .accounts
         .into_iter()
         .map(|e| EvidenceAccount {
@@ -1469,7 +1471,7 @@ async fn build_review(
         .collect();
 
     Ok((
-        review_queue::build(observed, reach, &bindings.by_account),
+        review_queue::build(&observed, reach, &bindings.by_account),
         truncated,
     ))
 }

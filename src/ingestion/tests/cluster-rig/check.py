@@ -65,6 +65,7 @@ REQUIRED_RELATIONS = (
     "identity.identity_persons",
     "product_usage.usage_events",
     "ingestion_history.sync_events",
+    "ingestion_history.connector_removals",
     "silver.contract_version",
     PROBE_TABLE,
     "bronze_github.commits",

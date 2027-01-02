@@ -5,7 +5,7 @@ Extracts claude.ai Team plan data (organization roster, pending invites, overage
 **Authentication model**: this connector talks to a **customer-deployed proxy** (not to claude.ai directly). The proxy holds the claude.ai sessionKey cookie inside the customer's environment; Insight authenticates to the proxy with a shared bearer token. The session cookie never enters Insight infrastructure.
 
 Proxy source code, Dockerfile, and deployment docs:
-**[gitlab.constr.dev/insight/secure-enclave → proxies/claude_team/](https://gitlab.constr.dev/insight/secure-enclave)**
+the `secure-enclave` repository, directory `proxies/claude_team/`.
 
 ## Specification
 

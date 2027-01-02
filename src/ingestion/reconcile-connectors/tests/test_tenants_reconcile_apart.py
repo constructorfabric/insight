@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from reconcile_inputs import cron_workflow_name
+from reconcile_inputs import PROVISION_ONLY, cron_workflow_name
 
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = json.loads((ROOT / "testdata" / "object-names.json").read_text(encoding="utf-8"))
@@ -71,19 +71,35 @@ elif command == "delete-source":
 json.dump(store, open(path, "w"))
 """
 
+LIST_CRONWORKFLOWS = r"""
+import pathlib, re, sys, yaml
+store, selector, template = sys.argv[1:]
+wanted = dict(pair.split("=", 1) for pair in selector.split(","))
+fields = re.findall(r"\{\.metadata\.(name|labels\.[^}]+)\}", template)
+for path in sorted(pathlib.Path(store).iterdir()):
+    labels = yaml.safe_load(path.read_text())["metadata"]["labels"]
+    if all(labels.get(key) == value for key, value in wanted.items()):
+        values = [path.name if field == "name" else labels.get(field[7:].replace("\\.", "."), "") for field in fields]
+        print("\t".join(values))
+"""
+
 KUBECTL = r"""#!/usr/bin/env bash
 set -euo pipefail
 store="$CRONWORKFLOWS"
 case "$*" in
   *' get secret -l '*) cat "$SECRETS" ;;
   *' get configmap -l '*) cat "$CONFIGMAPS" ;;
-  *' get secret '*' -o json') printf '{"data": {}}' ;;
+  *' get secret '*' -o json') printf '{"metadata": {"resourceVersion": "1"}, "data": {}}' ;;
   'apply -f -')
     manifest="$(cat)"
     name="$(printf '%s' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])')"
     printf '%s' "$manifest" > "$store/$name"
     printf 'cronworkflow.argoproj.io/%s configured\n' "$name" ;;
   *' get cronworkflows.argoproj.io -l '*' -o json') printf '{"items": []}' ;;
+  *' get cronworkflows.argoproj.io -l '*' -o jsonpath='*) python3 "$LIST_CRONWORKFLOWS" "$store" "$6" "${8#jsonpath=}" ;;
+  *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o json')
+    name="${4#cronworkflow.argoproj.io/}"
+    [[ ! -f "$store/$name" ]] || python3 -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' "$store/$name" ;;
   *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o jsonpath='*)
     name="${4#cronworkflow.argoproj.io/}"
     [[ ! -f "$store/$name" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"], end="")' "$store/$name" ;;
@@ -94,7 +110,8 @@ case "$*" in
 esac
 """
 
-STUBS = r"""
+STUBS = (
+    r"""
 log_init() { :; }
 log_close() { :; }
 log_run_summary() { :; }
@@ -107,6 +124,7 @@ disc_load_descriptors() { printf 'jira\t%s\t1\tnocode\t\t\tbronze_jira\n' "$CONN
 disc_secret_borrowers() { :; }
 valsec_check_secret() { :; }
 reconcile_definitions() { printf 'noop\tnone\tdef-jira\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_instance_settings() { printf '{}'; }
 argo_cutover_generation() { :; }
 reconcile_catalog_tag() { printf 'tag-1'; }
@@ -125,12 +143,17 @@ ab_delete_source() { python3 "$FAKE_AIRBYTE" delete-source "$1"; }
 reconcile_sources() { python3 "$FAKE_AIRBYTE" source "$5" "$2" "$4"; }
 reconcile_connections() { python3 "$FAKE_AIRBYTE" connection "$2" "$5-conn"; }
 """
+    + PROVISION_ONLY
+    + r"""
+removals_record() { printf 'record %s %s %s\n' "$INSIGHT_TENANT_ID" "$1" "$2" >> "$CALLS"; }
+"""
+)
 
 
-def secret(name: str, tenant: str | None, source_id: str = "main") -> dict[str, object]:
+def secret(name: str, tenant: str | None, source_id: str = "main", connector: str = "jira") -> dict[str, object]:
     metadata: dict[str, object] = {
         "name": name,
-        "annotations": {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/source-id": source_id},
+        "annotations": {"insight.cyberfabric.com/connector": connector, "insight.cyberfabric.com/source-id": source_id},
     }
     if tenant is not None:
         metadata["labels"] = {TENANT_LABEL: tenant}
@@ -154,6 +177,8 @@ class Install:
         (connector / "descriptor.yaml").write_text("name: jira\n", encoding="utf-8")
         fake = tmp_path / "fake_airbyte.py"
         fake.write_text(AIRBYTE, encoding="utf-8")
+        listing = tmp_path / "list_cronworkflows.py"
+        listing.write_text(LIST_CRONWORKFLOWS, encoding="utf-8")
         kubectl = tmp_path / "bin" / "kubectl"
         kubectl.parent.mkdir()
         kubectl.write_text(KUBECTL, encoding="utf-8")
@@ -165,7 +190,6 @@ class Install:
             "INSIGHT_TENANT_ID": TENANT,
             "CONNECTORS_DIR": str(tmp_path),
             "AIRBYTE_URL": "http://127.0.0.1:1",
-            "ARGO_SERVICE_ACCOUNT": "example-reconcile",
             "ARGO_INSTANCE_ID": "",
             "AIRBYTE": str(self.airbyte),
             "CALLS": str(self.calls),
@@ -174,12 +198,13 @@ class Install:
             "CONFIGMAPS": str(self.configmaps),
             "CONNECTOR_DIR": str(connector),
             "FAKE_AIRBYTE": str(fake),
+            "LIST_CRONWORKFLOWS": str(listing),
         }
 
     def with_secrets(self, *items: dict[str, object]) -> None:
         self.secrets.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
 
-    def seed(self, tenant: str, source_id: str, connector: str = "jira") -> None:
+    def seed(self, tenant: str, source_id: str, connector: str = "jira", *, api: bool = False) -> None:
         store = json.loads(self.airbyte.read_text(encoding="utf-8"))
         ident = f"seed-{connector}-{tenant}-{source_id}"
         store["sources"].append(
@@ -194,7 +219,15 @@ class Install:
             {"connectionId": f"conn-{ident}", "sourceId": ident, "name": f"{connector}-{source_id}-{tenant}-conn"}
         )
         self.airbyte.write_text(json.dumps(store), encoding="utf-8")
-        manifest = {"kind": "CronWorkflow", "metadata": {"labels": {TENANT_LABEL: tenant}}}
+        labels = {
+            "app.kubernetes.io/component": "connector-sync",
+            TENANT_LABEL: tenant,
+            "insight.cyberfabric.com/connector": connector,
+            "insight.cyberfabric.com/source-id": source_id,
+        }
+        if api:
+            labels["insight.cyberfabric.com/managed-by"] = "connectors-api"
+        manifest = {"kind": "CronWorkflow", "metadata": {"labels": labels}}
         (self.cronworkflows / cron_workflow_name(connector, tenant, source_id)).write_text(
             yaml.safe_dump(manifest), encoding="utf-8"
         )
@@ -275,7 +308,6 @@ def test_a_tenant_prunes_only_its_own_removed_instance(install: Install) -> None
 
 
 def test_one_tenant_that_aborts_does_not_stop_the_other(install: Install) -> None:
-    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR must abort before the pass of TENANT starts"
     abort = f"""
     eval "$(declare -f _reconcile_one_connector | sed '1s/^_reconcile_one_connector /_next_one_connector /')"
     _reconcile_one_connector() {{ [[ "$INSIGHT_TENANT_ID" != "{NEIGHBOUR}" ]] || exit 1; _next_one_connector "$@"; }}
@@ -302,6 +334,38 @@ def test_a_source_id_without_the_tenant_flag_names_the_instance_of_the_install_t
 
     assert result.returncode == 0, result.stderr
     assert install.sources() == {f"jira-main-{TENANT}": TENANT}
+
+
+@pytest.mark.parametrize(
+    ("api", "narrowed", "kept"),
+    [(True, (), False), (True, ("", "", TENANT), True), (False, (), True)],
+    ids=["api-instance-full-tick", "api-instance-tenant-flag", "operator-instance-full-tick"],
+)
+def test_a_full_tick_removes_only_the_api_instances_of_a_tenant_without_a_secret(
+    install: Install, api: bool, narrowed: tuple[str, ...], kept: bool
+) -> None:
+    install.seed(FORMER, "gone", api=api)
+    install.seed(FORMER, "main")
+
+    result = install.reconcile(*narrowed)
+
+    assert result.returncode == 0, result.stderr
+    assert (f"jira-gone-{FORMER}" in install.sources()) == kept
+    assert (cron_workflow_name("jira", FORMER, "gone") in install.schedules()) == kept
+    assert f"jira-main-{FORMER}" in install.sources()
+    assert cron_workflow_name("jira", FORMER, "main") in install.schedules()
+
+
+def test_a_mistyped_install_tenant_keeps_the_objects_of_the_former_tenant(install: Install) -> None:
+    install.with_secrets(secret("jira-a", None))
+    install.seed(FORMER, "main")
+    install.env["INSIGHT_TENANT_ID"] = "c0000000-0000-4000-8000-000000000004"
+
+    result = install.reconcile()
+
+    assert result.returncode == 0, result.stderr
+    assert f"jira-main-{FORMER}" in install.sources()
+    assert cron_workflow_name("jira", FORMER, "main") in install.schedules()
 
 
 def test_the_tenant_flag_for_a_tenant_without_a_secret_fails_and_changes_nothing(install: Install) -> None:
@@ -333,7 +397,7 @@ def test_every_tenant_pass_reads_an_unlabelled_secret_as_the_install_tenant(inst
     result = install.reconcile(stubs=record)
 
     assert result.returncode == 0, result.stderr
-    reads = [line for line in install.recorded() if line.startswith("pass ")]
+    reads = sorted(line for line in install.recorded() if line.startswith("pass "))
     assert reads == [f"pass {tenant} reads main={TENANT} second={NEIGHBOUR} " for tenant in sorted([TENANT, NEIGHBOUR])]
 
 
@@ -371,7 +435,6 @@ def test_a_run_for_one_instance_whose_secret_is_gone_removes_that_instance_alone
     assert not [call for call in install.recorded() if call.startswith("gc ")], "the run pruned more than the instance"
 
 
-#: jira-directory has no Secret of its own and runs on the Secret of jira (spec 4).
 BUNDLED = r"""
 disc_load_descriptors() {
   printf 'jira\t%s\t1\tnocode\t\t\tbronze_jira\n' "$CONNECTOR_DIR"
@@ -401,6 +464,24 @@ def test_a_run_for_one_removed_instance_also_removes_its_bundled_instance(instal
     assert set(install.schedules()) == {
         cron_workflow_name(c, each, source_id) for c in connectors for each, source_id in kept
     }
+    assert [call for call in install.recorded() if call.startswith("record")] == [
+        f"record {tenant} {connector} gone" for connector in connectors
+    ]
+
+
+def test_a_bundled_instance_keeps_its_objects_when_its_own_secret_is_deleted(install: Install) -> None:
+    main, own = secret("jira-a", TENANT), secret("jira-own", TENANT, connector="jira-directory")
+    for connector in ("jira", "jira-directory"):
+        install.seed(TENANT, "main", connector)
+    before = (install.sources(), install.connections(), install.schedules())
+
+    for secrets in ((main, own), (main,)):
+        install.with_secrets(*secrets)
+        result = install.reconcile(stubs=BUNDLED)
+
+        assert result.returncode == 0, result.stderr
+        assert (install.sources(), install.connections(), install.schedules()) == before
+        assert install.recorded() == [f"known tenants {TENANT}"], "a pass removed or created an object"
 
 
 @pytest.mark.parametrize(("kept", "gone"), [("1000", "1e3"), ("7", "07")])
@@ -413,6 +494,32 @@ def test_a_run_for_one_instance_tells_source_ids_apart_as_text(install: Install,
     assert result.returncode == 0, result.stderr
     assert f"jira-{gone}-{TENANT}" not in install.sources()
     assert cron_workflow_name("jira", TENANT, gone) not in install.schedules()
+
+
+APPEARS_UNDER_THE_LOCK = r"""
+reconcile_lock_instance() { [[ ! -f "$SECRETS.next" ]] || mv "$SECRETS.next" "$SECRETS"; }
+"""
+
+
+@pytest.mark.parametrize(
+    ("sibling", "arguments"),
+    [(True, ()), (False, ()), (True, ("jira", "new", TENANT))],
+    ids=["tick-prune", "tick-cascade", "instance-run"],
+)
+def test_a_removal_reads_the_secrets_again_under_the_lock(
+    install: Install, sibling: bool, arguments: tuple[str, ...]
+) -> None:
+    if not sibling:
+        install.with_secrets(secret("jira-b", NEIGHBOUR))
+    install.seed(TENANT, "new")
+    later = [secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR), secret("jira-new", TENANT, "new")]
+    Path(f"{install.secrets}.next").write_text(json.dumps({"items": later}), encoding="utf-8")
+
+    result = install.reconcile(*arguments, stubs=APPEARS_UNDER_THE_LOCK)
+
+    assert result.returncode == 0, result.stderr
+    assert f"jira-new-{TENANT}" in install.sources()
+    assert cron_workflow_name("jira", TENANT, "new") in install.schedules()
 
 
 def test_a_failed_source_delete_keeps_the_source_for_the_next_run_and_says_so(install: Install) -> None:
@@ -629,14 +736,14 @@ def test_a_full_tick_does_not_migrate_while_a_secret_of_the_connector_is_held(ma
 
 
 def test_a_cronworkflow_name_that_two_tenants_render_stays_with_the_tenant_that_has_it(install: Install) -> None:
-    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR must apply first"
     colliding = "argo_instance_key() { printf 0000000000; }"
 
     results = [install.reconcile(stubs=colliding) for _ in range(2)]
 
+    owner = install.schedules().get("jira-0000000000-sync")
     assert [result.returncode for result in results] == [2, 2]
-    assert install.schedules() == {"jira-0000000000-sync": NEIGHBOUR}
-    refusal = f"CronWorkflow jira-0000000000-sync belongs to tenant {NEIGHBOUR}."
+    assert install.schedules() == {"jira-0000000000-sync": owner}
+    refusal = f"CronWorkflow jira-0000000000-sync belongs to tenant {owner}."
     assert all(refusal in result.stderr for result in results), results[-1].stderr
 
 
@@ -665,3 +772,100 @@ def test_a_line_about_one_tenant_names_that_tenant_in_its_tenant_id(install: Ins
     assert line(full, "claim instance jira/main").startswith(f"tenant_id={NEIGHBOUR} ")
     assert line(full, "Secret jira-bad has no valid").startswith("tenant_id= ")
     assert line(scoped, "no connector Secret names this tenant").startswith(f"tenant_id={FORMER} ")
+
+
+EVERY_REMOVAL = pytest.mark.parametrize(
+    ("secrets", "arguments"),
+    [
+        ((secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR)), ()),
+        ((secret("jira-b", NEIGHBOUR),), ()),
+        ((secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR)), ("jira", "gone", TENANT)),
+    ],
+    ids=["tick-prune", "tick-cascade", "instance-run"],
+)
+
+
+@EVERY_REMOVAL
+def test_every_removal_is_recorded_before_the_first_delete(
+    install: Install, secrets: tuple[dict[str, object], ...], arguments: tuple[str, ...]
+) -> None:
+    install.with_secrets(*secrets)
+    install.seed(TENANT, "gone")
+
+    result = install.reconcile(*arguments)
+
+    assert result.returncode == 0, result.stderr
+    changes = [call for call in install.recorded() if call.startswith(("record", "DELETE", "deleted"))]
+    assert changes[0] == f"record {TENANT} jira gone"
+    assert sorted(changes[1:]) == [
+        f"DELETE_SOURCE seed-jira-{TENANT}-gone",
+        f"deleted {cron_workflow_name('jira', TENANT, 'gone')}",
+    ]
+
+
+@EVERY_REMOVAL
+def test_a_removal_that_is_not_recorded_deletes_nothing_until_a_later_run_records_it(
+    install: Install, secrets: tuple[dict[str, object], ...], arguments: tuple[str, ...]
+) -> None:
+    install.with_secrets(*secrets)
+    install.seed(TENANT, "gone")
+
+    failed = install.reconcile(*arguments, stubs="removals_record() { return 1; }")
+
+    assert failed.returncode == 2
+    assert f"jira-gone-{TENANT}" in install.sources()
+    assert cron_workflow_name("jira", TENANT, "gone") in install.schedules()
+
+    later = install.reconcile(*arguments)
+
+    assert later.returncode == 0, later.stderr
+    assert f"jira-gone-{TENANT}" not in install.sources()
+    assert f"record {TENANT} jira gone" in install.recorded()
+
+
+def test_a_delete_of_an_instance_that_never_ran_records_nothing(install: Install) -> None:
+    result = install.reconcile("jira", "never", TENANT)
+
+    assert result.returncode == 0, result.stderr
+    assert not [call for call in install.recorded() if call.startswith("record")]
+
+
+def test_a_source_that_is_already_gone_does_not_keep_its_schedule_out_of_the_record(install: Install) -> None:
+    install.seed(TENANT, "gone")
+    install.airbyte.write_text(json.dumps({"sources": [], "connections": []}), encoding="utf-8")
+
+    result = install.reconcile("jira", "gone", TENANT)
+
+    assert result.returncode == 0, result.stderr
+    assert f"record {TENANT} jira gone" in install.recorded()
+
+
+def test_the_removals_of_all_tenants_in_one_tick_share_one_rebuild(install: Install) -> None:
+    for tenant in (TENANT, NEIGHBOUR):
+        install.seed(tenant, "gone")
+    rebuild = """
+    removals_rebuild() { printf 'rebuild %s\n' "$*" >> "$CALLS"; }
+    """
+
+    result = install.reconcile(stubs=rebuild)
+
+    assert result.returncode == 0, result.stderr
+    steps = [call for call in install.recorded() if call.startswith(("record", "rebuild"))]
+    assert sorted(steps[:-1]) == sorted(f"record {tenant} jira gone" for tenant in (TENANT, NEIGHBOUR))
+    assert steps[-1] == "rebuild 1 ERROR jira", "should start after the last removal, with the shipped connectors"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "status", "level"),
+    [((), 2, "ERROR"), (("jira", "main", TENANT), 0, "WARN")],
+    ids=["tick", "one-instance"],
+)
+def test_a_rebuild_that_failed_is_a_failure_of_the_tick_and_not_of_a_run_for_one_instance(
+    install: Install, arguments: tuple[str, ...], status: int, level: str
+) -> None:
+    result = install.reconcile(
+        *arguments, stubs='removals_rebuild() { printf \'rebuild %s\n\' "$2" >> "$CALLS"; return 1; }'
+    )
+
+    assert result.returncode == status, result.stderr
+    assert f"rebuild {level}" in install.recorded()

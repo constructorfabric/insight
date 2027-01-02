@@ -5,30 +5,33 @@ pub(crate) mod lock;
 mod membership;
 mod repository;
 pub(crate) mod resources;
-mod resources_capacity;
+pub(crate) mod resources_capacity;
 mod suspension;
 mod timing;
 pub(crate) mod validation;
 pub(crate) mod workflow;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use sea_orm::DatabaseConnection;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use crate::domain::connector_status::resume_gate;
 use crate::infra::cluster::Cluster;
 use crate::infra::db::entities::connector_schedules::Model;
 use dto::{RequestedSchedule, ScheduleResponse};
-pub(crate) use instance::{Instance, Tenant};
+pub(crate) use instance::{Instance, SLUG_MAX_CHARS, SLUG_PATTERN, Tenant, is_slug};
 use resources::{ResourcePatch, ResourceState, Resources};
+pub(crate) use suspension::Pauses;
 use validation::Crons;
+
+pub(crate) const DB_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error(
-        "No connector instance {connector}/{source_id} is configured on this install. Connector health lists the configured instances by connector and source id."
-    )]
+    #[error("The connector was not found.")]
     NotFound {
         connector: String,
         source_id: String,
@@ -39,7 +42,7 @@ pub(crate) enum Error {
     InvalidMatch,
     #[error("If-Match must be a single quoted suspension ETag")]
     InvalidSuspensionMatch,
-    #[error("The sync job suspension changed since it was last read.")]
+    #[error("The schedule changed. Reload the page and try again.")]
     SuspensionStale,
     #[error("schedule revision does not match If-Match")]
     Stale(u64),
@@ -48,7 +51,7 @@ pub(crate) enum Error {
     #[error("{0}")]
     Invalid(#[from] validation::Violation),
     #[error("{0}")]
-    UnschedulableResources(validation::Violation),
+    UnschedulableResources(resources_capacity::Refusal),
     #[error("schedule database read or write failed")]
     Database(#[from] sea_orm::DbErr),
     #[error("schedule lock failed")]
@@ -61,23 +64,25 @@ pub(crate) enum Error {
     StoredCrons(serde_json::Error),
     #[error("stored resource settings are invalid")]
     StoredResources(serde_json::Error),
-    #[error("The resources were not changed: {0}")]
+    #[error("The resource settings did not change. Try again. If this repeats, ask your operator.")]
     ResourcesNotChanged(String),
     #[error(
-        "The request is saved but not applied: {0}. The previous resource settings could not be restored."
+        "The resource settings are saved but not in use yet. If this lasts, ask your operator."
     )]
     ResourceRestoreFailed(String),
     #[error("cluster read failed: {0}")]
     Cluster(#[from] crate::infra::cluster::Error),
-    #[error("The schedule was not changed: {0}")]
-    NotChanged(String),
-    #[error("The request is saved but not applied: {0}; restoring the previous schedule failed")]
+    #[error("The schedule did not change. Try again. If this repeats, ask your operator.")]
+    NotChanged(Failure),
+    #[error("The schedule is saved but not in use yet. If this lasts, ask your operator.")]
     RestoreFailed(String),
-    #[error("Reset requires the deployment schedule annotation; run reconcile before resetting")]
+    #[error("The default schedule is not known yet. Try again after the next check.")]
     ResetUnavailable,
-    #[error("The connector has no scheduled sync job yet")]
+    #[error("This connector is not ready to sync yet.")]
     SuspensionUnavailable,
-    #[error("The sync job suspension could not be confirmed. Reload its state and try again.")]
+    #[error("There is no pause that you can end.")]
+    ResumeUnavailable,
+    #[error("The change could not be confirmed. Reload the page and try again.")]
     SuspensionUnconfirmed,
     #[error("schedule save task failed")]
     Task(#[from] tokio::task::JoinError),
@@ -85,6 +90,20 @@ pub(crate) enum Error {
     WorkflowName,
     #[error("CronWorkflow identity does not match")]
     ClusterIdentity,
+}
+
+#[derive(Debug)]
+pub(crate) enum Failure {
+    Refused(String),
+    Other(String),
+}
+
+impl Failure {
+    fn into_reason(self) -> String {
+        match self {
+            Self::Refused(reason) | Self::Other(reason) => reason,
+        }
+    }
 }
 
 impl Error {
@@ -101,6 +120,8 @@ impl Error {
         }
     }
 }
+
+const RESOURCES_UNREADABLE: &str = "The resource settings in use cannot be read now.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Revision(u64);
@@ -134,28 +155,36 @@ pub(crate) async fn require_configured(
     membership::require(ch, tenant, instance).await
 }
 
-pub(crate) async fn is_paused(
+pub(crate) async fn pauses(
     db: &DatabaseConnection,
     cluster: &Cluster,
     tenant: Tenant,
-    instance: &Instance,
-) -> Result<bool, Error> {
-    Ok(suspension::read(db, cluster, tenant, instance)
-        .await?
-        .expected())
+) -> Result<Pauses, Error> {
+    suspension::read_tenant(db, cluster, tenant).await
+}
+
+pub(crate) async fn instance_pauses(
+    db: &DatabaseConnection,
+    cluster: &Cluster,
+    tenant: Tenant,
+    instances: &[Instance],
+) -> Result<Pauses, Error> {
+    suspension::read_instances(db, cluster, tenant, instances).await
 }
 
 pub(crate) async fn get(
     db: &DatabaseConnection,
+    timeout: Duration,
     ch: &insight_clickhouse::Client,
     cluster: &Cluster,
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<ScheduleResponse, Error> {
-    require_readable(db, ch, tenant, instance).await?;
-    let row = repository::read(db, tenant, instance).await?;
+    require_readable(db, timeout, ch, tenant, instance).await?;
+    let row = repository::read(db, timeout, tenant, instance).await?;
     let mut suspension = suspension::read(db, cluster, tenant, instance).await?;
     let observed = apply::observe(cluster, tenant, instance).await?;
+    apply::log_resource_error(instance, &observed);
     suspension.take_legacy(&observed);
     let pending = suspension.pending(&observed);
     let mut response = response(instance, row, observed)?;
@@ -166,13 +195,18 @@ pub(crate) async fn get(
 
 async fn require_readable(
     db: &DatabaseConnection,
+    timeout: Duration,
     ch: &insight_clickhouse::Client,
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<(), Error> {
     match membership::require(ch, tenant, instance).await {
         Ok(()) => Ok(()),
-        Err(Error::NotFound { .. }) if repository::read(db, tenant, instance).await?.is_some() => {
+        Err(Error::NotFound { .. })
+            if repository::read(db, timeout, tenant, instance)
+                .await?
+                .is_some() =>
+        {
             Ok(())
         }
         Err(error) => Err(error),
@@ -213,11 +247,14 @@ async fn set_suspension_locked(
         .map_err(Error::before_write)?;
     let cluster = state.cluster.for_save();
     let result = async {
-        let row = repository::read(&state.db, tenant, instance).await?;
+        let row = repository::read(&state.db, state.schedule_db_timeout, tenant, instance).await?;
         let mut suspension = suspension::read(&state.db, &cluster, tenant, instance).await?;
         let object = apply::require_suspension_target(&cluster, tenant, instance).await?;
         if suspension.etag() != etag {
             return Err(Error::SuspensionStale);
+        }
+        if !suspended && !resume_gate(&suspension.causes()) {
+            return Err(Error::ResumeUnavailable);
         }
 
         let original = apply::observation(Some(&object))?;
@@ -245,17 +282,23 @@ async fn set_suspension_locked(
         {
             Ok((observed, _)) => (observed, false),
             Err(error) => {
-                tracing::warn!(%error, "The saved schedule suspension awaits confirmation.");
+                tracing::warn!(
+                    %error,
+                    connector = instance.connector.as_str(),
+                    source_id = instance.source_id.as_str(),
+                    "The saved schedule suspension awaits confirmation."
+                );
                 (apply::observe(&cluster, tenant, instance).await?, true)
             }
         };
+        apply::log_resource_error(instance, &observed);
         let pending = pending || suspension.pending(&observed);
         let mut response = response(instance, row, observed)?;
         suspension.attach(&mut response, pending);
         Ok(response)
     }
     .await;
-    release(guard.release().await);
+    release(instance, guard.release().await);
     let mut response = result?;
     timing::enrich(&mut response, &cluster).await;
     Ok(response)
@@ -275,9 +318,15 @@ pub(crate) async fn save(
         Change::Resources(patch) => patch.only_clears(),
     };
     if clears {
-        require_readable(&state.db, &state.ch, tenant, instance)
-            .await
-            .map_err(Error::before_write)?;
+        require_readable(
+            &state.db,
+            state.schedule_db_timeout,
+            &state.ch,
+            tenant,
+            instance,
+        )
+        .await
+        .map_err(Error::before_write)?;
     } else {
         membership::require(&state.ch, tenant, instance).await?;
     }
@@ -310,7 +359,7 @@ async fn save_locked(
     save_hooks::checkpoint(instance, "lock").await;
 
     let cluster = state.cluster.for_save();
-    let previous = repository::read(&state.db, tenant, instance)
+    let previous = repository::read(&state.db, state.schedule_db_timeout, tenant, instance)
         .await
         .map_err(Error::before_write)?;
     let current_revision = previous.as_ref().map_or(0, |row| row.revision);
@@ -324,18 +373,34 @@ async fn save_locked(
     }
     if let Change::Resources(patch) = &change {
         let stored = Resources::stored(previous.as_ref().and_then(|row| row.resources.as_ref()))?;
-        if let Err(error) = resources_capacity::validate(&cluster, patch, &stored).await {
-            release(guard.release().await);
+        if let Err(error) = resources_capacity::validate(&cluster, instance, patch, &stored).await {
+            release(instance, guard.release().await);
             return Err(error);
         }
     }
     let resources_only = matches!(change, Change::Resources(_));
-    let written = repository::write(&state.db, tenant, instance, revision, change, caller)
-        .await
-        .map_err(Error::before_write)?;
+    let written = repository::write(
+        &state.db,
+        state.schedule_db_timeout,
+        tenant,
+        instance,
+        revision,
+        change,
+        caller,
+    )
+    .await
+    .map_err(Error::before_write)?;
     #[cfg(test)]
     save_hooks::checkpoint(instance, "write").await;
-    let response = apply::stored(&state.db, &cluster, tenant, instance, resources_only).await;
+    let response = apply::stored(
+        &state.db,
+        state.schedule_db_timeout,
+        &cluster,
+        tenant,
+        instance,
+        resources_only,
+    )
+    .await;
     #[cfg(test)]
     save_hooks::checkpoint(instance, "apply").await;
     let response = match response {
@@ -344,12 +409,21 @@ async fn save_locked(
         Err(error) => {
             #[cfg(test)]
             save_hooks::checkpoint(instance, "rollback").await;
-            if let Err(restore) = repository::restore(&state.db, tenant, instance, previous).await {
-                tracing::error!(error = %error, restore = %restore, "schedule rollback failed");
+            if let Err(restore) = repository::restore(
+                &state.db,
+                state.schedule_db_timeout,
+                tenant,
+                instance,
+                previous,
+            )
+            .await
+            {
                 let reason = match error {
-                    Error::NotChanged(reason) | Error::ResourcesNotChanged(reason) => reason,
+                    Error::NotChanged(failure) => failure.into_reason(),
+                    Error::ResourcesNotChanged(reason) => reason,
                     error => error.to_string(),
                 };
+                tracing::error!(error = reason, restore = %restore, connector = instance.connector.as_str(), source_id = instance.source_id.as_str(), "schedule rollback failed");
                 Err(if resources_only {
                     Error::ResourceRestoreFailed(reason)
                 } else {
@@ -362,7 +436,7 @@ async fn save_locked(
     };
     #[cfg(test)]
     save_hooks::checkpoint(instance, "release").await;
-    release(guard.release().await);
+    release(instance, guard.release().await);
     #[cfg(test)]
     save_hooks::checkpoint(instance, "finished").await;
     let mut response = response?;
@@ -370,9 +444,14 @@ async fn save_locked(
     Ok(response)
 }
 
-fn release(result: Result<(), Error>) {
+fn release(instance: &Instance, result: Result<(), Error>) {
     if let Err(error) = result {
-        tracing::error!(error = %error, "schedule lock release failed");
+        tracing::error!(
+            error = %error,
+            connector = instance.connector.as_str(),
+            source_id = instance.source_id.as_str(),
+            "schedule lock release failed"
+        );
     }
 }
 
@@ -416,6 +495,8 @@ fn response(
         suspension: None,
         inherited: observed.inherited,
         status: readable.then_some(status),
+        instance_status: None,
+        actions: None,
         read_error: observed.read_error,
         pending_reason: readable.then_some(pending_reason).flatten(),
         next_reconcile_at: None,
@@ -442,11 +523,12 @@ fn resource_state(
     } else {
         Applied
     };
-    let read_error = observed
-        .read_error
-        .as_ref()
-        .or(observed.resource_read_error.as_ref())
-        .cloned();
+    let read_error = observed.read_error.clone().or_else(|| {
+        observed
+            .resource_error
+            .as_ref()
+            .map(|_| RESOURCES_UNREADABLE.to_owned())
+    });
     Ok(ResourceState {
         requested,
         live: live.cloned(),

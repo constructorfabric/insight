@@ -7,8 +7,6 @@
     tags=['github', 'silver:class_git_ci_runs']
 ) }}
 
--- GitHub Actions workflow runs -> the vendor-neutral CI-run class.
---
 -- Duration is finished_at - started_at, never created_at: on a re-run
 -- created_at stays with the FIRST attempt while run_started_at moves to the
 -- last, so mixing them charges the retried run for the wait between attempts.

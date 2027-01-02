@@ -23,27 +23,19 @@ source "${_ADOPT_LIB_DIR}/airbyte.sh"
 # shellcheck source=./discover.sh
 source "${_ADOPT_LIB_DIR}/discover.sh"
 # shellcheck source=./connector-naming.sh
-# Provides reconcile_compute_{connection_name,schedule,tenant}. Sourcing
-# here (instead of relying on reconcile.sh having loaded it first) is
-# what eliminates the previous circular dependency between adopt.sh
-# and reconcile.sh.
+# INVARIANT: the caller loads reconcile.sh too. adopt_tag_connection writes tags
+# with reconcile_set_connection_tags, which holds the tag lock of reconcile.sh.
 source "${_ADOPT_LIB_DIR}/connector-naming.sh"
 # shellcheck source=./argo.sh
 source "${_ADOPT_LIB_DIR}/argo.sh"
 # shellcheck source=./log.sh
 source "${_ADOPT_LIB_DIR}/log.sh"
 
-# Counters; reset on each adopt_run.
 _ADOPT_ADOPTED=0
 _ADOPT_SKIPPED=0
 _ADOPT_WARNINGS=0
 _ADOPT_FAILED=0
 
-# ---------------------------------------------------------------------------
-# adopt_warn_orphan <connector_name> <reason>
-# Emit a single structured WARN to stderr and bump the warnings counter.
-# Used for unmatched secrets / sources / definitions during adoption.
-# ---------------------------------------------------------------------------
 adopt_warn_orphan() {
   local connector_name="$1"
   local reason="$2"
@@ -52,9 +44,6 @@ adopt_warn_orphan() {
   _ADOPT_WARNINGS=$((_ADOPT_WARNINGS + 1))
 }
 
-# ---------------------------------------------------------------------------
-# adopt_match_definition <definition_id> <version> <type> \
-#                        <connector_name> <connector_dir> [<cdk_image>]
 # Idempotent: align the right Airbyte field per type:
 #   - cdk: dockerImageTag <- tag/digest portion of descriptor.images.cdk.image
 #     (NOT descriptor.version). When the image field is empty -> WARN+skip
@@ -65,7 +54,6 @@ adopt_warn_orphan() {
 # (Airbyte returns 200 with no change when the value already matches).
 # Definitions without a linked builder project (orphans) are WARN+skip;
 # operators run tools/migrate-orphan-definition.sh to recover safely.
-# ---------------------------------------------------------------------------
 adopt_match_definition() {
   # @cpt-begin:cpt-insightspec-flow-reconcile-run-adopt-v2:p1:inst-ad-anno-def
   local definition_id="$1"
@@ -113,12 +101,6 @@ adopt_match_definition() {
   # @cpt-end:cpt-insightspec-flow-reconcile-run-adopt-v2:p1:inst-ad-anno-def
 }
 
-# ---------------------------------------------------------------------------
-# adopt_tag_connection <connection_id> <cfg_hash> <existing_tags_json>
-# Build the desired tag set as `[insight, cfg-hash:<sha>]` plus any
-# pre-existing tags that aren't `insight` or a previous `cfg-hash:*`,
-# then PATCH. Idempotent — second run produces an identical tag list.
-# ---------------------------------------------------------------------------
 adopt_tag_connection() {
   # @cpt-begin:cpt-insightspec-flow-reconcile-run-adopt-v2:p1:inst-ad-anno-conn
   local connection_id="$1"
@@ -150,32 +132,14 @@ for n in keep:
         seen.add(n); out.append(n)
 print(json.dumps(out))
 ' "${existing_tags_json}" "${cfg_hash}")
-  # Convert string-name array to Tag objects (Airbyte v1 schema requires
-  # tagId/workspaceId/name/color even on PATCH).
-  local workspace_id tags_json
-  workspace_id="$(ab_workspace_id)"
-  tags_json="$(ab_resolve_tags "${workspace_id}" "${tag_names_json}")"
   # ADOPT_DRY_RUN guarded by callers (_adopt_one_connector + reconcile_connections).
-  ab_patch_connection_tags "${connection_id}" "${tags_json}" >/dev/null
+  reconcile_set_connection_tags "${connection_id}" "${tag_names_json}"
   # @cpt-end:cpt-insightspec-flow-reconcile-run-adopt-v2:p1:inst-ad-anno-conn
 }
 
-# ---------------------------------------------------------------------------
-# adopt_run [--dry-run]
-# Orchestrates the full adoption pass. Idempotent: a second run on a
-# fully-adopted set issues zero state-changing API calls (
-# cpt-insightspec-dod-reconcile-adoption-idempotent). Each call site is
-# guarded by an `if [[ "${ADOPT_DRY_RUN:-0}" -eq 1 ]]` short-circuit so  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
-# callers can pre-set the flag.
-# ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# _adopt_one_connector <name> <connector_dir> <version> <type> <cdk_image> \
-#                      <dbt_select> <dry_run> <opt_connector> <workspace_id> \
-#                      <definitions_json> <sources_json> <connections_json>
 # Per-connector adopt body extracted so a single connector failure can't
 # kill the whole adopt run. `set +e` enforced; failures bubble through
 # explicit `if ! ...` branches and the function's return code.
-# ---------------------------------------------------------------------------
 _adopt_one_connector() {
   local name="$1" connector_dir="$2" version="$3" type="$4" cdk_image="$5"
   local dbt_select="$6" dry_run="$7" opt_connector="$8" workspace_id="$9"
@@ -278,7 +242,6 @@ for x in json.load(sys.stdin): print(x)')
     _ADOPT_ADOPTED=$((_ADOPT_ADOPTED + 1))
   done <<<"${matching_connections}"
 
-  # Apply (or update) the per-connector Argo CronWorkflow.
   if connector_schedules_writable; then
     local schedule_details schedule_origin schedule
     local deployment
@@ -320,6 +283,10 @@ for x in json.load(sys.stdin): print(x)')
   return 0
 }
 
+# Idempotent: a second run on a fully-adopted set issues zero state-changing
+# API calls (cpt-insightspec-dod-reconcile-adoption-idempotent). Each call site is
+# guarded by an `if [[ "${ADOPT_DRY_RUN:-0}" -eq 1 ]]` short-circuit so  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+# callers can pre-set the flag.
 adopt_run() {
   _ADOPT_ADOPTED=0
   _ADOPT_SKIPPED=0

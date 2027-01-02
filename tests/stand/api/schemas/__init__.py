@@ -42,14 +42,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .analytics import (
-    CustomMetric,
-    CustomMetricInput,
-    CustomMetricListResponse,
-    CustomMetricSummary,
-    ExportCustomMetricsResponse,
     FeedbackListResponse,
-    ImportCustomMetricsRequest,
-    ImportCustomMetricsResponse,
     MetricDefinitionListResponse,
     MetricResultsResponse,
     NotReadyReason,
@@ -77,7 +70,6 @@ from .analytics import (
 from .authenticator import (
     ApiTokenEntry,
     CreatedApiToken,
-    RevokeReason,
     TokenScope,
 )
 from .authenticator import (
@@ -89,7 +81,11 @@ from .common import (
     ListResponse,
     ProblemDocument,
 )
-from .connectors import ConnectorHealthResponse, IngestionIntensityResponse, SyncHistoryResponse
+from .connectors import (
+    ConnectorCatalog,
+    ConnectorHealthResponse,
+    SyncHistoryResponse,
+)
 from .identity import (
     AccountBindingResponse,
     AccountSearchResponse,
@@ -157,19 +153,12 @@ __all__: Sequence[str] = (
     "AttentionResponse",
     "BatchProfilesResponse",
     "BreakdownView",
+    "ConnectorCatalog",
     "ConnectorHealthResponse",
     "CorrectionResponse",
     "CreatedApiToken",
-    "CustomMetric",
-    "CustomMetricInput",
-    "CustomMetricListResponse",
-    "CustomMetricSummary",
-    "ExportCustomMetricsResponse",
     "FeedbackListResponse",
     "IdentityValue",
-    "ImportCustomMetricsRequest",
-    "ImportCustomMetricsResponse",
-    "IngestionIntensityResponse",
     "ListResponse",
     "MeResponse",
     "MetricDefinitionListResponse",
@@ -185,7 +174,6 @@ __all__: Sequence[str] = (
     "ProblemDocument",
     "Profile",
     "ReportPreviewResponse",
-    "RevokeReason",
     "Role",
     "RoleList",
     "RollupView",

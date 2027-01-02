@@ -13,7 +13,6 @@ COMPOSE_IMAGES = {
     "authenticator": "AUTHENTICATOR_IMAGE",
     "identityResolution": "IDENTITY_RESOLUTION_IMAGE",
     "gateway": "GATEWAY_IMAGE",
-    "insightV3Core": "INSIGHT_V3_CORE_IMAGE",
     "frontend": "FRONTEND_IMAGE",
 }
 IMAGE = re.compile(r"[a-z0-9][a-z0-9./:_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}")

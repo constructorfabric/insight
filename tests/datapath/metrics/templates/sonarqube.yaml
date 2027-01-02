@@ -1,0 +1,20 @@
+# Reusable SonarQube records (bronze_sonarqube.project_data, bronze_sonarqube.file_snapshots).
+# The base lists EVERY schema field; a test sets the tenant, the key and the record.
+templates:
+  sonarqube_record:
+    _airbyte_raw_id: "00000000-0000-0000-0000-000000000000"
+    _airbyte_extracted_at: "2030-01-01T00:00:00"
+    _airbyte_meta: "{}"
+    _airbyte_generation_id: 0
+    insight_tenant_id: "{{ tenant }}"
+    insight_source_id: sq-rerun
+    unique_key: null
+    project_key: demo
+    branch: main
+    pull_request: ""
+    analysis_id: AN-1
+    revision: rev-1
+    record_type: null
+    file_key: ""
+    metadata: null
+    line_number: null

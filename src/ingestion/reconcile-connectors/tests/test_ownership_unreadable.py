@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import Definition, Source, listing, plan_row, sync_user
+from reconcile_inputs import NO_SYNC_SCHEDULES, SECRETS_STILL_GONE, Definition, Source, listing, plan_row, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,7 +43,8 @@ READS = "ab_list_definitions() { printf '%s' \"$DEFINITIONS\"; }"
 
 UNREADABLE = pytest.mark.parametrize("definitions", [FAILS, EMPTY, SILENT], ids=["failed", "empty", "no bytes"])
 
-STUBS = """
+STUBS = (
+    """
 log_line()          { printf '%s\\n' "$*" >&2; }
 log_event()         { :; }
 reconcile__log()    { printf '%s\\n' "$*" >&2; }
@@ -64,6 +65,8 @@ argo_delete_superseded_cronworkflows() {
   printf 'DELETE-SUPERSEDED %s\\n' "$1" >> "$CALLS"
 }
 """
+    + SECRETS_STILL_GONE
+)
 
 
 def _run(call: str, definitions: str, tmp_path: Path) -> tuple[int, list[str], str]:
@@ -179,6 +182,8 @@ class TestTheRestOfTheTick:
         ab_list_definitions() {{ return 1; }}
         ab_list_sources() {{ printf '%s' {json.dumps(listing([DOOMED]))}; }}
         disc_load_instances() {{ printf '%b\\n' '{plan}'; }}
+        disc_load_secrets() {{ :; }}
+        {NO_SYNC_SCHEDULES}
         {sync_user(tmp_path / "sync-user")}
         reconcile_run 0 1 0 "" ""
         """

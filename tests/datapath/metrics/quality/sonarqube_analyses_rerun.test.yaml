@@ -1,0 +1,16 @@
+spec_version: 1
+description: >
+  SonarQube staging builds again over its own rows. Two tenants each have one
+  analysis whose snapshot has a measure but no completion marker yet, so the first
+  build marks it incomplete. The test then syncs the marker and builds again: the
+  incremental branch of sonarqube__analyses takes the analysis again and marks it
+  complete, for both tenants.
+
+bronze:
+  bronze_sonarqube.project_data:
+    - { $ref: ../templates/sonarqube.yaml#/templates/sonarqube_record, insight_tenant_id: "{{ tenant }}", unique_key: '{{ tenant }}-sq-rerun-["demo","main","AN-1"]', record_type: analysis, metadata: '{"date":"2026-12-01T10:00:00+0000"}' }
+    - { $ref: ../templates/sonarqube.yaml#/templates/sonarqube_record, insight_tenant_id: "{{ neighbour }}", unique_key: '{{ neighbour }}-sq-rerun-["demo","main","AN-1"]', record_type: analysis, metadata: '{"date":"2026-12-01T10:00:00+0000"}' }
+
+  bronze_sonarqube.file_snapshots:
+    - { $ref: ../templates/sonarqube.yaml#/templates/sonarqube_record, insight_tenant_id: "{{ tenant }}", unique_key: '{{ tenant }}-sq-rerun-["demo","main","AN-1","measure","lines_to_cover"]', record_type: measure, metadata: '{"metric":"lines_to_cover","value":"40"}' }
+    - { $ref: ../templates/sonarqube.yaml#/templates/sonarqube_record, insight_tenant_id: "{{ neighbour }}", unique_key: '{{ neighbour }}-sq-rerun-["demo","main","AN-1","measure","lines_to_cover"]', record_type: measure, metadata: '{"metric":"lines_to_cover","value":"40"}' }

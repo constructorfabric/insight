@@ -18,6 +18,26 @@ const PATH = `${CONNECTORS_BASE}/connectors/:connector/:sourceId/schedule`;
 
 type MockSchedule = ConnectorSchedule & { suspension: ScheduleSuspension };
 
+function decision(
+  manual: boolean,
+  job: Pick<AppliedSchedule, "suspended"> | null
+): Pick<ConnectorSchedule, "instance_status" | "actions"> {
+  if (manual)
+    return {
+      instance_status: { state: "paused", cause: "admin" },
+      actions: job ? ["resume"] : [],
+    };
+  if (job?.suspended)
+    return {
+      instance_status: { state: "paused", cause: "operator" },
+      actions: ["pause"],
+    };
+  return {
+    instance_status: { state: "working" },
+    actions: job ? ["sync_now", "pause"] : [],
+  };
+}
+
 function hasScheduledRun(crons: string[], now: Date): boolean {
   try {
     const starts = crons.map((cron) => nextScheduledRun(cron, "UTC", now));
@@ -28,7 +48,15 @@ function hasScheduledRun(crons: string[], now: Date): boolean {
 }
 
 export function createConnectorScheduleMocks(
-  onSuspensionChanged?: (connector: string, sourceId: string, suspended: boolean) => void
+  onSuspensionChanged?: (
+    connector: string,
+    sourceId: string,
+    suspended: boolean
+  ) => void,
+  decide?: (
+    connector: string,
+    sourceId: string
+  ) => Pick<ConnectorSchedule, "instance_status" | "actions"> | undefined
 ) {
   const states = new Map<string, MockSchedule>();
   const suspensionChanges = new Set<string>();
@@ -48,9 +76,6 @@ export function createConnectorScheduleMocks(
         requested: null,
         suspension: {
           manual: false,
-          technical: false,
-          tenant: false,
-          legacy: false,
           etag: INITIAL_SUSPENSION_ETAG,
           pending: false,
         },
@@ -83,6 +108,11 @@ export function createConnectorScheduleMocks(
 
   function reply(state: ConnectorSchedule) {
     if (state.live?.suspended && !state.read_error) state.status = "paused";
+    Object.assign(
+      state,
+      decide?.(state.connector, state.source_id) ??
+        decision(state.suspension?.manual === true, state.live ?? null)
+    );
     state.resources = {
       requested: {},
       live: state.live ? {} : null,
@@ -157,7 +187,7 @@ export function createConnectorScheduleMocks(
         {
           status: 503,
           detail:
-            "The schedule was not changed: the cluster refused the change because the sync job is locked.",
+            "The schedule did not change. Try again. If this repeats, ask your operator.",
         },
         { status: 503 }
       );
@@ -166,13 +196,13 @@ export function createConnectorScheduleMocks(
         {
           status: 409,
           detail:
-            "Reset requires the deployment schedule annotation; run reconcile before resetting",
+            "The default schedule is not known yet. Try again after the next check.",
         },
         { status: 409 }
       );
     if (failure)
       return problem(failure, [
-        "Cron minute field must be a number, range, list, step or *. Replay with a valid UTC expression.",
+        'Schedule 1, "60 0 * * *": minute: value "60" is outside 0–59',
       ]);
     let crons: string[] = [];
     if (request.method === "PUT") {
@@ -183,12 +213,10 @@ export function createConnectorScheduleMocks(
         body.crons.length > 10 ||
         body.crons.some((cron) => typeof cron !== "string")
       )
-        return problem(400, ["Supply one to ten UTC cron expressions."]);
+        return problem(400, ["Enter 1 to 10 schedules."]);
       crons = body.crons as string[];
       if (!hasScheduledRun(crons, new Date()))
-        return problem(400, [
-          "A cron expression cannot be read or never runs.",
-        ]);
+        return problem(400, ["The schedule cannot be read or never runs."]);
     }
     if (
       JSON.stringify(state.requested?.crons ?? []) !== JSON.stringify(crons)
@@ -276,7 +304,10 @@ export function createConnectorScheduleMocks(
       sourceId: string,
       live: AppliedSchedule | null,
       scenario = false
-    ): Pick<ConnectorHealth, "schedule" | "schedule_request"> {
+    ): Pick<
+      ConnectorHealth,
+      "schedule" | "schedule_request" | "status" | "actions"
+    > {
       const state = read(connector, sourceId);
       const suspensionChanged = suspensionChanges.has(key(connector, sourceId));
       if (
@@ -291,15 +322,24 @@ export function createConnectorScheduleMocks(
               observed_at: new Date().toISOString(),
             }
           : null;
-        if (live) state.suspension.manual = live.suspended;
+        if (live && !decide) state.suspension.manual = live.suspended;
+        if (state.status === "paused" && !live?.suspended)
+          state.status = "inherited";
         if (!scenario && live?.origin && live.origin !== "api")
           state.inherited = { crons: live.crons, origin: live.origin };
       }
+      const schedule = suspensionChanged ? (state.live ?? null) : live;
+      const { instance_status: status, actions } = decision(
+        state.suspension.manual,
+        schedule
+      );
       return {
-        schedule: suspensionChanged ? (state.live ?? null) : live,
+        status,
+        actions,
+        schedule,
         schedule_request:
           state.requested ||
-          (suspensionChanged ? state.live?.suspended : live?.suspended) ||
+          schedule?.suspended ||
           (scenario && (state.status === "pending" || state.read_error))
             ? {
                 crons: state.requested?.crons ?? [],
@@ -340,8 +380,7 @@ export function createConnectorScheduleMocks(
           state.suspension.manual = suspended;
           state.suspension.etag = `"suspend-${crypto.randomUUID()}"`;
         }
-        state.live.suspended =
-          suspended || state.suspension.technical || state.suspension.legacy;
+        state.live.suspended = suspended;
         state.live.suspension_etag = state.suspension.etag;
         state.live.observed_at = new Date().toISOString();
         suspensionChanges.add(key(connector, sourceId));

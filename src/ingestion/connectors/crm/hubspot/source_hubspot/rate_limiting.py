@@ -162,7 +162,6 @@ class HubspotErrorHandler(ErrorHandler):
                     f"HubSpot 5xx ({status}) on '{self._stream_name}'; retrying.",
                 )
 
-            # 4xx other than those handled above — surface with body for diagnosis.
             error_code, message = _extract_error(response)
             return ErrorResolution(
                 ResponseAction.FAIL,

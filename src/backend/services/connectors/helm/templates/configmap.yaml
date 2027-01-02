@@ -133,11 +133,13 @@ data:
             {{- end }}
           {{- end }}
           airbyte_namespace: {{ .Values.runHistory.airbyteNamespace | default .Release.Namespace | quote }}
+          connector_secrets_namespace: {{ printf "%s-connector-secrets" .Release.Namespace | quote }}
           audit:
             brokers: {{ .Values.audit.brokers | default "" | quote }}
             retention_ms: {{ .Values.audit.topicRetentionMs | int64 }}
             replication_factor: {{ .Values.audit.topicReplicationFactor | int }}
           suspended_tenants: {{ .Values.suspendedTenants | default list | toJson }}
+          show_mock_connector: {{ .Values.showMockConnector }}
           {{- if .Values.cluster.enabled }}
           tenant_id: {{ required "tenantId is required" .Values.tenantId | quote }}
           {{- end }}

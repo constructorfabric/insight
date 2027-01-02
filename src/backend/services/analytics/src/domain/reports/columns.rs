@@ -1,8 +1,9 @@
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use insight_identity::Profile;
+
 use crate::domain::metric_definitions::{MetricDefinition, MetricFormat};
-use crate::infra::identity::IdentityProfile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -42,7 +43,7 @@ pub(crate) struct PlannedColumn {
 }
 
 pub(crate) fn plan_columns(
-    profiles: &[IdentityProfile],
+    profiles: &[Profile],
     metrics: &[MetricDefinition],
 ) -> Vec<PlannedColumn> {
     let mut columns = Vec::new();
@@ -82,7 +83,7 @@ pub(crate) fn plan_columns(
 
 pub(crate) fn profile_text<'a>(
     source: &PlannedColumnSource,
-    profile: &'a IdentityProfile,
+    profile: &'a Profile,
 ) -> Option<&'a str> {
     match source {
         PlannedColumnSource::PersonDisplay => {
@@ -107,7 +108,7 @@ pub(crate) fn profile_text<'a>(
     }
 }
 
-fn populated_profile_columns(profiles: &[IdentityProfile]) -> Vec<PlannedColumn> {
+fn populated_profile_columns(profiles: &[Profile]) -> Vec<PlannedColumn> {
     [
         text_column(
             "email",
@@ -192,12 +193,13 @@ mod tests {
 
     use uuid::Uuid;
 
+    use insight_identity::ProfileRelationship;
+
     use super::*;
     use crate::domain::metric_definitions::definition::{
         AliasCollapse, ComputationSpec, MetricBase, MetricDirection, MetricInput, MetricInputRole,
         ObservationRelation, ObservationSource,
     };
-    use crate::infra::identity::IdentityProfileRelationship;
 
     fn attributes(values: &[(&str, &str)]) -> BTreeMap<String, String> {
         values
@@ -206,15 +208,11 @@ mod tests {
             .collect()
     }
 
-    fn profile(
-        id: u128,
-        values: &[(&str, &str)],
-        supervisor: Option<&[(&str, &str)]>,
-    ) -> IdentityProfile {
-        IdentityProfile {
+    fn profile(id: u128, values: &[(&str, &str)], supervisor: Option<&[(&str, &str)]>) -> Profile {
+        Profile {
             person_id: Uuid::from_u128(id),
             attributes: attributes(values),
-            supervisor: supervisor.map(|values| IdentityProfileRelationship {
+            supervisor: supervisor.map(|values| ProfileRelationship {
                 person_id: Uuid::from_u128(id + 100),
                 attributes: attributes(values),
             }),

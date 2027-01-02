@@ -109,6 +109,19 @@ describe("/dashboards/metrics/$name", () => {
     ).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("runs a metric that nothing dates over all time when the URL names a range", async () => {
+    portalRouter.set({ range: "P30D" });
+    vi.mocked(customClient.fetchMetric).mockResolvedValue({
+      name: CLOCKED.name,
+      definition: CLOCKED.definition,
+    });
+
+    render(<Component />, { wrapper });
+
+    expect(await screen.findByText("ada")).toBeInTheDocument();
+    expect(customClient.runMetric).toHaveBeenCalledExactlyOnceWith("m-7", undefined);
+  });
+
   it("offers no windows for a metric nothing dates", async () => {
     vi.mocked(customClient.fetchMetric).mockResolvedValue({
       name: CLOCKED.name,

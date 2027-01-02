@@ -6,6 +6,8 @@
 # Cargo manifest) is staged; skip one run with `SKIP=cargo-clippy git commit`
 # or all with `git commit --no-verify`.
 minimum_pre_commit_version: "3.2.0"
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: "v6.0.0"
@@ -19,6 +21,11 @@ repos:
       - id: check-added-large-files
   - repo: local
     hooks:
+      - id: check-commit-refs
+        name: Check commit messages for private references
+        language: system
+        entry: bash scripts/dev/check-commit-refs.sh
+        stages: [commit-msg]
       - id: cargo-fmt
         name: cargo fmt (backend)
         language: system

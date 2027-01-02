@@ -32,7 +32,7 @@ fn admin_of(tenant_id: Uuid) -> Result<SecurityContext, Box<dyn Error>> {
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn admin_in_one_tenant_cannot_revoke_another_tenants_sessions() -> R {
     let state = state(AuthenticatorConfig::default()).await?;
     let (tenant_a, tenant_b, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
@@ -72,7 +72,7 @@ async fn admin_in_one_tenant_cannot_revoke_another_tenants_sessions() -> R {
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn back_channel_logout_in_one_tenant_leaves_another_tenants_sessions_alone() -> R {
     let state = state(AuthenticatorConfig::default()).await?;
     let (tenant_a, tenant_b, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
@@ -92,7 +92,7 @@ async fn back_channel_logout_in_one_tenant_leaves_another_tenants_sessions_alone
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn back_channel_logout_from_a_shared_issuer_counts_each_tenant_on_its_own() -> R {
     let state = state(AuthenticatorConfig::default()).await?;
     let (tenant_a, tenant_b) = (Uuid::now_v7(), Uuid::now_v7());
@@ -149,7 +149,7 @@ fn back_channel_audit_names_each_tenant_and_never_an_empty_one() {
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn logout_everywhere_in_one_tenant_leaves_another_tenants_sessions_alone() -> R {
     let state = state(AuthenticatorConfig::default()).await?;
     let (tenant_a, tenant_b, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
@@ -178,7 +178,7 @@ async fn logout_everywhere_in_one_tenant_leaves_another_tenants_sessions_alone()
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn authz_names_the_tenant_of_each_sessions_own_jwt() -> R {
     let state = state(AuthenticatorConfig::default()).await?;
     let now = u64::try_from(chrono::Utc::now().timestamp())?;
@@ -203,7 +203,7 @@ async fn authz_names_the_tenant_of_each_sessions_own_jwt() -> R {
             seed_session_with_jwt(&state.sessions, tenant, person, issuer, "sub", &jwt).await?;
         let jar = CookieJar::new().add(Cookie::new(COOKIE_NAME, seeded.token));
 
-        let resp = authz(Extension(state.clone()), jar).await;
+        let resp = authz(Extension(state.clone()), jar, HeaderMap::new()).await;
 
         assert_eq!(resp.status(), StatusCode::OK);
         let header = resp
@@ -220,12 +220,12 @@ async fn authz_names_the_tenant_of_each_sessions_own_jwt() -> R {
 }
 
 #[tokio::test]
-#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis"]
 async fn authz_without_a_session_names_no_tenant() -> R {
     let state = state(AuthenticatorConfig::default()).await?;
     let jar = CookieJar::new().add(Cookie::new(COOKIE_NAME, Uuid::now_v7().to_string()));
 
-    let resp = authz(Extension(state), jar).await;
+    let resp = authz(Extension(state), jar, HeaderMap::new()).await;
 
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     assert!(resp.headers().get("x-gateway-tenant").is_none());

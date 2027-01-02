@@ -27,7 +27,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
   - [secrets/insight-keycloak-admin.yaml](#secretsinsight-keycloak-adminyaml)
   - [secrets/insight-keycloak-config.yaml](#secretsinsight-keycloak-configyaml)
   - [The tenant realm](#the-tenant-realm)
-- [Step 3 — Create the namespace and apply the secrets](#step-3--create-the-namespace-and-apply-the-secrets)
+- [Step 3 — Create the namespaces and apply the secrets](#step-3--create-the-namespaces-and-apply-the-secrets)
 - [Step 4 — Install with Helm](#step-4--install-with-helm)
 - [Step 5 — Verify the install](#step-5--verify-the-install)
   - [Where the logs go](#where-the-logs-go)
@@ -35,6 +35,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
 - [Step 7 — Seed demo data (test stands only)](#step-7--seed-demo-data-test-stands-only)
 - [Appendix — Reference](#appendix--reference)
   - [values/umbrella.yaml placeholders](#valuesumbrellayaml-placeholders)
+  - [Where insight-v3-core runs](#where-insight-v3-core-runs)
   - [secrets/insight-db-creds.yaml keys](#secretsinsight-db-credsyaml-keys)
   - [secrets/insight-authenticator-signing-keys.yaml keys](#secretsinsight-authenticator-signing-keysyaml-keys)
   - [secrets/insight-keycloak-config.yaml keys](#secretsinsight-keycloak-configyaml-keys)
@@ -43,7 +44,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
 
 ## Overview
 
-Insight reads engineering and collaboration data from your tools (Jira, Slack, GitHub, and so on), pipelines it through ClickHouse, and serves metrics to a dashboard behind an OIDC (OpenID Connect, the login protocol) login. It installs as five first-party services in one Helm "umbrella" chart — bundled sub-charts, so a single `helm install` deploys everything — published at `oci://ghcr.io/hello1101n/charts/insight`. The five are:
+Insight reads engineering and collaboration data from your tools (Jira, Slack, GitHub, and so on), pipelines it through ClickHouse, and serves metrics to a dashboard behind an OIDC (OpenID Connect, the login protocol) login. It installs as five first-party services in one Helm "umbrella" chart — bundled sub-charts, so a single `helm install` deploys everything — published at `oci://ghcr.io/constructorfabric/charts/insight`. The five are:
 
 - **Gateway** (`insight-gateway`, alias `gateway`) — the OpenResty edge. It owns the chart's only public route (a Gateway API `HTTPRoute`) and is the single entrance to the cluster: it routes `/*` to the Frontend and `/api/*` to Analytics/Identity, performing a cached cookie-to-JWT exchange against the Authenticator's `/internal/authz` endpoint (a per-pod Lua cosocket lookup, not nginx's `auth_request`) and injecting the resulting gateway JWT into upstream requests.
 - **Authenticator** (`insight-authenticator`, alias `authenticator`) — a separate pod that performs the OIDC login with the Keycloak broker, keeps Redis-backed sessions, and mints the ES256 gateway JWT the Gateway injects downstream.
@@ -53,13 +54,15 @@ Insight reads engineering and collaboration data from your tools (Jira, Slack, G
 
 The chart also bundles **Keycloak** (`keycloak`), the identity broker. It is the only sign-in path. The authenticator signs in only through Keycloak, and Keycloak federates your identity provider (Entra ID, Okta, GitHub, and so on). The `keycloakConfig` hook Job applies one Keycloak realm for each tenant in `tenants`. The chart renders each realm from your values. Each identity provider of a realm pins the tenant of that realm as the `tenant_id` claim. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`.
 
+This guide installs Insight with one tenant. To serve more than one tenant from one install, install with this guide first, then read [the tenant runbook](../docs/operations/MULTI-TENANT-INSTALL.md).
+
 You supply one values file, secret files, and optionally one Secret per connector (see [deploy/CONNECTORS.md](./CONNECTORS.md)) — no GitOps repo, CI or auto-reconciliation. The data infrastructure is your side of the contract; see [Prerequisites](#running-external-infrastructure).
 
 ## Prerequisites
 
 ### Cluster and CLI tools
 
-- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install.
+- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install. The chart creates `<namespace>-connector-secrets` itself (Step 3).
 - Helm 4 to pull and install the OCI chart.
 - `kubectl`, plus `openssl`, `uuidgen` (or `python3`) and `base64` for the commands in Steps 0–3.
 
@@ -97,7 +100,7 @@ Argo is the exception to "only wired in": the chart installs WorkflowTemplates a
 | Airbyte | Runs the connectors (Jira, Slack, GitHub, …) that load Bronze |
 | Argo Workflows | Runs the dbt transforms Bronze → Silver → Gold, and the Airbyte sync workflows |
 
-Three things on those systems are yours to create:
+Two things on those systems are yours to create:
 
 - **MariaDB: the `insight` database and login.** The pre-install hook creates only Identity Resolution's `identity`, and Analytics' pre-install `migrate` hook Job needs this one — without it `--wait` burns its whole timeout and fails.
 
@@ -109,7 +112,6 @@ Three things on those systems are yours to create:
   ```
 
 - **ClickHouse: the `clickhouse.username` account, holding CREATE DATABASE.** The pre-install hook creates the ten databases the release owns as that user (`clickhouse.database`, `staging`, `silver`, `identity`, `config`, `presentation`, `product_usage`, `ingestion_history`, `insight_datasets`, `dbt_test__audit`); `bronze_*` is created by `destination-clickhouse` at sync time. In cluster mode (`clickhouse.clusterMode`) the same user also needs `REMOTE ON *.*`. The chart has no separate admin account. Only the hooks use this account. The same hook creates one user for each service with `access_management`, and each service logs in as its own user (see the key table below). The server must run ClickHouse 24.10 or later, because the roles grant SELECT on `bronze_*` with a wildcard grant.
-- **Argo: an `argo-workflow` ServiceAccount in `insight`,** plus a Role granting create/patch on `workflowtaskresults.argoproj.io`. The chart pins every ingestion workflow to it and ships neither, so without them dbt transforms and data-quality checks fail with `serviceaccount "argo-workflow" not found` (connector provisioning still works).
 
 Run every command below from the directory holding your `values/` and `secrets/` files; Steps 1 and 2 give you their full contents.
 
@@ -119,7 +121,7 @@ Generate the tenant ID, then read the rest off the cluster. Each dependency may 
 
 ### Generate the tenant ID
 
-A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) Write the same UUID as the `tenantId` of the tenant in `tenants`. Each identity provider of the tenant realm stamps it as the `tenant_id` claim. The tenant never comes from the upstream provider. The authenticator refuses a token that has no `tenant_id` claim, or a claim that is not a UUID.
+A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the install tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) Write the same UUID as the `tenantId` of the tenant in `tenants`. Each identity provider of the tenant realm stamps it as the `tenant_id` claim. The tenant never comes from the upstream provider. The authenticator refuses a token that has no `tenant_id` claim, or a claim that is not a UUID.
 
 ```sh
 uuidgen | tr '[:upper:]' '[:lower:]'    # no uuidgen? python3 -c 'import uuid; print(uuid.uuid4())'
@@ -259,20 +261,10 @@ authenticator:
                                       # default only exists in the local k3s sandbox
       kind: ClusterIssuer             # or Issuer, if yours is namespaced into `insight`
   oidc:
-    issuerUrl: "https://<HOST>/kc/realms/<REALM>"          # the tenant realm, never the upstream provider
     clientId: "insight-authenticator"                       # the client the tenant realm defines
     clientSecret: "<AUTHENTICATOR_CLIENT_SECRET>"           # the value from Step 0; Step 2 gives Keycloak the same value
-    redirectUri: "https://<HOST>/auth/callback"   # MUST be set — browser-facing callback through the gateway
     defaultTenantId: "<TENANT_ID>"    # MUST be set — the UUID from Step 0; the broker stamps it on every token
     scopes: ["openid"]                # the tenant realm adds email, tenant_id and idp_sub itself
-    sourceType: "<IDP_SOURCE_TYPE>"   # MUST be set — the identity-resolution source_type
-                                      # your upstream provider's connector seeds `persons` under (e.g. "ms-entra").
-                                      # Scopes the login-bootstrap resolve (constructorfabric/insight#1960).
-    externalIdClaim: "idp_sub"        # the broker copies the upstream stable user id into idp_sub
-                                      # (idpSubClaim below). Entra: map `oid`, not `sub`.
-                                      # A tenant with more than one IdP: set sourceType and
-                                      # externalIdClaim on each provider in `tenants` instead,
-                                      # and leave these two empty.
     # provisionOnLogin: true         # let a roster member enter on first login instead of waiting
                                       # for the nightly persons-seed — which links by e-mail, so a
                                       # member whose directory publishes none never gets a person.
@@ -305,9 +297,8 @@ keycloakConfig:                      # applies the tenant realms on every instal
   url: "http://insight-keycloak:8085/kc"   # in-cluster Service of the bundled Keycloak
   allowInsecureUrl: true             # plain HTTP is accepted only on the cluster network
   existingSecret: insight-keycloak-config  # Step 2
-  filesLocations: ""                 # the chart renders every realm; no realm files of your own
 
-tenants:                             # one Keycloak realm for each tenant (top level, not under keycloakConfig)
+tenants:                             # REQUIRED: one Keycloak realm for each tenant (top level, not under keycloakConfig)
   - realm: "<REALM>"
     tenantId: "<TENANT_ID>"        # the same UUID as authenticator.oidc.defaultTenantId
     host: "<HOST>"                 # Keycloak serves the realm at https://<HOST>/kc
@@ -317,10 +308,9 @@ tenants:                             # one Keycloak realm for each tenant (top l
         providerId: oidc           # the Keycloak provider type: oidc, keycloak-oidc or github
         idpSubClaim: "<IDP_SUB_CLAIM>"   # the upstream stable user id, e.g. oid for Entra.
                                    # Default: sub; for github, the profile field id
-        # sourceType: "<IDP_SOURCE_TYPE>"  # a tenant with more than one IdP: the source type
-        # externalIdClaim: "idp_sub"       # and claim of this provider. Set them on every
-                                   # provider or on none; with them, authenticator.oidc.sourceType
-                                   # stays empty. A login through a provider without them is refused.
+        sourceType: "<IDP_SOURCE_TYPE>"  # MUST be set — the identity-resolution source_type your
+                                   # upstream provider's connector seeds `persons` under (e.g. "ms-entra")
+        externalIdClaim: "idp_sub" # the realm copies the upstream stable user id (idpSubClaim) into idp_sub
         config:                    # the Keycloak settings of the provider, as is
           issuer: "<UPSTREAM_ISSUER>"
           authorizationUrl: "<UPSTREAM_AUTHORIZATION_URL>"   # authorization_endpoint
@@ -356,7 +346,7 @@ frontend:                            # the web UI (dashboard)
 To start from the chart's full defaults instead of typing the skeleton:
 
 ```sh
-helm show values oci://ghcr.io/hello1101n/charts/insight > values/umbrella.yaml
+helm show values oci://ghcr.io/constructorfabric/charts/insight > values/umbrella.yaml
 ```
 
 Fill each placeholder:
@@ -387,10 +377,9 @@ For infrastructure in the same cluster, use `<service>.<namespace>.svc.cluster.l
 Check these before installing:
 
 - `identityResolution.deploy: true` is the chart default — leave it alone unless you have a specific reason to disable it. This is what the authenticator's login-bootstrap resolve actually depends on; `insight.validate` refuses to render without it.
-- Set real values for `authenticator.oidc.issuerUrl`, `redirectUri`, and `sourceType`. The chart wraps all three in Helm's `required`, and there is no auth-off switch. With `tenants`, the chart takes the issuer and the callback of each tenant host from the tenant entry instead (see "One host per tenant" in `deploy/gitops/README.md`).
+- Set `tenants`. The chart requires it, and there is no auth-off switch. The chart takes the issuer and the callback of each tenant from the tenant entry (see "One host per tenant" in `deploy/gitops/README.md`). Set `sourceType` and `externalIdClaim` on each identity provider.
 - Keep `keycloak.deploy: true` and `keycloakConfig.enabled: true`. The chart refuses to render without the broker.
 - Create the Secret named in `authenticator.signingKeysSecret` before installing (Step 2). The chart does not generate it.
-- Point `authenticator.oidc.issuerUrl` at the tenant realm. Do not point it at the upstream provider: its tokens carry no `tenant_id`, and the authenticator refuses them.
 
 ## Step 2 — Fill the secret files
 
@@ -505,7 +494,7 @@ A key that the tenant does not set keeps the install value. A tenant list replac
 
 Write each provider secret in `config` as a `$(env:...)` placeholder, and put its value in `insight-keycloak-config`. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
 
-## Step 3 — Create the namespace and apply the secrets
+## Step 3 — Create the namespaces and apply the secrets
 
 ```sh
 kubectl create namespace insight
@@ -513,10 +502,11 @@ kubectl -n insight apply -f secrets/
 
 # verify
 kubectl -n insight get secret insight-db-creds insight-authenticator-signing-keys insight-keycloak-admin insight-keycloak-config
-kubectl -n insight get configmap insight-keycloak-config-realms
 ```
 
 Check for six keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
+
+The chart creates the `insight-connector-secrets` namespace for the connector Secrets that the connectors service writes. Its name is the release namespace followed by `-connector-secrets`. `helm uninstall` keeps this namespace, so the connector Secrets survive a reinstall.
 
 Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconcile loop and the airbyte-sync workflows read it from Airbyte's namespace at run time — that is what `airbyte.namespace` in Step 1 is for, and the chart renders a Role/RoleBinding there granting `get` on that one Secret. A copy would freeze credentials Airbyte regenerates on reinstall.
 
@@ -525,13 +515,30 @@ Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconci
 Install the umbrella chart against your values file:
 
 ```sh
-helm upgrade --install insight oci://ghcr.io/hello1101n/charts/insight \
+helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
   -n insight -f values/umbrella.yaml --wait=legacy --timeout 15m
 ```
 
 - Add `--version <x.y.z>` to pin a chart release; omit it for the latest published one.
 - `--wait=legacy --timeout 15m` waits for Kubernetes resources that the legacy readiness checks cover.
 - The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.232 first, then this release.
+- Before an upgrade that changes the Keycloak minor version, back up the Keycloak database: see [Keycloak upgrade](../docs/operations/KEYCLOAK-UPGRADE.md).
+- With `clickhouse.provisionAccess: false`, run these grants before the upgrade that adds the table `ingestion_history.connector_removals`. ClickHouse accepts them before the table exists. Without the first grant, every silver build fails. Without the second grant, reconcile removes no connector, so a deleted connector continues to sync. Replace `insight_sync` with your `clickhouse.syncUser.username` value. On a cluster without a replicated user directory, run them on every replica.
+
+  ```sql
+  GRANT SELECT ON ingestion_history.connector_removals TO insight_sync;
+  GRANT SELECT, INSERT ON ingestion_history.connector_removals TO insight_reconcile_rw;
+  ```
+
+- With `clickhouse.provisionAccess: false`, also run this grant before the upgrade to this release. Run it even if you ran the two grants above for an earlier upgrade. ClickHouse accepts it before the table exists. Without it, the portal continues to show a removed connector as no longer configured. On a cluster without a replicated user directory, run it on every replica.
+
+  ```sql
+  GRANT SELECT ON ingestion_history.connector_removals TO insight_connectors_ro;
+  ```
+
+- With `clickhouse.createDatabases: false`, no job creates that table before the upgrade. Silver builds fail from the upgrade until the `insight-clickhouse-migrate` hook creates it.
+- If you keep your own copy of the Grafana values, add the alert rule `insight-connector-removal-not-rebuilt` from [`deploy/gitops/system/grafana/values.yaml`](gitops/system/grafana/values.yaml) to it. The upgrade of this chart does not change your copy. This rule is the only alert for a removed connector that analytics still counts because its rebuild fails.
+- Before the upgrade that removes the analytics custom-metric API, save the custom metrics that you want to keep: `GET /api/analytics/v1/metrics/export` with an admin token. The analytics migration deletes all custom metrics, and the new release has no route to import them again.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
 ## Step 5 — Verify the install
@@ -590,7 +597,7 @@ No token, session credential or personal data is reachable from a log line: valu
 
 ## Step 6 — Configure connectors (optional)
 
-Configure connectors after the app is up. Each connector is a single Kubernetes Secret; the `insight-reconcile-loop` CronWorkflow discovers it and provisions the Airbyte source automatically, so there is nothing else to run.
+Configure connectors after the app is up. Each connector is a single Kubernetes Secret; the `insight-reconcile-loop` CronWorkflow discovers it and provisions the Airbyte source automatically, so there is nothing else to run. The label `insight.cyberfabric.com/tenant` of the Secret names its tenant; a Secret without it in the `insight` namespace belongs to the install tenant.
 
 See [deploy/CONNECTORS.md](./CONNECTORS.md) for the connector list and a copy-paste Secret for each.
 
@@ -625,10 +632,10 @@ This is demo data. The seeder refuses a tenant that already holds `persons` rows
 | `<GATEWAY_NAME>` / `<GATEWAY_NAMESPACE>` | `gateway.route.parentRef.name`/`namespace` | The Gateway API `Gateway` the route attaches to; TLS terminates at its HTTPS listener, not in this chart |
 | `<CLUSTER_ISSUER>` | `authenticator.tlsDiscovery.issuerRef.name` | A cert-manager `ClusterIssuer` that exists in your cluster; internal cert, so self-signed is fine |
 | `<AUTHENTICATOR_CLIENT_SECRET>` | `authenticator.oidc.clientSecret`, `INSIGHT_AUTHENTICATOR_CLIENT_SECRET` in `insight-keycloak-config` | The secret of the `insight-authenticator` client in each tenant realm. Both places hold the same value. The authenticator is the only OIDC client of the broker — the frontend does not register one |
-| `<IDP_SOURCE_TYPE>` | `authenticator.oidc.sourceType`, or `tenants[].identityProviders[].sourceType` for a tenant with more than one IdP | The identity-resolution source_type your upstream provider's connector seeds `persons` under; required, no default |
+| `<IDP_SOURCE_TYPE>` | `tenants[].identityProviders[].sourceType` | The identity-resolution source_type your upstream provider's connector seeds `persons` under; required, no default |
 | `<IDP_ALIAS>` | `tenants[].identityProviders[].alias`, the upstream redirect URI | The alias of your provider in the tenant realm, for example `entra` |
 | `<ADMIN_IDP_SUBJECT>` | `tenants[].admins[].externalId` | The value of the `idpSubClaim` of the provider `<IDP_ALIAS>` for the first admin, for example the Entra object ID with `idpSubClaim: oid` |
-| `<REALM>` | `tenants[].realm`, `authenticator.oidc.issuerUrl`, the upstream redirect URI | The Keycloak realm of the tenant, for example `acme` |
+| `<REALM>` | `tenants[].realm`, the upstream redirect URI | The Keycloak realm of the tenant, for example `acme` |
 
 Other notable (non-placeholder) settings in this file:
 
@@ -645,14 +652,27 @@ Other notable (non-placeholder) settings in this file:
   during the login itself. It widens who may **enter**, not who **exists** —
   identity mints only for an account a connector has already observed, refuses
   one the source has closed, refuses one an operator excluded as not-a-person,
-  and writes only under the tenant its own journal is keyed by — so
-  `authenticator.oidc.defaultTenantId` is required, and the chart refuses to
-  render without it. The minted person carries
+  and writes only under the tenant of the sign-in. The minted person carries
   the source-native id alone until the next seed run attaches the roster's name
   and org placement to it.
 - `authenticator.tlsDiscovery.issuerRef.name` — the cert-manager `ClusterIssuer` the JWKS-discovery Certificate is issued from. Always set this: the chart ships `local-ca`, which is the self-signed root that `make bootstrap-cert-manager ENV=local` creates for the local k3s sandbox, not anything a real cluster has.
-- There is no auth-off toggle anywhere in this chart. Without `tenants`, `authenticator.oidc.issuerUrl` and `authenticator.oidc.redirectUri` are hard `required` fields.
+- There is no auth-off toggle anywhere in this chart. `tenants` is required. The chart refuses `authenticator.oidc.issuerUrl`, `redirectUri`, `sourceType` and `externalIdClaim`, and names the replacement in the error.
 - The Keycloak broker is required. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`. A direct connection from the authenticator to an upstream provider is not supported: its tokens carry no `tenant_id` claim, and the authenticator refuses them.
+
+### Where insight-v3-core runs
+
+`global.insightV3Core.deploy: true` turns insight-v3-core on. It runs as a second gear in the analytics pod, with its settings under `analytics.v3`. The gateway sends `/api/v3` to analytics port 8081 as `/v3`, and `/mcp/v3` to analytics port 8086.
+
+The ClickHouse users, the MariaDB database and the `insight-v3-core-config` Secret are the same as for the standalone service of earlier releases. The gear uses the gateway settings of analytics.
+
+In the analytics pod, one MCP server on port 8086 serves `/mcp` and `/mcp/v3`. A token sees only the tools its scopes allow: `query_sql` needs `mcp:query`, and the v3 tools need `mcp:author` and the admin role. The v3 tools are on when both `global.insightV3Core.deploy` and `global.mcp.enabled` are on. `global.mcp.querySql: false` turns off `query_sql` only. The server mounts a path only when a tool set serves it, and the chart refuses `global.mcp.enabled` with no tool set.
+
+The standalone pod `<release>-v3-core` is removed. The chart refuses the top-level `insightV3Core` block and `global.insightV3Core.inAnalytics: false`. To move an install that still runs the standalone pod:
+
+1. On a release that has `global.insightV3Core.inAnalytics`, copy these keys from `insightV3Core` to `analytics.v3`: `existingSecret`, `migrateEnvSecret`, `clickhouseLogin`, `serviceKey` and `alerts`. The gear uses `global.mcp.allowInsecurePrivateNetwork`.
+2. Set `global.insightV3Core.inAnalytics: true`. Make sure that analytics serves `/api/v3`. To roll back, set it to `false`.
+3. In the change that upgrades to this release, move `databaseName` and `clickhouseReaderUsername` from `insightV3Core` to `analytics.v3`, then delete the `insightV3Core` block.
+4. This release accepts `inAnalytics: true` and ignores it. Delete the key after the upgrade.
 
 ### secrets/insight-db-creds.yaml keys
 
@@ -665,7 +685,7 @@ Other notable (non-placeholder) settings in this file:
 | `clickhouse-identity-password` | Password of the `insight_identity` user. It reads `identity.identity_inputs` and writes `identity.identity_persons` through its staging tables. | Identity Resolution |
 | `clickhouse-reconcile-password` | Password of the `insight_reconcile` user. It writes `ingestion_history.sync_events` and reads bronze. | Reconcile sweep |
 | `clickhouse-v3-password` | Password of the `insight_v3` user. It creates, writes and drops dataset tables in `insight_datasets`. Required when insight-v3-core is deployed. | insight-v3-core |
-| `clickhouse-v3-reader-password` | Password of `insightV3Core.clickhouseReaderUsername`. Every metric query runs as this user. Required when insight-v3-core is deployed: the service does not start without it. | insight-v3-core |
+| `clickhouse-v3-reader-password` | Password of `analytics.v3.clickhouseReaderUsername`. Every metric query runs as this user. Required when insight-v3-core is deployed: the service does not start without it. | insight-v3-core |
 | `mariadb-password` | MariaDB app-user password | Analytics + Identity |
 | `mariadb-root-password` | Password of the account literally named `root` — the hook runs `mariadb -uroot` and no values key renames it. A wrong one surfaces as `MariaDB did not become reachable within 2 minutes`, not as an auth error | identity-DB init hook |
 | `redis-password` | Redis password | Authenticator + insight-v3-core |

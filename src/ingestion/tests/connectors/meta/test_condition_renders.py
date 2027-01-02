@@ -1,7 +1,7 @@
 """Every manifest condition renders a bool, whatever the response holds.
 
-CDK 7.27 reads a rendered `None` or a raw field value as true, so
-`{{ a and x.get('y') }}` passes when `y` is missing. A fixture rarely covers
+The CDK reads most raw field values as true, so the result of
+`{{ a and x.get('y') }}` depends on the value of `y`. A fixture rarely covers
 that case, so this test renders each `condition`, `predicate` and
 `stop_condition` against two synthetic contexts: one where every field is
 missing, and one where every field is present with an opaque value.

@@ -30,10 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 #: The `on-run-start` hooks that emit DDL.
 RAW_DDL_MACROS = sorted((REPO_ROOT / "src/ingestion/dbt/macros").glob("create_*.sql"))
 
-#: Any member of the MergeTree family, spelled out.
 MERGE_TREE_FAMILY = re.compile(r"\b\w*MergeTree\b")
 
-#: The DDL keyword a table's engine follows.
 ENGINE_CLAUSE = re.compile(r"\bENGINE\s*=")
 
 #: The clause a Replicated database rejects on table DDL, however it is spelled or

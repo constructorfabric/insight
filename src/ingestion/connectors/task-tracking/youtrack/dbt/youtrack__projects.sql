@@ -8,7 +8,7 @@
 ) }}
 
 -- `project_json` stays raw: the task-tracking Silver layer owns the mapping
--- from a vendor project to the class contract, and it does not exist yet.
+-- from a vendor project to the class contract.
 
 SELECT
     insight_tenant_id,

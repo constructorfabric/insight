@@ -2,10 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import type { TagSummary } from "@/api/custom-client";
 import { sameTagName } from "@/lib/custom/tag-names";
-import {
-  usePortalSearch,
-  useSetPortalSearch,
-} from "@/lib/portal/portal-search";
+import { usePortalSearch } from "@/lib/portal/portal-search";
+import { useSetPageChoice } from "@/lib/portal/use-set-page-choice";
 import { tagsQuery } from "@/queries/custom";
 
 export interface TagPicks {
@@ -18,11 +16,11 @@ export interface TagPicks {
 export function useTagPicks(): TagPicks {
   const { tag: asked } = usePortalSearch();
   const list = useQuery(tagsQuery());
-  const setSearch = useSetPortalSearch();
+  const setPageChoice = useSetPageChoice();
 
   const tags = list.data?.tags;
   const pick = (next: string[]) =>
-    setSearch({ tag: next.length > 0 ? next : undefined });
+    setPageChoice({ tag: next.length > 0 ? next : undefined }, { replace: false });
 
   if (!asked) return { tags, picked: [], pending: false, pick };
   if (list.isError) return { tags, picked: asked, pending: false, pick };

@@ -12,9 +12,7 @@
 ) }}
 -- A tenant should have AT MOST ONE `insight_source_id` per `data_source`
 -- in `silver.class_collab_meeting_activity`. More than one almost always
--- means a parallel / duplicate Airbyte source slipped through — see
--- issue #283 for the canonical case (a tenant with two Zoom sources
--- `main` and `zoom-main` running in parallel, doubling reported hours).
+-- means a parallel / duplicate Airbyte source slipped through.
 --
 -- This is a deployment-shape contract, not a hard SQL invariant. The
 -- legitimate case for multiple sources per data_source is uncommon
@@ -22,9 +20,6 @@
 -- collab_meeting_activity is a single-org metric). If a real use case
 -- emerges, narrow the test to known-bad insight_source_id values rather than
 -- relaxing the rule globally.
---
--- Failure rows show which (tenant, data_source) combination has the
--- problem and which source_ids are competing.
 
 SELECT
     insight_tenant_id,

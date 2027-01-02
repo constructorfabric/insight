@@ -93,8 +93,10 @@ def operator_session(stand_manifest: Manifest) -> PersonaSession:
 
 
 @pytest.fixture(scope="session")
-def bindings(instance_cfg: InstanceConfig, operator_session: PersonaSession) -> Bindings:
-    return Bindings(instance_cfg, client=operator_session.client)
+def bindings(
+    instance_cfg: InstanceConfig, operator_session: PersonaSession, stand_manifest: Manifest
+) -> Bindings:
+    return Bindings(instance_cfg, client=operator_session.client, tenant=stand_manifest.tenant)
 
 
 @pytest.fixture(scope="session")

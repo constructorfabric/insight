@@ -34,7 +34,6 @@
 {% endmacro %}
 
 
-{#- The class contract's `field_cardinality` enum. -#}
 {% macro jira_field_cardinality(kind) %}
     if({{ kind }} IN ('string_array', 'obj_array', 'option_array', 'legacy_list',
                       'link_array'),

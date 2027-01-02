@@ -8,7 +8,8 @@ failure just as much as a row missing.
 
 from __future__ import annotations
 
-from conftest import Scenario, case
+from batch import case
+from conftest import Scenario
 from helpers import CREATED_AT, event, field, issue, item
 
 STORY_POINTS = "customfield_10001"
@@ -19,6 +20,20 @@ CREATED_MARKER = ("created", "synthetic_initial")
 def _shape(rows):
     """(field_id, event_kind, value_ids) — what a scenario is usually about."""
     return [(r["field_id"], r["event_kind"], r["value_ids"]) for r in rows]
+
+
+@case(
+    fields=[field("softArchived", name="Archived", schema_type="softArchived")],
+    issues=[
+        issue("TST-1", fields={"softArchived": {"isArchived": False}}),
+        issue("TST-2", fields={"softArchived": {"isArchived": True}}),
+    ],
+    events=[event("TST-2", 101, "2026-01-06T10:00:00", [item("softArchived", frm="false", to="true")])],
+)
+def test_archive_flag_matches_the_boolean_in_the_issue(scenario: Scenario) -> None:
+    assert scenario.states("softArchived", issue="TST-1") == [["false"]]
+    assert scenario.states("softArchived", issue="TST-2") == [["false"], ["true"]]
+    assert scenario.round_trip_holds()
 
 
 @case(fields=[POINTS_FIELD], issues=[issue("TST-1", fields={STORY_POINTS: 5})])
@@ -94,8 +109,6 @@ def test_field_absent_from_the_issue_context_produces_no_row(scenario: Scenario)
     assert _shape(scenario.journal(issue="TST-1")) == [(*CREATED_MARKER, [])]
 
 
-# ── the time-tracking estimates: zero is not a value ────────────────────────
-
 REMAINING = "timeestimate"
 REMAINING_FIELD = field(REMAINING, name="Remaining Estimate", schema_type="number")
 
@@ -139,8 +152,6 @@ def test_a_story_point_estimate_of_zero_is_still_a_value(scenario: Scenario) -> 
     assert scenario.states(STORY_POINTS) == [["0"]]
     assert scenario.round_trip_holds()
 
-
-# ── status: a transition out of an empty value ──────────────────────────────
 
 STATUS = "status"
 STATUS_FIELD = field(STATUS, name="Status", schema_type="status")

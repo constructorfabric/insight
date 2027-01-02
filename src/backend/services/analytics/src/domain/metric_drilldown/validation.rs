@@ -205,8 +205,7 @@ async fn validate_common(
             format!("period must be ordered and shorter than {MAX_PERIOD_DAYS} days"),
         );
     }
-    let definitions =
-        load_definitions_with_ids(db, tenant_id, std::slice::from_ref(&metric_key)).await?;
+    let definitions = load_definitions_with_ids(db, std::slice::from_ref(&metric_key)).await?;
     let (definition_id, definition) = definitions.get(&metric_key).cloned().ok_or_else(|| {
         MetricError::not_found("metric definition not found")
             .with_resource(&metric_key)

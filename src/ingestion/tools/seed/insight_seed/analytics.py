@@ -37,8 +37,6 @@ LOG = logging.getLogger("seed.analytics")
 #: instead of accumulating a new one every run.
 DEFINITION_ROW_ID = "e1e1e1e1-0000-4000-8000-000000000010"
 
-#: The label constant lives in `manifest` rather than here: `PROFILE.md` is
-
 
 def _bin(u: str) -> bytes:
     """UUID string → 16 raw bytes, matching the identity seed's convention."""

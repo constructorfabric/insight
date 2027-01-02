@@ -23,6 +23,7 @@ pub enum VisibilityPolicy {
 #[serde(default)]
 pub struct McpConfig {
     pub enabled: bool,
+    pub query_sql_enabled: bool,
     pub bind_addr: String,
     pub public_url: String,
     pub jwks_url: String,
@@ -36,13 +37,13 @@ pub struct McpConfig {
 #[serde(default)]
 pub struct SqlApiConfig {
     pub enabled: bool,
-    pub token: SecretString,
 }
 
 impl Default for McpConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            query_sql_enabled: true,
             bind_addr: "0.0.0.0:8086".to_owned(),
             public_url: String::new(),
             jwks_url: String::new(),
@@ -268,8 +269,7 @@ mod tests {
                 "api_key": "sentinel-api-key",
                 "token_encryption_key": "sentinel-token-encryption-key"
             },
-            "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" },
-            "sql_api": { "token": "sentinel-sql-api-token" }
+            "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" }
         });
         let typed: GearConfig = serde_json::from_value(gear.clone())?;
         let secret_fields = [
@@ -281,7 +281,6 @@ mod tests {
             typed.ai_assist.api_key.expose_secret(),
             typed.ai_assist.token_encryption_key.expose_secret(),
             typed.mcp.clickhouse_password.expose_secret(),
-            typed.sql_api.token.expose_secret(),
         ];
         assert!(
             secret_fields.iter().all(|field| field.contains("sentinel")),

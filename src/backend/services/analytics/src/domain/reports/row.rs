@@ -5,7 +5,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::infra::identity::IdentityProfile;
+use insight_identity::Profile;
 
 use super::columns::{PlannedColumn, PlannedColumnSource, profile_text};
 use super::period::PlannedPeriod;
@@ -72,7 +72,7 @@ pub(crate) enum ReportRowError {
 pub(crate) fn assemble_people_rows(
     columns: &[PlannedColumn],
     periods: &[PlannedPeriod],
-    profiles: &[IdentityProfile],
+    profiles: &[Profile],
     metrics: &[ReportMetricValues],
 ) -> Result<Vec<ReportRow>, ReportRowError> {
     let entity_ids = profiles
@@ -177,7 +177,7 @@ fn index_metric_values(
 fn assemble_row(
     columns: &[PlannedColumn],
     period: &PlannedPeriod,
-    profile: Option<&IdentityProfile>,
+    profile: Option<&Profile>,
     entity_id: Uuid,
     metrics: &MetricValueIndex,
 ) -> ReportRow {
@@ -218,7 +218,6 @@ mod tests {
         PlannedColumn, PlannedColumnSource, ReportColumnDataType, ReportColumnMetadata,
     };
     use crate::domain::reports::period::PlannedPeriod;
-    use crate::infra::identity::IdentityProfile;
 
     #[test]
     fn people_rows_follow_person_then_period_order_and_leave_missing_metrics_empty() {
@@ -269,8 +268,8 @@ mod tests {
             .unwrap_or_else(|error| panic!("fixture date must parse: {error}"))
     }
 
-    fn profile(id: u128, display_name: &str) -> IdentityProfile {
-        IdentityProfile {
+    fn profile(id: u128, display_name: &str) -> Profile {
+        Profile {
             person_id: Uuid::from_u128(id),
             attributes: BTreeMap::from([("display_name".to_owned(), display_name.to_owned())]),
             supervisor: None,

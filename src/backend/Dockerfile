@@ -1,6 +1,6 @@
 ARG TARGETARCH
 
-FROM --platform=$BUILDPLATFORM lukemathwalker/cargo-chef:0.1.78-rust-1.99.1-bookworm@sha256:b75e76d787d5e11dabafa95eecc9fa1b50c38d5e03a38efb99cacb4e02125a76 AS chef-base
+FROM --platform=$BUILDPLATFORM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-bookworm@sha256:1308c6c67cdc495e5ac02c7d6f650e6a406d152d7b1a15062b5a1d4d708c416c AS chef-base
 
 # protobuf-compiler: grpc-hub -> prost-build. cmake + libcurl headers: the
 # authenticator vendors librdkafka, whose OAUTHBEARER path needs curl/curl.h.
@@ -70,11 +70,6 @@ COPY . .
 RUN cargo build --release --locked --bin identity-resolution && \
     install -D "target/${CARGO_BUILD_TARGET}/release/identity-resolution" /build/out/identity-resolution
 
-FROM cooker AS build-insight-v3-core
-COPY . .
-RUN cargo build --release --locked --bin insight-v3-core && \
-    install -D "target/${CARGO_BUILD_TARGET}/release/insight-v3-core" /build/out/insight-v3-core
-
 FROM cooker AS build-git-cli-proxy
 COPY . .
 RUN cargo build --release --locked --bin git-cli-proxy && \
@@ -85,7 +80,7 @@ COPY . .
 RUN cargo build --release --locked --bin connectors && \
     install -D "target/${CARGO_BUILD_TARGET}/release/connectors" /build/out/connectors
 
-FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3 AS watchexec
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS watchexec
 
 ARG TARGETARCH
 ARG WATCHEXEC_VERSION=2.3.2
@@ -103,7 +98,7 @@ RUN set -eux; \
     tar -xJ -C /tmp -f /tmp/watchexec.tar.xz; \
     install -m 0755 "/tmp/watchexec-${WATCHEXEC_VERSION}-${WX_ARCH}/watchexec" /usr/local/bin/watchexec
 
-FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3 AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 # WORKAROUND: the pinned base digest keeps this layer cached until the parent
 # changes. Bump the epoch so the upgrade runs again when Debian ships a fix.
@@ -116,6 +111,7 @@ RUN echo "security epoch ${SECURITY_EPOCH}" \
 
 COPY --from=watchexec /usr/local/bin/watchexec /usr/local/bin/watchexec
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
 
 WORKDIR /app
 RUN useradd -U -u 10001 -m appuser && chown -R 10001:10001 /app
@@ -126,7 +122,7 @@ ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 # WORKAROUND: git-cli-proxy's blob purge needs `git repack --filter --filter-to`
 # (git >= 2.43); bookworm ships 2.39 with no backport, trixie ships 2.47. A
 # binary built against bookworm's glibc runs on trixie's newer one.
-FROM debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4 AS runtime-git
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime-git
 
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
@@ -135,6 +131,7 @@ RUN apt-get update && \
 
 COPY --from=watchexec /usr/local/bin/watchexec /usr/local/bin/watchexec
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
 
 WORKDIR /app
 RUN useradd -U -u 10001 -m appuser && chown -R 10001:10001 /app
@@ -146,34 +143,38 @@ FROM runtime AS analytics
 COPY --from=build-analytics --chown=10001:10001 /build/out/analytics /app/analytics
 COPY --from=build-analytics --chown=10001:10001 /build/services/analytics/config/ /app/config/
 EXPOSE 8081
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8081", "/health"]
 CMD ["/app/analytics", "--", "/app/analytics", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime AS authenticator
 COPY --from=build-authenticator --chown=10001:10001 /build/out/authenticator /app/authenticator
 COPY --from=build-authenticator --chown=10001:10001 /build/services/authenticator/config/ /app/config/
 EXPOSE 8083
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8083", "/health"]
 CMD ["/app/authenticator", "--", "/app/authenticator", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime AS identity-resolution
 COPY --from=build-identity-resolution --chown=10001:10001 /build/out/identity-resolution /app/identity-resolution
 COPY --from=build-identity-resolution --chown=10001:10001 /build/services/identity-resolution/config/ /app/config/
 EXPOSE 8082
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8082", "/health"]
 CMD ["/app/identity-resolution", "--", "/app/identity-resolution", "-c", "/app/config/insight.yaml"]
-
-FROM runtime AS insight-v3-core
-COPY --from=build-insight-v3-core --chown=10001:10001 /build/out/insight-v3-core /app/insight-v3-core
-COPY --from=build-insight-v3-core --chown=10001:10001 /build/services/insight-v3-core/config/ /app/config/
-EXPOSE 8086
-CMD ["/app/insight-v3-core", "--", "/app/insight-v3-core", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime-git AS git-cli-proxy
 COPY --from=build-git-cli-proxy --chown=10001:10001 /build/out/git-cli-proxy /app/git-cli-proxy
 COPY --from=build-git-cli-proxy --chown=10001:10001 /build/services/git-cli-proxy/config/ /app/config/
 EXPOSE 8084
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8084", "/healthz"]
 CMD ["/app/git-cli-proxy", "--", "/app/git-cli-proxy", "-c", "/app/config/insight.yaml"]
 
 FROM runtime AS connectors
 COPY --from=build-connectors --chown=10001:10001 /build/out/connectors /app/connectors
 COPY --from=build-connectors --chown=10001:10001 /build/services/connectors/config/ /app/config/
 EXPOSE 8088
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/docker-healthcheck.sh", "8088", "/health"]
 CMD ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "run"]

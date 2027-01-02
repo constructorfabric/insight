@@ -1,7 +1,7 @@
 # Reusable JSON schema for bronze_jira.jira_statuses (the status lookup from
 # GET /rest/api/3/status). Columns mirror the AddFields in
 # connectors/task-tracking/jira/connector.yaml (jira_statuses stream) that
-# jira__task_statuses.sql reads to build silver.class_task_statuses (issue #1541).
+# jira__task_statuses.sql reads to build silver.class_task_statuses.
 schemas:
   bronze_jira.jira_statuses:
     $schema: http://json-schema.org/draft-07/schema#

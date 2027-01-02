@@ -40,13 +40,15 @@ PER_SYNC_TAG = "connector_quality"
 CI_ONLY_TAG = "ci_only"
 SERVING_LAYER_DIR = "gold"
 
-#: Directories a CI suite runs as a whole, mapped to the line that proves it.
+#: Directories a CI suite runs as a whole, mapped to the lines that prove it.
 CI_SELECTED_DIRS = {
-    "jira": (JIRA_SUITE_CONFTEST, 'def invariants_hold(self, select: str = "tests/jira")'),
+    "jira": (
+        JIRA_SUITE_CONFTEST,
+        ('INVARIANTS = "tests/jira"', "def invariants_hold(self, select: str = INVARIANTS)"),
+    ),
 }
 
-#: Tests that run on no installation yet. Shrinks only: an entry whose test
-#: now carries a selection, or no longer exists, fails `test_the_allowlist_only_shrinks`.
+#: Tests that run on no installation yet.
 UNSELECTED_ALLOWLIST = frozenset(
     {
         "ai/assert_cursor_event_cost_attributed.sql",
@@ -197,13 +199,15 @@ def test_the_project_sets_no_folder_level_test_config() -> None:
     ("directory", "proof"), CI_SELECTED_DIRS.items(), ids=list(CI_SELECTED_DIRS)
 )
 def test_a_ci_selected_directory_is_still_selected_by_its_suite(
-    directory: str, proof: tuple[Path, str]
+    directory: str, proof: tuple[Path, tuple[str, ...]]
 ) -> None:
     """`ci_only` is trusted only while the suite still runs the whole directory."""
-    source, line = proof
-    assert line in source.read_text(encoding="utf-8"), (
-        f"{source.relative_to(REPO_ROOT)} no longer selects tests/{directory}; "
-        f"drop it from CI_SELECTED_DIRS or restore the selection"
+    source, lines = proof
+    text = source.read_text(encoding="utf-8")
+    missing = [line for line in lines if line not in text]
+    assert missing == [], (
+        f"{source.relative_to(REPO_ROOT)} no longer selects tests/{directory} "
+        f"(missing {missing}); drop it from CI_SELECTED_DIRS or restore the selection"
     )
     suite_dir = source.parent.relative_to(REPO_ROOT).as_posix()
     workflow = JIRA_WORKFLOW.read_text(encoding="utf-8")

@@ -8,7 +8,7 @@ revocation, and upgrade behavior.
 For token-authenticated, read-only SQL execution, see the
 [SQL query API guide](../../deploy/SQL_QUERY_API.md).
 
-For raw-data ingestion and rotating its instance token, see the
+For raw-data ingestion with a personal API token, see the
 [raw-data ingest guide](../../deploy/RAW_DATA_INGEST.md).
 
 - **Chart**: `insight`
@@ -25,11 +25,12 @@ local `file://` subchart:
 | Gateway (edge)       | `src/backend/services/gateway/helm`                 | mandatory (no flag)          | on      |
 | Authenticator        | `src/backend/services/authenticator/helm`           | mandatory (no flag)          | on      |
 | Analytics            | `src/backend/services/analytics/helm`               | mandatory (no flag)          | on      |
-| Insight v3 Core      | `src/backend/services/insight-v3-core/helm`         | `global.insightV3Core.deploy` | off     |
 | Identity Resolution  | `src/backend/services/identity-resolution/helm`     | `identityResolution.deploy`  | on — the validator refuses `false` |
 | Keycloak (broker)    | `src/backend/services/keycloak/helm`                | `keycloak.deploy`            | off — the validator refuses `false`; set it with `keycloakConfig.enabled` |
 | Git CLI proxy        | `src/backend/services/git-cli-proxy/helm`           | `gitCliProxy.deploy`         | on      |
 | Frontend (SPA)       | `src/frontend/helm`                                 | `frontend.deploy`            | on      |
+
+Analytics also runs insight-v3-core as a second gear when `global.insightV3Core.deploy` is true (off by default).
 
 > Identity Resolution is required: the authenticator's login-bootstrap resolve
 > exists only there, so `insight.validate` fails the render when
@@ -314,6 +315,7 @@ GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP V
 GRANT SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO insight_sync;
 REVOKE CREATE DATABASE ON dbt_test__audit.* FROM insight_sync;
 GRANT SELECT ON config.* TO insight_sync;
+GRANT SELECT ON ingestion_history.connector_removals TO insight_sync;
 GRANT CREATE TABLE ON config.task_field_roles TO insight_sync;
 GRANT CREATE TABLE ON config.task_value_map TO insight_sync;
 GRANT CREATE TABLE ON config.field_value_map TO insight_sync;
@@ -328,9 +330,18 @@ GRANT SELECT ON system.columns TO insight_sync;
 On a cluster, apply the same account and grants on every replica.
 Use a replicated user directory to apply them once.
 Airbyte uses `ON CLUSTER` DDL. dbt reads table metadata through `clusterAllReplicas`.
+Before dbt exchanges a rebuilt table into place, it syncs the replica. Without
+`SYSTEM SYNC REPLICA`, every dbt table model fails with Code 497 from its second build on.
+The identity-seed step of a sync reads the replica count from `system.replicas`.
+Without that grant, the step fails with Code 497.
 
 ```sql
 GRANT CLUSTER, REMOTE ON *.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON staging.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON silver.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON identity.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON insight.* TO insight_sync;
+GRANT SELECT(database, table, active_replicas) ON system.replicas TO insight_sync;
 ```
 
 ### Provision the service users on an operator-managed ClickHouse server
@@ -385,12 +396,17 @@ If you install under a different name, override all cross-service URLs in your o
 The published artifact is the normal install path:
 
 ```bash
-helm upgrade --install insight oci://ghcr.io/hello1101n/charts/insight \
+helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
   --version <x.y.z> \
   --namespace insight --create-namespace \
   -f my-values.yaml \
   --wait --timeout 10m
 ```
+
+The chart creates the `<namespace>-connector-secrets` namespace for connector Secrets, for example `insight-connector-secrets`.
+`helm uninstall` keeps this namespace and the connector Secrets in it.
+To remove them, delete the namespace after the uninstall.
+If the namespace exists before the first install, Helm refuses to take it over until it carries the ownership label and annotations of the release.
 
 Omit `--version` for the latest published release. The full prerequisite list
 (Gateway API, OIDC IdP, external L2 systems, required Secrets) is in
@@ -420,7 +436,6 @@ Before going to prod:
 - [ ] Configure OIDC under `authenticator.oidc.*`: `issuerUrl` (the broker realm), `clientId`, `redirectUri`, and the client secret via a Secret (never inline in a committed values file).
 - [ ] Set `authenticator.oidc.defaultTenantId` — the install's one tenant, a lowercase UUID. Write the same UUID as `tenantId` of the tenant in `tenants`; its realm stamps it as the `tenant_id` claim.
 - [ ] Provide `insight-authenticator-signing-keys` (ES256 `current.pem`) — not auto-generated.
-- [ ] With `global.insightV3Core.deploy` on, on every install path — GitOps or imperative — provide `insight-v3-core-token` with a `token` key of at least 32 bytes (`openssl rand -hex 32`). The v3 Deployment reads it by `secretKeyRef` (`insightV3Core.ingest.tokenSecret` / `.tokenKey`); without the Secret the pod does not start. Rotation: [raw-data ingest guide](../../deploy/RAW_DATA_INGEST.md).
 - [ ] Attach routes to the shared Gateway: `gateway.route`, `frontend.route` (TLS terminates at the Gateway listener)
 - [ ] Bump resources where needed (default `requests` are conservative)
 - [ ] Provision the L2 infra (ClickHouse / MariaDB / Redis / Redpanda) out-of-chart and fill `<dep>.host` / `.port` / `.passwordSecret`. App-service URLs follow automatically (resolved by helpers).
@@ -428,7 +443,7 @@ Before going to prod:
 
 ## Cluster-scoped objects
 
-When ingestion templates are enabled, the chart renders these cluster-scoped objects.
+The chart renders these cluster-scoped objects. All rows except `Namespace` need ingestion templates.
 `<fullname>` is the release fullname, and `<namespace>` is the release namespace.
 
 | Kind | Name | Purpose |
@@ -438,6 +453,7 @@ When ingestion templates are enabled, the chart renders these cluster-scoped obj
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-connectors-workflows.<namespace>` | Limits the Workflow writes of the connectors account. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger.<namespace>` | Limits the Workflow writes of the Airbyte launch steps. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger-lease.<namespace>` | Limits the Lease creates of the Airbyte trigger account to the capacity Lease. The capacity check must be enabled. |
+| `Namespace` | `<namespace>-connector-secrets` | Holds the connector Secrets. `helm uninstall` keeps it. When `clusterResources.create` is `false`, create this namespace before the install. |
 
 Set `clusterResources.create` to `false` when the deploy account cannot manage cluster-scoped objects.
 The chart then renders none of them. All namespaced objects stay the same.
@@ -573,7 +589,7 @@ refusal carries its own remedy:
 | access storage is replicated | `system.user_directories` | SQL-created roles and users are otherwise node-local, and authentication through the load balancer succeeds or fails by which replica answers. A warehouse that stores access locally takes no role from this release: create them on every replica yourself and set `clickhouse.provisionAccess: false`, which turns this guard into a note and skips every provisioning script |
 | an existing database carries the right engine | `system.databases` | the flag never converts a database that already stands; a standalone deploy is checked in the opposite direction, since it would emit standalone DDL into a `Replicated` database |
 | every `Replicated` database has joined every replica | `system.zookeeper` (`<database keeper path>/replicas`, against the host count of `clusterName` in `system.clusters`), `system.distributed_ddl_queue` | a replica that never ran the `CREATE DATABASE` answers empty; one whose `CREATE` is still queued because it was down is a note, not a refusal, and replays it on return |
-| every `bronze_*` MergeTree table is `Replicated*` | `system.tables` on every replica (`clusterAllReplicas`) | the destination creates with `IF NOT EXISTS`, so a bronze table from before the flip keeps its plain engine on the one replica that created it; the guard lists each such table with its replica and names the remedy (drop the bronze database `ON CLUSTER` and re-sync, or convert the tables in place along the [conversion runbook](../../docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md)). The Jira rebuild asserts the same of its source before copying it. This is the one probe that needs every replica up: the one that is down may hold the table. It runs on the peers as the deploy user, which needs `REMOTE ON *.*` and `SHOW` on every `bronze_*` table (a full-access admin has both) and the cluster's `<remote_servers>` entry to carry an interserver `<secret>` |
+| every `bronze_*` MergeTree table is `Replicated*` | `system.tables` on every replica (`clusterAllReplicas`) | the destination creates with `IF NOT EXISTS`, so a bronze table from before the flip keeps its plain engine on the one replica that created it; the guard lists each such table with its replica and names the remedy (drop the bronze database `ON CLUSTER` and re-sync, or copy the tables by hand with `INSERT ... SELECT`). The Jira rebuild asserts the same of its source before copying it. This is the one probe that needs every replica up: the one that is down may hold the table. It runs on the peers as the deploy user, which needs `REMOTE ON *.*` and `SHOW` on every `bronze_*` table (a full-access admin has both) and the cluster's `<remote_servers>` entry to carry an interserver `<secret>` |
 
 Bronze is the exception to "no `ON CLUSTER` anywhere else": `bronze_*` is an
 Atomic database the Airbyte destination creates, so nothing replays DDL issued
@@ -616,20 +632,17 @@ replica is back. The destination's bronze writes,
 `insight-v3-core`'s dataset records and analytics' usage events carry no
 quorum and keep landing. Three replicas tolerate one down.
 
-Flipping the values converts nothing that already stands: an existing
-standalone install moving to a cluster converts its databases and bronze
-tables to the replicated engines first, along the
-[conversion runbook](../../docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md)
-(`src/ingestion/scripts/convert-database-to-cluster.sh`, one database at a
-time, on the node that holds it), and the guards above refuse the deploy
-until it has — in both directions, so the way back is in the runbook too.
-[`cluster-mode.yml`](../../.github/workflows/cluster-mode.yml) runs four legs
+Flipping the values converts nothing that already stands. Insight does not
+convert an existing standalone install. To move one to a cluster, do it by
+hand: create the databases on the cluster, create the tables with the
+replicated engines, and copy the rows with `INSERT ... SELECT`. The guards
+above refuse the deploy until no database or bronze table of the other
+topology is left, in both directions.
+[`cluster-mode.yml`](../../.github/workflows/cluster-mode.yml) runs three legs
 in the merge queue (umbrella check "Cluster rig"): a standalone leg; a
 replicated leg that runs the full deploy hook, a connector's bronze and its
 dbt build twice on a two-replica warehouse and compares every node; a
-warm-upgrade leg that upgrades a warm installation on that warehouse; and a
-conversion leg that executes the runbook on a standalone install made on one
-of the replicas. The standalone and replicated legs also deploy what the
+warm-upgrade leg that upgrades a warm installation on that warehouse. The standalone and replicated legs also deploy what the
 warehouse must refuse: the flag the wrong way round, a plain bronze table from
 before the flip, a replica down. Its rig
 ([`src/ingestion/tests/cluster-rig`](../../src/ingestion/tests/cluster-rig/README.md))
@@ -647,7 +660,7 @@ Key groups:
 - `global.*` — cluster-wide defaults (pull secrets, storage class, `observability.logs.{level,format}`, `observability.otlp.endpoint`)
 - `<dep>.host` / `<dep>.port` / `<dep>.passwordSecret` (Redpanda: `<dep>.brokers`) — external-infra wiring for ClickHouse, MariaDB, Redis, Redpanda
 - `gateway` / `authenticator` / `analytics` — **mandatory** app services (no deploy flag; the gateway is the single entrance and the product is one unit)
-- `global.insightV3Core.deploy` + `insightV3Core.*` — insight-v3-core, off by default (it needs `insightV3Core.ingest.tokenSecret` to exist first); the same flag drops the gateway's v3 routes and the `insight_v3_ro` ClickHouse role, which reads every table so that an install without the assistant does not carry it. Turning the flag off on a running install strips that role's grants; the role and its user are left standing, since the deploy did not create the identity
+- `global.insightV3Core.deploy` + `analytics.v3.*` — insight-v3-core in the analytics pod, off by default; the same flag drops the gateway's v3 routes and the `insight_v3_ro` ClickHouse role, which reads every table so that an install without the assistant does not carry it. Turning the flag off on a running install strips that role's grants; the role and its user are left standing, since the deploy did not create the identity
 - `authenticator.oidc.*` — OIDC upstream, login-resolution mode (`resolveBy: external_id | email`) and `defaultTenantId`, the install's tenant
 - `identityResolution.*` — identity-resolution service (must stay deployed; `rosterSourceType` for email-mode logins)
 - `keycloak.deploy` + `keycloakConfig.*` — the in-stack identity broker and its realms-as-code hook; `tenants` renders one realm per tenant, with its identity providers (`admins` feeds the `identity-resolution-seed-admins` hook Job, which grants each admin the `admin` role)
@@ -687,6 +700,6 @@ deploy first ([upgrade floor](../../docs/operations/CLICKHOUSE-UPGRADE-FLOOR.md)
 Publishing is automated: the `publish-chart` job in
 [`.github/workflows/build-images.yml`](../../.github/workflows/build-images.yml)
 packages the umbrella and pushes it to
-`oci://ghcr.io/hello1101n/charts/insight` on every push to `main` and
+`oci://ghcr.io/constructorfabric/charts/insight` on every push to `main` and
 `release-*`, then commits the `version`/`appVersion` bump back to the branch.
 Do not push chart packages by hand.

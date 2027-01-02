@@ -126,7 +126,11 @@ fn register_suspension(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
         )
         .response_header(etag())
         .standard_errors(openapi)
-        .error_409(openapi)
+        .problem_response(
+            openapi,
+            StatusCode::CONFLICT,
+            "The instance has no sync job yet, or a resume finds no pause that an admin started",
+        )
         .error_503(openapi)
         .problem_response(
             openapi,
@@ -166,7 +170,7 @@ fn register_resources(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .response_header(etag())
         .problem_response(openapi, StatusCode::PRECONDITION_REQUIRED, "If-Match required")
         .problem_response(openapi, StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type application/json required")
-        .problem_response(openapi, StatusCode::UNPROCESSABLE_ENTITY, "Resource requests exceed node capacity")
+        .problem_response(openapi, StatusCode::UNPROCESSABLE_ENTITY, "No node can run the pods of the sync with these resource settings")
         .handler(super::patch)
         .register(router, openapi)
 }

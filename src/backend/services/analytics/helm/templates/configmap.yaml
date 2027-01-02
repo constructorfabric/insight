@@ -132,6 +132,7 @@ data:
             enabled: {{ .Values.global.sqlApi.enabled }}
           mcp:
             enabled: {{ .Values.global.mcp.enabled }}
+            query_sql_enabled: {{ .Values.global.mcp.querySql }}
             bind_addr: "0.0.0.0:{{ .Values.mcp.port }}"
             public_url: {{ if .Values.global.mcp.enabled }}{{ required "global.mcp.publicUrl is required when MCP is enabled" .Values.global.mcp.publicUrl | quote }}{{ else }}""{{ end }}
             jwks_url: {{ tpl ((((.Values.global).mcp).jwksUrl) | default "") . | quote }}
@@ -149,3 +150,28 @@ data:
               provider: {{ .provider | quote }}
               web_base_url: {{ .webBaseUrl | quote }}
             {{- end }}
+      {{- if include "insight-analytics.v3Enabled" . }}
+
+      insight-v3-core:
+        config:
+          # INVARIANT: the gateway rewrites /api/v3 to this prefix.
+          route_prefix: "/v3"
+          {{- with $chQuery }}
+          clickhouse_query:
+            {{- if hasKey . "timeoutSecs" }}
+            timeout_secs: {{ .timeoutSecs | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxThreads" }}
+            max_threads: {{ .maxThreads | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxMemoryBytes" }}
+            max_memory_bytes: {{ .maxMemoryBytes | int64 }}
+            {{- end }}
+          {{- end }}
+          external_sources: {{- if not $externalSources }} []{{- end }}
+            {{- range $externalSources }}
+            - id: {{ .id | quote }}
+              provider: {{ .provider | quote }}
+              web_base_url: {{ .webBaseUrl | quote }}
+            {{- end }}
+      {{- end }}

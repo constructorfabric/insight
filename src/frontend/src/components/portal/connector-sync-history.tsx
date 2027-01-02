@@ -9,7 +9,7 @@ import type {
   SyncFact,
 } from "@/api/connector-health-client";
 import {
-  Card,
+  Separator,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -17,7 +17,7 @@ import {
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { ConnectorRunHistory } from "./connector-run-history";
-import { ConnectorRunSummary } from "./connector-run-summary";
+import { RunningSyncIndicator } from "./connector-run-state";
 import { ConnectorSyncTable } from "./connector-sync-table";
 import { historySegmentStyle } from "./connector-health-tone";
 import { ConnectorScheduleTooltip } from "./connector-schedule-tooltip";
@@ -26,7 +26,11 @@ import {
   describeSync,
   formatStarted,
 } from "@/lib/portal/connector-health";
-import { projectRun } from "@/lib/portal/connector-runs";
+import {
+  historyPriority,
+  isRunningSync,
+  projectRun,
+} from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncs } from "@/queries/connector-health";
 
@@ -55,16 +59,17 @@ function statusTotals(syncs: readonly SyncFact[]) {
 export function ConnectorSyncHistory({
   instance,
   asOf,
+  failure,
   schedule,
 }: {
   instance: ConnectorInstanceRef &
     Pick<ConnectorHealth, "latest_run" | "last_successful_run">;
   asOf: string;
+  failure?: ReactNode;
   schedule?: ReactNode;
 }) {
   const { data, isPending, isError, refetch } = useConnectorSyncs(instance);
   let history: ReactNode;
-  let summary: ReactNode;
 
   if (isPending) {
     history = <CenteredSpinner className="min-h-24" />;
@@ -79,31 +84,11 @@ export function ConnectorSyncHistory({
     (instance.latest_run ||
       (data.runs && (data.runs.length > 0 || data.syncs.length === 0)))
   ) {
-    const recent = instance.latest_run && projectRun(instance.latest_run);
-    const recordedSuccess =
-      instance.last_successful_run && projectRun(instance.last_successful_run);
     const runs = (data.runs ?? []).map(projectRun);
-    if (recent && !runs.some((run) => run.sync_id === recent.sync_id))
-      runs.unshift(recent);
-    const newestSuccess = runs.find((run) => run.status === "succeeded");
-    const successful =
-      newestSuccess &&
-      (!recordedSuccess ||
-        Date.parse(newestSuccess.started_at) >
-          Date.parse(recordedSuccess.started_at))
-        ? newestSuccess
-        : recordedSuccess;
+    const latest = instance.latest_run;
+    if (latest && !runs.some((run) => run.sync_id === latest.sync_id))
+      runs.unshift(projectRun(latest));
 
-    summary = (
-      <ConnectorRunSummary
-        current={recent ?? runs[0]}
-        successful={successful}
-        asOf={asOf}
-        className={
-          schedule ? "divide-y border-t pt-1" : "mb-2 divide-y border-b"
-        }
-      />
-    );
     history = (
       <ConnectorRunHistory
         runs={runs}
@@ -117,33 +102,15 @@ export function ConnectorSyncHistory({
   }
 
   return (
-    <div
-      className={cn(
-        "sticky left-4 grid w-[calc(100cqw-2rem)] max-w-full min-w-0 grid-cols-1 items-start gap-2 py-1 [overflow-wrap:anywhere] whitespace-normal sm:py-2",
-        schedule &&
-          "@min-[58rem]:my-2 @min-[58rem]:grid-cols-[clamp(24rem,24%,26rem)_minmax(0,1fr)] @min-[58rem]:items-stretch @min-[58rem]:gap-0 @min-[58rem]:rounded-lg @min-[58rem]:border @min-[58rem]:bg-card @min-[58rem]:py-0"
-      )}
-    >
+    <div className="sticky left-4 grid w-[calc(100cqw-2rem)] max-w-full min-w-0 grid-cols-1 gap-4 py-4 [overflow-wrap:anywhere] whitespace-normal sm:pl-5">
+      {failure}
       {schedule && (
-        <Card
-          size="sm"
-          className="@container min-w-0 gap-3 px-3 py-2 @min-[58rem]:rounded-none @min-[58rem]:border-0 @min-[58rem]:border-r @min-[58rem]:bg-muted/40 @min-[58rem]:p-4 @min-[58rem]:shadow-none"
-        >
-          {schedule}
-          {summary}
-        </Card>
+        <>
+          <div className="min-w-0">{schedule}</div>
+          <Separator />
+        </>
       )}
-      <Card
-        size="sm"
-        className={cn(
-          "min-w-0 p-2 sm:p-3",
-          schedule &&
-            "@min-[58rem]:rounded-none @min-[58rem]:border-0 @min-[58rem]:bg-transparent @min-[58rem]:p-4 @min-[58rem]:shadow-none"
-        )}
-      >
-        {!schedule && summary}
-        {history}
-      </Card>
+      <div className="min-w-0">{history}</div>
     </div>
   );
 }
@@ -157,7 +124,9 @@ function SyncFactsHistory({
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const syncs = data.syncs.slice(0, MAX_RUNS);
+  const syncs = data.syncs
+    .toSorted((a, b) => historyPriority(a) - historyPriority(b))
+    .slice(0, MAX_RUNS);
   const totals = statusTotals(syncs);
   const count = t("connectors.history.latest", { count: syncs.length });
 
@@ -168,48 +137,55 @@ function SyncFactsHistory({
     >
       {data.history_read_error && (
         <p role="alert" className="text-sm text-warning">
-          {data.history_read_error}
+          {t("connectors.history_unread")}
         </p>
       )}
       <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <h3 id={`${id}-heading`} className="shrink-0 text-sm font-semibold">
+        <h3 id={`${id}-heading`} className="shrink-0 text-sm font-medium">
           {t("connectors.history.heading")}
         </h3>
-        {syncs.length > 0 && (
+        {syncs.length > 1 && (
           <>
             <ol
               aria-label={t("connectors.history.statuses_label")}
               className="grid w-full min-w-0"
               style={{
-                gridTemplateColumns: `repeat(${MAX_RUNS}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${MAX_RUNS}, 1fr)`,
               }}
             >
-              {syncs
-                .slice()
-                .reverse()
-                .map((sync, index) => {
-                  const state = describeSync(sync);
-                  const label = t("connectors.history.run_label", {
-                    index: syncs.length - index,
-                    state: state.label,
-                    started: formatStarted(sync.started_at),
-                  });
-                  return (
-                    <Tooltip key={sync.job_id}>
-                      <TooltipTrigger
-                        render={<li />}
-                        role="listitem"
-                        tabIndex={-1}
-                        aria-label={label}
-                        className={cn(
-                          "h-3 min-w-0 border-background/50 not-last:border-r first:rounded-l-full last:rounded-r-full",
-                          historySegmentStyle(sync.status, state.tone)
-                        )}
-                      />
-                      <TooltipContent role="tooltip">{label}</TooltipContent>
-                    </Tooltip>
-                  );
-                })}
+              {syncs.toReversed().map((sync, index) => {
+                const state = describeSync(sync);
+                const running = isRunningSync(sync);
+                const label = t("connectors.history.run_label", {
+                  index: syncs.length - index,
+                  state: state.label,
+                  started: formatStarted(sync.started_at),
+                });
+                return (
+                  <Tooltip key={sync.job_id}>
+                    <TooltipTrigger
+                      render={<li />}
+                      role="listitem"
+                      tabIndex={-1}
+                      aria-label={label}
+                      style={
+                        index === 0
+                          ? { gridColumnStart: MAX_RUNS - syncs.length + 1 }
+                          : undefined
+                      }
+                      className={cn(
+                        "h-3 min-w-0 border-background/50 not-last:border-r first:rounded-l-full last:rounded-r-full",
+                        running &&
+                          "grid min-w-3.5 place-items-center text-primary-foreground",
+                        historySegmentStyle(sync.status, state.tone)
+                      )}
+                    >
+                      {running && <RunningSyncIndicator className="size-2.5" />}
+                    </TooltipTrigger>
+                    <TooltipContent role="tooltip">{label}</TooltipContent>
+                  </Tooltip>
+                );
+              })}
             </ol>
             {totals && (
               <ConnectorScheduleTooltip lines={[totals.counts]}>
@@ -240,6 +216,7 @@ function SyncFactsHistory({
               started: sync.started_at,
               duration: duration.text,
               inFlight: duration.inFlight,
+              running: isRunningSync(sync),
               records: sync.records_reported,
             };
           })}

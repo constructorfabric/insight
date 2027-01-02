@@ -11,7 +11,13 @@ CLI:
 Stdout: JSON object (key → decoded value).
 Exit:   0 always.
 """
-import argparse, base64, binascii, json, sys
+
+import argparse
+import base64
+import binascii
+import json
+import sys
+
 
 def main() -> int:
     p = argparse.ArgumentParser()
@@ -31,10 +37,11 @@ def main() -> int:
         try:
             parsed = json.loads(decoded)
             out[k] = parsed if isinstance(parsed, (list, dict)) else decoded
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             out[k] = decoded
     json.dump(out, sys.stdout)
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

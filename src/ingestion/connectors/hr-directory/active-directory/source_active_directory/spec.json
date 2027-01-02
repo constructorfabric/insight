@@ -31,22 +31,21 @@
       },
       "ad_server_host": {
         "type": "string",
-        "title": "Domain Controller Host",
-        "description": "Hostname or IP of a domain controller / LDAP endpoint (no scheme, no port). E.g. 'dc1.corp.example.com'.",
+        "title": "Domain controller host",
         "examples": ["dc1.corp.example.com"],
         "order": 2
       },
       "ad_port": {
         "type": "integer",
-        "title": "LDAP Port",
-        "description": "LDAP port. Defaults to 636 when TLS is enabled, 389 otherwise.",
+        "title": "Port",
+        "description": "If empty, Insight uses 636 with TLS and 389 without.",
         "examples": [636, 389],
         "order": 3
       },
       "ad_use_ssl": {
         "type": "boolean",
-        "title": "Use LDAPS (TLS)",
-        "description": "Connect over LDAPS/TLS. Strongly recommended — a plaintext bind sends ad_bind_password in the clear.",
+        "title": "Use TLS",
+        "description": "Without TLS, the password travels unencrypted.",
         "default": true,
         "order": 4
       },
@@ -58,36 +57,31 @@
       },
       "ad_bind_dn": {
         "type": "string",
-        "title": "Bind DN",
-        "description": "Service-account bind identity. Accepts a full DN ('CN=svc-insight,OU=Service,DC=corp,DC=example,DC=com') or a UPN ('svc-insight@corp.example.com'). Use a read-only account.",
+        "title": "Bind account",
         "examples": ["svc-insight@corp.example.com"],
         "order": 6
       },
       "ad_bind_password": {
         "type": "string",
-        "title": "Bind Password",
-        "description": "Password for the bind account.",
+        "title": "Bind password",
         "airbyte_secret": true,
         "order": 7
       },
       "ad_search_base": {
         "type": "string",
-        "title": "Search Base DN",
-        "description": "Base DN to search for users (e.g. 'DC=corp,DC=example,DC=com' or a narrower 'OU=Employees,DC=corp,DC=example,DC=com').",
+        "title": "Search base DN",
         "examples": ["DC=corp,DC=example,DC=com"],
         "order": 8
       },
       "ad_user_filter": {
         "type": "string",
-        "title": "User LDAP Filter",
-        "description": "LDAP filter selecting user objects. Default targets enabled and disabled person accounts but excludes computers, contacts, and krbtgt.",
+        "title": "User filter",
         "default": "(&(objectClass=user)(objectCategory=person)(!(sAMAccountName=krbtgt)))",
         "order": 9
       },
       "ad_page_size": {
         "type": "integer",
-        "title": "Paged-Search Page Size",
-        "description": "LDAP paged-results page size. AD's default MaxPageSize policy is 1000; 500 is safe.",
+        "title": "Page size",
         "default": 500,
         "minimum": 1,
         "order": 10

@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import pytest
 from insight_datapath import clickhouse
+from insight_datapath.clickhouse import literal
 from insight_datapath.dbt_runner import DbtRunner
 from insight_datapath.instance import InstanceConfig
 from insight_datapath.spec_runner import SpecRun
 
-pytestmark = pytest.mark.fixture
+pytestmark = [pytest.mark.fixture, pytest.mark.own_tenant]
 
 SPEC = "collab_chat_slack_quality_checks"
 
@@ -29,12 +30,13 @@ def test_the_rows_check_reports_only_dropped_member_rows(
 
     rows = clickhouse.query(
         instance_cfg,
-        f"SELECT problem, unique_key FROM dbt_test__audit.{ROWS_CHECK} ORDER BY problem",
+        f"SELECT problem, unique_key FROM dbt_test__audit.{ROWS_CHECK} "
+        f"WHERE insight_tenant_id = {literal(spec.tenant)} ORDER BY problem",
     )
 
     assert [(row[0], row[1]) for row in rows] == [
-        ("missing_counter", "slq-frank-20261220"),
-        ("refused_day_row", "slq-blank-20261220"),
+        ("missing_counter", f"{spec.tenant}-slq-frank-20261220"),
+        ("refused_day_row", f"{spec.tenant}-slq-blank-20261220"),
     ]
 
 
@@ -46,7 +48,8 @@ def test_the_members_check_reports_one_finding_for_each_unbound_member(
 
     rows = clickhouse.query(
         instance_cfg,
-        f"SELECT problem, user_id, days FROM dbt_test__audit.{MEMBERS_CHECK}",
+        f"SELECT problem, user_id, days FROM dbt_test__audit.{MEMBERS_CHECK} "
+        f"WHERE insight_tenant_id = {literal(spec.tenant)}",
     )
 
     assert [(row[0], row[1], row[2]) for row in rows] == [("unmapped_member", "U203", 2)]

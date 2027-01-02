@@ -130,7 +130,6 @@ def main() -> int:
             dockerfile_rel = entry["dockerfile"]
             context_rel = entry["context"]
             image = entry.get("image", "") or ""
-            # Resolve relative paths.
             entry_root = os.path.normpath(os.path.join(connector_dir, context_rel))
             dockerfile_path = os.path.normpath(os.path.join(connector_dir, dockerfile_rel))
             descriptor_path = os.path.normpath(str(desc_path))
@@ -150,7 +149,6 @@ def main() -> int:
                     "image": image,
                 })
 
-    # Compact JSON on stdout.
     print(json.dumps(out, separators=(",", ":")))
     return 0
 

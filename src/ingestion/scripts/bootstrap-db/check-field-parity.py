@@ -319,7 +319,6 @@ def main() -> int:
     for note in unchecked:
         print(f"UNCHECKED  {note}")  # noqa: T201
 
-    # --- diagnostics: which contributors disagree with each other ----------
     disagreements: list[str] = []
     for target in sorted(groups):
         target_node = by_name.get(target)

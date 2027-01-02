@@ -10,7 +10,7 @@
 
   Two instances of one connector share a table and sync on their own
   schedules. A boundary over the whole table lets one instance raise it above
-  the other's rows, which `append` then never revisits (#752).
+  the other's rows, which `append` then never revisits.
 
   An instance `this` does not hold yet gets the type's zero (the epoch), so its
   every row passes — no `count() = 0` guard is needed. `lookback` is applied
@@ -21,6 +21,8 @@
   silver_incremental_watermark.
 -#}
 {% macro instance_incremental_watermark(column, row_keys=none, this_keys=['insight_tenant_id', 'insight_source_id'], lookback=none) %}
+{{- _require_tenant_key(this_keys, 'instance_incremental_watermark') -}}
+{{- _require_tenant_key(row_keys or this_keys, 'instance_incremental_watermark') -}}
 (
     SELECT mapFromArrays(groupArray(instance), groupArray(watermark))
     FROM (

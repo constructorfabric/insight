@@ -16,9 +16,13 @@ description: >
     judy  — U102, guest flag NULL, judy@example.com resolves by the email → 55.
     dave  — U103, guest flag NULL, no email; the operator binds the account → 8.
     carol — U104, guest flag NULL, no email, never bound → nobody, reported.
+    alice — also U203 with no messages; the operator binds it to alice. The
+            quality-checks spec has an unbound U203 under its own tenant, and
+            this binding must not resolve it.
 
 identity_accounts:
   - {source_type: slack, source_id: slack-test, account_id: U103, person: dave@example.com}
+  - {source_type: slack, source_id: slack-test, account_id: U203, person: alice@example.com}
 
 bronze:
   bronze_bamboohr.employees:
@@ -32,3 +36,4 @@ bronze:
     - {$ref: ../templates/slack_chat.yaml#/templates/slack_user_day, user_id: U102, email_address: judy@example.com,  date: "2026-12-20", unique_key: sln-judy-20261220,  messages_posted_count: 55, channel_messages_posted_count: 0, is_guest: null}
     - {$ref: ../templates/slack_chat.yaml#/templates/slack_user_day, user_id: U103, date: "2026-12-20", unique_key: sln-dave-20261220,  messages_posted_count: 8,  channel_messages_posted_count: 0, is_guest: null}
     - {$ref: ../templates/slack_chat.yaml#/templates/slack_user_day, user_id: U104, date: "2026-12-20", unique_key: sln-carol-20261220, messages_posted_count: 6,  channel_messages_posted_count: 0, is_guest: null}
+    - {$ref: ../templates/slack_chat.yaml#/templates/slack_user_day, user_id: U203, date: "2026-12-20", unique_key: sln-alice-u203-20261220, messages_posted_count: 0, channel_messages_posted_count: 0}

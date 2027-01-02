@@ -1,6 +1,4 @@
--- Bronze → staging: canonical Cursor per-event usage surface.
---
--- The Cursor connector ingests the same events twice (issue #261):
+-- The Cursor connector ingests the same events twice:
 --   1. `cursor_usage_events`               — hourly incremental stream;
 --      `chargedCents` may not yet be finalized (Cursor recomputes the
 --      cost up to ~24h after the event).
@@ -17,11 +15,6 @@
 -- the resync row wins because it is emitted on a later sync; outside
 -- the overlap (older history) the only row available is the original
 -- main-stream row, so it is preserved.
---
--- Materialized as a view: per-event volumes are modest (~tens of
--- thousands of rows per tenant per month) and downstream consumers
--- are read-on-demand. Promote to incremental keyed on (date, userId)
--- once the bronze volume grows past ~10M rows per tenant.
 --
 -- Downstream contract: consumers of per-event Cursor usage MUST read
 -- this view instead of the raw bronze tables.

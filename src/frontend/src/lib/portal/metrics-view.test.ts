@@ -40,7 +40,6 @@ function definition(
     direction: "higher_is_better",
     dimensions: [],
     is_enabled: true,
-    origin: "builtin",
     schema_status: "ok",
     schema_error_code: null,
     first_observed_date: "2026-01-01",
@@ -90,10 +89,10 @@ describe("metricsViewCatalog", () => {
     ]);
   });
 
-  it("keeps a custom metric that has never been observed", () => {
-    const custom = definition("custom.x", { origin: "custom", last_observed_date: null });
+  it("keeps a personal metric that has never been observed", () => {
+    const custom = definition("personal.x", { last_observed_date: null });
 
-    expect(metricsViewCatalog([custom], all).map((m) => m.metric_key)).toEqual(["custom.x"]);
+    expect(metricsViewCatalog([custom], all).map((m) => m.metric_key)).toEqual(["personal.x"]);
   });
 
   it("leaves out a metric the instance hides", () => {
@@ -148,18 +147,18 @@ describe("DEFAULT_METRIC_KEYS", () => {
 describe("defaultMetricKeys", () => {
   it("keeps the catalog keys that are defaults, in catalog order", () => {
     expect(
-      defaultMetricKeys(["git.pr_size", "collab.messages_sent", "tasks.closed", "custom.x"]),
+      defaultMetricKeys(["git.pr_size", "collab.messages_sent", "tasks.closed", "personal.x"]),
     ).toEqual(["git.pr_size", "tasks.closed"]);
   });
 
   it("uses the stand's list in place of the built-in one when the deploy sets it", () => {
     expect(
-      defaultMetricKeys(["git.pr_size", "collab.messages_sent", "custom.x"], [
-        "custom.x",
+      defaultMetricKeys(["git.pr_size", "collab.messages_sent", "personal.x"], [
+        "personal.x",
         "collab.messages_sent",
         "git.gone",
       ]),
-    ).toEqual(["collab.messages_sent", "custom.x"]);
+    ).toEqual(["collab.messages_sent", "personal.x"]);
   });
 
   it("uses the built-in list when the stand's list is empty", () => {

@@ -24,12 +24,11 @@ vars:
   # macros/bronze_tenant.sql.
   bronze_tenant_on_invalid: throw
 
-  # ClickHouse database gold serving relations materialize into. Single flip
-  # point for the deferred `insight` -> `presentation` relocation (#1979): the
-  # gold macros and per-model configs read this rather than a literal.
+  # ClickHouse database gold serving relations materialize into. The gold
+  # macros and per-model configs read this rather than a literal.
   gold_database: insight
 
-  # Topology of the target ClickHouse (epic #2010) — what DDL the models must
+  # Topology of the target ClickHouse — what DDL the models must
   # emit. Read from the environment rather than `--vars` so every entry point
   # (the Argo dbt-run step, the gold build, bootstrap, the datapath harness)
   # agrees without each one growing a flag. Jinja in dbt_project.yml renders to
@@ -52,6 +51,12 @@ vars:
   # whether collection is working NOW. Wide enough that a connector's own
   # catch-up (a branch is re-walked when its head moves) is not read as a gap.
   git_coverage_recent_days: 14
+
+  # The UTC instant ('YYYY-MM-DD hh:mm:ss') that gold measures to
+  # (macros/reference_now.sql): the end of an open task status span, the task
+  # staleness check and the recent window of git_file_change_coverage. Empty
+  # means now(). A test sets it so that two builds of the same bronze agree.
+  reference_time: ""
 
   # Guardrail for assert_git_file_change_coverage_holds. Operational values,
   # not semantic invariants: the floor is where a healthy connector instance
@@ -1287,5 +1292,4 @@ on-run-start:
   # so builds don't fail before the first sync — see the macro's schema
   # contract with infra/identity_persons.rs.
   - "{{ create_identity_persons() }}"
-  # Staging relations an interrupted incremental run left behind.
   - "{{ drop_orphaned_incremental_intermediates() }}"

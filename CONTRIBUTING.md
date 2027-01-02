@@ -90,7 +90,7 @@ builder container.
 **K8s path** — also `kubectl`, Helm 4, `kubeseal`, `yq`, `jq`, plus a
 local cluster (OrbStack with Kubernetes / k3d / kind / minikube). No
 frontend checkout needed — the umbrella chart pulls
-`ghcr.io/hello1101n/insight-frontend:<tag>` from GHCR.
+`ghcr.io/constructorfabric/insight-frontend:<tag>` from GHCR.
 
 **Frontend checkout** — only needed for compose with
 `FRONTEND_MODE=dev` (Vite HMR) or `built` (host-built dist). The
@@ -183,12 +183,10 @@ cp environments/local/values.yaml.template environments/local/values.yaml
 # Edit:
 #   authenticator.oidc.defaultTenantId: <UUID>  # the install's tenant; external DBs: the seeded one
 #   keycloak.deploy: true                    # the identity broker; required
-#   authenticator.oidc.issuerUrl: <broker realm URL>
 #   <l2>.host / <l2>.port                    # only when <l2>.deploy=false
-# The `__INGRESS_LB_IP__` placeholders (authenticator.oidc.issuerUrl,
-# keycloak.hostname) are filled after bootstrap by
+# The `__INGRESS_LB_IP__` placeholder (authenticator.hostAliases) is filled after bootstrap by
 # `make resolve-local-ingress ENV=local` (also part of `make deploy ENV=local`).
-# If the Envoy data-plane Service has no LoadBalancer address, replace them
+# If the Envoy data-plane Service has no LoadBalancer address, replace it
 # by hand in environments/local/values.yaml with a reachable ingress address.
 
 # 3. Cleartext secret store (read by `make seal`, never committed).
@@ -314,7 +312,7 @@ Skip the local Rust build for one or more services:
 ./dev-compose.sh up --build-only=analytics     # invert: build only this
 
 # Or pin in .env.compose
-ANALYTICS_IMAGE=ghcr.io/hello1101n/insight-analytics:latest
+ANALYTICS_IMAGE=ghcr.io/constructorfabric/insight-analytics:latest
 ```
 
 The script writes `deploy/compose/override.generated.yml` (gitignored) that
@@ -422,7 +420,7 @@ docker compose --profile build run --rm build-rust cargo test -p analytics
 
 `prune` is the only command that removes `.env.compose`. Always
 interactive — no `--yes` switch. Asks separately whether to also remove
-pulled `ghcr.io/hello1101n/insight-*` images (defaults to no —
+pulled `ghcr.io/constructorfabric/insight-*` images (defaults to no —
 they're slow to re-pull). After prune, next `up` re-runs the wizard.
 
 ### Live ClickHouse tests
@@ -477,19 +475,21 @@ authenticator refuses them. Register the provider in the broker realm instead:
   keeps the default: the bundled Keycloak realm at
   `http://<host-ip>:8085/kc/realms/insight`.
 
-> **redirect/issuer: local uses `localhost`, remote needs a real host.** On local
-> k8s `issuerUrl` is the ingress LB IP (e.g. `http://192.168.139.2/kc/realms/insight`)
-> because it must be reachable by the browser **and** the in-cluster authenticator
-> pod (`localhost` inside the pod is the pod). But `redirectUri` is
-> `http://localhost/auth/callback`: it's where the `__Host-sid` cookie is set, and
-> that cookie needs a *secure context* — `http://localhost` qualifies (OrbStack
-> binds the ingress to `localhost:80`), a plain-HTTP IP does not. This is
-> **single-machine only**: on a *remote* cluster (deploy over a kube-context) your
-> browser's `localhost` is your laptop, not the ingress, so it won't work. Remote /
-> shared envs give the ingress a real DNS host + TLS (cert-manager) and set **both**
-> `issuerUrl` and `redirectUri` to that `https://…` host — over HTTPS `__Host-`
-> cookies work on any hostname, so no `localhost` hack — as the `dev` / `virtuozzo`
-> overlays do. To poke a remote cluster quickly: `kubectl port-forward
+> **Local k8s uses the host `insight.localhost`.** The one tenant of
+> `environments/local/values.yaml.template` has the host `insight.localhost`,
+> and `keycloak.hostname` is `http://insight.localhost/kc`. Thus the issuer is
+> `http://insight.localhost/kc/realms/insight` and the callback is
+> `http://insight.localhost/auth/callback`. The `__Host-sid` cookie needs a
+> *secure context*. A browser treats `*.localhost` as one and resolves it to
+> the loopback address (OrbStack binds the ingress to `localhost:80`). The
+> authenticator pod resolves `insight.localhost` to the ingress LoadBalancer
+> IP through `authenticator.hostAliases`. The roster personas sign in with the realm password form:
+> `make deploy ENV=local` writes them (`make local-login-values`), and their
+> password is `INSIGHT_SEED_PERSONA_PASSWORD` (sandbox default `insight-dev`).
+> This is **single-machine only**: on a *remote* cluster, your browser's
+> `localhost` is your laptop, not the ingress. Remote and shared envs give each
+> tenant a real DNS host with TLS (cert-manager), as the `dev` / `virtuozzo`
+> overlays do. To examine a remote cluster quickly, run `kubectl port-forward
 > svc/insight-gateway 8080:80` and use `http://localhost:8080`.
 
 Keycloak is the issuer in every environment.
@@ -688,16 +688,36 @@ Compose stack doesn't ship Airbyte / Argo. Use the
 
 - **Enable the git hooks once** (needs [pre-commit](https://pre-commit.com):
   `pipx install pre-commit` or `brew install pre-commit`), then in the repo:
-  `pre-commit install`. Hooks run only on the files you stage: `cargo-fmt` +
-  `cargo-clippy` on backend Rust (the same checks CI's Rust job gates on),
-  `ruff` + `ruff-format` on Python, `yamlfmt` on YAML — so a formatting/lint
-  slip fails locally instead of in CI. Skip one with `SKIP=<hook-id> git
-  commit`, or all with `git commit --no-verify`. `pre-commit install` only
-  manages the `pre-commit` hook, so any personal `prepare-commit-msg` (e.g. DCO
-  sign-off) is left untouched.
+  `pre-commit install`. Run it again to add the `commit-msg`
+  hook to an existing checkout. File checks include Cargo for Rust and Ruff for Python.
+  Use `SKIP=<hook-id> git commit` to skip one check.
+  The installer leaves your `prepare-commit-msg` hook in place.
+- **Check for private references** with a local, case-insensitive extended regular expression.
+  From the repository root, set your pattern and install the native Git push hook.
+
+  ```sh
+  git config hooks.privateRefPattern '(^|[^[:alnum:]_])(EXAMPLE|SAMPLE)-[0-9]+'
+  cp -i scripts/dev/check-commit-refs.sh "$(git rev-parse --git-path hooks/pre-push)"
+  ```
+
+  If you already have a pre-push hook, keep it and integrate the script with
+  the same arguments and input. Repeat the copy when the script changes.
+  Without a pattern both checks are off. Use explicit `github.com` or
+  `ssh.github.com` URLs. SSH aliases skip detection.
+  The commit check runs when all push URLs point to GitHub. It uses the
+  configured editor cleanup mode. Git does not pass command-line `--cleanup`
+  overrides to the hook. With an automatic comment character the hook checks
+  comments too. The native push hook checks stored messages for every ref
+  in a GitHub push. It skips history tracked by remotes whose
+  fetch and push URLs all point to GitHub, including private GitHub repositories.
+  Use separate remotes for different hosts. Reusing a remote name with a new
+  URL can leave old tracking refs that the hook trusts. Fetch upstream before
+  pushing to a fork so the hook recognises commits already published there.
 - Rust: `cargo fmt` + `cargo clippy --all-targets -- -D warnings`
 - Frontend: `pnpm lint` + `pnpm tsc --noEmit`
 - Always sign your commits: `git commit -s ...`
 - Push to your fork (`origin`), not to `cf` upstream
 
-CI runs the same checks on every PR.
+CI runs the code checks on every PR. The private reference checks run locally.
+
+The weekly release follows [docs/operations/releasing.md](docs/operations/releasing.md).

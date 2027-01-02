@@ -76,7 +76,7 @@ The parent [separate-service ADR](../ADR/0001-separate-service.md) still applies
 | `cpt-insightspec-v3-nfr-efficiency` | Worker | Bounded concurrency; notifications kept per rule capped | Compare synthetic resource use against the parent baseline |
 | `cpt-insightspec-v3-nfr-reliability` | Service lifecycle | Worker stops on the gear's cancellation token; unfinished checks are recovered by the next worker | Existing service availability evidence plus the live tests |
 | `cpt-insightspec-v3-nfr-performance` | Metric execution | Checks share the metric runner's timeouts and result bounds | Parent dashboard latency measurements under alert load |
-| `cpt-insightspec-v3-nfr-security` | Dependencies | BullMQ is scanned like any dependency | No critical findings in required scans |
+| `cpt-insightspec-v3-nfr-security` | Dependencies | BullMQ is scanned like any dependency | No critical findings in the dependency scan (`security scan`, a pull request check that does not block the merge) |
 | `cpt-insightspec-v3-nfr-versatility` | Rule administration | Data-defined rules | Create another rule without code changes |
 
 ### 1.3 Architecture Layers
@@ -235,7 +235,7 @@ Checks run when nobody is asking.
 
 ##### Responsibility scope
 
-One BullMQ job scheduler per enabled rule, keyed by the rule id, repeating every rule interval, carrying the rule id and revision. Upsert replaces; remove withdraws. At startup, and every five minutes after, every enabled rule is upserted at its revision and every scheduler with no enabled rule is removed, so a rule write that reached the store but not the schedule is put right without a restart.
+One BullMQ job scheduler per enabled rule, keyed `rule:{tenant}:{rule id}` with both ids as UUIDs without hyphens, repeating every rule interval, carrying the tenant, the rule id and the revision. Rule ids can repeat across tenants, so the key holds the tenant. Upsert replaces; remove withdraws. At startup, and every five minutes after, the schedule is reconciled. It reads the tenants that have an enabled rule or a pending notification. For each tenant, every enabled rule is upserted at its revision. Then every scheduler with no enabled rule is removed. Thus a rule write that reached the store but not the schedule is put right without a restart. When the read of the rules of one tenant fails, the schedulers of that tenant stay as they are, and the other tenants are reconciled. A scheduler keyed `rule:{rule id}` is from a release without tenants, and reconciling removes it.
 
 ##### Responsibility boundaries
 
@@ -255,7 +255,7 @@ Metric execution must not occupy administration requests.
 
 ##### Responsibility scope
 
-Takes a check off the queue; loads the rule; stops if it is gone, disabled or at another revision; runs the metric; evaluates the condition at the check's time; records the outcome and witness through the store.
+Takes a check off the queue; loads the rule from the stores of the tenant the job carries, never another tenant's; stops if it is gone, disabled or at another revision; runs the metric; evaluates the condition at the check's time; records the outcome and witness through the store.
 
 ##### Responsibility boundaries
 
@@ -275,7 +275,7 @@ Provider failures must not touch the check or the rule.
 
 ##### Responsibility scope
 
-One BullMQ queue, one job per notification keyed by its id, with the configured attempts and a doubling backoff. The delivery worker loads the notification, stops if it is not pending, builds the message from the condition, context columns and witness it carries - the rule, the metric and the condition in words with its quantifier and every threshold exactly as written, for many rows how many matched of how many, the witness rows with each column the condition reads or the rule names as its name and value, and the check time, one line each, each line bounded so the check time always remains - sends it through the destination's adapter, and records the outcome: sent with the receipt, pending with the error when a retry follows, failed when the provider rejected it or the attempts are spent. The attempts are counted on the notification, not on the job, so a job recreated after a failed write cannot start the count over. A send the provider confirmed but the row could not record is sent again by the next job; that duplicate is the one the PRD accepts. At startup, and every five minutes after, every pending notification is queued again; the job id makes that idempotent.
+One BullMQ queue, one job per notification keyed `{tenant}-{notification id}` with both ids as UUIDs without hyphens (BullMQ refuses `:` in a job id), carrying the tenant and the notification id, with the configured attempts and a doubling backoff. The delivery worker loads the notification from the stores of the tenant the job carries, stops if it is not pending, builds the message from the condition, context columns and witness it carries - the rule, the metric and the condition in words with its quantifier and every threshold exactly as written, for many rows how many matched of how many, the witness rows with each column the condition reads or the rule names as its name and value, and the check time, one line each, each line bounded so the check time always remains - sends it through the destination's adapter, and records the outcome: sent with the receipt, pending with the error when a retry follows, failed when the provider rejected it or the attempts are spent. The attempts are counted on the notification, not on the job, so a job recreated after a failed write cannot start the count over. A send the provider confirmed but the row could not record is sent again by the next job; that duplicate is the one the PRD accepts. At startup, and every five minutes after, every pending notification of every tenant is queued again as its tenant; the job id makes that idempotent. A check or delivery job from a release without tenants carries no tenant: the worker skips it, and reconciling schedules its rule and queues its notification again.
 
 ##### Responsibility boundaries
 
@@ -335,11 +335,11 @@ The rule form's destination picker lists shared destinations and the caller's ow
 
 | Dependency | Interface Used | Purpose |
 |------------|----------------|---------|
-| [Metric runs](../../../../../src/backend/services/insight-v3-core/src/domain/metric_run.rs) | The stored-metric run over a window request | The same execution an on-demand run has |
-| [Metric query](../../../../../src/backend/services/insight-v3-core/src/domain/query/metric_query.rs) | Compiler and runner | Existing fetch timeout and result bound |
-| [API authorization](../../../../../src/backend/services/insight-v3-core/src/api/mod.rs) | Administrator identity check | REST authority |
-| [MCP authorization](../../../../../src/backend/services/insight-v3-core/src/mcp/auth.rs) | Validated token, administrator role and the person its subject names | MCP authority; the owner of a personal destination written over MCP |
-| [Definition storage](../../../../../src/backend/services/insight-v3-core/src/store/definitions/sql/001_definitions.sql) | Stored metric body by name | A rule names a metric that exists; a check runs the metric as stored at check time |
+| [Metric runs](../../../../../src/backend/services/analytics/src/v3/domain/metric_run.rs) | The stored-metric run over a window request | The same execution an on-demand run has |
+| [Metric query](../../../../../src/backend/services/analytics/src/v3/domain/query/metric_query.rs) | Compiler and runner | Existing fetch timeout and result bound |
+| [API authorization](../../../../../src/backend/services/analytics/src/v3/api/mod.rs) | Administrator identity check | REST authority |
+| [MCP authorization](../../../../../src/backend/libs/insight-mcp/src/verifier.rs) | Validated token, administrator role and the person its subject names | MCP authority; the owner of a personal destination written over MCP |
+| [Definition storage](../../../../../src/backend/services/analytics/src/v3/store/definitions/sql/001_definitions.sql) | Stored metric body by name | A rule names a metric that exists; a check runs the metric as stored at check time |
 
 A metric edit takes effect at the next check without resetting the rule; only a rule edit resets what its checks found. Definitions carry no revision, and versioning them is a feature of its own.
 
@@ -375,18 +375,18 @@ sequenceDiagram
     participant M as Metric runner
     A->>R: Put rule
     R->>DB: Insert or replace at expected revision
-    R->>Q: Upsert scheduler rule:{id} every interval, data {id, revision}
-    Q->>W: Check {id, revision}
-    W->>DB: Load rule
+    R->>Q: Upsert scheduler rule:{tenant}:{id} every interval, data {tenant, id, revision}
+    Q->>W: Check {tenant, id, revision}
+    W->>DB: Load rule of that tenant
     W->>M: Run metric, unbucketed
     M-->>W: Rows or failure
     W->>DB: Record outcome at revision; insert notification if owed
-    W->>Q: Queue delivery keyed by notification id
+    W->>Q: Queue delivery keyed {tenant}-{notification id}
     Q->>Q: Schedule the next iteration
     participant S as Delivery worker
     participant P as Provider
-    Q->>S: Send {notification id}
-    S->>DB: Load notification, skip unless pending
+    Q->>S: Send {tenant, notification id}
+    S->>DB: Load notification of that tenant, skip unless pending
     S->>DB: Resolve destination by name; open its seal
     S->>P: One message, pinned to the addresses resolved now
     P-->>S: Receipt, rejection or nothing usable
@@ -398,7 +398,7 @@ Recovery rules:
 - A worker that dies mid-check leaves a job BullMQ marks stalled; another worker takes it after the lock lapses. The check and the notification it owes commit in one transaction: if the first attempt committed, the retry finds the breach recorded and owes nothing more; if it did not, the retry is the first check.
 - A check for a replaced or disabled revision is discarded.
 - After downtime, the scheduler runs the next iteration once; the iterations missed are skipped.
-- At startup and every five minutes, the schedule is reconciled from the rules: enabled rules are upserted at their revision, schedulers without a rule are removed. A reconcile that fails is logged; the service starts and the next one tries again.
+- At startup and every five minutes, the schedule is reconciled from the rules of every tenant: enabled rules are upserted at their revision, schedulers without a rule are removed. When the read of one tenant fails, the checks of that tenant stay and the other tenants are reconciled. A reconcile that fails is logged; the service starts and the next one tries again.
 
 #### Add and Test a Destination
 
@@ -455,11 +455,11 @@ The worker runs inside every `insight-v3-core` replica, started after the state 
 
 Configuration: `alerts.enabled`, `alerts.redis_url`, `alerts.redis_password` (joined into the URL by the service, percent-encoded, so a password may hold any character), `alerts.destinations.<name>` with `provider` and its fields (Discord `webhook_url`; Telegram `bot_token`, `chat_id`; Slack `bot_token`, `channel`; Zulip `site_url`, `bot_email`, `api_key`, `stream`, `topic`), `alerts.credential_key` (32 bytes, base64; absent means personal destinations are unavailable and shared ones work), and the bounds `min_interval_secs`, `max_interval_secs`, `max_rules`, `max_destinations_per_administrator`, `evaluation_concurrency`, `evaluation_lock_secs`, `notifications_kept_per_rule`, `delivery_attempts`, `delivery_backoff_secs`, `delivery_timeout_secs`, `delivery_concurrency`.
 
-In the Helm chart, `insightV3Core.alerts.enabled` and `insightV3Core.alerts.redis` turn alerts on and point them at Redis; the chart renders the URL from the host and port and hands the password as its own setting read from the password Secret, so the password stays in the one Secret it is sealed in and never has to be URL-safe. Destination names are lowercase: the environment lowercases every key before the service reads it, and the chart refuses a name that is not already lowercase. Destinations come either from `insightV3Core.alerts.destinations` in values, rendered into the config Secret when the chart generates credentials, or from a Secret the operator seals and names in `insightV3Core.alerts.existingSecret`, which is how a gitops environment supplies them.
+In the Helm chart, `analytics.v3.alerts.enabled` and `analytics.v3.alerts.redis` turn alerts on and point them at Redis; the chart renders the URL from the host and port and hands the password as its own setting read from the password Secret, so the password stays in the one Secret it is sealed in and never has to be URL-safe. Destination names are lowercase: the environment lowercases every key before the service reads it, and the chart refuses a name that is not already lowercase. Destinations come either from `analytics.v3.alerts.destinations` in values, rendered into the config Secret when the chart generates credentials, or from a Secret the operator seals and names in `analytics.v3.alerts.existingSecret`, which is how a gitops environment supplies them.
 
 The credential key follows the same two paths: when the chart generates credentials it draws the key once and keeps it across upgrades through the same `lookup` the other generated credentials use; a gitops environment adds `APP__gears__insight_v3_core__config__alerts__credential_key` to the Secret it seals. An environment that adds neither keeps shared destinations and gains no personal ones. The key is backed up with that Secret: a lost key makes every personal credential unreadable, and the recovery is re-entering them.
 
-The service's own chart gains an optional egress NetworkPolicy, off by default like the authenticator's: DNS, the service's MariaDB, Redis, ClickHouse and identity by pod selector, and the internet minus loopback, private, link-local, carrier-grade NAT and unique-local ranges. It is defence in depth behind the in-process guard, and holds only where the cluster's network plugin enforces policies.
+The analytics chart gains an optional egress NetworkPolicy, off by default like the authenticator's: DNS, the service's MariaDB, Redis, ClickHouse and identity by pod selector, and the internet minus loopback, private, link-local, carrier-grade NAT and unique-local ranges. It is defence in depth behind the in-process guard, and holds only where the cluster's network plugin enforces policies.
 
 ## 4. Additional Context
 
@@ -504,4 +504,4 @@ Every check logs the rule, revision, outcome, reason, whether a notification was
 - **Parent PRD**: [Insight v3](../PRD.md), specifically `cpt-insightspec-v3-fr-create-alerts` and the inherited quality requirements.
 - **Parent DESIGN**: [Insight v3](../DESIGN.md).
 - **Applicable ADRs**: [Separate service](../ADR/0001-separate-service.md), [BullMQ schedules the alert checks](../ADR/0009-bullmq-schedules-alert-checks.md).
-- **Implementation**: `src/backend/services/insight-v3-core/src/domain/alerts`, `store/alerts.rs`, `store/alert_schedule.rs`, `store/destinations.rs`, `store/providers`, `api/alerts.rs`, `api/alert_destinations.rs`, `mcp/alerts.rs`; the egress NetworkPolicy in `src/backend/services/insight-v3-core/helm`; portal screens in `src/frontend/src/components/alerts`, `src/frontend/src/lib/alerts`, `src/frontend/src/queries/alerts.ts`, the `portal.custom.alerts.*` and `portal.custom.destinations.*` routes.
+- **Implementation**: `src/backend/services/analytics/src/v3/domain/alerts`, `store/alerts.rs`, `store/alert_schedule.rs`, `store/destinations.rs`, `store/providers`, `api/alerts.rs`, `api/alert_destinations.rs`, `mcp/alerts.rs`; the egress NetworkPolicy in the analytics chart `src/backend/services/analytics/helm`; portal screens in `src/frontend/src/components/alerts`, `src/frontend/src/lib/alerts`, `src/frontend/src/queries/alerts.ts`, the `portal.custom.alerts.*` and `portal.custom.destinations.*` routes.

@@ -19,8 +19,6 @@
 #   ${ARGO_INSTANCE_ID}     — required: must match the Argo controller's
 #                              `instanceID:` config, otherwise the controller
 #                              ignores the workflow.
-#   ${ARGO_SERVICE_ACCOUNT} — SA the workflow pods run under (chart provides
-#                              {release}-reconcile)
 #
 # We submit `ingestion-pipeline` (not bare `airbyte-sync`) so the chained
 # DAG fires sync → dbt-run. Otherwise
@@ -44,8 +42,7 @@ metadata:
 spec:
   # `schedules:` (array) is the Argo Workflows >=3.5 schema. The legacy
   # singular `schedule:` is rejected by the new CRD with a strict-decoding
-  # `unknown field "spec.schedule"` error (same fix as the chart's
-  # reconcile-cron.yaml, PR #549).
+  # `unknown field "spec.schedule"` error.
   schedules: ${SCHEDULES}
   timezone: UTC
   concurrencyPolicy: Forbid
@@ -54,7 +51,6 @@ spec:
     labels:
       insight.cyberfabric.com/sync-instance: ${CRON_NAME}
   workflowSpec:
-    serviceAccountName: ${ARGO_SERVICE_ACCOUNT}
     workflowTemplateRef:
       name: ingestion-pipeline
     arguments:

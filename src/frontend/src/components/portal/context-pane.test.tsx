@@ -125,7 +125,7 @@ const ZONE_PATHS: Record<string, string> = {
   person: "/people/boss@x",
   people: "/people/boss@x/team",
   reports: "/reports/builder",
-  manage: "/manage/assistant",
+  manage: "/manage/news",
   custom: "/dashboards",
 };
 
@@ -211,17 +211,6 @@ describe("Home pane", () => {
   it("offers a member no My dashboards, since only administrators own dashboards", () => {
     pane();
     expect(screen.queryByText("My dashboards")).toBeNull();
-  });
-
-  it("shows Starter dashboards as planned only with planned sections on", () => {
-    mocks.isAdmin = true;
-    const { unmount } = pane();
-    expect(screen.queryByText("Starter dashboards")).toBeNull();
-    unmount();
-
-    mocks.showPlanned = true;
-    pane();
-    expect(buttonFor("Starter dashboards")).toHaveAttribute("aria-disabled", "true");
   });
 });
 
@@ -380,6 +369,16 @@ describe("People pane", () => {
     expect(portalRouter.pathname).toBe("/people/me%40x/team/metrics");
   });
 
+  it("offers the own Work profile to a viewer with no reports", async () => {
+    mocks.canSeeOthers = false;
+    inZone("person");
+    pane();
+
+    await userEvent.click(screen.getByText("Work profile"));
+
+    expect(portalRouter.pathname).toBe("/people/me%40x/work-profile");
+  });
+
   it("keeps the cohort views while the reach answer is in flight", () => {
     mocks.canSeeOthers = false;
     mocks.reachPending = true;
@@ -522,7 +521,7 @@ describe("People pane on Metrics view", () => {
   });
 
   it("lists the views without the work chart on the scoring page", () => {
-    act(() => portalRouter.go("/people/boss@x/team/score"));
+    act(() => portalRouter.go("/people/work-profiles"));
     pane();
 
     expect(screen.getByText("Work profiles")).toBeInTheDocument();
@@ -588,17 +587,6 @@ describe("Manage pane", () => {
     pane();
     expect(screen.getByText(/Platform usage/i)).toBeInTheDocument();
   });
-
-  it("shows Access as planned only with planned sections on", () => {
-    inZone("manage");
-    const { unmount } = pane();
-    expect(screen.queryByText("Access")).toBeNull();
-    unmount();
-
-    mocks.showPlanned = true;
-    pane();
-    expect(buttonFor("Access")).toHaveAttribute("aria-disabled", "true");
-  });
 });
 
 describe("Reports pane", () => {
@@ -606,15 +594,6 @@ describe("Reports pane", () => {
     inZone("reports");
     pane();
     expect(buttonFor("Report builder")).toHaveAttribute("data-active");
-  });
-
-  it("lists what is planned and opens none of it", () => {
-    inZone("reports");
-    mocks.showPlanned = true;
-    pane();
-    for (const label of ["Snapshots", "Export PDF / HTML", "Templates"]) {
-      expect(buttonFor(label)).toHaveAttribute("aria-disabled", "true");
-    }
   });
 });
 
@@ -698,18 +677,6 @@ describe("Dashboards pane", () => {
     await screen.findByText("14");
     expect(screen.queryByText("delivery")).toBeNull();
   });
-
-  it("shows the planned browse filter only with planned sections on", () => {
-    inZone("custom");
-    const { unmount } = pane();
-    expect(screen.queryByText("Starred")).toBeNull();
-    unmount();
-
-    mocks.showPlanned = true;
-    pane();
-    expect(buttonFor("Starred")).toHaveAttribute("aria-disabled", "true");
-    expect(buttonFor("Starter")).toHaveAttribute("aria-disabled", "true");
-  });
 });
 
 describe("Home pane", () => {
@@ -754,7 +721,7 @@ describe("ContextPane highlight", () => {
     ["overview", "At a glance"],
     ["aicost", "Overview"],
     ["people", "My team"],
-    ["manage", "AI assistant config"],
+    ["manage", "What's new"],
   ])("highlights the item %s opens on", (zone, label) => {
     inZone(zone);
     pane();
@@ -777,8 +744,7 @@ describe("Dashboards pane folders", () => {
   const onTheList = (folder?: string) => {
     inZone("custom");
     act(() => {
-      portalRouter.go("/dashboards");
-      if (folder) portalRouter.set({ folder });
+      portalRouter.go(folder ? `/dashboards/folders/${folder}` : "/dashboards");
     });
   };
 
@@ -787,10 +753,10 @@ describe("Dashboards pane folders", () => {
     pane();
 
     const platform = await screen.findByRole("link", { name: /Platform/ });
-    expect(platform).toHaveAttribute("href", "/dashboards?folder=f1");
+    expect(platform).toHaveAttribute("href", "/dashboards/folders/f1");
     expect(platform.closest("li")).toHaveTextContent("3");
     const unfiled = screen.getByRole("link", { name: /Unfiled/ });
-    expect(unfiled).toHaveAttribute("href", "/dashboards?folder=unfiled");
+    expect(unfiled).toHaveAttribute("href", "/dashboards/folders/unfiled");
     expect(unfiled.closest("li")).toHaveTextContent("11");
   });
 
@@ -808,8 +774,8 @@ describe("Dashboards pane folders", () => {
   it("keeps the picked tags when switching folder", async () => {
     inZone("custom");
     act(() => {
-      portalRouter.go("/dashboards");
-      portalRouter.set({ folder: "f1", tag: ["Ops"] });
+      portalRouter.go("/dashboards/folders/f1");
+      portalRouter.set({ tag: ["Ops"] });
     });
     pane();
 
@@ -818,8 +784,8 @@ describe("Dashboards pane folders", () => {
         screen.getByRole("link", { name: label }).getAttribute("href")!.split("?")[1],
       );
     await screen.findByRole("link", { name: /Product/ });
-    expect(Object.fromEntries(query(/Product/))).toEqual({ folder: "f2", tag: "Ops" });
-    expect(Object.fromEntries(query(/Unfiled/))).toEqual({ folder: "unfiled", tag: "Ops" });
+    expect(screen.getByRole("link", { name: /Product/ })).toHaveAttribute("href", "/dashboards/folders/f2?tag=Ops");
+    expect(screen.getByRole("link", { name: /Unfiled/ })).toHaveAttribute("href", "/dashboards/folders/unfiled?tag=Ops");
     expect(Object.fromEntries(query(/All dashboards/))).toEqual({ tag: "Ops" });
   });
 

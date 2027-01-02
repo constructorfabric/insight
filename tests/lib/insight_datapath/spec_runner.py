@@ -15,6 +15,9 @@ on the way out and responses on the way back, and a test asserts in the spec's t
 
 A spec may also seed a neighbour: another tenant's world in the same warehouse, built
 and minted beside its own, which no read of this tenant may ever see.
+
+Specs that each own a tenant share one build: every spec seeds under its tenant, one
+dbt pass builds them all, and each reads through its own tenant's caller.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from insight_datapath.caller import StandCaller
 from insight_datapath.ch_seeder import CHSeeder
 from insight_datapath.dbt_runner import DbtRunner
 from insight_datapath.fixture_loader import IdentityAccount, TestYaml
+from insight_datapath.identity_reset import forget_spec_identity
 from insight_datapath.metric_expect import Ledger, MetricResponse
 from insight_datapath.reset import clear
 from insight_datapath.subjects import SubjectError, Subjects
@@ -151,7 +155,7 @@ class SpecRun:
     to_person_id: dict[str, str]
     to_email: dict[str, str]
     ledger: Ledger
-    bindings: Bindings
+    bindings: Bindings | None
     _test_name: str = ""
     _open: list[MetricResponse] = field(default_factory=list)
 
@@ -173,11 +177,19 @@ class SpecRun:
 
     def bind(self, account: IdentityAccount) -> None:
         """Apply one operator decision after gold is built, as a correction lands in production."""
-        self.bindings.apply([account], {}, self.to_person_id)
+        self._bindings().apply([account], {}, self.to_person_id)
 
     def detach(self, account: IdentityAccount) -> None:
         """Move the account to a person of its own, undoing whatever this or an earlier run bound."""
-        self.bindings.detach(account)
+        self._bindings().detach(account)
+
+    def _bindings(self) -> Bindings:
+        if self.bindings is None:
+            raise RuntimeError(
+                f"{self.spec.name}: this run cannot bind or detach: no operator of tenant "
+                f"{self.tenant} is known"
+            )
+        return self.bindings
 
     def end(self) -> None:
         """Every row the test selected must have its view's required fields asserted."""
@@ -209,6 +221,119 @@ def run_spec(
         ch_seeder.seed_bronze(neighbour_bronze, neighbour.spec.schemas)
         touched |= set(neighbour.spec.touched_tables)
 
+    _build_identity_inputs(dbt_runner, tracked, touched)
+    cast = declared_people(spec.bronze, excluding=caller_email)
+    if cast:
+        subjects.publish()
+    if neighbour is not None and declared_people(neighbour.spec.bronze, excluding=caller_email):
+        neighbour.subjects.publish()
+    person_ids, of_record = _resolve(spec, subjects, cast, caller_email)
+
+    bindings.apply(spec.identity_accounts, spec.identity_aliases, person_ids)
+
+    _build_gold(dbt_runner)
+
+    return SpecRun(
+        spec=spec,
+        caller=caller,
+        tenant=tenant,
+        to_person_id=person_ids,
+        to_email=canonical_emails(person_ids, of_record),
+        ledger=ledger,
+        bindings=bindings,
+    )
+
+
+@dataclass(frozen=True)
+class OwnTenant:
+    """A spec seeded under a tenant of its own, and the caller who reads it there."""
+
+    spec: TestYaml
+    subjects: Subjects
+    caller: StandCaller
+    caller_email: str
+    bindings: Bindings | None = None
+
+
+def run_own_tenants(
+    members: list[OwnTenant],
+    *,
+    ch_seeder: CHSeeder,
+    dbt_runner: DbtRunner,
+    ledger: Ledger,
+) -> list[SpecRun]:
+    """Seed every spec under its own tenant, build them all once, and read each apart.
+
+    A binding is an operator decision in one tenant. A member binds through the
+    operator of its own tenant; a member without one is refused if it carries bindings.
+    A tenant forgets the identity rows earlier specs left, so a reused account starts unbound.
+    """
+    tenants = [member.subjects.tenant_id for member in members]
+    if len(set(tenants)) != len(tenants):
+        raise ValueError(f"own-tenant specs must not share a tenant: {tenants}")
+    for member in members:
+        _refuse_a_foreign_operator(member)
+
+    tracked = TrackedModels(dbt_runner, ch_seeder)
+    clear(ch_seeder.cfg, ch_seeder.ledger.drain())
+    forgotten = forget_spec_identity(ch_seeder.cfg, tenants)
+    touched: set[tuple[str, str]] = set()
+    for member in members:
+        ch_seeder.seed_bronze(
+            keyed_under(member.spec.bronze, member.subjects.tenant_id), member.spec.schemas
+        )
+        touched |= set(member.spec.touched_tables)
+
+    _build_identity_inputs(dbt_runner, tracked, touched)
+    resolved = []
+    for member in members:
+        cast = declared_people(member.spec.bronze, excluding=member.caller_email)
+        if cast or forgotten[member.subjects.tenant_id]:
+            member.subjects.publish()
+        person_ids, of_record = _resolve(member.spec, member.subjects, cast, member.caller_email)
+        if member.bindings is not None:
+            member.bindings.apply(
+                member.spec.identity_accounts, member.spec.identity_aliases, person_ids
+            )
+        resolved.append((person_ids, of_record))
+
+    _build_gold(dbt_runner)
+
+    return [
+        SpecRun(
+            spec=member.spec,
+            caller=member.caller,
+            tenant=member.subjects.tenant_id,
+            to_person_id=person_ids,
+            to_email=canonical_emails(person_ids, of_record),
+            ledger=ledger,
+            bindings=member.bindings,
+        )
+        for member, (person_ids, of_record) in zip(members, resolved, strict=True)
+    ]
+
+
+def _refuse_a_foreign_operator(member: OwnTenant) -> None:
+    """A member binds only through the operator of its own tenant."""
+    carries = bool(member.spec.identity_accounts or member.spec.identity_aliases)
+    if member.bindings is None:
+        if carries:
+            raise ValueError(
+                f"{member.spec.name}: an own-tenant spec with bindings needs the operator of "
+                f"tenant {member.subjects.tenant_id}"
+            )
+        return
+    if member.bindings.tenant != member.subjects.tenant_id:
+        raise ValueError(
+            f"{member.spec.name}: its operator acts in tenant {member.bindings.tenant}, "
+            f"not in {member.subjects.tenant_id}"
+        )
+
+
+def _build_identity_inputs(
+    dbt_runner: DbtRunner, tracked: TrackedModels, touched: set[tuple[str, str]]
+) -> None:
+    """Build the slice of staging and silver the seeded tables feed, then the identity inputs."""
     staging, silver = dbt_runner.derive_selectors(touched)
     tracked.build(staging, with_ancestors=True)
 
@@ -219,11 +344,12 @@ def run_spec(
         tracked.run(["class_focus_metrics"], full_refresh=True)
 
     tracked.run(["identity_inputs"], full_refresh=True)
-    cast = declared_people(spec.bronze, excluding=caller_email)
-    if cast:
-        subjects.publish()
-    if neighbour is not None and declared_people(neighbour.spec.bronze, excluding=caller_email):
-        neighbour.subjects.publish()
+
+
+def _resolve(
+    spec: TestYaml, subjects: Subjects, cast: set[str], caller_email: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The person ids identity minted for the spec's people, and those of its records."""
     emails = all_persona_emails(spec.bronze, excluding=caller_email)
     of_record = subjects.person_ids_of_records(spec.bronze.get(_HR_RECORDS) or [])
     person_ids = {**subjects.person_ids(emails), **of_record}
@@ -235,21 +361,12 @@ def run_spec(
             "identity inputs those records feed, so an address with a record and no person "
             "means resolution declined it."
         )
+    return person_ids, of_record
 
-    bindings.apply(spec.identity_accounts, spec.identity_aliases, person_ids)
 
+def _build_gold(dbt_runner: DbtRunner) -> None:
     dbt_runner.run("tag:identity:map")
     # `build`, not `run`: gold carries ~30 singular build-integrity tests plus
     # the schema generics, and no other pre-merge suite executes them — the
     # datapath specs are the only place gold is built over real data.
     dbt_runner.build("tag:gold")
-
-    return SpecRun(
-        spec=spec,
-        caller=caller,
-        tenant=tenant,
-        to_person_id=person_ids,
-        to_email=canonical_emails(person_ids, of_record),
-        ledger=ledger,
-        bindings=bindings,
-    )

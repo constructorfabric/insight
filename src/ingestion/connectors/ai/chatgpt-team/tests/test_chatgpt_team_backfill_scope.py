@@ -25,8 +25,6 @@ _USAGE_URL = f"{PROXY_URL}/api/subscriptions/{ORG_ID}/usage"
 _NOW = "2026-08-19T11:30:00Z"
 _FAR_BACK = "2026-01-05"
 
-# What the subscription streams must ask for whatever `start_date` says: today
-# and the 30 days before it.
 _FIXED_BILLING_WINDOW = {"start_date": "2026-07-20", "end_date": "2026-08-19"}
 
 _ANALYTICS_STREAMS = [

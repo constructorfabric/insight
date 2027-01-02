@@ -5,8 +5,9 @@ import { resolveText } from "@/i18n/localized-text";
 
 import { visibleCatalogues } from "@/lib/custom/catalogues";
 import { useDashboardBrowse } from "@/lib/custom/dashboard-browse";
+import { useDashboardListSearch } from "@/lib/custom/dashboard-list-search";
 import { FoldersGroup } from "@/components/portal/folder-rows";
-import { CountBadge, UnbuiltRow } from "@/components/portal/pane-nav";
+import { CountBadge } from "@/components/portal/pane-nav";
 import { PinnedGroup } from "@/components/portal/pinned-rows";
 import { PaneGroupLabel } from "@/components/portal/pane-group-label";
 import {
@@ -16,12 +17,19 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
-import { dashboardBrowsePlanned, starterDashboards } from "@/lib/portal/nav-model";
+import { useViewer } from "@/auth";
+import { folderFromPath } from "@/lib/portal/thing-on-path";
+import { rememberChoice, storedSearchForPath } from "@/lib/portal/portal-choices";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useIsAdmin } from "@/queries/identity-me";
 
-const DASHBOARD_ROUTES = new Set(["/_shell/dashboards/", "/_shell/dashboards/$name"]);
+const DASHBOARD_ROUTES = new Set([
+  "/_shell/dashboards/",
+  "/_shell/dashboards/$name",
+  "/_shell/dashboards/folders/",
+  "/_shell/dashboards/folders/$folder",
+]);
 
 export function CustomNav() {
   const { t } = useTranslation();
@@ -29,8 +37,11 @@ export function CustomNav() {
   const { isAdmin } = useIsAdmin();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const routeId = useRouterState({ select: (s) => s.matches.at(-1)?.routeId });
-  const { folder, tag, owned } = usePortalSearch();
-  const browse = useDashboardBrowse(tag);
+  const folder = folderFromPath(pathname);
+  const { owned } = usePortalSearch();
+  const listSearch = useDashboardListSearch();
+  const { personId } = useViewer();
+  const browse = useDashboardBrowse(listSearch.tag);
   const onDashboards = routeId != null && DASHBOARD_ROUTES.has(routeId);
 
   return (
@@ -43,11 +54,9 @@ export function CustomNav() {
               <SidebarMenuItem key={narrowed ?? "all"}>
                 <SidebarMenuButton
                   isActive={onDashboards && !folder && owned === narrowed}
+                  onClick={() => rememberChoice(personId, "owned", narrowed, "dashboards")}
                   render={
-                    <Link
-                      to="/dashboards"
-                      search={{ owned: narrowed, tag }}
-                    />
+                    <Link to="/dashboards" search={{ ...listSearch, owned: narrowed }} />
                   }
                 >
                   <Icon />
@@ -56,11 +65,6 @@ export function CustomNav() {
                 {count != null ? <CountBadge>{count}</CountBadge> : null}
               </SidebarMenuItem>
             ))}
-            {showPlanned
-              ? dashboardBrowsePlanned().map((item) => (
-                  <UnbuiltRow key={item.id} item={item} />
-                ))
-              : null}
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
@@ -81,6 +85,7 @@ function CatalogueGroup({
   showPlanned: boolean;
 }) {
   const { t } = useTranslation();
+  const { personId } = useViewer();
   return (
     <SidebarGroup>
       <PaneGroupLabel>{t("nav.groups.catalogue")}</PaneGroupLabel>
@@ -92,7 +97,12 @@ function CatalogueGroup({
                 <SidebarMenuButton
                   data-planned={planned || undefined}
                   isActive={pathname.startsWith(to)}
-                  render={<Link to={to} />}
+                  render={
+                    <Link
+                      to={to}
+                      search={() => storedSearchForPath(to, personId)}
+                    />
+                  }
                   className={planned ? "" : undefined}
                 >
                   <Icon />
@@ -109,31 +119,29 @@ function CatalogueGroup({
 
 export function HomeDashboardsGroup() {
   const { t } = useTranslation();
-  const showPlanned = usePortalShowPlanned();
-  const mine = useDashboardBrowse().find((row) => row.owned === "me");
-  const starter = showPlanned ? starterDashboards() : null;
+  const listSearch = useDashboardListSearch();
+  const { personId } = useViewer();
+  const mine = useDashboardBrowse(listSearch.tag).find((row) => row.owned === "me");
 
-  if (!mine && !starter) return null;
+  if (!mine) return null;
 
   return (
     <SidebarGroup>
       <PaneGroupLabel>{t("nav.groups.dashboards")}</PaneGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu>
-          {mine ? (
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<Link to="/dashboards" search={{ owned: "me" }} />}
-              >
-                <mine.icon />
-                <span>{resolveText(t, mine.label)}</span>
-              </SidebarMenuButton>
-              {mine.count != null ? (
-                <CountBadge>{mine.count}</CountBadge>
-              ) : null}
-            </SidebarMenuItem>
-          ) : null}
-          {starter ? <UnbuiltRow item={starter} /> : null}
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              onClick={() => rememberChoice(personId, "owned", "me", "dashboards")}
+              render={<Link to="/dashboards" search={{ ...listSearch, owned: "me" }} />}
+            >
+              <mine.icon />
+              <span>{resolveText(t, mine.label)}</span>
+            </SidebarMenuButton>
+            {mine.count != null ? (
+              <CountBadge>{mine.count}</CountBadge>
+            ) : null}
+          </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>

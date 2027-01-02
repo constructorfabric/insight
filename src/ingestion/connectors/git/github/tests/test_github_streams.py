@@ -243,7 +243,6 @@ def test_pull_requests_trim_body_and_hoist_author(http_mocker: HttpMocker) -> No
     assert len(rec["title"]) == 1024
     assert rec["author_login"] == "alice"
     assert (rec["author_id"], rec["author_type"]) == (4242, "User")
-    # A head branch in another repository is the only fork signal here.
     assert rec["head_repo_full_name"] == "contributor/app"
     assert rec["head_label"] == "contributor:feat"
     assert rec["base_sha"] == "f" * 40
@@ -438,7 +437,6 @@ def test_pull_request_diff_stats_come_from_the_list_node(http_mocker: HttpMocker
     assert (rec["additions"], rec["deletions"], rec["changed_files"]) == (120, 7, 3)
     assert rec["pull_number"] == 31
     assert rec["repo_full_name"] == "acme/app"
-    # REST reports merged_at but never who merged it.
     assert (rec["merged_by_login"], rec["merged_by_id"]) == ("bob", 77)
     assert (rec["author_login"], rec["author_id"]) == ("alice", 4242)
     assert rec["review_decision"] == "APPROVED"
@@ -737,7 +735,6 @@ def test_issue_timeline_carries_board_and_field_changes(http_mocker: HttpMocker)
     assert (field["field_name"], field["prev_value"], field["new_value"]) == ("Estimate", "3", "5")
     kind = by_type["IssueTypeChangedEvent"]
     assert (kind["prev_value"], kind["new_value"]) == ("Task", "Bug")
-    # Identifiers, not just labels: a rename must not orphan the history.
     assert field["field_id"] == "IFN_1"
     assert (kind["prev_value_id"], kind["new_value_id"]) == ("IT_task", "IT_bug")
     assert board["field_id"] == "", "a board move changes no native issue field"
@@ -1116,8 +1113,6 @@ def test_commit_authors_state_carries_the_authors_since_date(http_mocker: HttpMo
 
     assert not output.errors
     assert len(output.records) == 1
-    # The record has no date of its own; it carries the author's last commit
-    # date, which is what the cursor observes.
     assert output.records[0].record.data["last_committed_date"] == committed
     assert output.state_messages, "an incremental child must emit state"
     state = output.state_messages[-1].state.stream.stream_state.__dict__
@@ -1174,6 +1169,26 @@ def test_a_resumed_commit_authors_sync_lists_from_one_window_before_the_saved_da
         assert all(_instant(value) == _instant(one_window_before) for value in since), since
         lookups = [r.url for r in resume_mocker._mocker.request_history if "/commits/" in r.url]
         assert len(lookups) == 1, f"one author listed, one lookup: {lookups}"
+
+
+@freezegun.freeze_time(_FROZEN)
+def test_a_commit_pushed_late_with_a_date_below_the_cursor_is_read_by_the_next_sync(http_mocker: HttpMocker) -> None:
+    config = GithubConfigBuilder().build()
+    http_mocker.get(HttpRequest(_REPOS_URL, query_params=ANY_QUERY_PARAMS), _repos_page())
+    http_mocker.get(
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS),
+        [
+            _commits_page(_commit_row("a" * 40, "2026-06-15T10:00:00+00:00")),
+            _commits_page(_commit_row("b" * 40, "2026-06-08T10:00:00+00:00")),
+        ],
+    )
+
+    first = read_stream(_CONNECTOR, "commits", config)
+    assert not first.errors
+    resumed = read_stream(_CONNECTOR, "commits", config, state=[m.state for m in first.state_messages][-1:])
+
+    assert not resumed.errors
+    assert "b" * 40 in [r.record.data["sha"] for r in resumed.records]
 
 
 @freezegun.freeze_time(_FROZEN)
@@ -1483,8 +1498,6 @@ def test_issue_fields_catalogue_carries_identity_and_options(http_mocker: HttpMo
     assert by_id["IFMS_1"]["is_multi"] is True
     assert by_id["IFN_1"]["is_multi"] is False
     assert json.loads(by_id["IFN_1"]["options_json"]) == [], "a number field admits no options"
-    # The REST issue payload names a field by its numeric id and the timeline
-    # by node id; both must resolve to this one catalogue row.
     assert by_id["IFN_1"]["field_database_id"] == "222"
     assert by_id["IFSS_1"]["field_database_id"] == "111"
     assert by_id["IFN_1"]["unique_key"].endswith(":acme:issue_field:IFN_1")
@@ -2172,6 +2185,55 @@ def test_a_moved_card_brings_its_issue_back_into_the_timeline_walk(http_mocker: 
 
 
 @freezegun.freeze_time(_FROZEN)
+def test_a_resumed_sync_walks_no_issue_whose_card_is_older_than_the_newest_move(http_mocker: HttpMocker) -> None:
+    config = GithubConfigBuilder().build()
+    http_mocker.get(HttpRequest(_REPOS_URL, query_params=ANY_QUERY_PARAMS), _repos_page())
+    http_mocker.get(
+        HttpRequest(f"{GH_URL}/repos/acme/app/issues", query_params=ANY_QUERY_PARAMS),
+        HttpResponse(body=json.dumps([]), status_code=200),
+    )
+    _mock_projects_parent(http_mocker, [{"id": "PVT_1", "number": 5}])
+    cards = [
+        {
+            "updated_at": moved,
+            "content": {"__typename": "Issue", "number": number, "repository": {"nameWithOwner": "acme/app"}},
+        }
+        for number, moved in ((7, "2026-06-25T10:00:00Z"), (8, "2026-06-25T06:00:00Z"))
+    ]
+    page_info = {"hasNextPage": False, "endCursor": None}
+    http_mocker.post(
+        HttpRequest(f"{GH_URL}/graphql", body=_project_card_issues_body("PVT_1")),
+        HttpResponse(
+            body=json.dumps({"data": {"node": {"items": {"pageInfo": page_info, "nodes": cards}}}}), status_code=200
+        ),
+    )
+    no_events = {"data": {"repository": {"issue": {"timelineItems": {"pageInfo": page_info, "nodes": []}}}}}
+    for number in (7, 8):
+        http_mocker.post(
+            HttpRequest(
+                f"{GH_URL}/graphql",
+                body=_graphql_body("issue_timeline_events", {"owner": "acme", "name": "app", "number": number}),
+            ),
+            HttpResponse(body=json.dumps(no_events), status_code=200),
+        )
+
+    def walked() -> list[int]:
+        bodies = [r.json() for r in http_mocker._mocker.request_history if r.method == "POST"]
+        return [b["variables"]["number"] for b in bodies if "number" in b["variables"]]
+
+    first = read_stream(_CONNECTOR, "issue_timeline_events", config)
+    assert not first.errors
+    assert sorted(walked()) == [7, 8]
+
+    resumed = read_stream(
+        _CONNECTOR, "issue_timeline_events", config, state=[m.state for m in first.state_messages][-1:]
+    )
+
+    assert not resumed.errors
+    assert walked()[2:] == [7]
+
+
+@freezegun.freeze_time(_FROZEN)
 def test_link_events_collapse_six_payload_shapes_into_one_target(http_mocker: HttpMocker) -> None:
     """Each link event names the other end under its own key — subIssue,
     parent, blockingIssue, blockedIssue, subject, canonical. Downstream has to
@@ -2272,15 +2334,11 @@ def test_link_events_collapse_six_payload_shapes_into_one_target(http_mocker: Ht
         assert by_event[event_id]["link_target_number"] == 11, event_id
         assert by_event[event_id]["link_target_repo_full_name"] == "acme/app", event_id
         assert by_event[event_id]["link_target_type"] == "Issue", event_id
-    # A hierarchy link may cross repositories, so the target's repository is
-    # part of its identity and not decoration.
     assert by_event["L3"]["link_target_repo_full_name"] == "acme/other"
-    # Only the connect and duplicate pairs state a __typename of their own.
     assert by_event["L6"]["link_target_type"] == "PullRequest"
     assert by_event["L6"]["link_target_number"] == 42
     assert by_event["L7"]["link_target_type"] == "Issue"
     assert by_event["L7"]["is_cross_repository"] is True
-    # An event that is not a link leaves the columns empty rather than guessing.
     _no_literal_none(output.records)
 
 
@@ -2341,9 +2399,6 @@ def test_issue_links_snapshot_carries_every_link_set(http_mocker: HttpMocker) ->
     assert [n["number"] for n in json.loads(row["blocked_by_json"])] == [5]
     assert json.loads(row["blocking_json"]) == [], "an empty set is empty, never absent"
     assert [n["number"] for n in json.loads(row["closed_by_pull_requests_json"])] == [42]
-    # The vendor's own counts travel with the sets: a nested connection cannot
-    # be paginated here, so the count is the only way a truncated set is
-    # visible at all.
     assert row["sub_issues_total"] == 2
     assert row["blocking_total"] == 0
     assert row["closed_by_pull_requests_total"] == 1

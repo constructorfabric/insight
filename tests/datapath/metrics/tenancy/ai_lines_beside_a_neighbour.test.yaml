@@ -1,0 +1,24 @@
+spec_version: 1
+description: >
+  Metrics: ai.accepted_lines and ai.removed_lines with a second tenant in the
+  same warehouse.
+
+  This tenant: alice accepts 7 lines and removes 1 on 2026-01-05 in Cursor. The
+  neighbour (ai/ai_lines under another tenant) carries the same address, the
+  same Cursor source and user id and the same report key, with alice at 40
+  and 8, plus bob and carol.
+
+  Alice reads 7 and 1, from Cursor only, and is the only member of her
+  department here.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+
+  bronze_cursor.cursor_daily_usage:
+    # date 1767571200000 ms = 2026-01-05.
+    - $ref: ../templates/cursor_usage.yaml#/templates/alice
+      unique_key: cursor-alice-20260105
+      date: 1767571200000
+      acceptedLinesAdded: 7
+      acceptedLinesDeleted: 1

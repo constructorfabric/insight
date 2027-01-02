@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by run.sh and convert.sh: the creators of warehouse relations the
+# Sourced by run.sh: the creators of warehouse relations the
 # rig drives, each the way the installation runs it — the chart's
 # clickhouse-migrate Job, reduced to its command under its env; the pinned
 # destination-clickhouse, configured by reconcile's composer; dbt, with the
@@ -243,13 +243,16 @@ sweep_ledger() {
   echo "  $(tail -n 1 "${log}")"
 }
 
-# The Argo dbt-run step's shape: the profile from dbt_profiles.py, the
-# connector's selector, the unbuildable models excluded. Leaves
-# <target>/run_results.json for check.py.
+# The Argo dbt-run step's shape: the profile from dbt_profiles.py, logged in
+# as the sync user the deploy hook provisions, the connector's selector, the
+# unbuildable models excluded. Leaves <target>/run_results.json for check.py.
 dbt_build() {
-  local target="$1" profiles="${WORKDIR}/profiles" log="$1.log" unbuildable excluded=()
+  local target="$1" profiles="${WORKDIR}/profiles" log="$1.log" unbuildable excluded=() sync_user
   mkdir -p "${profiles}"
-  python3 "${SCRIPTS}/dbt_profiles.py" --target migrate --profiles-dir "${profiles}" --correlated-subqueries
+  sync_user="$(render_migrate_job | yq -r '.spec.template.spec.containers[0].env[] | select(.name == "CLICKHOUSE_SYNC_USER") | .value')"
+  [[ -n "${sync_user}" ]] || { echo "  the chart rendered no sync user" >&2; return 1; }
+  CLICKHOUSE_USER="${sync_user}" CLICKHOUSE_PASSWORD="${CLICKHOUSE_SYNC_PASSWORD}" \
+    python3 "${SCRIPTS}/dbt_profiles.py" --target migrate --profiles-dir "${profiles}" --correlated-subqueries
   (
     cd "${SCRIPTS}/../dbt"
     unbuildable="$(dbt --quiet run-operation list_unbuildable_models \

@@ -22,7 +22,6 @@ helm list -A                                   # against the inventory table bel
 kubectl get sc                                 # cinder, must be the default; cinder-ext4 beside it
 kubectl get clusterissuer                      # insight-selfsigned + insight-ca, both Ready
 kubectl -n mariadb get user insight -o jsonpath='{.spec.maxUserConnections}{"\n"}'   # 100
-kubectl -n insight get sa argo-workflow
 kubectl -n airbyte get role insight-airbyte-auth-reader
 ```
 
@@ -37,7 +36,8 @@ See the [permissions in the credentials runbook](credentials-runbook.md#3-verify
 | **L-1** | Cluster: nodes, CNI, OpenStack Cinder CSI driver, public DNS record | the cloud platform | assumed; deploy scripts hard-fail without the CSI driver, Insight is gated on DNS |
 | **L0** | Edge + PKI: Envoy Gateway (`GatewayClass`/`Gateway`/`EnvoyProxy`), cert-manager + the two-step `ClusterIssuer` chain, the `cinder` and `cinder-ext4` StorageClasses | the deployment repository | named in `values.yaml`; never created here |
 | **L2** | Datastores under their operators (ClickHouse, MariaDB, Redis, Redpanda), plus Airbyte and Argo — each in its own namespace | the deployment repository | addressed by in-cluster Service DNS; never created here |
-| **L2** | Generate-once Secrets + the realm ConfigMap the release consumes by name | the deployment repository | referenced by name; `enabled: false` in `inventory.yaml` |
+| **L2** | Generate-once Secrets the release consumes by name | the deployment repository | referenced by name; `enabled: false` in `inventory.yaml` |
+| **L2** | `Secret/insight-seed-persona` (the persona password) | the deploy workflow, from `TEST_STAND_PERSONA_PASSWORD` | written before each `make deploy`; `enabled: false` in `inventory.yaml` |
 | **L3** | **The umbrella release `insight` — every value in `values.yaml`** | **this directory** | **owned; changed by CI on every merge to `main`** |
 
 The single most important structural fact: **the release renders its own edge
@@ -52,6 +52,7 @@ that does not exist is created successfully and serves nothing.
 The cluster must serve `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` in `admissionregistration.k8s.io/v1`.
 The release creates both resources and binds the Workflow policy with the `Deny` action.
 Create the release and Airbyte namespaces before you apply the CI deployer RBAC.
+Also create `insight-connector-secrets` with the ownership metadata of the `insight` release, as [the credentials runbook](credentials-runbook.md) shows. The chart owns this namespace, and the CI deployer cannot create namespaces.
 
 `deploy-all.sh` runs each `deploy-<svc>.sh` then its `validate-<svc>.sh`,
 stopping at the first failure. The order is not interchangeable:
@@ -107,7 +108,7 @@ Ordered roughly by how badly the failure misleads.
 | # | Setting (correct value) | What breaks / how it presents |
 |---|---|---|
 | 1 | **`maxUserConnections: 100`** on MariaDB `User/insight` (operator default is 10) | One account backs four pools + the bundled Keycloak's own 100. Identity-Resolution and the analytics `migrate` hook Job crash-loop on `1226 … max_user_connections`; the **deploy** dies with a misleading `client rate limiter … context deadline exceeded`. If a deploy times out mentioning a rate limiter, read `insight-identity-resolution` logs first. |
-| 2 | **`clickhouse.host` = the per-pod Service** `chi-clickhouse-clickhouse-0-0…` (not the fan-out `clickhouse-clickhouse`) | The stand runs standalone (`clickhouse.clusterMode` off: Atomic databases, plain `*MergeTree`). DDL through a fan-out Service scatters across servers that then disagree; migration fails part-way with `UNKNOWN_TABLE`→`HTTP 404`. Per-pod name used even at one replica. A clustered stand sets `clusterMode` + `clusterName`, moves `clickhouse.host` to the cluster-wide Service and converts first (`docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md`). |
+| 2 | **`clickhouse.host` = the per-pod Service** `chi-clickhouse-clickhouse-0-0…` (not the fan-out `clickhouse-clickhouse`) | The stand runs standalone (`clickhouse.clusterMode` off: Atomic databases, plain `*MergeTree`). DDL through a fan-out Service scatters across servers that then disagree; migration fails part-way with `UNKNOWN_TABLE`→`HTTP 404`. Per-pod name used even at one replica. A clustered stand sets `clusterMode` + `clusterName`, moves `clickhouse.host` to the cluster-wide Service and copies the data by hand first (`INSERT ... SELECT`). |
 | 3 | **`redis.host` = replication primary** `redis-master.redis…` (not Redis Cluster, not Sentinel) | The authenticator's Rust client has no `cluster` feature; a clustered Redis answers `MOVED` it can't follow. `/auth/login` → 500 for everyone, pods Ready. `-master` selects the operator's `redis-role=master` label, so it survives failover. |
 | 4 | **Argo `singleNamespace: false` + matching `instanceID`** (`argo-workflows-argo`) | With `true` the controller watches only `argo` while the CronWorkflows live in `insight`; a mismatched/empty instanceID makes labelled objects invisible. CronWorkflows sit with `status: {}` forever, zero Workflows — reads as "nothing triggered yet". |
 | 5 | **Argo `controller.workflowNamespaces` stays `[argo]`** — do not add `insight` | That list only controls where the chart *creates* the workflow SA/Role; `insight` already has one applied by `kubectl`. Adding it → Argo upgrade fails `invalid ownership metadata`. Cross-namespace *watch* comes from the ClusterRole `singleNamespace: false` renders. |
@@ -116,11 +117,11 @@ Ordered roughly by how badly the failure misleads.
 | 8 | **`mariadb.host` = `-primary` Service** (not round-robin `mariadb`) | Galera certifies every write cluster-wide; concurrent writers on different members conflict. The analytics `migrate` Job fails `1213` deadlocks. Same for `keycloak.database.host`. |
 | 9 | **`redpanda.brokers` = one `host:9093` string** (9093 is the *internal* listener; no 9092 exists) | The chart hands it to a Kafka client verbatim; a bare host silently becomes `:9092`, never connects, pods healthy. Deploy-repo preflight refuses any entry without a colon-port. |
 | 10 | **`authenticator.tlsDiscovery.enabled: true` + a Ready `ClusterIssuer/insight-ca`** | Not optional: the chart mounts `insight-authenticator-authn-tls-cert` **non-optionally** into analytics + identity-resolution. Off, or an issuer that can't sign → both sit `ContainerCreating` until `--wait` times out (message names a timeout, not a cert). |
-| 11 | **`authenticator.oidc.externalIdClaim: idp_sub`** — not `sub` | keycloak-config-cli creates users via the admin REST API, where Keycloak assigns its own `sub` and discards the document's; the bring-up copies the roster UUID into an `idp_sub` attribute+mapper. With `sub`: every login authenticates then `login_denied_unknown_person` against a full `identity.persons`. |
-| 12 | **Generated realm's user profile: `unmanagedAttributePolicy: ENABLED`** | Keycloak 26 always runs the declarative profile and *discards* undeclared attributes. Without it `tenant_id`/`org_unit`/`idp_sub` vanish on import, mappers emit nothing, login fails `id_token carries no non-empty idp_sub`. Realm looks right in the console. |
-| 13 | **`keycloakConfig.filesLocations: "/config/*.json"`** (chart default is `*.yaml`) | The roster realm is JSON; default pattern matches zero files and config-cli **errors** on an empty glob → the hook Job fails the whole upgrade (loud, but costs a deploy to learn). |
+| 11 | **`tenants[0].localLogin.externalIdClaim: idp_sub`** — not `sub` | keycloak-config-cli creates users through the admin REST API, and Keycloak gives each user its own `sub`. The chart puts the roster UUID into the user attribute `idp_sub`. With `sub`: every login authenticates, then `login_denied_unknown_person` against a full `identity.persons`. |
+| 12 | **`localLoginUsers.insight` comes from `make local-login-values`** | `make deploy` writes it from the seed roster before helm. A hand-written list can disagree with `identity.persons`; then a persona authenticates and resolves to nobody. |
+| 13 | **`keycloakConfig.allowLocalLogin: true` + `INSIGHT_SEED_PERSONA_PASSWORD` in `keycloakConfig.extraEnv`** | The chart refuses `localLogin` without the first. Without the second, the realm users get no usable password, and every persona sign-in fails. |
 | 14 | **`keycloak.hostname` ends in `/kc`** | Keycloak 26 hostname-v2 doesn't fold `--http-relative-path` into the advertised issuer. Wrong → server advertises an issuer the browser can't reach; discovery fails looking like TLS/routing. In-cluster pair: `keycloakConfig.url: http://insight-keycloak:8085/kc` + `allowInsecureUrl: true`. |
-| 15 | **`authenticator.oidc.sourceType` = what the seeder writes** (`keycloak`) | `seed-stand.sh` reads it back out of `insight-authenticator-config` (one writer). Disagree → both halves succeed, login authenticates then resolves to nobody. Same symptom as §11, different cause. |
+| 15 | **`tenants[0].localLogin.sourceType` = what the seeder writes** (`keycloak`) | `seed-stand.sh` reads it back from `idp__local_login` in `insight-authenticator-config` (one writer). Disagree → both halves succeed, login authenticates then resolves to nobody. Same symptom as §11, different cause. |
 | 16 | **`frontend.route.enabled: false`** (the gateway owns the only `/`) | Two HTTPRoutes claiming `/` on one host are resolved by **creation timestamp**, oldest wins, both `Accepted`. A second route (incl. the deploy-repo maintenance page, which claims `/` with no hostname) silently bypasses auth or dead-ends. Removing the maintenance page is a required step. |
 | 17 | **App routes attach with `sectionName: https`** (the named listener) | The Gateway also has a hostname-less catch-all 443 listener for bare-address/unknown-Host. A route narrows a listener's hostname, never widens it — so app routes name a hostname and the catch-all doesn't. Wrong section mixes the two populations. |
 | 18 | **`insight-db-creds` exists WITHOUT Helm's ownership label** | The chart detects BYO by the *absence* of `managed-by=Helm` and skips its own copy. Anything claiming the name for Helm → install aborts `invalid ownership metadata`. (Dry-run shows the chart emitting its own copy — Helm skips `lookup` on dry runs; don't "fix" it.) |
@@ -130,10 +131,10 @@ Ordered roughly by how badly the failure misleads.
 | 22 | **`cinder` is the cluster DEFAULT StorageClass** (the annotation, not just existence) | Every datastore names `cinder` explicitly, but Airbyte's bundled PostgreSQL/MinIO take the default. The Airbyte deploy script hard-fails unless the default is exactly `cinder`, so this one is caught. |
 | 23 | **Non-default securityContexts on MariaDB/Redis/ClickHouse/Airbyte-PVCs** | This Cinder deployment doesn't apply `fsGroup` ownership to new volumes, so each entrypoint chowns its own data dir. Without them: permission-denied crash loops on first start of a fresh volume. Not candidates for "tightening" without fixing volume ownership. |
 | 24 | **Edge Service: pinned address + `keep-floatingip: true` + `externalTrafficPolicy: Cluster`** | `keep-floatingip` is why a rebuild keeps the same public name. A pinned address still attached elsewhere → Gateway never gets an address, deploy times out. `Local` costs reachability for nothing (Cloudflare fronts; real client is in `CF-Connecting-IP`). **Brand-new stand: use `auto`.** |
-| 25 | **Config-Secret changes don't roll pods — accepted gap, manual restart** | Analytics/Authenticator/Identity-Resolution/v3 Core read `insight-<svc>-config` via `envFrom`; `checksum/config` hashes only each subchart's ConfigMap, not the Secret. A changed Secret leaves the pod spec identical → stale config on Ready pods. After a deliberate change: `kubectl -n insight rollout restart deploy/insight-analytics deploy/insight-authenticator deploy/insight-identity-resolution deploy/insight-v3-core`. |
+| 25 | **Config-Secret changes don't roll pods — accepted gap, manual restart** | Analytics/Authenticator/Identity-Resolution read `insight-<svc>-config` via `envFrom` (analytics also reads `insight-v3-core-config` for its v3 gear); `checksum/config` hashes only each subchart's ConfigMap, not the Secret. A changed Secret leaves the pod spec identical → stale config on Ready pods. After a deliberate change: `kubectl -n insight rollout restart deploy/insight-analytics deploy/insight-authenticator deploy/insight-identity-resolution`. The analytics restart also reloads `insight-v3-core-config`. |
 | 26 | **Post-deploy HTTPRoute `Accepted` check** — `helm --wait` doesn't wait on route status | A route the Gateway rejects leaves the release `deployed` and the site dark; `Accepted` alone still 503s if the `backendRef` is missing. The deploy/workflow assert `Accepted`+`ResolvedRefs` after the upgrade. |
 | 27 | **Helm 4 `--server-side=true --force-conflicts`** named explicitly | Helm 4.2+ defaults `--server-side` to `auto` (= whatever the last revision used), so a release whose last apply went client-side breaks with `forceConflicts enabled when serverSideApply disabled` — inherited from *how someone ran the previous upgrade*. |
-| 28 | **Sizing values that move together** | CH + Keeper `replicasCount` in lockstep with the wait counts (and CH not scaled without the cluster-mode conversion, §2); `MARIADB_BUFFER_POOL` with the MariaDB memory request (InnoDB never exceeds the buffer pool). Broken → a wait that never fires, or DB that ignores its memory. |
+| 28 | **Sizing values that move together** | CH + Keeper `replicasCount` in lockstep with the wait counts (and CH not scaled without the move to cluster mode, §2); `MARIADB_BUFFER_POOL` with the MariaDB memory request (InnoDB never exceeds the buffer pool). Broken → a wait that never fires, or DB that ignores its memory. |
 | 29 | **Template placeholders (`__INSIGHT_HOST__` etc.) rendered only via deploy scripts** | A literal `__FOO__` is valid YAML; it reaches the API server as a hostname/quantity and fails at admission naming neither stand nor file. The repo fails a deploy on any leftover placeholder AND if a literal creeps back into a template. |
 
 ## Incidents that shaped this environment
@@ -144,7 +145,7 @@ not facts about any real deployment.
 | Incident | What broke | Guard now holding it |
 |---|---|---|
 | **Fork-downgrade wedge** | Chart version resolved from `.insight-version` in a stale checkout → a downgrade; helm rewrites live Deployments into the older shape and wedges. A post-check comparing only against the *requested* version calls it a pass. | Resolver reads the OCI registry's latest tag first; the deploy workflow + `recreate-test-stand.sh` both refuse a version older than what's deployed. |
-| **`TEST_STAND_SEED_EMAIL` drift** | Dev-lead address declared in two places (realm + seeder flag) with no agreement check; only that one login fails. | `seed-stand.sh` reads the address out of the applied realm ConfigMap (keyed on the roster UUID). The flag survives only as an explicit, warned override. |
+| **`TEST_STAND_SEED_EMAIL` drift** | Dev-lead address declared in two places (realm + seeder flag) with no agreement check; only that one login fails. | `make deploy` writes the address into `localLoginUsers`, and `seed-stand.sh` reads it back from the release values (keyed on the roster UUID). `TEST_STAND_SEED_EMAIL` now goes to the deploy, not to the seed. |
 | **730-day seed window** | Seed window wider than the analytics API's max queryable period → every window-derived request 400s, looking like a broad data problem. | Both stands seed 730 days on purpose, so the trap is live: no test may read `data_window` raw. One shared helper (`tests/stand/api/analytics/query_window`) clamps every request to the queryable tail, and a reconciliation must pass the same clamped period to both sides or it compares two different periods. |
 | **Pending-upgrade wedge** | An interrupted `helm upgrade` leaves the release `pending-upgrade`, which helm refuses to upgrade over; every later deploy fails generically. | `make deploy` checks release status first and refuses with an explicit fix; the workflow's step timeout stays ABOVE helm's own `--timeout`, so helm times out and unwinds instead of being SIGKILLed mid-upgrade. |
 | **Diagnostics-allowlist retreat** | The workflow published curated cluster diagnostics into the public log; an allowlist like that only ever grows. | A failed run prints only the dead stage + edge probe status codes. Full output is read operator-side. |
@@ -182,10 +183,8 @@ rebuilding from the rendered release alone will miss all of it.
 
   | Secret | Key | Read by |
   |---|---|---|
-  | `insight-v3-core-token` | `token` (`openssl rand -hex 32`) | insight-v3-core, the raw-data ingest token |
   | `insight-v3-service-key` | `key.pem` (EC P-256, PKCS#8) | insight-v3-core scoring; its public key is `authenticator.serviceTokens.services.insight-v3` in `values.yaml` |
   | `insight-mcp-creds` | `clickhouse-password` | analytics `/mcp` and the SQL API, as ClickHouse user `insight_mcp` |
-  | `insight-sql-api-creds` | `token` (`openssl rand -hex 32`) | analytics SQL API |
 
   Other Secrets include `insight-authenticator-signing-keys`
   (ES256, generate-once — a new key logs everyone out), `insight-keycloak-admin`,
@@ -194,17 +193,9 @@ rebuilding from the rendered release alone will miss all of it.
   Secrets in `clickhouse`/`mariadb`/`redis`, and `airbyte-auth-secrets` (Airbyte
   makes it on first boot; warned about, not failed on). A seeded stand needs
   **no GitHub OAuth App**.
-- **The realm ConfigMap** `<release>-keycloak-config-realms` holds exactly one
-  key (`realm-insight.json`), written `--dry-run | apply` so it prunes the other
-  login mode's file. On a seeded stand the realm is **generated, not checked
-  in**, then post-processed to add `idp_sub` (§11) + the user profile (§12); the
-  seed reads the dev-lead address back from it (keep `.users[].id` and
-  `.users[].email` intact). See [One roster, two projections](#one-roster-two-projections).
-- **`argo-workflow` SA + Role + RoleBinding in `insight`**, applied by `kubectl`
-  **outside** the release (so `helm uninstall` can't strip it from queued
-  workflows). The Role needs `create`/`patch` on `workflowtaskresults` — Argo
-  3.4+ has each step report through the pod's own SA, and without it steps die
-  `forbidden` before the user container starts.
+- **No realm ConfigMap.** The chart renders the realm of the one tenant in
+  `tenants`. `make deploy` writes its users (§12). The seed reads the dev-lead
+  address back from them. See [One roster, two projections](#one-roster-two-projections).
 - **Gateway + two-step ClusterIssuer chain**, as manifests: `Gateway/insight`
   (annotation `cert-manager.io/cluster-issuer: insight-ca`, HTTP→HTTPS 301
   redirect) and `insight-selfsigned` → `Certificate/insight-ca` (in the
@@ -233,10 +224,10 @@ authenticates and resolves to nobody, every pod Ready, release `deployed`.
   operator-supplied value, which is why it came apart — and why the fix is
   removing that input, not adding a downstream check.
 - **The realm is the source of truth.** `seed-stand.sh` reads the dev-lead
-  address from the applied realm ConfigMap, keyed on `DEV_LEAD_UUID` (the
-  generator writes it as each user's `id`, making the lookup total). Regenerate
-  the realm and the seed follows; `--email` overrides for a stand whose realm
-  came from elsewhere (and reproduces the failure above if pointed at this one).
+  address from `localLoginUsers` in the release values, keyed on
+  `DEV_LEAD_UUID` (the generator writes it as each user's `id`). Deploy again
+  and the seed follows. `--email` overrides it, and reproduces the failure
+  above on this stand.
 - **Nothing below this line checks it.** The seed preflight asserts an address
   is *set*, not that anyone answers to it; the downstream detectors are the
   smoke gate and the suite behind it, both of which `stages` can skip. Sibling
@@ -255,7 +246,7 @@ guards an empty read rather than publishing an empty projection).
 
 Seeding discovers everything from the cluster — datastore hosts, tenant,
 identity DB, seeder image, login source type, and the dev-lead address (from
-the realm ConfigMap) — so nothing is copied from the deployment repo and
+the release values) — so nothing is copied from the deployment repo and
 nothing can drift.
 
 ## Recreating a stand of this shape
@@ -285,8 +276,8 @@ takes over.
     `singleNamespace: false` and the `instanceID` match (§4).
 11. **Run the not-a-helm-install bootstrap** — compose `insight-db-creds`
     (no Helm label), the ES256 key, keycloak-admin + OIDC secrets,
-    `insight-keycloak-config`, generate+pack the realm, apply the
-    `argo-workflow` SA. Remove any maintenance route (§16).
+    `insight-keycloak-config`. The realm needs
+    no step here: the chart renders it from `tenants`. Remove any maintenance route (§16).
     Give `insight-db-creds` every key that
     [*Secrets created outside the release*](#bootstrap-steps-that-are-not-a-helm-install)
     lists. Generate each key the list marks *generated once* with

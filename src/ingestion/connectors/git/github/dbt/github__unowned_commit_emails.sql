@@ -53,9 +53,11 @@ every_author AS (
     SELECT * FROM pull_request_commits
 ),
 
+-- INVARIANT: this model gives one source id to an address of several instances. The id of a
+-- removed instance hides the address from the operator of the instance that still runs.
 candidates AS (
     SELECT *
-    FROM every_author
+    FROM {{ without_removed_instances('every_author', ['github']) }}
     WHERE email != ''
       AND seen_at IS NOT NULL
 )
@@ -70,7 +72,7 @@ SELECT
     assumeNotNull(max(c.seen_at)) AS last_committed_at,
     sum(1) AS commit_idents
 FROM candidates AS c
-LEFT ANTI JOIN {{ ref('github__account_emails') }} AS owned
+LEFT ANTI JOIN {{ without_removed_instances(ref('github__account_emails'), ['github']) }} AS owned
     ON owned.email = c.email
     AND owned.insight_tenant_id = c.insight_tenant_id
 GROUP BY c.email, c.insight_tenant_id

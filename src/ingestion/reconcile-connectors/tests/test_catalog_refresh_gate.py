@@ -5,43 +5,49 @@ so a sync on a catalog older than the definition wipes the columns the new
 definition renamed (constructorfabric/insight#4401). The connection's
 `catalog:` tag records which definition its catalog came from; until it names
 the current one, every pass retries the refresh, leaves the schedule as it is
-and triggers no sync. The pass that refreshes it unsuspends the schedule.
+and triggers no sync. The pass that refreshes it unsuspends the schedule, and
+syncs only when it recorded the tag or published the definition.
 
 Run: pytest src/ingestion/reconcile-connectors/tests
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 from pathlib import Path
 
-from reconcile_inputs import sync_user
+import pytest
+from reconcile_inputs import PROVISION_ONLY, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "collaboration" / "zoom"
 TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 SOURCE_NAME = f"zoom-main-{TENANT}"
-SECRET_HASH = "c" * 64
+EMPTY_DATA_CFG_HASH = hashlib.sha256(b"{}").hexdigest()
 DESTINATION = "dest-1"
 
 #: Airbyte answered from files the test writes; every write is recorded, and
 #: a tag write lands in the listing so the next tick reads it back.
-STUBS = """
+STUBS = (
+    """
 kubectl() {
   case "$*" in
     *' patch '*) printf 'RESUME %s\\n' "$*" >> "$CALLS" ;;
-    *) printf '{"stringData": {}}' ;;
+    *) printf '{"metadata": {"resourceVersion": "1"}, "data": {}}' ;;
   esac
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf '%s\\tnone\\tdef-1\\n' "$DEF_ACTION"; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_sources()      { printf 'noop\\tsrc-1\\n'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *'; }
 ab_workspace_id()        { printf 'ws-1'; }
 ab_list_connections()    { cat "$CONNECTIONS"; }
 ab_get_connection()      { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[0]))' "$CONNECTIONS"; }
+ab_unused_tag_ids()      { :; }
 ab_resolve_tags()        { python3 -c 'import json,sys; print(json.dumps([{"name": n} for n in json.loads(sys.argv[1])]))' "$2"; }
 ab_patch_connection_tags() {
   printf 'TAG %s\\n' "$(python3 -c 'import json,sys; print(",".join(t["name"] for t in json.loads(sys.argv[1])))' "$2")" >> "$CALLS"
@@ -60,6 +66,8 @@ reconcile_refresh_catalog() {
 argo_apply_cronworkflow() { printf 'APPLY %s\\n' "$1" >> "$CALLS"; }
 argo_submit_sync_trigger() { printf 'SYNC_TRIGGER %s\\n' "$1" >> "$CALLS"; }
 """
+    + PROVISION_ONLY
+)
 
 
 def tick(
@@ -72,13 +80,13 @@ def tick(
     export INSIGHT_NAMESPACE=insight INSIGHT_TENANT_ID={TENANT} CONNECTORS_DIR="{ROOT.parent / "connectors"}"
     export AIRBYTE_URL=http://127.0.0.1:1
     export CONNECTIONS="{tmp_path / "connections.json"}" CALLS="{calls}"
-    export ARGO_SERVICE_ACCOUNT=example-account REFRESH={refresh} DEF_ACTION={def_action}
+    export REFRESH={refresh} DEF_ACTION={def_action}
     source "{ROOT}/lib/reconcile.sh"
     {stubs}
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector zoom "{CONNECTOR_DIR}" {version} nocode "" "" \\
-      bronze_zoom main insight-zoom-main {SECRET_HASH} 0 0 "" ""
+      bronze_zoom main insight-zoom-main 0 0 "" "" ws-1
     """
     result = subprocess.run(
         ["bash", "-c", script],
@@ -97,7 +105,7 @@ def seed(tmp_path: Path, *tags: str) -> None:
         "sourceId": "src-1",
         "destinationId": DESTINATION,
         "name": f"{SOURCE_NAME}-conn",
-        "tags": [{"name": name} for name in ("insight", f"cfg-hash:{SECRET_HASH[:12]}", *tags)],
+        "tags": [{"name": name} for name in ("insight", f"cfg-hash:{EMPTY_DATA_CFG_HASH[:12]}", *tags)],
     }
     (tmp_path / "connections.json").write_text(json.dumps([connection]), encoding="utf-8")
 
@@ -158,16 +166,19 @@ def test_a_new_definition_version_needs_a_new_refresh(tmp_path: Path) -> None:
     assert len(catalog_tag(tmp_path)) == 1 and catalog_tag(tmp_path) != first
 
 
-def test_a_failed_unsuspend_leaves_the_tag_unwritten_so_the_next_pass_retries(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("def_action", "syncs"), [("noop", []), ("republish", ["SYNC_TRIGGER zoom"])])
+def test_a_failed_unsuspend_leaves_the_tag_unwritten_so_the_next_pass_retries(
+    tmp_path: Path, def_action: str, syncs: list[str]
+) -> None:
     seed(tmp_path)
     failing = STUBS.replace(
         """*' patch '*) printf 'RESUME %s\\n' "$*" >> "$CALLS" ;;""",
         """*' patch '*) printf 'RESUME-FAILED\\n' >> "$CALLS"; return 1 ;;""",
     )
     assert failing != STUBS
-    rc, calls = tick(tmp_path, stubs=failing)
+    rc, calls = tick(tmp_path, def_action=def_action, stubs=failing)
     assert rc != 0
-    assert calls == ["REFRESH conn-1", "APPLY zoom", "RESUME-FAILED", "SYNC_TRIGGER zoom"]
+    assert calls == ["REFRESH conn-1", "APPLY zoom", "RESUME-FAILED", *syncs]
     assert catalog_tag(tmp_path) == []
 
     rc, retried = tick(tmp_path)

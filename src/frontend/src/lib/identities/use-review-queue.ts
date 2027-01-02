@@ -19,6 +19,8 @@ export function useReviewQueue(sources: readonly string[]) {
     capped,
     askedForMore,
     loadingMore: attention.isFetching && attention.isPlaceholderData,
+    loadAll:
+      capped && readLength < QUEUE_MAX_ITEMS ? () => setReadLength(QUEUE_MAX_ITEMS) : null,
     loadMore:
       capped && readLength < QUEUE_MAX_ITEMS
         ? () => setReadLength((asked) => Math.min(asked * 2, QUEUE_MAX_ITEMS))

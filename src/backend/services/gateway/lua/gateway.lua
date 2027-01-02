@@ -98,9 +98,12 @@ local function parse_max_age(cache_control)
     return v and tonumber(v) or nil
 end
 
+-- SAFETY: a grant serves only the Host it was exchanged on; the authenticator checks that Host.
 local function resolve_bearer(cookie, sid)
+    local host = ngx.var.host
+    local key = host .. ":" .. sid
     local cache = ngx.shared[CACHE]
-    local jwt, tenant = unpack_grant(cache:get(sid))
+    local jwt, tenant = unpack_grant(cache:get(key))
     if jwt then
         return jwt, nil, tenant
     end
@@ -113,7 +116,7 @@ local function resolve_bearer(cookie, sid)
     )
     local res, err = httpc:request_uri(cfg.authz_url, {
         method = "GET",
-        headers = { ["Cookie"] = cookie },
+        headers = { ["Cookie"] = cookie, ["X-Gateway-Host"] = host },
     })
     if not res then
         return nil, function() return errors.unavailable(err) end
@@ -133,7 +136,7 @@ local function resolve_bearer(cookie, sid)
     -- Fixed-size shm with native LRU: set(), never safe_set() (DESIGN 3.11).
     local ttl = parse_max_age(res.headers["Cache-Control"])
     if ttl and ttl > 0 then
-        cache:set(sid, pack_grant(bearer, tenant), ttl)
+        cache:set(key, pack_grant(bearer, tenant), ttl)
     end
     return bearer, nil, tenant
 end
@@ -195,22 +198,28 @@ function _M.exchange()
     return limit_tenant(tenant)
 end
 
+-- The MCP resource of each tenant is on its own Host, so the challenge names that Host.
+local function resource_metadata_on_host(resource_metadata_url)
+    local metadata = resource_metadata_url
+    if metadata == nil or metadata == "" then
+        metadata = cfg.mcp_resource_metadata_url
+    end
+    if metadata == nil then
+        return nil
+    end
+    local host = ngx.var.host
+    return (string.gsub(metadata, "^(https?://)[^/:]+", function(scheme)
+        return scheme .. host
+    end, 1))
+end
+
 function _M.pass_bearer(resource_metadata_url, scope)
     local authorization = ngx.var.http_authorization
     local scheme, token = string.match(authorization or "", "^(%S+) (%S+)$")
     if not scheme or string.lower(scheme) ~= "bearer" or not token then
-        local metadata = resource_metadata_url
-        if metadata == nil or metadata == "" then
-            metadata = cfg.mcp_resource_metadata_url
-        end
-        return errors.bearer_unauthorized(metadata, scope)
+        return errors.bearer_unauthorized(resource_metadata_on_host(resource_metadata_url), scope)
     end
 
-    ngx.req.clear_header("Cookie")
-    set_request_context()
-end
-
-function _M.pass_instance_token()
     ngx.req.clear_header("Cookie")
     set_request_context()
 end
@@ -241,7 +250,8 @@ local function exchange_api_token(token, scope, resource)
         return nil, "unauthenticated"
     end
     local cache = ngx.shared[API_TOKEN_CACHE]
-    local key = "api_token:" .. scope .. ":" .. (resource or "") .. ":" .. key_id .. ":"
+    local host = ngx.var.host
+    local key = "api_token:" .. host .. ":" .. scope .. ":" .. (resource or "") .. ":" .. key_id .. ":"
         .. sha256_hex(token)
     local cached_jwt, cached_tenant = unpack_grant(cache:get(key))
     if cached_jwt then
@@ -265,7 +275,7 @@ local function exchange_api_token(token, scope, resource)
     local res, err = httpc:request_uri(cfg.api_token_authz_url, {
         method = "GET",
         query = { scope = scope, resource = resource },
-        headers = { ["Authorization"] = "Bearer " .. token },
+        headers = { ["Authorization"] = "Bearer " .. token, ["X-Gateway-Host"] = host },
     })
     if not res then
         return nil, api_token_unavailable(err)
@@ -297,7 +307,8 @@ local V3_API_SCOPE = "v3:api"
 local V3_DATA_WRITE_SCOPE = "v3:data-write"
 local V3_MCP_SCOPE = "v3:mcp"
 local READ_METHODS = { GET = true, HEAD = true, OPTIONS = true }
-local V3_API_PREFIX = "/api/v3"
+-- INVARIANT: every path prefix a v3 request can carry in the access phase, after the route rewrite.
+local V3_PATH_PREFIXES = { "/api/v3", "/v3" }
 -- INVARIANT: these are every v3 path that writes data records or dataset declarations.
 local V3_DATA_WRITE_PREFIXES = { "/v1/raw-data", "/v1/datasets" }
 
@@ -309,8 +320,11 @@ local function v3_api_scope(method, path)
     if READ_METHODS[method] then
         return V3_API_SCOPE
     end
-    if under(path, V3_API_PREFIX) then
-        path = string.sub(path, #V3_API_PREFIX + 1)
+    for _, prefix in ipairs(V3_PATH_PREFIXES) do
+        if under(path, prefix) then
+            path = string.sub(path, #prefix + 1)
+            break
+        end
     end
     for _, prefix in ipairs(V3_DATA_WRITE_PREFIXES) do
         if under(path, prefix) then
@@ -356,7 +370,7 @@ end
 function _M.api_token()
     local token = presented_api_token()
     if not token then
-        return _M.pass_instance_token()
+        return errors.sql_api_unauthorized()
     end
 
     local jwt, failure, tenant = exchange_api_token(token, SQL_API_SCOPE)
@@ -388,10 +402,7 @@ function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
 
     local jwt, failure, tenant = exchange_api_token(token, V3_MCP_SCOPE, resource)
     if not jwt then
-        local metadata = resource_metadata_url
-        if metadata == nil or metadata == "" then
-            metadata = cfg.mcp_resource_metadata_url
-        end
+        local metadata = resource_metadata_on_host(resource_metadata_url)
         return refuse_api_token(failure, V3_MCP_SCOPE, function()
             return errors.bearer_unauthorized(metadata, scope)
         end)

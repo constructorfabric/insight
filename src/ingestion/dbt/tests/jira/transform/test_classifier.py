@@ -7,7 +7,8 @@ metadata, and require different results.
 
 from __future__ import annotations
 
-from conftest import Scenario, case
+from batch import case
+from conftest import PROD_SELECTOR, Scenario
 from helpers import event, field, issue, item
 
 TAGS = "customfield_10007"
@@ -141,39 +142,40 @@ def test_an_unclassifiable_field_stops_the_run(scenario: Scenario) -> None:
     assert "jira__task_field_kind" in attempt.log
 
 
-def test_a_service_management_sla_field_does_not_stop_the_run(scenario: Scenario) -> None:
-    sla = "customfield_10011"
-    scenario.seed(
-        fields=[
-            field(
-                sla,
-                name="Time to resolution",
-                schema_type="sd-servicelevelagreement",
-                schema_custom="com.atlassian.servicedesk:sd-sla-field",
-            )
-        ],
-        issues=[
-            issue(
-                "TST-1",
-                fields={
-                    sla: {
-                        "id": "1",
-                        "name": "Time to resolution",
-                        "completedCycles": [],
-                        "ongoingCycle": {
-                            "breached": False,
-                            "paused": False,
-                            "remainingTime": {"millis": 28800000, "friendly": "8h"},
-                        },
-                    }
-                },
-            )
-        ],
-    )
-    attempt = scenario.warehouse.dbt_status("run", "--select", "tag:jira,tag:staging")
+SLA = "customfield_10011"
 
-    assert attempt.success, attempt.log
-    assert scenario.journal(issue="TST-1", field=sla) == []
+
+# The shared build selecting the prod selector over this field is the run that must not stop.
+@case(
+    selector=PROD_SELECTOR,
+    fields=[
+        field(
+            SLA,
+            name="Time to resolution",
+            schema_type="sd-servicelevelagreement",
+            schema_custom="com.atlassian.servicedesk:sd-sla-field",
+        )
+    ],
+    issues=[
+        issue(
+            "TST-1",
+            fields={
+                SLA: {
+                    "id": "1",
+                    "name": "Time to resolution",
+                    "completedCycles": [],
+                    "ongoingCycle": {
+                        "breached": False,
+                        "paused": False,
+                        "remainingTime": {"millis": 28800000, "friendly": "8h"},
+                    },
+                }
+            },
+        )
+    ],
+)
+def test_a_service_management_sla_field_does_not_stop_the_run(scenario: Scenario) -> None:
+    assert scenario.journal(issue="TST-1", field=SLA) == []
 
 
 @case(

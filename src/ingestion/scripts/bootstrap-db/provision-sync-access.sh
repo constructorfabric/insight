@@ -111,9 +111,17 @@ printf 'REVOKE CREATE DATABASE ON dbt_test__audit.* FROM `%s`' "$user" | _ch_htt
 for table in task_field_roles task_value_map field_value_map field_value_defaults ai_seat_tier_map ai_credit_pricing; do
   printf 'GRANT CREATE TABLE ON config.%s TO `%s`' "$table" "$user" | _ch_http_query
 done
-for target in 'config.*' system.databases system.tables system.columns; do
+for target in 'config.*' ingestion_history.connector_removals system.databases system.tables system.columns; do
   printf 'GRANT SELECT ON %s TO `%s`' "$target" "$user" | _ch_http_query
 done
 if ch_cluster_mode; then
   printf 'GRANT CLUSTER, REMOTE ON *.* TO `%s`' "$user" | _ch_http_query
+  # INVARIANT: dbt-clickhouse sends SYSTEM SYNC REPLICA before it EXCHANGEs a rebuilt table model
+  # into place; without the grant every table model fails from its second build on.
+  for target in staging silver identity "$database"; do
+    printf 'GRANT SYSTEM SYNC REPLICA ON `%s`.* TO `%s`' "$target" "$user" | _ch_http_query
+  done
+  # INVARIANT: the pipeline identity-seed step logs in as this user, and its persons publish sizes
+  # the quorum insert from the replica count; without the grant the step fails with Code 497.
+  printf 'GRANT SELECT(database, table, active_replicas) ON system.replicas TO `%s`' "$user" | _ch_http_query
 fi

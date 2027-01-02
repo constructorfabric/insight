@@ -181,6 +181,13 @@
             "enabled": { "type": "boolean" }
           }
         },
+        "insightV3Core": {
+          "type": "object",
+          "properties": {
+            "deploy":      { "type": "boolean" },
+            "inAnalytics": { "type": "boolean" }
+          }
+        },
         "mcp": {
           "type": "object",
           "properties": {
@@ -228,6 +235,14 @@
     "mariadb":    { "$ref": "#/definitions/infraDep" },
     "redis":      { "$ref": "#/definitions/infraDep" },
     "redpanda":   { "$ref": "#/definitions/infraDep" },
+    "tenantDelete": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenantId": { "type": "string", "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$" },
+        "apply":    { "type": "boolean" }
+      }
+    },
     "audit": {
       "type": "object",
       "additionalProperties": false,
@@ -259,7 +274,6 @@
     },
 
     "analytics":          { "$ref": "#/definitions/appService" },
-    "insightV3Core":      { "$ref": "#/definitions/appService" },
     "identity":           { "$ref": "#/definitions/appService" },
     "frontend":           { "$ref": "#/definitions/appService" },
 
@@ -279,6 +293,7 @@
           "identityProviders": {},
           "admins":            {},
           "suspended":         {},
+          "localLogin":        {},
           "settings":          { "$ref": "#/definitions/tenantSettings" }
         }
       }

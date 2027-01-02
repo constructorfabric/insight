@@ -57,7 +57,7 @@
               },
               {
                 "$ref": "#/components/schemas/PersonSummaryResponse",
-                "description": "The person that the address of an unbound account names, by the rule\nthat the seed links with. Absent when the account has a binding or\nwhen the address is contested."
+                "description": "The person that the addresses of an unbound account name. Absent when\nthe account has a binding, or when its addresses name two or more\npersons."
               }
             ]
           },

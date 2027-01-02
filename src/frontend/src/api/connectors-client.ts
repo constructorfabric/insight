@@ -20,3 +20,9 @@ export function isScheduleBusy(error: unknown): boolean {
   const body = error.body as { context?: { reason?: string } } | null;
   return body?.context?.reason === "INSTANCE_BUSY";
 }
+
+export function refusalSentence(error: unknown): string | null {
+  if (!(error instanceof ConnectorsApiError)) return null;
+  const detail = (error.body as { detail?: unknown } | null)?.detail;
+  return typeof detail === "string" && detail !== "" ? detail : null;
+}

@@ -11,9 +11,9 @@ import { isPersonId } from "@/lib/metrics/entity";
 import { ADMIN_ASSIGNMENTS } from "./admin-assignments";
 import { catalogueHandlers } from "./catalogue-handlers";
 import { seedConnectorScheduleScenarios } from "./connector-schedule-scenarios";
+import { createConnectorInstanceMocks } from "./connector-instances";
 import { connectorScheduleMocks } from "./connector-schedules";
-import { connectorSyncDemo } from "@/lib/portal/connector-sync-demo";
-import { createConnectorSyncDemoHandlers } from "./connector-sync-demo";
+import { createConnectorMocks } from "./connectors";
 import { buildMetricDefinitions } from "./metric-definitions-factory";
 import { dashboardHandlers } from "./dashboard-handlers";
 import {
@@ -21,11 +21,12 @@ import {
   buildMetricDrilldownResponse,
 } from "./metric-drilldown-factory";
 import { buildMetricResultsResponse } from "./metric-results-factory";
-import { buildIngestionIntensity } from "./ingestion-factory";
 import { mockPeople } from "./identity-accounts";
 import { identityHandlers } from "./identity-handlers";
+import { scoringHandlers } from "./scoring-handlers";
 import { rosterFacts, rosterPeople } from "./identity-seed";
 import { pageOf } from "./paging";
+import { MOCK_SESSION } from "./mock-session";
 import { buildIdentityTree, PEOPLE, PEOPLE_BY_EMAIL } from "./registry";
 
 const defaultPerson = PEOPLE[0];
@@ -73,14 +74,6 @@ function personText(person: PersonSummary): string[] {
   );
 }
 
-const MOCK_SESSION = {
-  user: defaultPerson?.person_id ?? "00000000-0000-0000-0000-0000000000bb",
-  email: defaultPerson?.email ?? "bob.park@example.com",
-  tenant_id: "00000000-0000-0000-0000-000000000001",
-  roles: ["user"],
-  csrf_token: "mock-csrf-token",
-};
-
 const MOCK_SESSION_TTL_SECS = 600;
 const MOCK_REFRESH_LEAD_SECS = 90;
 
@@ -95,17 +88,7 @@ function mockSessionTiming(): { expires_at: number; refresh_at: number } {
 
 const AI_BASE = "/api/analytics/v1/ai";
 
-let mockCredential = { configured: true, hint: "wxyz" };
-let mockContextSeq = 0;
-let mockSystemPrompt: string | null = null;
-
-const DEFAULT_SYSTEM_PROMPT = [
-  "You explain one workplace metric to the person it describes.",
-  "",
-  "Say what the number is, how it moved, and how it sits against the team median. Offer the most likely reading, and name what would confirm or rule it out. Describe the system, never judge the person. If the data is too thin to support a reading, say so and stop.",
-  "",
-  "Four sentences at most. No headings, no bullet lists.",
-].join("\n");
+const mockCredential = { configured: true, hint: "wxyz" };
 
 const mockContext = new Map<
   string,
@@ -142,6 +125,7 @@ const mockContext = new Map<
 export const handlers = [
   ...dashboardHandlers,
   ...catalogueHandlers,
+  ...scoringHandlers,
   http.get("/auth/me", () =>
     HttpResponse.json({ ...MOCK_SESSION, ...mockSessionTiming() })
   ),
@@ -402,52 +386,11 @@ export const handlers = [
     }
     return HttpResponse.json(tree);
   }),
-  ...connectorHealthHandlers(),
+  ...connectorHandlers(),
   ...usageHandlers(),
-  ...ingestionHandlers(),
   ...feedbackHandlers(),
   ...aiAssistHandlers(),
 ];
-
-const INGESTION_GRAINS = new Set(["15m", "1s"]);
-const INGESTION_SERIES = new Set(["connector", "stream", "total"]);
-const BRONZE_SLUG = /^bronze_[a-z0-9_]{1,120}$/;
-
-function ingestionHandlers() {
-  return [
-    http.get(`${CONNECTORS_BASE}/ingestion/intensity`, ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      const grain = params.get("grain") ?? "15m";
-      const series = params.get("series");
-      const scope = params.get("scope");
-
-      const bad =
-        !INGESTION_GRAINS.has(grain) ||
-        (series !== null && !INGESTION_SERIES.has(series)) ||
-        (scope !== null && scope !== "" && !BRONZE_SLUG.test(scope));
-      if (bad) {
-        return HttpResponse.json(
-          {
-            status: 400,
-            title: "Bad Request",
-            detail: "unsupported ingestion parameter",
-          },
-          { status: 400 }
-        );
-      }
-
-      return HttpResponse.json(
-        buildIngestionIntensity({
-          grain: grain as "15m" | "1s",
-          series: (series ?? undefined) as never,
-          scope,
-          from: params.get("from"),
-          to: params.get("to"),
-        })
-      );
-    }),
-  ];
-}
 
 interface MockFeedback {
   feedback_id: string;
@@ -544,13 +487,19 @@ function syntheticDays(count: number) {
   return days;
 }
 
-function connectorHealthHandlers() {
-  if (connectorSyncDemo) return createConnectorSyncDemoHandlers();
+function connectorHandlers() {
+  if (import.meta.env.VITE_CONNECTOR_SCHEDULE_SCENARIOS === "true")
+    return [
+      ...connectorScheduleScenarioHandlers(),
+      ...createConnectorInstanceMocks().handlers,
+    ];
+
+  return createConnectorMocks().handlers;
+}
+
+function connectorScheduleScenarioHandlers() {
   const fixturesAnchoredAt = new Date();
-  const scenarios =
-    import.meta.env.VITE_CONNECTOR_SCHEDULE_SCENARIOS === "true"
-      ? seedConnectorScheduleScenarios(fixturesAnchoredAt)
-      : null;
+  const scenarios = seedConnectorScheduleScenarios(fixturesAnchoredAt);
   const minutesAgo = (minutes: number) =>
     new Date(fixturesAnchoredAt.getTime() - minutes * 60_000).toISOString();
 
@@ -598,12 +547,16 @@ function connectorHealthHandlers() {
     tenant_id: "00000000-0000-4000-8000-000000000001",
     source_id: sourceId,
     configured,
+    ...(configured && {
+      status: { state: "working" },
+      actions: ["sync_now", "pause"],
+    }),
     ...connectorScheduleMocks.summary(connector, sourceId, schedule, scenario),
     last_sync: histories[connector]?.[0] ?? null,
   });
 
   return [
-    ...(scenarios?.handlers ?? []),
+    ...scenarios.handlers,
     ...connectorScheduleMocks.handlers,
     http.get(`${CONNECTORS_BASE}/connector-health`, () => {
       const now = new Date();
@@ -613,7 +566,7 @@ function connectorHealthHandlers() {
         typical_read_interval_ms: 15 * 60_000,
         history_available: true,
         connectors: [
-          ...(scenarios?.rows.map(({ connector, sourceId }) =>
+          ...scenarios.rows.map(({ connector, sourceId }) =>
             summaryRow(
               connector,
               true,
@@ -621,7 +574,7 @@ function connectorHealthHandlers() {
               sourceId,
               true
             )
-          ) ?? []),
+          ),
           summaryRow("example-tracker", true, {
             suspended: false,
             crons: ["0 22 * * *", "0 10 * * *"],
@@ -784,72 +737,6 @@ function aiAssistHandlers() {
       HttpResponse.json({ enabled: true, model: "claude-sonnet-5" })
     ),
     http.get(`${AI_BASE}/credentials`, () => HttpResponse.json(mockCredential)),
-    http.put(`${AI_BASE}/credentials`, async ({ request }) => {
-      const body = (await request.json()) as { token?: string };
-      const token = body.token ?? "";
-      mockCredential = { configured: true, hint: token.slice(-4) };
-      return HttpResponse.json(mockCredential);
-    }),
-    http.delete(`${AI_BASE}/credentials`, () => {
-      mockCredential = { configured: false, hint: "" };
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.get(`${AI_BASE}/settings`, () =>
-      HttpResponse.json({
-        system_prompt: mockSystemPrompt ?? DEFAULT_SYSTEM_PROMPT,
-        is_default: mockSystemPrompt === null,
-      })
-    ),
-    http.put(`${AI_BASE}/settings`, async ({ request }) => {
-      const body = (await request.json()) as { system_prompt?: string };
-      mockSystemPrompt = body.system_prompt ?? "";
-      return HttpResponse.json({
-        system_prompt: mockSystemPrompt,
-        is_default: false,
-      });
-    }),
-    http.delete(`${AI_BASE}/settings`, () => {
-      mockSystemPrompt = null;
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.get(`${AI_BASE}/context`, () =>
-      HttpResponse.json({ items: [...mockContext.values()] })
-    ),
-    http.post(`${AI_BASE}/context`, async ({ request }) => {
-      const body = (await request.json()) as {
-        scope: "tenant" | "person";
-        title: string;
-        body: string;
-      };
-      mockContextSeq += 1;
-      const entry = {
-        id: `ctx-${mockContextSeq}`,
-        scope: body.scope,
-        title: body.title,
-        body: body.body,
-        updated_at: new Date().toISOString(),
-      };
-      mockContext.set(entry.id, entry);
-      return HttpResponse.json(entry, { status: 201 });
-    }),
-    http.patch(`${AI_BASE}/context/:id`, async ({ params, request }) => {
-      const id = String(params.id);
-      const existing = mockContext.get(id);
-      if (!existing) return new HttpResponse(null, { status: 404 });
-      const body = (await request.json()) as { title?: string; body?: string };
-      const updated = {
-        ...existing,
-        ...(body.title === undefined ? {} : { title: body.title }),
-        ...(body.body === undefined ? {} : { body: body.body }),
-        updated_at: new Date().toISOString(),
-      };
-      mockContext.set(id, updated);
-      return HttpResponse.json(updated);
-    }),
-    http.delete(`${AI_BASE}/context/:id`, ({ params }) => {
-      mockContext.delete(String(params.id));
-      return new HttpResponse(null, { status: 204 });
-    }),
     http.post(`${AI_BASE}/explain`, async ({ request }) => {
       const snapshot = (await request.json()) as {
         label?: string;

@@ -18,6 +18,7 @@ CLICKHOUSE_PORT=18123
 
 NS_INFRA=insight-infra
 NS_APP=insight
+NS_CONNECTOR_SECRETS=insight-connector-secrets
 # docker.io no longer serves the minio/minio tag the Airbyte chart pins. The
 # chart's bucket hook runs `/bin/mc config host add`, which a 2025 mc loops on,
 # so the replacement keeps the 2023 builds.
@@ -71,7 +72,7 @@ seed_declarative_manifest_versions() {
     INSERT INTO declarative_manifest_image_version (major_version, image_version, image_sha) VALUES
       (5, '5.17.0', 'sha256:9c6bfd080a247b7781ce5b25687e7c44e29d31315d0bf656584b38810521bbaa'),
       (6, '6.61.6', 'sha256:a86098c6af1cf9d0b4484f33c973981a4d4f16740924ce9325b01ee4c8ca33df'),
-      (7, '7.33.0', 'sha256:3343cc05b79b9a3c07fa90152bd5348da7154b44f63521857bd2a745883d85cd')
+      (7, '7.51.3', 'sha256:0a0d8aafeab32e19714a774dc909a52502d27b8fb99903c6eb61ef942b51c137')
     ON CONFLICT (major_version) DO NOTHING;" >/dev/null
 }
 
@@ -92,6 +93,7 @@ cmd_up() {
   fi
   kubectl create namespace "${NS_INFRA}" --dry-run=client -o yaml | kubectl apply -f -
   kubectl create namespace "${NS_APP}" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl create namespace "${NS_CONNECTOR_SECRETS}" --dry-run=client -o yaml | kubectl apply -f -
 
   helm repo add airbyte https://airbytehq.github.io/helm-charts >/dev/null 2>&1 || true
   helm repo add argo https://argoproj.github.io/argo-helm >/dev/null 2>&1 || true
@@ -137,8 +139,8 @@ export AIRBYTE_URL='http://localhost:${AIRBYTE_PORT}'
 export AIRBYTE_AUTH_SECRET_NAMESPACE='${NS_INFRA}'
 export AIRBYTE_TOKEN_CACHE='${STATE_DIR}/airbyte-token'
 export INSIGHT_NAMESPACE='${NS_APP}'
+export CONNECTOR_SECRETS_NAMESPACE='${NS_CONNECTOR_SECRETS}'
 export ARGO_INSTANCE_ID='argo-workflows-${NS_INFRA}'
-export ARGO_SERVICE_ACCOUNT='insight-reconcile'
 export CONNECTORS_DIR='${REPO_ROOT}/src/ingestion/connectors'
 export RECONCILE_DEST_CLICKHOUSE_HOST='clickhouse.${NS_INFRA}.svc.cluster.local'
 export RECONCILE_DEST_CLICKHOUSE_PORT='8123'

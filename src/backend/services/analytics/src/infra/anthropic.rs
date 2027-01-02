@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
+const LOGGED_ERROR_MESSAGE_CHARS: usize = 400;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnthropicError {
@@ -65,28 +66,7 @@ impl AnthropicClient {
             }],
         };
 
-        let response = self
-            .http
-            .post(format!("{}/v1/messages", self.api_base))
-            .header("x-api-key", token.as_str())
-            .header("anthropic-version", ANTHROPIC_VERSION)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| transport_error(&error))?;
-
-        let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(AnthropicError::TokenRejected);
-        }
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-            tracing::warn!(status = %status, "the model call was refused upstream");
-            return Err(AnthropicError::Unavailable);
-        }
-        if !status.is_success() {
-            tracing::error!(status = %status, "the model call failed upstream");
-            return Err(AnthropicError::Failed);
-        }
+        let response = self.post(token, &body).await?;
 
         let parsed: MessagesResponse = response.json().await.map_err(|error| {
             tracing::error!(error = %error, "the model answer could not be read");
@@ -101,6 +81,57 @@ impl AnthropicClient {
             },
         })
     }
+
+    pub async fn messages(
+        &self,
+        token: &Zeroizing<String>,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, AnthropicError> {
+        let response = self.post(token, body).await?;
+
+        response.json().await.map_err(|error| {
+            tracing::error!(error = %error, "the model answer could not be read");
+            AnthropicError::Failed
+        })
+    }
+
+    async fn post(
+        &self,
+        token: &Zeroizing<String>,
+        body: &impl Serialize,
+    ) -> Result<reqwest::Response, AnthropicError> {
+        let response = self
+            .http
+            .post(format!("{}/v1/messages", self.api_base))
+            .header("x-api-key", token.as_str())
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .json(body)
+            .send()
+            .await
+            .map_err(|error| transport_error(&error))?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(AnthropicError::TokenRejected);
+        }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+            tracing::warn!(status = %status, "the model call was refused upstream");
+            return Err(AnthropicError::Unavailable);
+        }
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            let refusal = UpstreamRefusal::parse(&body);
+            tracing::error!(
+                status = %status,
+                error_type = %refusal.kind,
+                error_message = %refusal.message,
+                "the model call failed upstream"
+            );
+            return Err(AnthropicError::Failed);
+        }
+
+        Ok(response)
+    }
 }
 
 fn transport_error(error: &reqwest::Error) -> AnthropicError {
@@ -109,6 +140,44 @@ fn transport_error(error: &reqwest::Error) -> AnthropicError {
     }
     tracing::error!(error = %error, "the model could not be reached");
     AnthropicError::Failed
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct UpstreamRefusal {
+    kind: String,
+    message: String,
+}
+
+impl UpstreamRefusal {
+    fn parse(body: &str) -> Self {
+        let error = serde_json::from_str::<ErrorBody>(body)
+            .map(|parsed| parsed.error)
+            .unwrap_or_default();
+        let message = if error.message.is_empty() && error.kind.is_empty() {
+            body
+        } else {
+            &error.message
+        };
+
+        Self {
+            kind: error.kind,
+            message: message.chars().take(LOGGED_ERROR_MESSAGE_CHARS).collect(),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct ErrorBody {
+    #[serde(default)]
+    error: ErrorDetail,
+}
+
+#[derive(Default, Deserialize)]
+struct ErrorDetail {
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    message: String,
 }
 
 #[derive(Serialize)]
@@ -179,6 +248,39 @@ mod tests {
         assert_eq!(parsed.text(), "first\n\nsecond");
         assert_eq!(parsed.usage.output_tokens, 7);
         Ok(())
+    }
+
+    #[test]
+    fn a_refusal_names_the_upstream_error_type_and_a_bounded_message() {
+        let long = "x".repeat(LOGGED_ERROR_MESSAGE_CHARS + 50);
+        let cases = [
+            (
+                serde_json::json!({
+                    "type": "error",
+                    "error": { "type": "invalid_request_error", "message": "tools.0: bad schema" },
+                })
+                .to_string(),
+                ("invalid_request_error", "tools.0: bad schema".to_owned()),
+            ),
+            (
+                serde_json::json!({ "error": { "type": "invalid_request_error", "message": long } })
+                    .to_string(),
+                ("invalid_request_error", "x".repeat(LOGGED_ERROR_MESSAGE_CHARS)),
+            ),
+            (
+                "not json".to_owned(),
+                ("", "not json".to_owned()),
+            ),
+        ];
+
+        for (body, (kind, message)) in cases {
+            let refusal = UpstreamRefusal::parse(&body);
+            assert_eq!(refusal.kind, kind, "should read the type of: {body}");
+            assert_eq!(
+                refusal.message, message,
+                "should bound the message of: {body}"
+            );
+        }
     }
 
     #[test]

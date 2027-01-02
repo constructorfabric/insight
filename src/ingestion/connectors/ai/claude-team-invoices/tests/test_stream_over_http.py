@@ -134,7 +134,6 @@ def test_the_chain_yields_the_invoice_row_and_one_record_per_line(stream: Invoic
     assert (own["line_id"], own["invoice_total_excluding_tax"]) == (None, 3000)
     assert (line["line_id"], line["seat_unit_amount"]) == ("il_standard", 1000)
     assert line["invoice_total_excluding_tax"] is None, "the invoice's money is on its own row"
-    # The framework fields every bronze row carries (ADR-0004).
     for record in records:
         assert record["insight_tenant_id"] == CONFIG.insight_tenant_id
         assert record["insight_source_id"] == CONFIG.insight_source_id

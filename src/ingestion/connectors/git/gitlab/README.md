@@ -97,10 +97,36 @@ kubectl apply -f src/ingestion/secrets/connectors/gitlab.yaml
 | `pull_request_label_events` | `/merge_requests/{iid}/resource_label_events` | windowed MR parent | `created_at` |
 | `pipelines` | GraphQL `project.pipelines` | incremental, per project | `updatedAt` |
 | `jobs` | GraphQL `pipeline.jobs` | pipeline parent | parent `updatedAt` |
+| `child_pipelines` | GraphQL `project.pipelines(source: "parent_pipeline")` | incremental, per project | child `updatedAt` |
+| `child_pipeline_jobs` | GraphQL `pipeline.jobs` | child pipeline | child `updatedAt` |
 | `environments` | `/projects/{id}/environments` | full refresh, per project | — |
 | `deployments` | `/projects/{id}/deployments` | incremental, per project | `updated_at` |
 | `group_members` | `/groups/{g}/members/all`, `/projects/{p}/members/all` | full refresh, per configured scope | — |
 | `users` | `/users` (keyset) | full refresh, on by default | — |
+
+### Pipelines started by another pipeline
+
+When another pipeline triggered a pipeline, `pipelines` keeps the trigger:
+
+- `upstream_pipeline_id`: the ID of the pipeline that triggered it.
+- `upstream_project_path`: the project of that pipeline.
+- `upstream_source`: how that pipeline started, such as `push`, `schedule` or `web`.
+
+The ID is null and the other two are empty when nothing triggered the pipeline, or when the token cannot read the upstream project.
+A sync fills these fields only for the pipelines it reads. To fill them for earlier pipelines, read the data of the connector instance again as described in
+[Read the data of one tenant again](../../../../../docs/operations/MULTI-TENANT-INSTALL.md#read-the-data-of-one-tenant-again).
+Do not clear or refresh the stream in Airbyte: all tenants share its bronze table.
+
+### Child pipelines
+
+`child_pipelines` stores the status of each child under its own GitLab ID.
+`parent_pipeline_id` identifies the immediate parent when GitLab returns it.
+Join `child_pipeline_jobs.pipeline_id` to `child_pipelines.id` within the same tenant, source and project.
+
+The two streams keep separate sync state. Their first read starts at `gitlab_start_date`.
+Each later read uses the child update time with a one-day overlap.
+Both streams stay in bronze. Use `FINAL` on each table to read one row per `unique_key` before ClickHouse merges the parts.
+Existing CI metrics continue to read `pipelines`.
 
 ### Scopes
 
@@ -217,6 +243,13 @@ the display name per account; `gitlab__unowned_commit_emails` the addresses no
 account claims. `gitlab__identity_inputs` publishes them into
 `silver.identity_inputs`, keyed on the numeric user id — the same key
 `gitlab__pull_requests` puts on a merge request's author.
+
+`gitlab__account_identity_inputs` states the id row of each account. The id
+row is closed while the account is a bot or its `state` in the user directory
+is not `active`. The persons-seed mints no person for a closed account. An
+account without a directory row counts as active. This applies to every
+account when the `users` stream is off, as on gitlab.com. When the status
+changes, the next sync opens or closes the id row again.
 
 ## Tests
 

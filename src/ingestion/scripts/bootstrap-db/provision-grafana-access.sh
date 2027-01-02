@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision Grafana datasource access (#2888): the SELECT-only `grafana_ro`
+# Provision Grafana datasource access: the SELECT-only `grafana_ro`
 # role (grafana-role.sql) + the grant-less `grafana` user the Grafana
 # ClickHouse datasource connects as. Called by apply-ch-migrations.sh.
 # Idempotent. Guarded: skips (non-fatal) without access_management or without

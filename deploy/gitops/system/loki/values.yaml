@@ -43,9 +43,7 @@ loki:
     retention_enabled: true
     delete_request_store: filesystem
   limits_config:
-    # Keep logs cheap: 7d retention for the whole store. Per-stream
-    # retention (e.g. shorter for the chatty `namespace=airbyte`) is a
-    # later refinement via limits_config.retention_stream.
+    # Keep logs cheap: 7d retention for the whole store.
     retention_period: 168h
     reject_old_samples: true
     reject_old_samples_max_age: 168h

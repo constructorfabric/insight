@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +30,8 @@ impl SyncStatus {
         }
     }
 
+    pub(crate) const FINISHED: [Self; 3] = [Self::Succeeded, Self::Failed, Self::Incomplete];
+
     pub(crate) const TERMINAL: [Self; 4] = [
         Self::Succeeded,
         Self::Failed,
@@ -48,15 +52,6 @@ impl SyncStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Attention {
-    Failing,
-    Unreadable,
-    Settled,
-    NeverRan,
-    NoLongerConfigured,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct InstanceKey {
     pub connector: String,
@@ -75,6 +70,19 @@ pub(crate) struct LastSync {
 }
 
 #[derive(Debug)]
+pub(crate) enum RunOutcome {
+    Configured,
+    CheckFailed { reason: String },
+}
+
+#[derive(Debug)]
+pub(crate) struct RunResult {
+    pub instance: InstanceKey,
+    pub revision: String,
+    pub outcome: RunOutcome,
+}
+
+#[derive(Debug)]
 pub(crate) struct ConnectorSummary {
     pub instance: InstanceKey,
     pub configured: bool,
@@ -83,40 +91,10 @@ pub(crate) struct ConnectorSummary {
 }
 
 impl ConnectorSummary {
-    pub(crate) fn attention(&self) -> Attention {
-        let Some(sync) = self.last_sync.as_ref() else {
-            return if self.configured {
-                Attention::NeverRan
-            } else {
-                Attention::NoLongerConfigured
-            };
-        };
-        if !self.configured {
-            return Attention::NoLongerConfigured;
-        }
-        match sync.status {
-            SyncStatus::Failed | SyncStatus::Incomplete => Attention::Failing,
-            SyncStatus::Unknown => Attention::Unreadable,
-            SyncStatus::Pending
-            | SyncStatus::Running
-            | SyncStatus::Succeeded
-            | SyncStatus::Cancelled => Attention::Settled,
-        }
-    }
-
     fn last_activity(&self) -> Option<DateTime<Utc>> {
         let sync = self.last_sync.as_ref()?;
         sync.started_at.or(sync.job_updated_at)
     }
-}
-
-pub(crate) fn by_attention(summaries: &mut [ConnectorSummary]) {
-    summaries.sort_by(|left, right| {
-        left.attention()
-            .cmp(&right.attention())
-            .then_with(|| right.last_activity().cmp(&left.last_activity()))
-            .then_with(|| left.instance.cmp(&right.instance))
-    });
 }
 
 #[derive(Debug, Default)]
@@ -125,6 +103,7 @@ pub(crate) struct LedgerFacts {
     pub typical_read_interval_ms: Option<u64>,
     pub summaries: Vec<ConnectorSummary>,
     pub has_history: bool,
+    pub removed: HashSet<InstanceKey>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -184,14 +163,26 @@ impl AppliedSchedule {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConnectorHealth {
     pub connector: String,
+    /// The catalog title of the connector. The connector key when the catalog does not hold it.
+    pub title: String,
     /// The caller's tenant. The summary holds only the rows of this tenant.
     pub tenant_id: String,
     /// The installation's own id within that tenant. Absent when the ledger row has no source id.
     pub source_id: Option<String>,
-    /// Present in the newest sealed snapshot of the set the controller manages.
+    /// The name of the instance in the instance list. A bundled connector has the name of its main
+    /// instance. Absent when the instance list does not hold the instance.
+    pub display_name: Option<String>,
+    /// True for an instance that only an operator can change. A bundled connector has the value of
+    /// its main instance. Absent when the instance list does not hold the instance.
+    pub read_only: Option<bool>,
+    /// The main connector that this connector comes with. The row of the main connector has the
+    /// same `source_id`. Absent for a connector that does not come with another one, and when the
+    /// instance list does not hold the instance.
+    pub included_with: Option<String>,
+    /// The instance list holds the connector.
     pub configured: bool,
     /// Applied schedule recorded on the newest sealed tick. Absent outside its
     /// configured set or when that row records no cron expressions.
@@ -201,9 +192,18 @@ pub struct ConnectorHealth {
     pub last_sync: Option<SyncFact>,
     pub latest_run: Option<crate::domain::run_history::history::Run>,
     pub last_successful_run: Option<crate::domain::run_history::history::Run>,
+    pub condition: Option<crate::domain::connector_status::Condition>,
+    /// The status of the connector of this row. A bundled connector has a status of its own.
+    /// Absent when the instance list does not hold the instance.
+    pub status: Option<crate::domain::connector_status::Status>,
+    /// The actions that the service accepts now. Absent when the status is absent. Empty when the
+    /// connector has no sync `CronWorkflow`.
+    pub actions: Option<Vec<crate::domain::connector_status::Action>>,
+    #[serde(skip)]
+    pub(crate) last_activity: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConnectorHealthResponse {
     /// When this answer was computed. Dates the answer; `checked_at` dates the
     /// facts in it.
@@ -297,18 +297,59 @@ impl From<LastSync> for SyncFact {
     }
 }
 
-impl From<ConnectorSummary> for ConnectorHealth {
-    fn from(summary: ConnectorSummary) -> Self {
+impl ConnectorHealth {
+    pub(crate) fn is_removed(&self, removed: &HashSet<InstanceKey>) -> bool {
+        !self.configured
+            && self.source_id.as_ref().is_some_and(|source_id| {
+                removed.contains(&InstanceKey {
+                    connector: self.connector.clone(),
+                    tenant_id: self.tenant_id.clone(),
+                    source_id: source_id.clone(),
+                })
+            })
+    }
+
+    pub(crate) fn unrecorded(
+        connector: String,
+        tenant_id: String,
+        source_id: Option<String>,
+    ) -> Self {
         Self {
-            connector: summary.instance.connector,
-            tenant_id: summary.instance.tenant_id,
-            source_id: none_if_empty(summary.instance.source_id),
-            configured: summary.configured,
-            schedule: summary.schedule,
+            title: connector.clone(),
+            connector,
+            tenant_id,
+            source_id,
+            display_name: None,
+            read_only: None,
+            included_with: None,
+            configured: false,
+            schedule: None,
             schedule_request: None,
+            last_sync: None,
             latest_run: None,
             last_successful_run: None,
+            condition: None,
+            status: None,
+            actions: None,
+            last_activity: None,
+        }
+    }
+}
+
+impl From<ConnectorSummary> for ConnectorHealth {
+    fn from(summary: ConnectorSummary) -> Self {
+        let last_activity = summary.last_activity();
+        let InstanceKey {
+            connector,
+            tenant_id,
+            source_id,
+        } = summary.instance;
+        Self {
+            configured: summary.configured,
+            schedule: summary.schedule,
             last_sync: summary.last_sync.map(Into::into),
+            last_activity,
+            ..Self::unrecorded(connector, tenant_id, none_if_empty(source_id))
         }
     }
 }

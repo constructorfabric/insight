@@ -11,8 +11,6 @@
     }
 ) }}
 
--- The oracle this pipeline has never had.
---
 -- SEVERITY: warn. This test reports a condition of the SOURCE, not a fault of
 -- the pipeline, and the condition cannot be repaired from here. A failing gate
 -- that can never be made to pass stops being a signal and starts being noise
@@ -27,11 +25,7 @@
 --
 -- This is what validates the separator and shape rules of
 -- FIELD-HISTORY-IN-DBT.md §3.3 against a deployment's own data, on every run,
--- rather than against the catalogue this repository was written from. Both
--- defects the design replaces would have failed it: a labels-type field whose
--- events were discarded never reaches its current value, and a bracketed-id
--- field whose id is parsed as the literal `[a, b]` lands on a value the
--- snapshot does not contain.
+-- rather than against the catalogue this repository was written from.
 --
 -- Deliberately NOT compared:
 --
@@ -113,10 +107,10 @@ snapshot AS (
 )
 
 SELECT
-    h.insight_tenant_id,
-    h.insight_source_id,
-    h.issue_id,
-    h.field_id,
+    h.insight_tenant_id         AS insight_tenant_id,
+    h.insight_source_id         AS insight_source_id,
+    h.issue_id                  AS issue_id,
+    h.field_id                  AS field_id,
     arraySort(h.value_ids)      AS history_ids,
     arraySort(s.value_ids)      AS snapshot_ids,
     -- reported for context only; not compared
@@ -134,4 +128,4 @@ LEFT JOIN snapshot AS s
    AND s.field_id = h.field_id
 WHERE h.latest_event_at <= f.issue_seen_at
   AND arraySort(h.value_ids) != arraySort(s.value_ids)
-LIMIT 100
+LIMIT 100 BY insight_tenant_id, insight_source_id

@@ -41,10 +41,10 @@ async fn removed_reset_pool_exhaustion_leaves_the_schedule_unchanged(db: &Databa
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
     let detail = answer["detail"].as_str().ok_or("missing detail")?;
     assert!(
-        detail.starts_with("The schedule was not changed:"),
+        detail.starts_with("The schedule did not change"),
         "{answer}"
     );
-    assert!(detail.contains("try again"), "{answer}");
+    assert!(detail.contains("Try again"), "{answer}");
     assert!(h.workflow.patches().await.is_empty());
     drop(connections);
     assert!(
@@ -95,10 +95,10 @@ async fn pool_exhaustion_leaves_the_schedule_unchanged(
     let answer = body(response).await?;
     let detail = answer["detail"].as_str().ok_or("missing detail")?;
     assert!(
-        detail.starts_with("The schedule was not changed:"),
+        detail.starts_with("The schedule did not change"),
         "{checkpoint}: {answer}"
     );
-    assert!(detail.contains("try again"), "{checkpoint}: {answer}");
+    assert!(detail.contains("Try again"), "{checkpoint}: {answer}");
     assert!(started.elapsed() >= Duration::from_secs(1));
     assert_eq!(h.state.schedule_slots.available_permits(), 4);
     assert!(h.workflow.patches().await.is_empty());

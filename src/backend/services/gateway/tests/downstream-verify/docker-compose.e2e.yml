@@ -26,7 +26,7 @@ services:
       retries: 40
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7
+    image: quay.io/keycloak/keycloak:26.8.3
     command: ["start-dev", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
@@ -69,7 +69,7 @@ services:
       APP__gears__authenticator__config__idp__issuer_url: "http://keycloak:8085/realms/insight"
       APP__gears__authenticator__config__idp__client_id: "insight-authenticator"
       APP__gears__authenticator__config__idp__client_secret: "insight-authenticator-dev-secret"
-      APP__gears__authenticator__config__idp__source_type: "keycloak"
+      APP__gears__authenticator__config__idp__local_login: '{"00000000-df51-5b42-9538-d2b56b7ee953": {"source_type": "keycloak", "external_id_claim": "sub"}}'
       APP__gears__authenticator__config__authz_cache_max_age_seconds: "${AUTHZ_CACHE_MAX_AGE:-3}"
       APP__gears__authenticator__config__service_tokens__public_key_dir: "/keys"
       APP__gears__authenticator__config__service_tokens__audience: "${SERVICE_TOKEN_AUDIENCE:-http://localhost:8093/internal/token}"
@@ -99,6 +99,10 @@ services:
       - ./analytics.e2e.yaml:/app/config/insight.yaml:ro
       - ./certs:/certs:ro
     command: ["/app/analytics", "--", "/app/analytics", "-c", "/app/config/insight.yaml", "migrate"]
+    healthcheck:
+      # INVARIANT: this one-shot uses the analytics image, whose HEALTHCHECK
+      # probes HTTP. The migrate process never listens.
+      disable: true
 
   analytics:
     build:
@@ -138,6 +142,10 @@ services:
       - ./certs:/certs:ro
     command: ["/app/identity-resolution", "--", "/app/identity-resolution", "-c", "/app/config/insight.yaml", "migrate"]
     restart: "no"
+    healthcheck:
+      # INVARIANT: this one-shot uses the identity-resolution image, whose
+      # HEALTHCHECK probes HTTP. The migrate process never listens.
+      disable: true
 
   identity-resolution:
     build:

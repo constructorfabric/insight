@@ -41,18 +41,18 @@ bronze:
     # offered = accepted + rejected = 100 on every ring (uniform denominator).
     # Nov 15 accepted = b+20, Dec 10 accepted = b+10 → windowed ratio = b+15.
     # ── alice, b=5 ──────────────────────────────────────────────────────────────
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/alice, date: "2026-11-15", unique_key: ent-alice-20261115, code_tool_accepted_count: 25, code_tool_rejected_count: 75 }  # b+20
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/alice, date: "2026-12-10", unique_key: ent-alice-20261210, code_tool_accepted_count: 15, code_tool_rejected_count: 85 }  # b+10
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/alice, date: "2026-11-15", unique_key: ent-alice-20261115, code_tool_accepted_count: 25, code_tool_rejected_count: 75 }
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/alice, date: "2026-12-10", unique_key: ent-alice-20261210, code_tool_accepted_count: 15, code_tool_rejected_count: 85 }
     - { $ref: ../templates/claude_enterprise_users.yaml#/templates/alice, date: "2026-12-10", unique_key: ent-alice-20261210, code_tool_accepted_count: 15, code_tool_rejected_count: 85 }  # re-sync dup → ratio unchanged
     # ── bob, b=10 ───────────────────────────────────────────────────────────────
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/bob,   date: "2026-11-15", unique_key: ent-bob-20261115,   code_tool_accepted_count: 30, code_tool_rejected_count: 70 }  # b+20
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/bob,   date: "2026-12-10", unique_key: ent-bob-20261210,   code_tool_accepted_count: 20, code_tool_rejected_count: 80 }  # b+10
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/bob,   date: "2026-11-15", unique_key: ent-bob-20261115,   code_tool_accepted_count: 30, code_tool_rejected_count: 70 }
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/bob,   date: "2026-12-10", unique_key: ent-bob-20261210,   code_tool_accepted_count: 20, code_tool_rejected_count: 80 }
     # ── carol, b=15 ─────────────────────────────────────────────────────────────
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/carol, date: "2026-11-15", unique_key: ent-carol-20261115, code_tool_accepted_count: 35, code_tool_rejected_count: 65 }  # b+20
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/carol, date: "2026-12-10", unique_key: ent-carol-20261210, code_tool_accepted_count: 25, code_tool_rejected_count: 75 }  # b+10
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/carol, date: "2026-11-15", unique_key: ent-carol-20261115, code_tool_accepted_count: 35, code_tool_rejected_count: 65 }
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/carol, date: "2026-12-10", unique_key: ent-carol-20261210, code_tool_accepted_count: 25, code_tool_rejected_count: 75 }
     # ── dave, b=20 (user-dave) ──────────────────────────────────────────────────
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: dave@example.com, user_id: user-dave, date: "2026-11-15", unique_key: ent-dave-20261115, code_tool_accepted_count: 40, code_tool_rejected_count: 60 }  # b+20
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: dave@example.com, user_id: user-dave, date: "2026-12-10", unique_key: ent-dave-20261210, code_tool_accepted_count: 30, code_tool_rejected_count: 70 }  # b+10
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: dave@example.com, user_id: user-dave, date: "2026-11-15", unique_key: ent-dave-20261115, code_tool_accepted_count: 40, code_tool_rejected_count: 60 }
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: dave@example.com, user_id: user-dave, date: "2026-12-10", unique_key: ent-dave-20261210, code_tool_accepted_count: 30, code_tool_rejected_count: 70 }
     # ── erin, b=25 (user-erin; the requested IC member) ─────────────────────────
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: erin@example.com, user_id: user-erin, date: "2026-11-15", unique_key: ent-erin-20261115, code_tool_accepted_count: 45, code_tool_rejected_count: 55 }  # b+20
-    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: erin@example.com, user_id: user-erin, date: "2026-12-10", unique_key: ent-erin-20261210, code_tool_accepted_count: 35, code_tool_rejected_count: 65 }  # b+10
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: erin@example.com, user_id: user-erin, date: "2026-11-15", unique_key: ent-erin-20261115, code_tool_accepted_count: 45, code_tool_rejected_count: 55 }
+    - { $ref: ../templates/claude_enterprise_users.yaml#/templates/ent_user, user_email: erin@example.com, user_id: user-erin, date: "2026-12-10", unique_key: ent-erin-20261210, code_tool_accepted_count: 35, code_tool_rejected_count: 65 }

@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from insight_datapath.dbt_parse import Manifest, parse_project
+from insight_datapath.dbt_parse import Manifest
 
 TAG = "history"
 
@@ -41,6 +41,9 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "chatgpt_team__ai_credit_usage",
         "chatgpt_team__ai_dev_usage",
         "chatgpt_team__identity_inputs",
+        "class_quality_analyses",
+        "class_quality_files",
+        "class_quality_line_coverage",
         "claude_enterprise__ai_assistant_usage",
         "claude_enterprise__ai_dev_usage",
         "claude_team__ai_assistant_usage",
@@ -49,6 +52,7 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "cursor__ai_dev_usage",
         "github__identity_inputs",
         "github_directory__identity_inputs",
+        "gitlab__account_identity_inputs",
         "gitlab__identity_inputs",
         "hubspot__crm_accounts",
         "hubspot__crm_activities",
@@ -72,9 +76,17 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "jira__worklog_lifecycle_events",
         "ms_entra__identity_inputs",
         "ms_entra__person_attribute_claims",
+        "mtr_quality_file_coverage",
+        "mtr_quality_project_coverage",
         "outline__identity_inputs",
         "seed_identity_inputs_from_cursor",
         "slack__identity_inputs",
+        "sonarqube__analyses",
+        "sonarqube__attempts",
+        "sonarqube__files",
+        "sonarqube__line_coverage",
+        "sonarqube__snapshots",
+        "youtrack__identity_inputs",
         "zoom__guest_identity_inputs",
         "zoom__identity_inputs",
         "zoom__meeting_sessions",
@@ -86,9 +98,10 @@ Models = dict[str, dict[str, Any]]
 
 
 @pytest.fixture(scope="module")
-def models(tmp_path_factory: pytest.TempPathFactory) -> Models:
-    manifest: Manifest = parse_project(tmp_path_factory.mktemp("history"))
-    return {n["name"]: n for n in manifest["nodes"].values() if n["resource_type"] == "model"}
+def models(standalone_manifest: Manifest) -> Models:
+    return {
+        n["name"]: n for n in standalone_manifest["nodes"].values() if n["resource_type"] == "model"
+    }
 
 
 def _tagged(node: dict[str, Any]) -> bool:

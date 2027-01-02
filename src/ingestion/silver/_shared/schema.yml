@@ -1,5 +1,12 @@
 version: 2
 
+sources:
+  - name: ingestion_history
+    schema: ingestion_history
+    tables:
+      - name: connector_removals
+        description: "The connector instances that reconcile removed. Silver leaves their rows out."
+
 models:
   - name: class_people
     description: >

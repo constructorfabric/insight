@@ -6,6 +6,7 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'allow_nullable_key': 1},
+    query_settings={'join_algorithm': 'hash'},
     tags=['silver']
 ) }}
 

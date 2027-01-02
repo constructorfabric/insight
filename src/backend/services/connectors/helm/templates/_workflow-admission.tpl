@@ -14,7 +14,7 @@ spec:
     resourceRules:
       - apiGroups: [argoproj.io]
         apiVersions: [v1alpha1]
-        operations: [CREATE, UPDATE]
+        operations: [CREATE, UPDATE, DELETE]
         resources: [workflows]
   matchConditions:
     - name: connectors-service-account
@@ -24,6 +24,8 @@ spec:
   variables:
     - name: parameters
       expression: object.spec.arguments.parameters
+    - name: template
+      expression: 'object.spec.?workflowTemplateRef.orValue({})'
     - name: stopFields
       expression: '["shutdown", "suspend", "activeDeadlineSeconds"]'
     - name: stopAnnotations
@@ -34,16 +36,15 @@ spec:
       expression: 'object.metadata.?annotations.orValue({})'
   validations:
     - expression: >-
-        request.operation != 'CREATE' ||
-        (object.spec.all(field, field in ['workflowTemplateRef', 'serviceAccountName', 'ttlStrategy', 'arguments']) &&
+        request.operation != 'CREATE' || variables.template == {'name': 'reconcile-instance'} ||
+        (object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments']) &&
          object.spec.workflowTemplateRef == {'name': 'ingestion-pipeline'} &&
-         object.spec.serviceAccountName == {{ required "cluster.workflowServiceAccount is required" .Values.cluster.workflowServiceAccount | quote }} &&
          object.spec.ttlStrategy == {'secondsAfterCompletion': 86400} &&
          object.spec.arguments == {'parameters': variables.parameters} &&
          object.?status.orValue({}) == {})
-      message: Connectors may create only the approved ingestion Workflow and service account, without spec or status overrides.
+      message: Connectors may create only the approved ingestion Workflow, without spec or status overrides.
     - expression: >-
-        request.operation != 'CREATE' ||
+        request.operation != 'CREATE' || variables.template == {'name': 'reconcile-instance'} ||
         (size(variables.parameters) <= 10 && variables.parameters.all(p,
           p == {'name': p.name, 'value': p.value} &&
           variables.parameters.exists_one(candidate, candidate.name == p.name) &&
@@ -57,6 +58,18 @@ spec:
         ))
       message: Connectors may supply only approved ingestion parameters and resource settings.
     - expression: >-
+        request.operation != 'CREATE' || variables.template != {'name': 'reconcile-instance'} ||
+        (object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments']) &&
+         object.spec.ttlStrategy == {'secondsAfterCompletion': 86400} &&
+         object.spec.arguments == {'parameters': variables.parameters} &&
+         object.?status.orValue({}) == {} &&
+         size(variables.parameters) == 3 && variables.parameters.all(p,
+          p == {'name': p.name, 'value': p.value} &&
+          variables.parameters.exists_one(candidate, candidate.name == p.name) &&
+          (p.name == 'tenant' ? p.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') :
+           p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9][a-z0-9-]*$'))))
+      message: Connectors may create a reconcile run only for one instance, without overrides.
+    - expression: >-
         request.operation != 'UPDATE' ||
         (object.spec.all(field, field in variables.stopFields || object.spec[?field] == oldObject.spec[?field]) &&
          oldObject.spec.all(field, field in variables.stopFields || object.spec[?field] == oldObject.spec[?field]) &&
@@ -69,6 +82,10 @@ spec:
          variables.before.all(key, key in variables.stopAnnotations || variables.before[?key] == variables.after[?key]) &&
          variables.after.all(key, key in variables.stopAnnotations || variables.before[?key] == variables.after[?key]))
       message: Connectors may update only Workflow suspension, termination and their stop markers.
+    - expression: >-
+        request.operation != 'DELETE' ||
+        oldObject.spec.?workflowTemplateRef.orValue({}) == {'name': 'reconcile-instance'}
+      message: Connectors may delete only reconcile runs.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -32,7 +32,7 @@ templates:
 
   # The address an account has committed under. A pull request names its author
   # by account id alone, so this row is the edge the persons-seed walks to reach
-  # the person the roster already knows — see #3423.
+  # the person the roster already knows.
   commit_author:
     $ref: "#/templates/base"
     repo_full_name: acme/platform

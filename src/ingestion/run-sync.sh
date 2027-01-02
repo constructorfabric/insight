@@ -33,7 +33,6 @@ export RECONCILE_DIR="${SCRIPT_DIR}/reconcile-connectors"
 # shellcheck source=reconcile-connectors/lib/secrets.sh
 source "${RECONCILE_DIR}/lib/secrets.sh"
 
-# ─── Resolve insight_source_id from Secret annotations ──────────────────
 if [[ -z "$SOURCE_ID" ]]; then
   SOURCE_ID=$(resolve_source_id "$CONNECTOR" "$TENANT")
 fi
@@ -46,7 +45,6 @@ fi
   exit 1
 }
 
-# ─── Resolve dbt_select from descriptor.yaml ────────────────────────────
 DESC=""
 for desc in connectors/*/*/descriptor.yaml; do
   if [[ "$(yq -r '.name' "$desc")" == "$CONNECTOR" ]]; then
@@ -67,7 +65,6 @@ DBT_SELECT="$(yq -r '.dbt_select' "$DESC")"
 # data_source dispatches the pipeline branch; only "jira" triggers the rust enrich path.
 DATA_SOURCE="$CONNECTOR"
 
-# dbt_select_staging only fires when data_source=jira.
 DBT_SELECT_STAGING=""
 if [[ "$DATA_SOURCE" == "jira" ]]; then
   DBT_SELECT_STAGING="tag:staging,tag:jira"

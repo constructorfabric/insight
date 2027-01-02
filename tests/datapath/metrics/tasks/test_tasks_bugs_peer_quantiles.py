@@ -3,9 +3,9 @@
 Six department members; alice..erin of rank r each close 5 issues on one day, r bugs
 (each person's bugs carrying a type of their own: Defect, Regression, padded DEFECT,
 translated name, literal Bug, each decided `bug` by id) and (5-r) tasks, so bugs_fixed
-spreads {1..5} and bugs_ratio {20..100}. heidi closes 2 tasks and 0 bugs: sumIfOrNull
-computes NULL for her, she drops out of both peer pools, and the 5 observed members
-disclose non-NULL p25/median/p75/min/max.
+spreads {1..5} and bugs_ratio {20..100}. heidi closes 2 tasks and 0 bugs: bugs_fixed
+stays NULL and she drops out of that pool, while bugs_ratio is 0 and she joins that
+pool of 6.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def test_peer_quantiles_disclosed(spec: SpecRun) -> None:
     assert r.status == 200
 
     # p25/p75 follow ClickHouse quantilesExactIf element selection over the
-    # 5-member pool; confirmed against a live run.
+    # 5-member pool.
     r.row("tasks.bugs_fixed", "period", entity_id=ERIN).equals(value=5)
     r.row("tasks.bugs_fixed", "peer", entity_id=ERIN).equals(
         target_value=5, p25=2, median=3, p75=4, min=1, max=5, n=5
@@ -69,13 +69,13 @@ def test_peer_quantiles_disclosed(spec: SpecRun) -> None:
 
     r.row("tasks.bugs_ratio", "period", entity_id=ERIN).equals(value=100)
     r.row("tasks.bugs_ratio", "peer", entity_id=ERIN).equals(
-        target_value=100, p25=40, median=60, p75=80, min=20, max=100, n=5
+        target_value=100, p25=20, median=50, p75=80, min=0, max=100, n=6
     )
 
 
-def test_zero_bug_member_has_no_observation(spec: SpecRun) -> None:
-    """Heidi closes 2 tasks and 0 bugs: her bugs_fixed and bugs_ratio are NULL, she is
-    excluded from the pool, yet the 5 observed members still disclose the quantiles."""
+def test_zero_bug_member_has_zero_share_and_no_bug_count(spec: SpecRun) -> None:
+    """Heidi closes 2 tasks and 0 bugs: bugs_fixed stays NULL, bugs_ratio is 0,
+    and the bugs_fixed pool of 5 still discloses the quantiles."""
     r = spec.call(
         {
             "url": "/v1/metric-results",
@@ -97,7 +97,7 @@ def test_zero_bug_member_has_no_observation(spec: SpecRun) -> None:
     assert r.status == 200
 
     r.row("tasks.bugs_fixed", "period", entity_id=HEIDI).equals(value=None)
-    r.row("tasks.bugs_ratio", "period", entity_id=HEIDI).equals(value=None)
+    r.row("tasks.bugs_ratio", "period", entity_id=HEIDI).equals(value=0)
     r.row("tasks.closed", "period", entity_id=HEIDI).equals(value=2)
     r.row("tasks.bugs_fixed", "peer", entity_id=HEIDI).equals(
         target_value=None, p25=2, median=3, p75=4, min=1, max=5, n=5

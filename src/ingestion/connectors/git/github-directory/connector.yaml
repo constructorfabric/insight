@@ -1,10 +1,3 @@
-# GitHub organization directory — identity inputs only.
-#
-# Single purpose: give identity-resolution a GitHub account roster so a person
-# who signs in through a GitHub-brokered IdP resolves to an Insight person.
-# It collects no repository, pull-request or commit data; that is the separate
-# `github` connector's job.
-#
 # API facts that shape this manifest:
 #   - The org member roster with profile fields is GraphQL-only in one call.
 #     REST needs GET /orgs/{org}/members (login only) plus GET /users/{login}
@@ -94,7 +87,6 @@ check:
     - org_members
 
 streams:
-  # ── org_members ──────────────────────────────────────────────────────
   # Full refresh: a roster is current state, and membersWithRole offers no
   # change filter. Removed members simply stop appearing.
   - type: DeclarativeStream
@@ -260,16 +252,9 @@ spec:
         order: 1
       github_token:
         type: string
-        title: GitHub Token
+        title: Access token
+        description: Needs the permissions read:org and user:email (or read:user).
         airbyte_secret: true
-        description: |
-          Personal access token or GitHub App installation token with BOTH
-          `read:org` and `user:email` (or `read:user`).
-
-          `user:email` is not optional: GitHub validates the whole GraphQL
-          document up front and rejects it outright when the token cannot read
-          the `email` field, so a `read:org`-only token collects nothing at all
-          rather than returning members with null emails.
         order: 2
       github_organizations:
         type: array
@@ -281,7 +266,6 @@ spec:
         items:
           type: string
           minLength: 1
-        description: GitHub organization logins whose members form the directory.
         order: 3
     additionalProperties: true
 

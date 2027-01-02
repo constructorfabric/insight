@@ -40,6 +40,7 @@ pub enum MetricResultViewKind {
     Rollup,
     Histogram,
     Unattributed,
+    SourcePresence,
 }
 
 #[cfg(test)]
