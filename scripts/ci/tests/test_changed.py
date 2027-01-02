@@ -120,8 +120,6 @@ class ChangedCliTests(unittest.TestCase):
         self.assertEqual(flagged, {"analytics", "connectors"})
 
     def test_only_ingestion_scripts_gets_a_clickhouse_among_python_jobs(self) -> None:
-        """The tenant migration's integration suite skips without a ClickHouse,
-        so losing the flag would turn it green without running it."""
         matrix = changed.all_components(COMPONENTS)
 
         flagged = {job["name"] for job in matrix["python"] if job["live_ch"]}

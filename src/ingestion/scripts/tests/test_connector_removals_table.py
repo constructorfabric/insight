@@ -23,6 +23,7 @@ _ch_http_query() {
   sql="$(cat)"
   printf '%s\\n' "${sql}" >> "${LOG}"
   case "${sql}" in
+    *__tenant_*) ;;
     *clusterAllReplicas*system.tables* | *engine_full* | *system.databases*) printf '\\n' ;;
     *system.macros*) printf '2\\n' ;;
     *system.zookeeper*"/replicas"*) printf '0\\n' ;;

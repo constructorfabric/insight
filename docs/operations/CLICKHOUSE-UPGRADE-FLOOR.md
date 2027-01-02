@@ -11,10 +11,33 @@ in [`lib/warehouse-floor.sh`](../../src/ingestion/scripts/lib/warehouse-floor.sh
 umbrella 0.7.232. The hook refuses a warehouse below it before any migration or
 heal runs, and names the release to deploy first.
 
-The floor is also the last release with the tenant cutover. A warehouse that
-still has a `tenant_id` or `source_id` column in `bronze_*`, `config`,
-`staging`, `silver` or `insight` is below the floor. The cutover tables
-(`*__tenant_backup*`, `*__tenant_copy`) are not examined.
+A warehouse that has a `tenant_id` or `source_id` column in `bronze_*`, `config`,
+`staging`, `silver` or `insight` is below the floor.
+
+## Copies from the tenant migration
+
+The tenant migration kept each original table as `<table>__tenant_backup` or
+`<table>__tenant_backup_<n>`. An interrupted run could also leave
+`<table>__tenant_copy`. The deploy stops before the upgrade if `bronze_*`,
+`config`, `staging`, `silver` or `insight` holds a table with one of these
+endings, because its rows would be read again as live data. Do not give a stream
+such a name.
+
+If `clickhouse.createDatabases` is `false`, the check runs only after the upgrade.
+In that case, you must run the query below before you upgrade.
+
+No release removes these tables. Before you upgrade, list them:
+
+```sql
+SELECT database, name, total_rows FROM system.tables
+WHERE match(name, '.__tenant_(copy|backup(_[0-9]+)?)$')
+  AND (database LIKE 'bronze\_%' OR database IN ('config', 'staging', 'silver', 'insight'));
+```
+
+Check that each live table holds its rows, and that `insight_tenant_id` in them
+is the tenant UUID of this installation. Then drop the copy. For a Bronze table
+on a cluster, add `ON CLUSTER`. If the live table is missing, the copy can hold
+the only rows, so keep them first.
 
 ## Retired in #4062
 

@@ -52,6 +52,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 : "${CLICKHOUSE_DATABASE:?CLICKHOUSE_DATABASE must be set (the Insight app database)}"
 
 source "$SCRIPT_DIR/lib/ch-topology.sh"
+source "$SCRIPT_DIR/lib/warehouse-floor.sh"
 
 # The app database holds gold and is named by the operator; the rest are fixed.
 # `staging` and `silver` are the dbt layers, `identity` the resolver's inputs
@@ -73,6 +74,9 @@ DATABASES=(
   insight_datasets
   dbt_test__audit
 )
+
+# INVARIANT: before the topology guard, which would tell the operator to drop the whole database.
+ch_assert_no_tenant_copies
 
 # Nothing is created or granted until the server can serve the topology the
 # install declared: Keeper for the database engine below, a replicated access

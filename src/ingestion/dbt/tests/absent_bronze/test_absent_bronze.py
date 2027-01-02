@@ -85,6 +85,20 @@ def _run(warehouse: Warehouse) -> str:
     return completed.stdout
 
 
+def test_bronze_insert_events_reads_every_stream_and_filters_by_name(fresh_install: Warehouse) -> None:
+    streams = ["users__tenant_backup_events", "users__tenant_copy", "users__tenant_backup", "users__tenant_backup_1"]
+    for table in streams:
+        _zulip_users(fresh_install, rows=True, table=table)
+
+    built = dbt(fresh_install, "run", "--select", "bronze_insert_events")
+    assert built.returncode == 0, built.stdout[-4000:] + built.stderr[-4000:]
+    with fresh_install.client() as client:
+        query = "SELECT stream FROM insight.bronze_insert_events"
+        assert sorted(row[0] for row in client.query(query).result_rows) == sorted(streams)
+        selected = client.query(query + " WHERE stream = {name:String}", parameters={"name": streams[0]})
+        assert selected.result_rows == [(streams[0],)]
+
+
 def test_a_connector_with_absent_bronze_is_left_out_with_its_reason(fresh_install: Warehouse) -> None:
     report = unbuildable(fresh_install)
 

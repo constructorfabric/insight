@@ -34,6 +34,7 @@ _ch_http_query() {
   sql="$(cat)"
   printf '%s\\n' "${sql}" >> "${SQL_LOG}"
   case "${sql}" in
+    *__tenant_*) ;;
     *clusterAllReplicas*system.tables*) printf '%s\\n' "${PLAIN_BRONZE}" ;;
     *system.clusters*) printf '%s\\n' "${TARGET}" ;;
     *system.macros*) printf '%s\\n' "${MACROS}" ;;

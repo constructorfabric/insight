@@ -21,8 +21,6 @@
 [[ -n "${__WAREHOUSE_FLOOR_SH:-}" ]] && return 0
 __WAREHOUSE_FLOOR_SH=1
 
-# The release whose deploy hook carries every retired heal and the tenant
-# cutover, and converges an older warehouse in one run.
 CH_FLOOR_RELEASES="umbrella 0.7.232"
 
 CH_FLOOR_FACTS=()
@@ -124,16 +122,55 @@ SELECT violation FROM
         f.expectation = 'nullable', ifNull(c.name, '') != '' AND NOT startsWith(c.type, 'Nullable('),
         1)
     UNION ALL
-    SELECT concat(database, '.', table, '.', name, ': the name before the tenant cutover')
+    SELECT concat(database, '.', table, '.', name, ': expected insight_', name)
     FROM system.columns
     WHERE name IN ('tenant_id', 'source_id')
       AND (database LIKE 'bronze\\\\_%' OR database IN ('config', 'staging', 'silver', 'insight'))
-      AND table NOT LIKE '%\\\\_\\\\_tenant\\\\_%'
       AND NOT startsWith(table, '.inner')
 )
 ORDER BY violation
 FORMAT TSV
 SQL
+}
+
+_tenant_copies_sql() {
+  cat <<'SQL'
+SELECT concat(t.database, '.', t.name, if(l.name = '', ': its live table is missing', ''))
+FROM system.tables AS t
+LEFT JOIN system.tables AS l
+  ON l.database = t.database AND l.name = replaceRegexpOne(t.name, '__tenant_(copy|backup(_[0-9]+)?)$', '')
+WHERE match(t.name, '.__tenant_(copy|backup(_[0-9]+)?)$')
+  AND (t.database LIKE 'bronze\_%' OR t.database IN ('config', 'staging', 'silver', 'insight'))
+ORDER BY t.database, t.name
+FORMAT TSV
+SETTINGS join_use_nulls = 0
+SQL
+}
+
+ch_assert_no_tenant_copies() {
+  local copies
+  if ! copies="$(_tenant_copies_sql | _ch_http_query)"; then
+    cat >&2 <<MSG
+ERROR: could not read system.tables to look for copies that the tenant
+       migration kept. Nothing was changed. Fix the connection, or the deploy
+       admin's access to that table, and re-run.
+MSG
+    return 1
+  fi
+  [[ "${copies}" =~ [^[:space:]] ]] || return 0
+
+  cat >&2 <<MSG
+ERROR: this warehouse still holds copies that the tenant migration kept:
+
+$(printf '%s\n' "${copies}" | sed 's/^/         /')
+
+       No release removes them. Check that each live table holds its rows under
+       the tenant UUID of this installation, then drop the copy by hand and
+       deploy again. If the live table is missing, the copy can hold the only
+       rows: keep them before you drop it. Nothing was changed.
+       See docs/operations/CLICKHOUSE-UPGRADE-FLOOR.md.
+MSG
+  return 1
 }
 
 ch_assert_floor() {
