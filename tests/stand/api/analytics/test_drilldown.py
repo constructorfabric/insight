@@ -68,6 +68,7 @@ from ..schemas.analytics import (
     MetricDrilldownEntity,
     MetricDrilldownEntity1,
     MetricDrilldownEntity3,
+    MetricDrilldownRecords,
     MetricDrilldownResponse,
 )
 from . import query_window
@@ -85,6 +86,7 @@ DRILLDOWN_EXPORT = analytics_path("/v1/metric-drilldown/export")
 METRIC_RESULTS = analytics_path("/v1/metric-results")
 METRIC_DEFINITIONS = analytics_path("/v1/metric-definitions")
 GIT_COMMITS = "git.commits"
+REOPEN_RATE = "tasks.reopen_rate"
 
 #: The endpoint's own maximum, so the sweep walks a metric in as few requests as
 #: the contract allows.
@@ -180,6 +182,7 @@ def _request_for(
     cursor: str | None = None,
     filters: Sequence[JsonValue] = (),
     display_dimensions: Sequence[str] = (),
+    records: MetricDrilldownRecords | None = None,
 ) -> dict[str, JsonValue]:
     start, end = query_window(manifest)
     request: dict[str, JsonValue] = {
@@ -193,6 +196,8 @@ def _request_for(
         request["limit"] = limit
     if cursor is not None:
         request["cursor"] = cursor
+    if records is not None:
+        request["records"] = records.value
     return request
 
 
@@ -224,6 +229,7 @@ def _page(
     cursor: str | None = None,
     filters: Sequence[JsonValue] = (),
     display_dimensions: Sequence[str] = (),
+    records: MetricDrilldownRecords | None = None,
 ) -> ApiResponse:
     return api.post(
         DRILLDOWN,
@@ -235,6 +241,7 @@ def _page(
             cursor=cursor,
             filters=filters,
             display_dimensions=display_dimensions,
+            records=records,
         ),
     )
 
@@ -248,6 +255,7 @@ def _walk(
     entity: EntityKind = EntityKind.PERSON,
     filters: Sequence[JsonValue] = (),
     display_dimensions: Sequence[str] = (),
+    records: MetricDrilldownRecords | None = None,
     page_budget: int | None = None,
     initial: ApiResponse | None = None,
 ) -> _Walk:
@@ -264,6 +272,7 @@ def _walk(
         entity=entity,
         filters=filters,
         display_dimensions=display_dimensions,
+        records=records,
     )
 
     while True:
@@ -297,6 +306,7 @@ def _walk(
             cursor=cursor,
             filters=filters,
             display_dimensions=display_dimensions,
+            records=records,
         )
 
     assert first is not None
@@ -536,6 +546,9 @@ def _assert_shape(walk: _Walk, expectation: Expectation, person_id: str) -> None
     _assert_selection_entity(selection.entity, expectation, person_id)
     assert selection.filters == []
     assert selection.display_dimensions == []
+    assert selection.records == expectation.records, (
+        f"{expectation.metric_key}: the selection states records {selection.records}"
+    )
 
     keys = walk.column_keys
     assert "date" in keys, f"{expectation.metric_key}: no date column in {keys}"
@@ -876,6 +889,7 @@ def test_drilldown_reconciles_with_the_metric_value(
         expectation.metric_key,
         limit=_PAGE_LIMIT,
         entity=expectation.entity,
+        records=expectation.records,
     )
     if expectation.source == "ci":
         assert probe.status_code == 200, (
@@ -897,6 +911,7 @@ def test_drilldown_reconciles_with_the_metric_value(
         expectation.metric_key,
         limit=_PAGE_LIMIT,
         entity=expectation.entity,
+        records=expectation.records,
         page_budget=_PAGE_BUDGET,
         initial=probe,
     )
@@ -914,6 +929,29 @@ def test_drilldown_reconciles_with_the_metric_value(
         return
 
     _reconcile(period, walk, expectation)
+
+
+@pytest.mark.requires_seed("dev_lead")
+@pytest.mark.reliability
+def test_reopen_rate_opens_on_its_reopened_issues_and_switches_to_every_close(
+    api: ApiClient, stand_manifest: Manifest
+) -> None:
+    """The seed reopens no issue. The datapath `test_tasks_reopen_rate.py` has reopened ones."""
+    opened = _walk(api, stand_manifest, REOPEN_RATE, limit=_PAGE_LIMIT)
+    every = _walk(
+        api, stand_manifest, REOPEN_RATE, limit=_PAGE_LIMIT, records=MetricDrilldownRecords.all
+    )
+
+    assert opened.first.selection.records is MetricDrilldownRecords.counted
+    assert every.first.selection.records is MetricDrilldownRecords.all
+    assert any(row["numerator"] == 0 for row in every.rows), "no close stays closed on this stand"
+    assert opened.rows == [row for row in every.rows if row["numerator"] != 0]
+
+    for records, walk in ((None, opened), (MetricDrilldownRecords.all, every)):
+        response = _export(api, _request_for(stand_manifest, REOPEN_RATE, records=records), "csv")
+        assert response.status_code == 200, f"{records}: {response.text[:300]}"
+        exported = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
+        assert len(exported) == len(walk.rows) + 1, f"{records}: the export disagrees with the page"
 
 
 @pytest.mark.requires_seed("dev_lead")
@@ -1481,6 +1519,17 @@ def test_drilldown_refuses_an_undeclared_display_dimension(
     request = _request_for(stand_manifest, GIT_COMMITS, display_dimensions=[_UNDECLARED_DIMENSION])
     response = _send(api, path, request)
     _refusal(response, 400, "display_dimensions", "is not declared by the metric")
+
+
+@pytest.mark.requires_seed("dev_lead")
+@pytest.mark.parametrize("path", [DRILLDOWN, DRILLDOWN_EXPORT], ids=["drilldown", "export"])
+@pytest.mark.reliability
+def test_drilldown_refuses_a_choice_of_records_the_metric_does_not_offer(
+    api: ApiClient, stand_manifest: Manifest, path: str
+) -> None:
+    request = _request_for(stand_manifest, GIT_COMMITS, records=MetricDrilldownRecords.all)
+    response = _send(api, path, request)
+    _refusal(response, 400, "records", "does not offer a choice")
 
 
 @pytest.mark.requires_seed("dev_lead")

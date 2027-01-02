@@ -1,5 +1,5 @@
 use crate::domain::metric_definitions::ComputationSpec;
-use crate::domain::metric_definitions::definition::RatioDenominatorAggregation;
+use crate::domain::metric_definitions::definition::{MetricInputRole, RatioDenominatorAggregation};
 
 use super::dto::EvidencePlan;
 
@@ -47,10 +47,16 @@ pub(super) fn record_parts(plan: &EvidencePlan) -> Option<&str> {
         .find_map(|input| input.presentation.record_parts.as_deref())
 }
 
+pub(super) fn opens_on_counted_records(plan: &EvidencePlan) -> bool {
+    RowShape::of(plan) == RowShape::RecordRatio
+        && plan.inputs.iter().any(|input| {
+            input.role == MetricInputRole::Numerator && input.presentation.counted_by_default
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::metric_definitions::definition::MetricInputRole;
     use crate::domain::metric_drilldown::test_support::{
         commit_input, input, plan, ratio_over, summary_input,
     };
@@ -84,6 +90,41 @@ mod tests {
                 expected,
                 "should be {expected:?} for {aggregation:?}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_declared_numerator_of_a_record_ratio_opens_on_its_counted_records() {
+        let declared_on = |role: Option<MetricInputRole>, inputs, aggregation| {
+            let mut plan = ratio_over(inputs, aggregation);
+            for input in &mut plan.inputs {
+                input.presentation.counted_by_default = Some(input.role) == role;
+            }
+            plan
+        };
+        let sum = RatioDenominatorAggregation::Sum;
+        let distinct = RatioDenominatorAggregation::DistinctCount;
+        let numerator = Some(MetricInputRole::Numerator);
+        let denominator = Some(MetricInputRole::Denominator);
+
+        assert!(opens_on_counted_records(&declared_on(
+            numerator,
+            commit_input,
+            sum
+        )));
+        for (case, plan) in [
+            ("nothing declared", declared_on(None, commit_input, sum)),
+            (
+                "the denominator declares it",
+                declared_on(denominator, commit_input, sum),
+            ),
+            ("a row is a day", declared_on(numerator, summary_input, sum)),
+            (
+                "a row shows no numerator",
+                declared_on(numerator, commit_input, distinct),
+            ),
+        ] {
+            assert!(!opens_on_counted_records(&plan), "should not open: {case}");
         }
     }
 

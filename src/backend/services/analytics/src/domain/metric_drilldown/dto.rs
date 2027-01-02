@@ -81,6 +81,15 @@ pub struct MetricDrilldownFilter {
     pub values: Vec<String>,
 }
 
+/// `counted` lists only the records in the numerator of a ratio. `all` lists
+/// every record behind it. A metric that offers no choice refuses the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricDrilldownRecords {
+    Counted,
+    All,
+}
+
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct MetricDrilldownRequest {
     pub metric_key: String,
@@ -94,6 +103,8 @@ pub struct MetricDrilldownRequest {
     pub sort: Option<MetricDrilldownSort>,
     #[serde(default)]
     pub search: Option<String>,
+    #[serde(default)]
+    pub records: Option<MetricDrilldownRecords>,
     pub limit: Option<usize>,
     pub cursor: Option<String>,
 }
@@ -118,6 +129,8 @@ pub struct MetricDrilldownExportRequest {
     pub sort: Option<MetricDrilldownSort>,
     #[serde(default)]
     pub search: Option<String>,
+    #[serde(default)]
+    pub records: Option<MetricDrilldownRecords>,
     pub format: MetricDrilldownExportFormat,
 }
 
@@ -132,6 +145,10 @@ pub struct MetricDrilldownSelection {
     /// finds this field missing is talking to a server that cannot sort at all.
     pub sort: MetricDrilldownSort,
     pub search: Option<String>,
+    /// The effective choice, also when the request states none. Absent when the
+    /// metric offers no choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub records: Option<MetricDrilldownRecords>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -203,7 +220,9 @@ impl toolkit::api::api_dto::ResponseApiDto for MetricDrilldownResponse {}
 mod tests {
     use serde_json::json;
 
-    use super::MetricDrilldownRequest;
+    use super::{MetricDrilldownRecords, MetricDrilldownRequest};
+    use crate::domain::metric_definitions::RatioDenominatorAggregation;
+    use crate::domain::metric_drilldown::test_support::{commit_input, ratio_over, validated};
 
     #[test]
     fn tenant_entity_needs_no_client_supplied_identifier() {
@@ -239,6 +258,26 @@ mod tests {
         }));
 
         assert!(request.is_ok());
+    }
+
+    #[test]
+    fn a_selection_names_its_records_only_when_the_metric_offers_a_choice() {
+        let served = |records| {
+            let mut request = validated(ratio_over(commit_input, RatioDenominatorAggregation::Sum));
+            request.selection.records = records;
+            serde_json::to_value(&request.selection)
+                .unwrap_or_else(|error| panic!("selection must serialize: {error}"))
+        };
+
+        assert_eq!(
+            served(Some(MetricDrilldownRecords::Counted))["records"],
+            "counted"
+        );
+        assert_eq!(served(Some(MetricDrilldownRecords::All))["records"], "all");
+        assert!(
+            served(None).get("records").is_none(),
+            "an absent choice must not read as a choice of null"
+        );
     }
 }
 

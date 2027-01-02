@@ -10,6 +10,8 @@ no closes still has no value.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from insight_datapath.metric_expect import approx, one
 from insight_datapath.spec_runner import SpecRun
@@ -20,6 +22,7 @@ SPEC = "tasks_reopen_rate"
 
 ALICE = "alice@example.com"
 BOB = "bob@example.com"
+CAROL = "carol@example.com"
 ERIN = "erin@example.com"
 
 
@@ -87,3 +90,58 @@ def test_tasks_reopen_rate_empty_window(spec: SpecRun) -> None:
     )
     assert r.status == 200
     r.row("tasks.reopen_rate", "period", entity_id=ERIN).equals(value=None)
+
+
+@pytest.mark.parametrize(
+    ("email", "asked", "served", "reopens_and_closes"),
+    [
+        (CAROL, {}, "counted", {"ROC2": (1, 2), "ROC3": (1, 2)}),
+        (CAROL, {"records": "counted"}, "counted", {"ROC2": (1, 2), "ROC3": (1, 2)}),
+        (CAROL, {"records": "all"}, "all", {"ROC1": (0, 1), "ROC2": (1, 2), "ROC3": (1, 2)}),
+        (CAROL, {"search": "ROC1"}, "counted", {}),
+        (CAROL, {"records": "all", "search": "ROC1"}, "all", {"ROC1": (0, 1)}),
+        (ALICE, {}, "counted", {}),
+        (
+            ALICE,
+            {"records": "all"},
+            "all",
+            {"ROA1": (0, 1), "ROA2": (0, 1), "ROA3": (0, 1), "ROA4": (0, 1), "ROA5": (0, 1)},
+        ),
+    ],
+)
+def test_the_evidence_opens_on_the_reopened_issues(
+    spec: SpecRun,
+    email: str,
+    asked: dict[str, Any],
+    served: str,
+    reopens_and_closes: dict[str, tuple[int, int]],
+) -> None:
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(len(reopens_and_closes) + 1):
+        r = spec.call(
+            {
+                "url": "/v1/metric-drilldown",
+                "method": "POST",
+                "body": {
+                    "metric_key": "tasks.reopen_rate",
+                    "entity": {"type": "person", "id": email},
+                    "period": {"from": "2026-03-20", "to": "2026-03-31"},
+                    "limit": 1,
+                    **asked,
+                    **({"cursor": cursor} if cursor else {}),
+                },
+            }
+        )
+        assert r.status == 200, r.payload
+        assert r.payload["selection"]["records"] == served
+        rows.extend(row["values"] for row in r.payload["rows"])
+        cursor = r.payload["next_cursor"]
+        if cursor is None:
+            break
+
+    assert cursor is None, f"more pages than issues: {rows}"
+    assert len(rows) == len(reopens_and_closes), rows
+    assert {
+        row["ref"]: (row["numerator"], row["denominator"]) for row in rows
+    } == reopens_and_closes

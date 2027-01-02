@@ -324,6 +324,15 @@ class MetricDrilldownPeriod(BaseModel):
     to: str
 
 
+class MetricDrilldownRecords(StrEnum):
+    """
+    `counted` lists only the records in the numerator of a ratio. `all` lists
+    every record behind it. A metric that offers no choice refuses the field.
+    """
+    counted = 'counted'
+    all = 'all'
+
+
 class MetricDrilldownRow(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1305,6 +1314,7 @@ class MetricDrilldownExportRequest(BaseModel):
     format: MetricDrilldownExportFormat
     metric_key: str
     period: MetricDrilldownPeriod
+    records: MetricDrilldownRecords | None = None
     search: str | None = None
     sort: MetricDrilldownSort | None = None
 
@@ -1320,6 +1330,7 @@ class MetricDrilldownRequest(BaseModel):
     limit: int | None = Field(None, ge=0)
     metric_key: str
     period: MetricDrilldownPeriod
+    records: MetricDrilldownRecords | None = None
     search: str | None = None
     sort: MetricDrilldownSort | None = None
 
@@ -1333,6 +1344,7 @@ class MetricDrilldownSelection(BaseModel):
     filters: list[MetricDrilldownFilter]
     metric_key: str
     period: MetricDrilldownPeriod
+    records: MetricDrilldownRecords | None = None
     search: str | None = None
     sort: MetricDrilldownSort = Field(..., description="Always the effective order, never the caller's omission — a client that\nfinds this field missing is talking to a server that cannot sort at all.")
 

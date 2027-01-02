@@ -2,6 +2,7 @@ import type {
   MetricDrilldownRequest,
   MetricDrilldownResponse,
   MetricEvidenceColumn,
+  MetricEvidenceRecords,
   MetricEvidenceRow,
   MetricEvidenceSort,
 } from "@/api/metric-drilldown-client";
@@ -77,6 +78,21 @@ function detailColumns(metricKey: string): DetailColumn[] {
   return [];
 }
 
+const COUNTED_BY_DEFAULT = new Map([
+  [
+    "tasks.reopen_rate",
+    { numerator: "Reopened within 14d", denominator: "Close events" },
+  ],
+]);
+
+function servedRecords(
+  request: MetricDrilldownRequest,
+): MetricEvidenceRecords | undefined {
+  return COUNTED_BY_DEFAULT.has(request.metric_key)
+    ? (request.records ?? "counted")
+    : undefined;
+}
+
 function isRatio(metricKey: string): boolean {
   return metaFor(metricKey).computation === "ratio";
 }
@@ -127,21 +143,31 @@ export function drilldownColumns(
       sortable: false,
     });
   }
+  const details = detailColumns(request.metric_key);
   if (isRatio(request.metric_key)) {
+    const labels = COUNTED_BY_DEFAULT.get(request.metric_key);
     return [
       ...columns,
+      ...(labels ? details : []).map((column) => ({
+        ...column,
+        sortable: true,
+      })),
       { key: "date", label: "Date", type: "date", sortable: true },
-      { key: "numerator", label: "Numerator", type: "number", sortable: true },
+      {
+        key: "numerator",
+        label: labels?.numerator ?? "Numerator",
+        type: "number",
+        sortable: true,
+      },
       {
         key: "denominator",
-        label: "Denominator",
+        label: labels?.denominator ?? "Denominator",
         type: "number",
         sortable: true,
       },
     ];
   }
 
-  const details = detailColumns(request.metric_key);
   columns.push(
     ...details.map((column) => ({ ...column, sortable: true })),
     { key: "date", label: "Date", type: "date" as const, sortable: true },
@@ -162,6 +188,7 @@ function evidenceRows(request: MetricDrilldownRequest): MetricEvidenceRow[] {
   const ratio = isRatio(request.metric_key);
   const details = detailColumns(request.metric_key);
   const withPerson = servesPerson(request);
+  const recordRatio = COUNTED_BY_DEFAULT.has(request.metric_key);
 
   return roster.flatMap((personId, personIndex) =>
     Array.from({ length: PAGE_ROWS_PER_PERSON }, (_, index) => {
@@ -171,7 +198,7 @@ function evidenceRows(request: MetricDrilldownRequest): MetricEvidenceRow[] {
       if (withPerson) {
         values.person = NAME_BY_PERSON.get(personId) ?? null;
       }
-      if (ratio) {
+      if (ratio && !recordRatio) {
         const denominator = (seed % 7) + 1;
         return {
           values: {
@@ -219,7 +246,10 @@ function evidenceRows(request: MetricDrilldownRequest): MetricEvidenceRow[] {
         }
       }
       values.date = date;
-      if (details.length === 0 || showsValue(request.metric_key)) {
+      if (recordRatio) {
+        values.numerator = seed % 4 === 0 ? 1 : 0;
+        values.denominator = 1;
+      } else if (details.length === 0 || showsValue(request.metric_key)) {
         values.value =
           metaFor(request.metric_key).format === "decimal"
             ? ((seed % 120) + 1) / 10
@@ -323,6 +353,7 @@ function fingerprint(request: MetricDrilldownRequest): string {
         request.display_dimensions,
         request.sort ?? NEWEST_FIRST,
         request.search ?? null,
+        servedRecords(request) ?? null,
       ]),
     ),
   );
@@ -350,8 +381,13 @@ export function buildMetricDrilldownResponse(
       ? request.sort
       : NEWEST_FIRST;
 
+  const records = servedRecords(request);
+  const rows = evidenceRows(request).filter(
+    (row) => records !== "counted" || Number(row.values.numerator) !== 0,
+  );
+
   const matching = ordered(
-    narrowed(evidenceRows(request), columns, request.search),
+    narrowed(rows, columns, request.search),
     columns,
     sort,
   );
@@ -370,6 +406,7 @@ export function buildMetricDrilldownResponse(
       display_dimensions: request.display_dimensions,
       sort,
       search: request.search?.trim() || null,
+      ...(records ? { records } : {}),
     },
     columns,
     rows: page.map(({ values, links }) => ({ values, links })),

@@ -18,9 +18,9 @@ pub(crate) use cursor::{EvidenceSnapshot, evidence_snapshot_id};
 pub(crate) use dto::{
     EVIDENCE_QUERY_TIMEOUT_SECS, EvidencePlan, EvidenceQueryRow, MAX_EXPORT_ROWS,
     MetricDrilldownCapability, MetricDrilldownColumn, MetricDrilldownEntity,
-    MetricDrilldownExportFormat, MetricDrilldownExportRequest, MetricDrilldownRequest,
-    MetricDrilldownResponse, MetricDrilldownRow, MetricDrilldownSelection, ValidatedDrilldown,
-    ValidatedMetricDrilldown,
+    MetricDrilldownExportFormat, MetricDrilldownExportRequest, MetricDrilldownRecords,
+    MetricDrilldownRequest, MetricDrilldownResponse, MetricDrilldownRow, MetricDrilldownSelection,
+    ValidatedDrilldown, ValidatedMetricDrilldown,
 };
 pub(crate) use error::{export_internal, export_limit};
 pub(crate) use export::{MAX_EXPORT_BYTES, build_export, export_filename};

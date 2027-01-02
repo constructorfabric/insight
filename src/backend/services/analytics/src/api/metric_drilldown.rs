@@ -19,11 +19,11 @@ use crate::domain::metric_access::authorize_tenant_metrics;
 use crate::domain::metric_drilldown::{
     AuthorizedEntity, EVIDENCE_QUERY_TIMEOUT_SECS, EvidencePlan, EvidenceQueryRow,
     MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, MetricDrilldownColumn, MetricDrilldownEntity,
-    MetricDrilldownExportFormat, MetricDrilldownExportRequest, MetricDrilldownRequest,
-    MetricDrilldownResponse, MetricDrilldownRow, MetricDrilldownSelection, ValidatedDrilldown,
-    ValidatedMetricDrilldown, build_export, build_response, compile_query, decode_evidence_rows,
-    export_filename, export_internal, export_limit, parse_person_entity, parse_person_ids,
-    presentation, presents_person, validate_export_request, validate_request,
+    MetricDrilldownExportFormat, MetricDrilldownExportRequest, MetricDrilldownRecords,
+    MetricDrilldownRequest, MetricDrilldownResponse, MetricDrilldownRow, MetricDrilldownSelection,
+    ValidatedDrilldown, ValidatedMetricDrilldown, build_export, build_response, compile_query,
+    decode_evidence_rows, export_filename, export_internal, export_limit, parse_person_entity,
+    parse_person_ids, presentation, presents_person, validate_export_request, validate_request,
     verify_evidence_snapshot, with_evidence_query_limits,
 };
 use crate::domain::not_ready::NotReadyReason;
@@ -388,7 +388,8 @@ fn export_name(
             .filters
             .iter()
             .any(|filter| !filter.values.is_empty())
-            || selection.search.is_some(),
+            || selection.search.is_some()
+            || selection.records == Some(MetricDrilldownRecords::Counted),
         extension,
     )
 }
@@ -715,6 +716,31 @@ mod tests {
         );
         drop(held);
         assert!(acquire_query_permit(&slots).await.is_ok());
+    }
+
+    #[test]
+    fn an_export_that_leaves_records_out_says_so_in_its_name() {
+        use crate::domain::metric_definitions::RatioDenominatorAggregation;
+        use crate::domain::metric_drilldown::test_support::{commit_input, ratio_over, validated};
+
+        let mut req = validated(ratio_over(commit_input, RatioDenominatorAggregation::Sum));
+        req.selection.filters.clear();
+        let mut named = |records| {
+            req.selection.records = records;
+            export_name(&req.plan, &req.selection, "csv")
+        };
+
+        assert_eq!(
+            named(Some(MetricDrilldownRecords::Counted)),
+            "example_2026-07-01_2026-07-31_filtered.csv"
+        );
+        for whole in [Some(MetricDrilldownRecords::All), None] {
+            assert_eq!(
+                named(whole),
+                "example_2026-07-01_2026-07-31.csv",
+                "{whole:?}"
+            );
+        }
     }
 
     #[test]

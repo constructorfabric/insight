@@ -356,7 +356,10 @@ sources:
         evidence_presentation: *issue_counted
       - key: reopened_within_14d
         evidence_granularity: event
-        evidence_presentation: *issue_counted
+        evidence_presentation:
+          show_value: false
+          counted_by_default: true
+          detail_columns: *issue_columns
       - key: verification_results
         evidence_granularity: event
         evidence_presentation: *issue_counted
