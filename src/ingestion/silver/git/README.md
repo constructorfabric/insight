@@ -127,7 +127,11 @@ computed at read time so taxonomy changes apply retroactively. `vendored`
 (machine-produced deps/build/generated output, matched by the shared
 `git_vendored_path_patterns` var) is excluded from the `code_lines_added`
 measure and surfaced distinctly under the `vendored` category in the total
-`lines_added` breakdown.
+`lines_added` breakdown. The `git_test_path_patterns` var holds the test paths:
+test folders and the usual test file names of JavaScript, TypeScript, Python,
+Go, Rust, C#, Java and Kotlin. For Scala and Groovy, only the names that end in
+Test, Tests or TestCase are tests. Spec and Suite files are code outside a test
+folder.
 
 `fct_git_*` and `mtr_git_*` have no reader in the serving path; new metric
 work targets the gold observation model.

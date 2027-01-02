@@ -20,6 +20,10 @@
 {{ return(git_path_patterns_regex(var('git_code_path_patterns'))) }}
 {%- endmacro %}
 
+{% macro git_test_path_regex() -%}
+{{ return(git_path_patterns_regex(var('git_test_path_patterns'))) }}
+{%- endmacro %}
+
 {% macro git_docs_extension_regex() -%}
 {{ return("'(?i)\\\\.(md|mdx|rst|adoc)$'") }}
 {%- endmacro %}
@@ -38,7 +42,7 @@
 multiIf(
     match({{ path_expr }}, {{ git_vendored_path_regex() }}), 'vendored',
     (
-        match({{ path_expr }}, '(?i)(\\.spec\\.|\\.test\\.|__tests__/|(^|/)tests?/)')
+        match({{ path_expr }}, {{ git_test_path_regex() }})
         AND NOT match({{ path_expr }}, {{ git_docs_extension_regex() }})
     ), 'test',
     (

@@ -82,8 +82,8 @@ measures are not produced for GitHub: `pickup_days`, `flow_dev_seconds`,
 
 Two more are withheld for a different reason. `estimation_error_pct` and
 `estimation_samples` compare an estimate against time actually spent, and GitHub
-has no spent-time field at all — gold's estimation branch already requires
-`time_spent_seconds IS NOT NULL`, so it produces nothing rather than something
+has no spent-time field at all — gold's estimation branch already requires a
+`time_spent_seconds` above zero, so it produces nothing rather than something
 wrong.
 
 > **Do not map `open` to `in_progress`.** Gold would then count the whole
