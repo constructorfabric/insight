@@ -22,6 +22,15 @@ function renderBar(customRange: CustomRange | null = null) {
   return { onPeriodChange, onRangeChange };
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 5, 10, 30));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("<PeriodSelectorBar>", () => {
   it("renders the four period tabs", () => {
     renderBar();
