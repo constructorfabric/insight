@@ -50,7 +50,7 @@ import {
 
 const LIST_PATH = /^\/dashboards(?:\/folders\/[^/]+)?\/?$/;
 
-const FOLDER_ACTION = "end-10";
+const FOLDER_ACTION = "end-10 [@media(hover:none)]:opacity-100";
 const ROOM_FOR_FOLDER_ACTION = "pe-16";
 
 export function FoldersGroup() {

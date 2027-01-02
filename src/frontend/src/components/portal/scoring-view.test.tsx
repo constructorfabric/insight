@@ -8,7 +8,7 @@ import { portalRouter } from "@/test/portal-router";
 
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
 import { CustomApiError } from "@/api/custom-client";
@@ -246,6 +246,15 @@ function loaded<T>(data: T) {
 function chipLabels(): string[] {
   return screen.getAllByRole("tab").map((tab) => tab.textContent ?? "");
 }
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 6, 10));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("ScoreListView role chips", () => {
   beforeEach(async () => {
@@ -731,36 +740,27 @@ describe("ScoringScreen", () => {
   });
 
   it("labels the period like the period bar", () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 6, 10));
     render(<ScoringScreen />);
 
     expect(screen.getByText(/Formula 1\.2 · 11 Sept? – 9 Dec/)).toBeInTheDocument();
     expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
-    vi.useRealTimers();
   });
 
   it("names the exact scored window on a person's score", () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 6, 10));
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByText(/11 Sept? – 9 Dec/)).toBeInTheDocument();
     expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
     expect(screen.queryByText(/this window/)).not.toBeInTheDocument();
-    vi.useRealTimers();
   });
 
   it("labels the comparison window like the period bar", () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 6, 10));
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={REPORT} />);
 
     expect(screen.getByText(/13 Jun – 10 Sept?/)).toBeInTheDocument();
     expect(screen.queryByText("6 May – 5 Jun")).not.toBeInTheDocument();
-    vi.useRealTimers();
   });
 
   it("shows no Experimental badge on a person's score", () => {

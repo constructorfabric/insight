@@ -89,3 +89,39 @@ export function expectHorizontallyCentred(
 export const CARD_PX_AT_390 = 296;
 
 export const CARD_PX_WIDE = 900;
+
+export function opacityWhenHoverNone(element: Element): string | null {
+  let opacity: string | null = null;
+
+  const visit = (rules: CSSRuleList, underHoverNone: boolean): void => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule) {
+        const hoverNone = /\(hover:\s*none\)/.test(rule.media.mediaText);
+        visit(rule.cssRules, underHoverNone || hoverNone);
+        continue;
+      }
+
+      if (rule instanceof CSSLayerBlockRule || rule instanceof CSSSupportsRule) {
+        visit(rule.cssRules, underHoverNone);
+        continue;
+      }
+
+      if (!underHoverNone || !(rule instanceof CSSStyleRule)) continue;
+      if (!element.matches(rule.selectorText)) continue;
+      if (rule.style.opacity === "") continue;
+      opacity = rule.style.opacity;
+    }
+  };
+
+  for (const sheet of document.styleSheets) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    visit(rules, false);
+  }
+
+  return opacity;
+}
