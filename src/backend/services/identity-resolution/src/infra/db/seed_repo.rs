@@ -58,6 +58,13 @@ impl SeedStore for MariaDbSeedStore<'_> {
         result
     }
 
+    async fn journal_emails(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<(String, Uuid)>> {
+        let started = std::time::Instant::now();
+        let result = journal_emails(self.db, ctx).await;
+        metrics::record_db_query(DbQuery::JournalEmails, started.elapsed());
+        result
+    }
+
     async fn apply(
         &self,
         ctx: &SecurityContext,
@@ -140,6 +147,53 @@ pub async fn known_account_bindings(
             .await?
             .by_account,
     )
+}
+
+pub async fn journal_emails(
+    db: &DatabaseConnection,
+    ctx: &SecurityContext,
+) -> anyhow::Result<Vec<(String, Uuid)>> {
+    const SQL: &str = r"
+        WITH ranked AS (
+            SELECT
+                value_id AS email,
+                person_id,
+                ROW_NUMBER() OVER (
+                    PARTITION BY insight_tenant_id, person_id, insight_source_type, insight_source_id, value_type
+                    ORDER BY created_at DESC, id DESC
+                ) AS rn
+            FROM persons
+            WHERE value_type = 'email'
+              AND person_id != ?
+              AND insight_tenant_id = ?
+        )
+        SELECT email, person_id
+        FROM ranked
+        WHERE rn = 1
+          AND email IS NOT NULL
+          AND email != ''
+    ";
+
+    let tenant_id = tenant_of(ctx)?;
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::MySql,
+        SQL,
+        [
+            crate::domain::resolution::EXCLUDED_PERSON
+                .as_bytes()
+                .to_vec()
+                .into(),
+            tenant_id.as_bytes().to_vec().into(),
+        ],
+    );
+    let rows = db.query_all_raw(stmt).await?;
+    let mut pairs = Vec::with_capacity(rows.len());
+    for row in rows {
+        let email: String = row.try_get("", "email")?;
+        let person_id: Vec<u8> = row.try_get("", "person_id")?;
+        pairs.push((email, Uuid::from_slice(&person_id)?));
+    }
+    Ok(pairs)
 }
 
 pub async fn roster_employee_ids(
