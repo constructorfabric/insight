@@ -10,6 +10,7 @@ import {
   expectHorizontallyContained,
   expectNothingOverlaps,
   expectReachableByScrolling,
+  opacityWhenHoverNone,
 } from "@/test/storybook/layout";
 
 import { ShellSidebar } from "./portal-layout";
@@ -96,6 +97,18 @@ export const TestAFolderMenuButtonStaysClearOfALongName: Story = {
     });
 
     expectNothingOverlaps(more, [title], () => "The folder name");
+  },
+};
+
+export const TestAFolderMenuButtonShowsWhenHoverIsNone: Story = {
+  tags: ["test"],
+  play: async ({ canvas }) => {
+    const more = await canvas.findByRole("button", {
+      name: `More for ${LONG_FOLDER}`,
+    });
+
+    await expect(getComputedStyle(more).opacity).toBe("0");
+    await expect(opacityWhenHoverNone(more)).toBe("1");
   },
 };
 
